@@ -19,26 +19,18 @@ def _fraction(value: Fraction) -> str:
     return f"{value.numerator}/{value.denominator}"
 
 
-def _run_ffprobe_start(path: Path, ffprobe: str) -> Decimal:
-    result = subprocess.run(
-        [
-            ffprobe, "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "format=start_time:stream=start_time,time_base",
-            "-of", "json", str(path),
-        ],
-        capture_output=True, text=True, check=True,
-    )
-    data = json.loads(result.stdout)
-    start = data.get("format", {}).get("start_time")
-    if start not in (None, "N/A"):
-        return Decimal(start)
-    stream = data.get("streams", [{}])[0]
-    stream_start = stream.get("start_time")
-    time_base = stream.get("time_base")
-    if stream_start not in (None, "N/A") and time_base:
-        return Decimal(stream_start) * Decimal(Fraction(time_base).numerator) / Decimal(Fraction(time_base).denominator)
+def _timeline_origin(path: Path) -> Decimal:
+    """Match the movie timeline origin used by the existing PyAV sampler."""
+    with av.open(str(path), mode="r") as container:
+        if not container.streams.video:
+            raise RuntimeError("No video stream found.")
+        stream = container.streams.video[0]
+        if container.start_time is not None:
+            return Decimal(container.start_time) / Decimal(av.time_base)
+        if stream.start_time is not None and stream.time_base:
+            base = Fraction(stream.time_base)
+            return Decimal(stream.start_time) * Decimal(base.numerator) / Decimal(base.denominator)
     return Decimal(0)
-
 
 def _filter_for(info, start: Decimal, end: Decimal, qsv: bool) -> str:
     # Keep source PTS intact: trim/select do not synthesize a new frame clock.
@@ -84,7 +76,7 @@ def _decode_normalized(
     if info is None:
         raise RuntimeError("No video stream found.")
 
-    source_start = _run_ffprobe_start(path, ffprobe)
+    source_start = _timeline_origin(path)
     absolute_start = source_start + start
     absolute_end = source_start + end
 
@@ -194,7 +186,7 @@ def main() -> int:
     rates = [int(value) for value in args.rates.split(",")]
     for rate in rates:
         expected = list(iter_sampled_frames(media, TimeRange(args.start, end), rate))
-        actual_times = [entry[0] - _run_ffprobe_start(media, args.ffprobe) for entry in normalized]
+        actual_times = [entry[0] - _timeline_origin(media) for entry in normalized]
         selected = []
         cursor = 0
         interval = Decimal(1) / Decimal(rate)
