@@ -276,69 +276,65 @@ def _iter_d3d11va_sampled_frames(
         raise MediaSamplingError("FFmpeg was not found. Install FFmpeg and ensure it is on PATH.")
     command[0] = str(ffmpeg)
 
-    with tempfile.TemporaryFile() as error_log:
-        process = subprocess.Popen(
-            command,
-            stdout=subprocess.PIPE,
-            stderr=error_log,
+    # PyAV's Windows file-object adapter attempts to seek, which ordinary
+    # subprocess pipes do not support. Materialize only this range's selected
+    # normalized frames, not the source movie, then decode the temporary NUT.
+    with tempfile.TemporaryDirectory(prefix="aeyes-d3d11va-") as temp_dir:
+        output_path = Path(temp_dir) / "normalized.nut"
+        result = subprocess.run(
+            command + ["-y", str(output_path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            check=False,
         )
-        completed = False
-        try:
-            if process.stdout is None:
-                raise MediaSamplingError("Could not open FFmpeg output stream.")
-            with av.open(process.stdout, mode="r", format="nut") as normalized:
-                if not normalized.streams.video:
-                    raise MediaSamplingError("FFmpeg produced no normalized video stream.")
-                output_stream = normalized.streams.video[0]
-                for frame in normalized.decode(output_stream):
-                    if frame.pts is None or frame.time_base is None:
-                        raise MediaSamplingError("Normalized frame lost its presentation timestamp.")
+        if result.returncode:
+            details = result.stderr.decode("utf-8", errors="replace").strip()
+            raise MediaSamplingError(
+                f"FFmpeg D3D11VA sampling failed ({result.returncode}): {details}"
+            )
+        if not output_path.is_file() or output_path.stat().st_size == 0:
+            raise MediaSamplingError("FFmpeg completed without producing normalized frames.")
 
-                    output_time_base = Fraction(frame.time_base)
-                    absolute_pts_time = Fraction(frame.pts) * output_time_base
-                    source_pts_value = absolute_pts_time / source_time_base
-                    if source_pts_value.denominator != 1:
-                        raise MediaSamplingError(
-                            "Normalized timestamp cannot be represented exactly in the source time base."
-                        )
-                    source_pts = source_pts_value.numerator
-                    timestamp = (
-                        Decimal(absolute_pts_time.numerator)
-                        / Decimal(absolute_pts_time.denominator)
-                        - origin
+        with av.open(str(output_path), mode="r", format="nut") as normalized:
+            if not normalized.streams.video:
+                raise MediaSamplingError("FFmpeg produced no normalized video stream.")
+            output_stream = normalized.streams.video[0]
+            for frame in normalized.decode(output_stream):
+                if frame.pts is None or frame.time_base is None:
+                    raise MediaSamplingError("Normalized frame lost its presentation timestamp.")
+
+                output_time_base = Fraction(frame.time_base)
+                absolute_pts_time = Fraction(frame.pts) * output_time_base
+                source_pts_value = absolute_pts_time / source_time_base
+                if source_pts_value.denominator != 1:
+                    raise MediaSamplingError(
+                        "Normalized timestamp cannot be represented exactly in the source time base."
                     )
-
-                    if timestamp < requested_time:
-                        continue
-                    if timestamp >= time_range.end:
-                        break
-
-                    image = frame.to_ndarray(format="rgb24")
-                    yield SampledFrame(
-                        index=sample_index,
-                        requested_timestamp=requested_time,
-                        timestamp=timestamp,
-                        pts=source_pts,
-                        time_base=source_time_base,
-                        width=frame.width,
-                        height=frame.height,
-                        image=image,
-                    )
-                    sample_index += 1
-                    requested_time += interval
-                completed = True
-        finally:
-            if process.stdout is not None:
-                process.stdout.close()
-            if not completed and process.poll() is None:
-                process.terminate()
-            return_code = process.wait()
-            if completed and return_code:
-                error_log.seek(0)
-                details = error_log.read().decode("utf-8", errors="replace").strip()
-                raise MediaSamplingError(
-                    f"FFmpeg D3D11VA sampling failed ({return_code}): {details}"
+                source_pts = source_pts_value.numerator
+                timestamp = (
+                    Decimal(absolute_pts_time.numerator)
+                    / Decimal(absolute_pts_time.denominator)
+                    - origin
                 )
+
+                if timestamp < requested_time:
+                    continue
+                if timestamp >= time_range.end:
+                    break
+
+                image = frame.to_ndarray(format="rgb24")
+                yield SampledFrame(
+                    index=sample_index,
+                    requested_timestamp=requested_time,
+                    timestamp=timestamp,
+                    pts=source_pts,
+                    time_base=source_time_base,
+                    width=frame.width,
+                    height=frame.height,
+                    image=image,
+                )
+                sample_index += 1
+                requested_time += interval
 
 
 def iter_sampled_frames(
