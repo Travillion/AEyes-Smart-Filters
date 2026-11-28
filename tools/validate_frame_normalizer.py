@@ -134,6 +134,7 @@ def _decode_normalized(
                             Decimal(frame.pts) * Decimal(Fraction(frame.time_base).numerator)
                             / Decimal(Fraction(frame.time_base).denominator),
                             Fraction(frame.time_base),
+                            frame.pts,
                             frame.width,
                             frame.height,
                             frame.format.name,
@@ -225,7 +226,7 @@ def main() -> int:
                     )
                     print(
                         f"    FFmpeg/NUT: timestamp={ffmpeg_time}, "
-                        f"PTS={ffmpeg_frame[0]}, time_base={_fraction(ffmpeg_frame[1])}"
+                        f"PTS={ffmpeg_frame[2]}, time_base={_fraction(ffmpeg_frame[1])}"
                     )
                     print(
                         "    Note: FFmpeg/NUT PTS above is shown as an absolute timestamp; "
