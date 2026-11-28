@@ -210,7 +210,6 @@ def _run_case(media: Path, ffmpeg: str, ffprobe: str, requested: RequestedRange,
         raise RuntimeError(f"PyAV sampler returned no frames for {requested.label}.")
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    decoder = "qsv" if qsv else "software"
     stem = f"{decoder}-{requested.label}-{rate}fps"
     png_indices = {0, len(expected) // 2, len(expected) - 1}
     actual = []
@@ -304,7 +303,8 @@ def main() -> int:
     parser.add_argument("--rates", default="2", help="Comma-separated rates (default: 2).")
     # This test intentionally targets the intended production path first.
     # Add a software-decoding comparison only if QSV testing exposes a failure.
-    parser.add_argument("--decoder", choices=("qsv", "d3d11va"), default="qsv",\n                        help="Hardware decoder to test (default: qsv).")
+    parser.add_argument("--decoder", choices=("qsv", "d3d11va"), default="qsv",
+                        help="Hardware decoder to test (default: qsv).")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--ffprobe", default="ffprobe")
     parser.add_argument(
