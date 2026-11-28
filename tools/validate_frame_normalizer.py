@@ -203,23 +203,36 @@ def main() -> int:
                 cursor += 1
             if cursor >= len(actual_times) or actual_times[cursor] >= end:
                 break
-            selected.append(actual_times[cursor])
+            selected.append((actual_times[cursor], normalized[cursor]))
             cursor += 1
             requested += interval
 
         expected_times = [frame.timestamp for frame in expected]
-        passed = selected == expected_times
+        selected_times = [item[0] for item in selected]
+        passed = selected_times == expected_times
         print(
             f"{rate} FPS selection: {'PASS' if passed else 'MISMATCH'} "
             f"(PyAV {len(expected)} frames, FFmpeg/NUT {len(selected)} frames)"
         )
         if not passed:
-            for index, (left, right) in enumerate(zip(expected_times, selected)):
-                if left != right:
-                    print(f"  First difference at sample {index}: PyAV={left}, FFmpeg={right}")
+            for index, (pyav_frame, ffmpeg_item) in enumerate(zip(expected, selected)):
+                ffmpeg_time, ffmpeg_frame = ffmpeg_item
+                if pyav_frame.timestamp != ffmpeg_time:
+                    print(f"  First difference at sample {index}, requested {pyav_frame.requested_timestamp}:")
+                    print(
+                        f"    PyAV:       timestamp={pyav_frame.timestamp}, "
+                        f"PTS={pyav_frame.pts}, time_base={_fraction(pyav_frame.time_base)}"
+                    )
+                    print(
+                        f"    FFmpeg/NUT: timestamp={ffmpeg_time}, "
+                        f"PTS={ffmpeg_frame[0]}, time_base={_fraction(ffmpeg_frame[1])}"
+                    )
+                    print(
+                        "    Note: FFmpeg/NUT PTS above is shown as an absolute timestamp; "
+                        "the time base is the muxed output time base."
+                    )
                     break
             return 2
-
     print("Timestamp-selection comparison passed for all requested rates.")
     print("Visual quality and metadata stripping still require inspection of the output.")
     return 0
