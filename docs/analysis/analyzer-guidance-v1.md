@@ -5,6 +5,50 @@
 
 This document translates the taxonomy into practical visual-analysis instructions. The taxonomy in [taxonomy-v1.md](taxonomy-v1.md) remains authoritative if wording here appears to differ.
 
+## Structured finding contract
+
+Every analyzer result must use the shared `Finding` model and the canonical labels below. The Python implementation validates category/subcategory combinations when a finding is constructed.
+
+### Required fields
+
+- `category`: one of `nudity`, `sexual_activity`, `violence`, or `gore`.
+- `time_range`: the finding's half-open interval on the original movie timeline.
+- `confidence`: a decimal value from 0 through 1.
+- `description`: a concise description of the visible evidence.
+
+### Optional fields
+
+- `subcategory`: a category-specific label listed below, or `None` when the analyzer cannot confidently provide a more specific label.
+- `evidence_frames`: references to sampled frames supporting the finding.
+
+### Allowed subcategories
+
+| Category | Allowed subcategories |
+|---|---|
+| `nudity` | `female_breast`, `male_genitalia`, `female_genitalia`, `buttocks`, `pubic_hair` |
+| `sexual_activity` | `same_sex_kissing` |
+| `violence` | None defined |
+| `gore` | None defined |
+
+Do not invent labels such as `implied_nudity`, `lingerie`, `gunshot`, or `blood`. Those are either explicitly excluded, insufficient by themselves, or descriptive details rather than taxonomy subcategories.
+
+### Example structured result
+
+The following illustrates the logical shape of a finding; timestamps and evidence references are examples:
+
+```python
+Finding(
+    category="nudity",
+    subcategory="female_breast",
+    time_range=TimeRange(Decimal("125.0"), Decimal("126.5")),
+    confidence=Decimal("0.92"),
+    description="Majority of the breast is visibly exposed.",
+    evidence_frames=(EvidenceFrame(42, Decimal("125.4")),),
+)
+```
+
+Category and subcategory strings are normalized to typed enum values. Unknown categories, unknown subcategories, and subcategories assigned to the wrong category are rejected.
+
 ## General analyzer behavior
 
 - Analyze the visual evidence in the supplied frames. Do not invent off-screen events or infer plot details.
