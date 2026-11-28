@@ -120,7 +120,7 @@ def main() -> int:
                     )
 
     print(
-        f"\\nSoftware stage diagnostic completed: {total} sample positions, "
+        f"\nSoftware stage diagnostic completed: {total} sample positions, "
         f"{failures} extraction/read failures.",
         flush=True,
     )
