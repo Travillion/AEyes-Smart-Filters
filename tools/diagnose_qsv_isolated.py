@@ -63,7 +63,10 @@ def main() -> int:
 
         selected = (0, len(expected) // 2, len(expected) - 1)
         for sample_index in selected:
-            _, expected_tb, movie_time, requested_time = expected[sample_index]
+            reference = expected[sample_index]
+            expected_tb = reference.time_base
+            movie_time = reference.timestamp
+            requested_time = reference.requested_timestamp
             absolute_target = origin + requested_time
             interval_end = absolute_target + Decimal("0.5")
 
@@ -119,7 +122,7 @@ def main() -> int:
                 suspicious = validation._suspicious_green_frame(image)
                 # The NUT muxer may rescale time base. Compare presentation time
                 # to the PyAV-selected reference, not raw PTS/time-base pairs.
-                expected_time = Fraction(expected[sample_index][0]) * expected_tb
+                expected_time = Fraction(reference.pts) * expected_tb
                 timestamp_ok = actual_time == expected_time
                 visual_flag = "SUSPECT" if suspicious else "heuristic-clear"
                 status = "PASS" if timestamp_ok and not suspicious else "CHECK"
