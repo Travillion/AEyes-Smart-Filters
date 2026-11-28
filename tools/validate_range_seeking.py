@@ -288,7 +288,9 @@ def main() -> int:
         help="Comma-separated movie-relative ranges, each HH:MM:SS-HH:MM:SS.",
     )
     parser.add_argument("--rates", default="2", help="Comma-separated rates (default: 2).")
-    parser.add_argument("--decoder", choices=("both", "qsv", "software"), default="both")
+    # This test intentionally targets the intended production path first.
+    # Add a software-decoding comparison only if QSV testing exposes a failure.
+    parser.add_argument("--decoder", choices=("qsv",), default="qsv", help=argparse.SUPPRESS)
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--ffprobe", default="ffprobe")
     parser.add_argument(
@@ -314,7 +316,7 @@ def main() -> int:
         if duration is not None and item.end > duration:
             parser.error(f"Range {item.label} exceeds media duration ({duration} seconds).")
 
-    decoders = [True, False] if args.decoder == "both" else [args.decoder == "qsv"]
+    decoders = [True]
     print(f"Input: {media}")
     print(f"Video: {info.primary_video.codec}, {info.primary_video.width}x{info.primary_video.height}")
     print(f"Transfer: {info.primary_video.color_transfer or 'unspecified'}; "
