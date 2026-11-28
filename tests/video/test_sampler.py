@@ -49,7 +49,7 @@ def sample_video(tmp_path_factory):
 def test_sampling_rates(sample_video, sample_rate):
     time_range = TimeRange(Decimal(0), Decimal(5))
 
-    frames = list(iter_sampled_frames(sample_video, time_range, sample_rate))
+    frames = list(iter_sampled_frames(sample_video, time_range, sample_rate, decoder="software"))
 
     assert len(frames) == 5 * sample_rate
 
@@ -66,6 +66,7 @@ def test_sampled_images_are_rgb(sample_video):
             sample_video,
             TimeRange(Decimal(0), Decimal(1)),
             sample_rate=2,
+            decoder="software",
         )
     )
 
@@ -83,6 +84,7 @@ def test_actual_timestamps_are_monotonic(sample_video):
             sample_video,
             TimeRange(Decimal(0), Decimal(5)),
             sample_rate=6,
+            decoder="software",
         )
     )
 
@@ -95,7 +97,7 @@ def test_actual_timestamps_are_monotonic(sample_video):
 def test_range_sampling_seeks_into_video(sample_video):
     time_range = TimeRange(Decimal(2), Decimal(4))
 
-    frames = list(iter_sampled_frames(sample_video, time_range, sample_rate=2))
+    frames = list(iter_sampled_frames(sample_video, time_range, sample_rate=2, decoder="software"))
 
     assert len(frames) == 4
     assert frames[0].requested_timestamp == Decimal(2)
@@ -114,6 +116,7 @@ def test_requested_and_actual_timestamps_are_recorded(sample_video):
             sample_video,
             TimeRange(Decimal(0), Decimal(1)),
             sample_rate=2,
+            decoder="software",
         )
     )
 
@@ -131,5 +134,6 @@ def test_unsupported_sample_rate_is_rejected():
                 "unused.mp4",
                 TimeRange(Decimal(0), Decimal(5)),
                 sample_rate=3,
+                decoder="software",
             )
         )
