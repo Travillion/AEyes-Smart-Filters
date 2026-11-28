@@ -1,0 +1,214 @@
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from decimal import Decimal
+from fractions import Fraction
+from pathlib import Path
+
+import av
+
+from aeyes.video.probe import probe_media
+from aeyes.video.sampler import iter_sampled_frames
+from aeyes.video.timestamps import TimeRange
+
+
+def _fraction(value: Fraction) -> str:
+    return f"{value.numerator}/{value.denominator}"
+
+
+def _run_ffprobe_start(path: Path, ffprobe: str) -> Decimal:
+    result = subprocess.run(
+        [
+            ffprobe, "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "format=start_time:stream=start_time,time_base",
+            "-of", "json", str(path),
+        ],
+        capture_output=True, text=True, check=True,
+    )
+    data = json.loads(result.stdout)
+    start = data.get("format", {}).get("start_time")
+    if start not in (None, "N/A"):
+        return Decimal(start)
+    stream = data.get("streams", [{}])[0]
+    stream_start = stream.get("start_time")
+    time_base = stream.get("time_base")
+    if stream_start not in (None, "N/A") and time_base:
+        return Decimal(stream_start) * Decimal(Fraction(time_base).numerator) / Decimal(Fraction(time_base).denominator)
+    return Decimal(0)
+
+
+def _filter_for(info, start: Decimal, end: Decimal) -> str:
+    # Keep source PTS intact: trim/select do not synthesize a new frame clock.
+    # The sampler's exact first-frame-at-or-after rule is applied in Python
+    # after reading the timestamp-preserving NUT stream.
+    trim = f"trim=start={start}:end={end}"
+    if info.is_hdr:
+        color = (
+            "zscale=transfer=linear:npl=100,"
+            "format=gbrpf32le,"
+            "tonemap=tonemap=hable:desat=0,"
+            "zscale=primaries=bt709:transfer=bt709:matrix=gbr:range=full,"
+            "format=rgb24"
+        )
+    else:
+        color = (
+            "zscale=primaries=bt709:transfer=bt709:matrix=gbr:range=full,"
+            "format=rgb24"
+        )
+    metadata = (
+        "sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,"
+        "sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL"
+    )
+    return f"{trim},{color},{metadata}"
+
+
+def _decode_normalized(
+    path: Path,
+    ffmpeg: str,
+    ffprobe: str,
+    start: Decimal,
+    end: Decimal,
+    qsv: bool,
+):
+    info = probe_media(path, ffprobe_path=ffprobe).primary_video
+    if info is None:
+        raise RuntimeError("No video stream found.")
+
+    source_start = _run_ffprobe_start(path, ffprobe)
+    absolute_start = source_start + start
+    absolute_end = source_start + end
+
+    command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
+    if qsv:
+        command += [
+            "-init_hw_device", "d3d11va=igpu:,vendor_id=0x8086",
+            "-init_hw_device", "qsv=qs@igpu",
+            "-filter_hw_device", "qs",
+            "-hwaccel", "qsv",
+            "-hwaccel_output_format", "qsv",
+        ]
+    command += [
+        "-copyts", "-i", str(path),
+        "-map", f"0:{info.index}",
+        "-an", "-sn", "-dn",
+        "-vf", _filter_for(info, absolute_start, absolute_end),
+        "-fps_mode", "passthrough",
+        "-c:v", "rawvideo", "-pix_fmt", "rgb24",
+        "-f", "nut", "pipe:1",
+    ]
+
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert process.stdout is not None
+    frames = []
+    try:
+        with av.open(process.stdout, mode="r", format="nut") as output:
+            stream = output.streams.video[0]
+            for frame in output.decode(stream):
+                if frame.pts is None or frame.time_base is None:
+                    raise RuntimeError("Normalized output lost its PTS or time base.")
+                frames.append(
+                    (
+                        Decimal(frame.pts) * Decimal(Fraction(frame.time_base).numerator)
+                        / Decimal(Fraction(frame.time_base).denominator),
+                        Fraction(frame.time_base),
+                        frame.width,
+                        frame.height,
+                        frame.format.name,
+                        frame.to_ndarray(format="rgb24"),
+                    )
+                )
+    finally:
+        process.stdout.close()
+    stderr = process.stderr.read().decode("utf-8", errors="replace") if process.stderr else ""
+    return_code = process.wait()
+    if return_code:
+        raise RuntimeError(f"FFmpeg normalization failed ({return_code}):\n{stderr}")
+    return info, frames, stderr
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Validate FFmpeg SDR/HDR normalization and preservation of source frame timestamps."
+    )
+    parser.add_argument("media", type=Path, help="Path to a representative SDR or HDR video.")
+    parser.add_argument("--start", type=Decimal, default=Decimal("0"), help="Movie-relative range start in seconds.")
+    parser.add_argument("--duration", type=Decimal, default=Decimal("8"), help="Short test duration in seconds.")
+    parser.add_argument("--rates", default="2,4,6,12", help="Comma-separated sample rates to compare.")
+    parser.add_argument("--ffmpeg", default="ffmpeg")
+    parser.add_argument("--ffprobe", default="ffprobe")
+    parser.add_argument("--qsv", action="store_true", help="Use Intel Quick Sync hardware decoding.")
+    args = parser.parse_args()
+
+    media = args.media.expanduser().resolve()
+    if not media.is_file():
+        parser.error(f"Media file does not exist: {media}")
+    if args.start < 0 or args.duration <= 0:
+        parser.error("--start must be non-negative and --duration must be positive.")
+
+    end = args.start + args.duration
+    info, normalized, _ = _decode_normalized(
+        media, args.ffmpeg, args.ffprobe, args.start, end, args.qsv
+    )
+    if not normalized:
+        raise RuntimeError("FFmpeg produced no normalized frames.")
+
+    print(f"Input: {media}")
+    print(f"Detected transfer: {info.color_transfer or 'unspecified'}")
+    print(f"HDR path: {'yes' if info.is_hdr else 'no'}")
+    print(f"Decode: {'Intel Quick Sync' if args.qsv else 'FFmpeg default'}")
+    print(f"Normalized decoded frames: {len(normalized)}")
+    first = normalized[0]
+    print(
+        f"Output: {first[2]}x{first[3]} {first[4]}, "
+        f"uint8 RGB array shape {first[5].shape}, dtype {first[5].dtype}"
+    )
+    print(f"First output timestamp/time base: {first[0]} / {_fraction(first[1])}")
+    print(f"Last output timestamp/time base: {normalized[-1][0]} / {_fraction(normalized[-1][1])}")
+
+    # Compare the FFmpeg stream's available source timestamps to the existing
+    # PyAV sampler. This deliberately checks selection separately from color
+    # conversion so any discrepancy is easy to diagnose.
+    rates = [int(value) for value in args.rates.split(",")]
+    for rate in rates:
+        expected = list(iter_sampled_frames(media, TimeRange(args.start, end), rate))
+        actual_times = [entry[0] - _run_ffprobe_start(media, args.ffprobe) for entry in normalized]
+        selected = []
+        cursor = 0
+        interval = Decimal(1) / Decimal(rate)
+        requested = args.start
+        while requested < end:
+            while cursor < len(actual_times) and actual_times[cursor] < requested:
+                cursor += 1
+            if cursor >= len(actual_times) or actual_times[cursor] >= end:
+                break
+            selected.append(actual_times[cursor])
+            cursor += 1
+            requested += interval
+
+        expected_times = [frame.timestamp for frame in expected]
+        passed = selected == expected_times
+        print(
+            f"{rate} FPS selection: {'PASS' if passed else 'MISMATCH'} "
+            f"(PyAV {len(expected)} frames, FFmpeg/NUT {len(selected)} frames)"
+        )
+        if not passed:
+            for index, (left, right) in enumerate(zip(expected_times, selected)):
+                if left != right:
+                    print(f"  First difference at sample {index}: PyAV={left}, FFmpeg={right}")
+                    break
+            return 2
+
+    print("Timestamp-selection comparison passed for all requested rates.")
+    print("Visual quality and metadata stripping still require inspection of the output.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, RuntimeError, ValueError, av.error.FFmpegError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        raise SystemExit(1)
