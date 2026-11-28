@@ -108,3 +108,82 @@ def test_pipeline_accepts_a_lazy_window_iterator():
 
 def test_mock_analyzer_returns_empty_for_no_configured_findings():
     assert analyze_windows(make_windows(), MockAnalyzer()) == ()
+
+
+@pytest.mark.parametrize(
+    ("category", "subcategory"),
+    [
+        ("nudity", "female_breast"),
+        ("nudity", "male_genitalia"),
+        ("nudity", "female_genitalia"),
+        ("nudity", "buttocks"),
+        ("nudity", "pubic_hair"),
+        ("sexual_activity", "same_sex_kissing"),
+    ],
+)
+def test_finding_normalizes_valid_category_and_subcategory(category, subcategory):
+    finding = Finding(
+        category=category,
+        subcategory=subcategory,
+        time_range=TimeRange(Decimal(1), Decimal(2)),
+        confidence=Decimal("0.8"),
+        description="Validated taxonomy finding",
+    )
+
+    assert finding.category.value == category
+    assert finding.subcategory.value == subcategory
+
+
+@pytest.mark.parametrize("category", ["", "nudity-ish", "unknown", "Nudity"])
+def test_finding_rejects_unknown_category(category):
+    with pytest.raises(ValueError, match="category"):
+        Finding(
+            category=category,
+            time_range=TimeRange(Decimal(1), Decimal(2)),
+            confidence=Decimal("0.5"),
+            description="Unknown category",
+        )
+
+
+@pytest.mark.parametrize("subcategory", ["", "implied_nudity", "lingerie", "unknown"])
+def test_finding_rejects_unknown_subcategory(subcategory):
+    with pytest.raises(ValueError, match="subcategory"):
+        Finding(
+            category="nudity",
+            subcategory=subcategory,
+            time_range=TimeRange(Decimal(1), Decimal(2)),
+            confidence=Decimal("0.5"),
+            description="Unknown subcategory",
+        )
+
+
+@pytest.mark.parametrize(
+    ("category", "subcategory"),
+    [
+        ("nudity", "same_sex_kissing"),
+        ("sexual_activity", "female_breast"),
+        ("violence", "buttocks"),
+        ("gore", "male_genitalia"),
+    ],
+)
+def test_finding_rejects_subcategory_from_another_category(category, subcategory):
+    with pytest.raises(ValueError, match="not valid"):
+        Finding(
+            category=category,
+            subcategory=subcategory,
+            time_range=TimeRange(Decimal(1), Decimal(2)),
+            confidence=Decimal("0.5"),
+            description="Mismatched taxonomy labels",
+        )
+
+
+@pytest.mark.parametrize("category", ["violence", "gore", "sexual_activity"])
+def test_finding_allows_category_without_subcategory(category):
+    finding = Finding(
+        category=category,
+        time_range=TimeRange(Decimal(1), Decimal(2)),
+        confidence=Decimal("0.5"),
+        description="Category-level finding",
+    )
+
+    assert finding.subcategory is None
