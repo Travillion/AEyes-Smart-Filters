@@ -72,7 +72,7 @@ def main() -> int:
     cases = {
         "ordinary-hwdownload": f"hwdownload,format={download_format}",
         "d3d11-hwmap": (
-            "hwmap=derive_device=d3d11va:mode=read:format=d3d11,"
+            "hwmap=derive_device=d3d11va:mode=read,format=d3d11,"
             f"hwdownload,format={download_format}"
         ),
     }
