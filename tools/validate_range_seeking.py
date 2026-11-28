@@ -86,10 +86,10 @@ def _timeline_origin(path: Path) -> Decimal:
 
 
 def _normalization_filter(info, absolute_start: Decimal, absolute_end: Decimal,
-                          rate: int, qsv: bool) -> str:
+                          rate: int, decoder: str) -> str:
     """Select the first frame at/after each requested instant, then normalize it."""
     download = ""
-    if qsv:
+    if decoder in {"qsv", "d3d11va"}:
         pixel_format = (info.pixel_format or "").lower()
         download_format = "p010le" if "10" in pixel_format or "12" in pixel_format else "nv12"
         download = f"hwdownload,format={download_format},"
@@ -157,7 +157,7 @@ def _suspicious_green_frame(image: np.ndarray) -> bool:
 
 
 def _run_case(media: Path, ffmpeg: str, ffprobe: str, requested: RequestedRange,
-              rate: int, qsv: bool, output_dir: Path) -> bool:
+              rate: int, decoder: str, output_dir: Path) -> bool:
     info = probe_media(media, ffprobe_path=ffprobe).primary_video
     if info is None:
         raise RuntimeError("No video stream found.")
@@ -167,13 +167,20 @@ def _run_case(media: Path, ffmpeg: str, ffprobe: str, requested: RequestedRange,
     absolute_end = origin + requested.end
 
     command = [ffmpeg, "-hide_banner", "-loglevel", "warning", "-nostdin"]
-    if qsv:
+    if decoder == "qsv":
         command += [
             "-init_hw_device", "d3d11va=igpu:,vendor_id=0x8086",
             "-init_hw_device", "qsv=qs@igpu",
             "-filter_hw_device", "qs",
             "-hwaccel", "qsv",
             "-hwaccel_output_format", "qsv",
+        ]
+    elif decoder == "d3d11va":
+        command += [
+            "-init_hw_device", "d3d11va=igpu:,vendor_id=0x8086",
+            "-filter_hw_device", "igpu",
+            "-hwaccel", "d3d11va",
+            "-hwaccel_output_format", "d3d11",
         ]
 
     # Input-side -ss asks FFmpeg to seek to a preceding keyframe. Accurate
@@ -187,7 +194,7 @@ def _run_case(media: Path, ffmpeg: str, ffprobe: str, requested: RequestedRange,
         "-i", str(media),
         "-map", f"0:{info.index}",
         "-an", "-sn", "-dn",
-        "-vf", _normalization_filter(info, absolute_start, absolute_end, rate, qsv),
+        "-vf", _normalization_filter(info, absolute_start, absolute_end, rate, decoder),
         "-fps_mode", "passthrough",
         "-enc_time_base:v", "demux",
         "-c:v", "ffv1", "-level", "3", "-pix_fmt", "rgb24",
@@ -214,7 +221,7 @@ def _run_case(media: Path, ffmpeg: str, ffprobe: str, requested: RequestedRange,
     with tempfile.TemporaryDirectory(prefix="aeyes-range-seek-") as temp_dir:
         nut_path = Path(temp_dir) / "selected.nut"
         print(
-            f"  QSV decoding only {requested.label} "
+            f"  {decoder.upper()} decoding only {requested.label} "
             f"({requested.end - requested.start} seconds; fast seek + bounded input duration)...",
             flush=True,
         )
@@ -297,7 +304,7 @@ def main() -> int:
     parser.add_argument("--rates", default="2", help="Comma-separated rates (default: 2).")
     # This test intentionally targets the intended production path first.
     # Add a software-decoding comparison only if QSV testing exposes a failure.
-    parser.add_argument("--decoder", choices=("qsv",), default="qsv", help=argparse.SUPPRESS)
+    parser.add_argument("--decoder", choices=("qsv", "d3d11va"), default="qsv",\n                        help="Hardware decoder to test (default: qsv).")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--ffprobe", default="ffprobe")
     parser.add_argument(
@@ -323,7 +330,7 @@ def main() -> int:
         if duration is not None and item.end > duration:
             parser.error(f"Range {item.label} exceeds media duration ({duration} seconds).")
 
-    decoders = [True]
+    decoders = [args.decoder]
     print(f"Input: {media}")
     print(f"Video: {info.primary_video.codec}, {info.primary_video.width}x{info.primary_video.height}")
     print(f"Transfer: {info.primary_video.color_transfer or 'unspecified'}; "
@@ -335,12 +342,12 @@ def main() -> int:
           "and no retained HDR mastering/content-light metadata.")
 
     results = []
-    for use_qsv in decoders:
+    for decoder in decoders:
         for item in args.ranges:
             for rate in rates:
                 results.append(
                     _run_case(media, args.ffmpeg, args.ffprobe, item, rate,
-                              use_qsv, args.output_dir)
+                              decoder, args.output_dir)
                 )
 
     passed = sum(results)
