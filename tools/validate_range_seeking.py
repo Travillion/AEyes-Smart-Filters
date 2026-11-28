@@ -182,6 +182,7 @@ def _run_case(media: Path, ffmpeg: str, ffprobe: str, requested: RequestedRange,
     # same first-frame-at-or-after rule as the PyAV sampler.
     command += [
         "-ss", str(requested.start),
+        "-t", str(requested.end - requested.start),
         "-copyts",
         "-i", str(media),
         "-map", f"0:{info.index}",
@@ -193,6 +194,7 @@ def _run_case(media: Path, ffmpeg: str, ffprobe: str, requested: RequestedRange,
         "-f", "nut",
     ]
 
+    print(f"  Preparing PyAV timestamp reference for {requested.label}...", flush=True)
     expected = []
     for frame in iter_sampled_frames(media, TimeRange(requested.start, requested.end), rate):
         expected.append((frame.pts, frame.time_base, frame.timestamp, frame.requested_timestamp))
@@ -211,6 +213,11 @@ def _run_case(media: Path, ffmpeg: str, ffprobe: str, requested: RequestedRange,
 
     with tempfile.TemporaryDirectory(prefix="aeyes-range-seek-") as temp_dir:
         nut_path = Path(temp_dir) / "selected.nut"
+        print(
+            f"  QSV decoding only {requested.label} "
+            f"({requested.end - requested.start} seconds; fast seek + bounded input duration)...",
+            flush=True,
+        )
         result = subprocess.run(
             command + [str(nut_path)],
             capture_output=True,
