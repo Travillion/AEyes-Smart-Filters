@@ -102,6 +102,7 @@ def _decode_normalized(
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     assert process.stdout is not None
     frames = []
+    first_image = None
     decode_error = None
     try:
         with av.open(process.stdout, mode="r", format="nut") as output:
@@ -117,9 +118,12 @@ def _decode_normalized(
                         frame.width,
                         frame.height,
                         frame.format.name,
-                        frame.to_ndarray(format="rgb24"),
                     )
                 )
+                # Retain one representative image only; keeping every 4K RGB
+                # frame would consume several gigabytes for this short test.
+                if first_image is None:
+                    first_image = frame.to_ndarray(format="rgb24")
     except Exception as exc:
         decode_error = exc
     finally:
@@ -131,14 +135,14 @@ def _decode_normalized(
         details = stderr.strip() or "(FFmpeg produced no diagnostic output.)"
         raise RuntimeError(
             "PyAV could not read the FFmpeg NUT output. "
-            f"FFmpeg exit code: {return_code}.\n"
-            f"Command: {subprocess.list2cmdline(command)}\n"
-            f"FFmpeg diagnostics:\n{details}\n"
+            f"FFmpeg exit code: {return_code}.\\n"
+            f"Command: {subprocess.list2cmdline(command)}\\n"
+            f"FFmpeg diagnostics:\\n{details}\\n"
             f"Original read error: {decode_error}"
         ) from decode_error
     if return_code:
-        raise RuntimeError(f"FFmpeg normalization failed ({return_code}):\n{stderr}")
-    return info, frames, stderr
+        raise RuntimeError(f"FFmpeg normalization failed ({return_code}):\\n{stderr}")
+    return info, frames, stderr, first_image
 
 
 def main() -> int:
@@ -161,7 +165,7 @@ def main() -> int:
         parser.error("--start must be non-negative and --duration must be positive.")
 
     end = args.start + args.duration
-    info, normalized, _ = _decode_normalized(
+    info, normalized, _, first_image = _decode_normalized(
         media, args.ffmpeg, args.ffprobe, args.start, end, args.qsv
     )
     if not normalized:
@@ -175,7 +179,7 @@ def main() -> int:
     first = normalized[0]
     print(
         f"Output: {first[2]}x{first[3]} {first[4]}, "
-        f"uint8 RGB array shape {first[5].shape}, dtype {first[5].dtype}"
+        f"uint8 RGB array shape {first_image.shape}, dtype {first_image.dtype}"
     )
     print(f"First output timestamp/time base: {first[0]} / {_fraction(first[1])}")
     print(f"Last output timestamp/time base: {normalized[-1][0]} / {_fraction(normalized[-1][1])}")
