@@ -40,10 +40,17 @@ def _run_ffprobe_start(path: Path, ffprobe: str) -> Decimal:
     return Decimal(0)
 
 
-def _filter_for(info, start: Decimal, end: Decimal) -> str:
+def _filter_for(info, start: Decimal, end: Decimal, qsv: bool) -> str:
     # Keep source PTS intact: trim/select do not synthesize a new frame clock.
     # The sampler's exact first-frame-at-or-after rule is applied in Python
     # after reading the timestamp-preserving NUT stream.
+    # QSV decoder frames are hardware surfaces. Download them before CPU-only
+    # zscale/tonemap filters; use the source bit depth's expected transfer format.
+    download = ""
+    if qsv:
+        pixel_format = (info.pixel_format or "").lower()
+        download_format = "p010le" if "10" in pixel_format or "12" in pixel_format else "nv12"
+        download = f"hwdownload,format={download_format},"
     trim = f"trim=start={start}:end={end}"
     if info.is_hdr:
         color = (
@@ -62,7 +69,7 @@ def _filter_for(info, start: Decimal, end: Decimal) -> str:
         "sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,"
         "sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL"
     )
-    return f"{trim},{color},{metadata}"
+    return f"{download}{trim},{color},{metadata}"
 
 
 def _decode_normalized(
@@ -94,7 +101,7 @@ def _decode_normalized(
         "-copyts", "-i", str(path),
         "-map", f"0:{info.index}",
         "-an", "-sn", "-dn",
-        "-vf", _filter_for(info, absolute_start, absolute_end),
+        "-vf", _filter_for(info, absolute_start, absolute_end, qsv),
         "-fps_mode", "passthrough",
         "-c:v", "rawvideo", "-pix_fmt", "rgb24",
         "-f", "nut", "pipe:1",
