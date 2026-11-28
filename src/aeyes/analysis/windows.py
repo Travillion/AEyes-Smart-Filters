@@ -40,9 +40,9 @@ def iter_analysis_windows(
     """
     Group timestamped samples into fixed-duration, overlapping windows.
 
-    Windows use half-open time ranges. A frame on a boundary belongs to the
-    window beginning at that boundary, while frames in an overlap are shared
-    by both neighboring windows. Frame objects and image arrays are not copied.
+    Windows use half-open time ranges. A frame is included in every window
+    whose range contains its timestamp; frames in an overlap are shared by
+    both neighboring windows. Frame objects and image arrays are not copied.
 
     The input must be ordered by actual movie timestamp. Frames are consumed
     incrementally and older frames are released once no later window needs
