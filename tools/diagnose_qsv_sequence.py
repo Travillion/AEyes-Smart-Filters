@@ -4,8 +4,6 @@ import argparse
 import subprocess
 from pathlib import Path
 
-import av
-
 import validate_range_seeking as validation
 from aeyes.video.probe import probe_media
 
@@ -26,8 +24,8 @@ def _run(command: list[str], log_path: Path) -> subprocess.CompletedProcess[str]
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Test whether QSV sequence corruption is introduced when NUT "
-            "frames are converted to PNG by comparing PyAV and FFmpeg."
+            "Compare direct QSV-to-PNG extraction with a lossless FFV1/NUT "
+            "round trip, splitting the same downloaded QSV frames."
         )
     )
     parser.add_argument("media", type=Path)
@@ -45,7 +43,7 @@ def main() -> int:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("output/qsv-png-pipeline-validation"),
+        default=Path("output/qsv-nut-isolation"),
     )
     args = parser.parse_args()
 
@@ -68,18 +66,25 @@ def main() -> int:
     )
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    stem = f"{requested.label}-depth{args.async_depth}-direct"
+    stem = f"{requested.label}-depth{args.async_depth}"
     nut_path = args.output_dir / f"{stem}.nut"
-    qsv_log = args.output_dir / f"{stem}-qsv.log"
-    pyav_dir = args.output_dir / f"{stem}-pyav"
-    ffmpeg_dir = args.output_dir / f"{stem}-ffmpeg"
-    pyav_dir.mkdir(parents=True, exist_ok=True)
-    ffmpeg_dir.mkdir(parents=True, exist_ok=True)
+    direct_dir = args.output_dir / f"{stem}-direct-png"
+    roundtrip_dir = args.output_dir / f"{stem}-nut-png"
+    direct_dir.mkdir(parents=True, exist_ok=True)
+    roundtrip_dir.mkdir(parents=True, exist_ok=True)
 
     seek = max(0.0, float(requested.start) - args.preroll_seconds)
     duration = float(requested.end) - seek
-    qsv_filter = f"hwdownload,format={download_format},fps={args.rate}"
+    direct_pattern = str(direct_dir / "frame-%03d.png")
+    roundtrip_pattern = str(roundtrip_dir / "frame-%03d.png")
 
+    # Split only after the QSV frames have been downloaded and sampled. Both
+    # outputs therefore receive the same frames from the same decode process.
+    filter_graph = (
+        f"[0:{info.index}]hwdownload,format={download_format},fps={args.rate},"
+        "split=2[direct][archive];"
+        "[direct]format=rgb24[direct_rgb]"
+    )
     command = [
         args.ffmpeg, "-hide_banner", "-loglevel", "verbose", "-nostdin",
         "-init_hw_device", "d3d11va=igpu:,vendor_id=0x8086",
@@ -87,9 +92,12 @@ def main() -> int:
         "-hwaccel", "qsv", "-hwaccel_output_format", "qsv",
         "-async_depth", str(args.async_depth),
         "-ss", str(seek), "-t", str(duration), "-copyts", "-i", str(media),
-        "-map", f"0:{info.index}", "-an", "-sn", "-dn",
-        "-vf", qsv_filter,
-        "-fps_mode", "passthrough",
+        "-an", "-sn", "-dn",
+        "-filter_complex", filter_graph,
+        "-map", "[direct_rgb]", "-fps_mode", "passthrough",
+        "-c:v", "png", "-pix_fmt", "rgb24", "-start_number", "1",
+        "-compression_level", "1", "-y", direct_pattern,
+        "-map", "[archive]", "-fps_mode", "passthrough",
         "-enc_time_base:v", "demux",
         "-c:v", "ffv1", "-level", "3", "-pix_fmt", download_format,
         "-y", "-f", "nut", str(nut_path),
@@ -98,73 +106,61 @@ def main() -> int:
     print(f"Input: {media}", flush=True)
     print(f"Range: {requested.label}; sampling: {args.rate} FPS")
     print(f"QSV async depth: {args.async_depth}; downloaded format: {download_format}")
-    print("Stage 1/3: decoding with QSV and preserving downloaded frames in FFV1/NUT.")
+    print("Stage 1/2: one QSV decode, split into direct PNG and FFV1/NUT outputs.")
+    qsv_log = args.output_dir / f"{stem}-qsv-split.log"
     result = _run(command, qsv_log)
-    if result.returncode or not nut_path.is_file() or nut_path.stat().st_size == 0:
-        print(f"FAIL: QSV/NUT stage exited with {result.returncode}.")
-        print(result.stderr[-6000:])
+    if result.returncode:
+        print(f"FAIL: QSV split/output stage exited with {result.returncode}.")
+        print(result.stderr[-8000:])
+        return 1
+    if not nut_path.is_file() or nut_path.stat().st_size == 0:
+        print("FAIL: QSV stage did not produce a usable NUT file.")
         return 1
 
-    print(f"Preserved intermediate: {nut_path} ({nut_path.stat().st_size:,} bytes)")
-    print("Stage 2/3: decoding that exact NUT with PyAV and writing PNGs.")
-    pyav_count = 0
-    try:
-        with av.open(str(nut_path), mode="r", format="nut") as container:
-            stream = container.streams.video[0]
-            for index, frame in enumerate(container.decode(stream), start=1):
-                image = frame.to_ndarray(format="rgb24")
-                timestamp = (
-                    float(frame.pts * frame.time_base)
-                    if frame.pts is not None and frame.time_base is not None
-                    else None
-                )
-                image_path = pyav_dir / f"frame-{index:03d}.png"
-                validation._write_png(image_path, image)
-                flag = "SUSPECT" if validation._suspicious_green_frame(image) else "saved"
-                print(
-                    f"  PyAV {flag}: frame {index:03d}, t={timestamp}, {image_path}",
-                    flush=True,
-                )
-                pyav_count += 1
-    except Exception as exc:
-        print(f"FAIL: PyAV could not decode the preserved NUT: {exc}")
+    direct_images = sorted(direct_dir.glob("frame-*.png"))
+    print(f"Direct PNG frames: {len(direct_images)}")
+    print(f"Preserved NUT: {nut_path} ({nut_path.stat().st_size:,} bytes)")
+    if not direct_images:
+        print("FAIL: direct PNG output contains no frames.")
         return 1
 
-    print("Stage 3/3: decoding the same NUT with FFmpeg and writing PNGs.")
-    ffmpeg_pattern = str(ffmpeg_dir / "frame-%03d.png")
-    png_command = [
+    print("Stage 2/2: decode the NUT file and write comparison PNGs.")
+    roundtrip_command = [
         args.ffmpeg, "-hide_banner", "-loglevel", "verbose", "-nostdin",
         "-i", str(nut_path), "-map", "0:v:0", "-an",
         "-fps_mode", "passthrough", "-vf", "format=rgb24",
-        "-start_number", "1", "-y", ffmpeg_pattern,
+        "-c:v", "png", "-pix_fmt", "rgb24", "-start_number", "1",
+        "-compression_level", "1", "-y", roundtrip_pattern,
     ]
-    png_log = args.output_dir / f"{stem}-ffmpeg-png.log"
-    png_result = _run(png_command, png_log)
-    ffmpeg_images = sorted(ffmpeg_dir.glob("frame-*.png"))
-    if png_result.returncode:
-        print(f"FAIL: FFmpeg PNG stage exited with {png_result.returncode}.")
-        print(png_result.stderr[-6000:])
+    roundtrip_log = args.output_dir / f"{stem}-nut-to-png.log"
+    roundtrip_result = _run(roundtrip_command, roundtrip_log)
+    if roundtrip_result.returncode:
+        print(
+            f"FAIL: NUT-to-PNG stage exited with {roundtrip_result.returncode}."
+        )
+        print(roundtrip_result.stderr[-8000:])
         return 1
 
-    print(f"PyAV PNG count: {pyav_count}")
-    print(f"FFmpeg PNG count: {len(ffmpeg_images)}")
-    print(f"Intermediate NUT: {nut_path}")
-    print(f"PyAV images: {pyav_dir}")
-    print(f"FFmpeg images: {ffmpeg_dir}")
-    print(f"Logs: {qsv_log}, {png_log}")
+    roundtrip_images = sorted(roundtrip_dir.glob("frame-*.png"))
+    print(f"Direct PNGs: {direct_dir}")
+    print(f"NUT-round-trip PNGs: {roundtrip_dir}")
+    print(f"Frame counts: direct={len(direct_images)}, NUT round trip={len(roundtrip_images)}")
+    print(f"Logs: {qsv_log}, {roundtrip_log}")
 
-    if pyav_count == 0 or len(ffmpeg_images) == 0:
-        print("FAIL: one of the image paths produced no PNGs.")
+    if not roundtrip_images:
+        print("FAIL: NUT round trip produced no PNGs.")
         return 1
-    if pyav_count != len(ffmpeg_images):
-        print("WARNING: PNG counts differ; compare the generated frame sequences carefully.")
+    if len(direct_images) != len(roundtrip_images):
+        print("WARNING: frame counts differ; compare matching timestamps carefully.")
     else:
-        print("Frame counts match. Compare identically numbered PNGs side by side.")
+        print("Frame counts match. Compare identically numbered images side by side.")
+
     print(
-        "Interpretation: similar corruption in both sets points upstream of PNG "
-        "generation (QSV/download/NUT). Corruption in only one set points to that "
-        "decoder/conversion/PNG path. Different color appearance alone is not "
-        "evidence of corruption; look for the distinctive spatial artifacts."
+        "Interpretation: if direct PNGs are clean but NUT-round-trip PNGs are "
+        "corrupt, investigate FFV1/NUT encoding or decoding. If both show the "
+        "same artifacts, the problem is before the split (QSV decode or "
+        "hwdownload). Small color differences are possible; look for the same "
+        "distinctive spatial corruption."
     )
     return 0
 
