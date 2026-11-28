@@ -149,9 +149,11 @@ def _suspicious_green_frame(image: np.ndarray) -> bool:
     # This is a diagnostic heuristic, not a universal image-validity rule.
     # It flags near-uniform, strongly green frames like the failed PNGs.
     sample = image[::64, ::64, :].astype(np.float32)
-    spread = float(sample.std())
+    channel_spread = sample.std(axis=(0, 1))
     means = sample.mean(axis=(0, 1))
-    return spread < 3.0 and means[1] > max(12.0, 2.5 * (means[0] + means[2]))
+    return float(channel_spread.max()) < 3.0 and means[1] > max(
+        12.0, 2.5 * (means[0] + means[2])
+    )
 
 
 def _run_case(media: Path, ffmpeg: str, ffprobe: str, requested: RequestedRange,
