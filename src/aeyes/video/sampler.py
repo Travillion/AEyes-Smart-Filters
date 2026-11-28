@@ -209,13 +209,13 @@ def _normalization_filter(
             "format=rgb24"
         )
     else:
-        # Some SDR sources omit color tags. Assume standard HD video
-        # (BT.709, limited range) at the input, then convert to full-range RGB.
-        # The scale filter handles this YUV-to-RGB conversion reliably for
-        # untagged SDR input; no transfer-function or tone-map conversion is needed.
+        # Blu-ray SDR video is conventionally BT.709 with limited-range YUV.
+        # Let FFmpeg honor explicit frame range metadata when available; for
+        # untagged YUV, its pixel-format defaults provide the practical fallback.
+        # Convert the result to full-range RGB for downstream image analysis.
         color = (
             "scale=in_color_matrix=bt709:out_color_matrix=bt709:"
-            "in_range=tv:out_range=pc,"
+            "in_range=auto:out_range=pc,"
             "format=rgb24"
         )
     metadata = (
