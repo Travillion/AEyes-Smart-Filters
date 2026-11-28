@@ -209,10 +209,11 @@ def _normalization_filter(
             "format=rgb24"
         )
     else:
-        # Keep the YUV matrix valid for the YUV input. The following format
-        # conversion produces RGB; matrix=gbr is not valid on YUV frames.
+        # Some SDR sources omit color tags. Assume standard HD video
+        # (BT.709, limited range) at the input, then convert to full-range RGB.
         color = (
-            "zscale=primaries=bt709:transfer=bt709:matrix=bt709:range=full,"
+            "zscale=matrixin=709:transferin=709:primariesin=709:rangein=limited:"
+            "primaries=709:transfer=709:matrix=gbr:range=full,"
             "format=rgb24"
         )
     metadata = (
