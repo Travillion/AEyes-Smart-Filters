@@ -32,6 +32,10 @@ def main() -> int:
         help="Comma-separated HH:MM:SS-HH:MM:SS ranges.",
     )
     parser.add_argument("--ffmpeg", default="ffmpeg")
+    parser.add_argument(
+        "--preroll-seconds", type=Decimal, default=Decimal("5"),
+        help="Decode this many seconds before each target (default: 5).",
+    )
     parser.add_argument("--ffprobe", default="ffprobe")
     parser.add_argument(
         "--output-dir",
@@ -69,15 +73,18 @@ def main() -> int:
             requested_time = reference.requested_timestamp
             absolute_target = origin + requested_time
             interval_end = absolute_target + Decimal("0.5")
+            seek_time = max(Decimal(0), requested_time - args.preroll_seconds)
+            input_duration = requested_time - seek_time + Decimal("2")
 
-            # Each invocation starts a completely fresh FFmpeg/QSV decoder.
+            # Each invocation starts a fresh QSV decoder and decodes forward
+            # from before the target, rather than seeking directly to it.
             command = [
                 args.ffmpeg, "-hide_banner", "-loglevel", "warning", "-nostdin",
                 "-init_hw_device", "d3d11va=igpu:,vendor_id=0x8086",
                 "-init_hw_device", "qsv=qs@igpu",
                 "-filter_hw_device", "qs",
                 "-hwaccel", "qsv", "-hwaccel_output_format", "qsv",
-                "-ss", str(requested_time), "-t", "2",
+                "-ss", str(seek_time), "-t", str(input_duration),
                 "-copyts", "-i", str(media),
                 "-map", f"0:{info.index}", "-an", "-sn", "-dn",
                 "-vf", validation._normalization_filter(
@@ -91,7 +98,7 @@ def main() -> int:
 
             total += 1
             stem = (
-                f"isolated-{requested.label}-sample{sample_index + 1:03d}"
+                f"preroll{args.preroll_seconds}s-{requested.label}-sample{sample_index + 1:03d}"
             )
             with tempfile.TemporaryDirectory(prefix="aeyes-qsv-isolated-") as temp:
                 nut_path = Path(temp) / "one-frame.nut"
