@@ -95,55 +95,58 @@ def _decode_normalized(
         "-an", "-sn", "-dn",
         "-vf", _filter_for(info, absolute_start, absolute_end, qsv),
         "-fps_mode", "passthrough",
-        "-c:v", "rawvideo", "-pix_fmt", "rgb24",
-        "-f", "nut", "pipe:1",
+        # FFV1 is lossless and supports RGB; using a completed file avoids
+        # PyAV/FFmpeg pipe lifetime and broken-pipe issues on Windows.
+        "-c:v", "ffv1", "-level", "3", "-pix_fmt", "rgb24",
     ]
 
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    assert process.stdout is not None
-    frames = []
-    first_image = None
-    decode_error = None
-    try:
-        with av.open(process.stdout, mode="r", format="nut") as output:
-            stream = output.streams.video[0]
-            for frame in output.decode(stream):
-                if frame.pts is None or frame.time_base is None:
-                    raise RuntimeError("Normalized output lost its PTS or time base.")
-                frames.append(
-                    (
-                        Decimal(frame.pts) * Decimal(Fraction(frame.time_base).numerator)
-                        / Decimal(Fraction(frame.time_base).denominator),
-                        Fraction(frame.time_base),
-                        frame.width,
-                        frame.height,
-                        frame.format.name,
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="aeyes-normalizer-") as temp_dir:
+        output_path = Path(temp_dir) / "normalized.nut"
+        result = subprocess.run(
+            command + ["-f", "nut", str(output_path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if result.returncode:
+            raise RuntimeError(
+                f"FFmpeg normalization failed ({result.returncode}):\\n"
+                f"{result.stderr.strip()}\\n"
+                f"Command: {subprocess.list2cmdline(command + ['-f', 'nut', str(output_path)])}"
+            )
+        if not output_path.is_file() or output_path.stat().st_size == 0:
+            raise RuntimeError("FFmpeg completed without producing a NUT output file.")
+
+        frames = []
+        first_image = None
+        try:
+            with av.open(str(output_path), mode="r", format="nut") as output:
+                stream = output.streams.video[0]
+                for frame in output.decode(stream):
+                    if frame.pts is None or frame.time_base is None:
+                        raise RuntimeError("Normalized output lost its PTS or time base.")
+                    frames.append(
+                        (
+                            Decimal(frame.pts) * Decimal(Fraction(frame.time_base).numerator)
+                            / Decimal(Fraction(frame.time_base).denominator),
+                            Fraction(frame.time_base),
+                            frame.width,
+                            frame.height,
+                            frame.format.name,
+                        )
                     )
-                )
-                # Retain one representative image only; keeping every 4K RGB
-                # frame would consume several gigabytes for this short test.
-                if first_image is None:
-                    first_image = frame.to_ndarray(format="rgb24")
-    except Exception as exc:
-        decode_error = exc
-    finally:
-        process.stdout.close()
+                    if first_image is None:
+                        first_image = frame.to_ndarray(format="rgb24")
+        except Exception as exc:
+            raise RuntimeError(
+                f"PyAV could not read completed NUT output ({output_path.stat().st_size} bytes): {exc}"
+            ) from exc
 
-    stderr = process.stderr.read().decode("utf-8", errors="replace") if process.stderr else ""
-    return_code = process.wait()
-    if decode_error is not None:
-        details = stderr.strip() or "(FFmpeg produced no diagnostic output.)"
-        raise RuntimeError(
-            "PyAV could not read the FFmpeg NUT output. "
-            f"FFmpeg exit code: {return_code}.\\n"
-            f"Command: {subprocess.list2cmdline(command)}\\n"
-            f"FFmpeg diagnostics:\\n{details}\\n"
-            f"Original read error: {decode_error}"
-        ) from decode_error
-    if return_code:
-        raise RuntimeError(f"FFmpeg normalization failed ({return_code}):\\n{stderr}")
-    return info, frames, stderr, first_image
-
+    return info, frames, "", first_image
 
 def main() -> int:
     parser = argparse.ArgumentParser(
