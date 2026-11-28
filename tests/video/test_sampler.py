@@ -168,9 +168,11 @@ def test_d3d11va_filter_converts_sdr_without_tone_mapping():
     )
 
     assert "format=nv12" in filters
-    assert "matrixin=709:transferin=709:primariesin=709:rangein=limited" in filters
-    assert "primaries=709:transfer=709:range=full" in filters
-    assert "matrix=gbr" not in filters
+    assert (
+        "scale=in_color_matrix=bt709:out_color_matrix=bt709:"
+        "in_range=tv:out_range=pc"
+    ) in filters
+    assert "zscale=" not in filters
     assert "tonemap=" not in filters
 
 
