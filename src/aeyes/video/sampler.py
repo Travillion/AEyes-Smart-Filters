@@ -211,9 +211,11 @@ def _normalization_filter(
     else:
         # Some SDR sources omit color tags. Assume standard HD video
         # (BT.709, limited range) at the input, then convert to full-range RGB.
+        # The scale filter handles this YUV-to-RGB conversion reliably for
+        # untagged SDR input; no transfer-function or tone-map conversion is needed.
         color = (
-            "zscale=matrixin=709:transferin=709:primariesin=709:rangein=limited:"
-            "primaries=709:transfer=709:range=full,"
+            "scale=in_color_matrix=bt709:out_color_matrix=bt709:"
+            "in_range=tv:out_range=pc,"
             "format=rgb24"
         )
     metadata = (
