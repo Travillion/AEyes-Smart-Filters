@@ -213,7 +213,7 @@ def _normalization_filter(
         # (BT.709, limited range) at the input, then convert to full-range RGB.
         color = (
             "zscale=matrixin=709:transferin=709:primariesin=709:rangein=limited:"
-            "primaries=709:transfer=709:matrix=gbr:range=full,"
+            "primaries=709:transfer=709:range=full,"
             "format=rgb24"
         )
     metadata = (
