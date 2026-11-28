@@ -124,8 +124,10 @@ def _decode_normalized(
         )
         if result.returncode:
             raise RuntimeError(
-                f"FFmpeg normalization failed ({result.returncode}):\\n"
-                f"{result.stderr.strip()}\\n"
+                f"FFmpeg normalization failed ({result.returncode}):\
+"
+                f"{result.stderr.strip()}\
+"
                 f"Command: {subprocess.list2cmdline(command + ['-f', 'nut', str(output_path)])}"
             )
         if not output_path.is_file() or output_path.stat().st_size == 0:
@@ -169,7 +171,9 @@ def main() -> int:
     parser.add_argument("--rates", default="2,4,6,12", help="Comma-separated sample rates to compare.")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--ffprobe", default="ffprobe")
-    decoder_group = parser.add_mutually_exclusive_group()\n    decoder_group.add_argument("--qsv", action="store_true", help="Use Intel Quick Sync hardware decoding.")\n    decoder_group.add_argument("--d3d11va", action="store_true", help="Use Intel D3D11VA hardware decoding.")
+    decoder_group = parser.add_mutually_exclusive_group()
+    decoder_group.add_argument("--qsv", action="store_true", help="Use Intel Quick Sync hardware decoding.")
+    decoder_group.add_argument("--d3d11va", action="store_true", help="Use Intel D3D11VA hardware decoding.")
     args = parser.parse_args()
 
     media = args.media.expanduser().resolve()
@@ -179,7 +183,10 @@ def main() -> int:
         parser.error("--start must be non-negative and --duration must be positive.")
 
     end = args.start + args.duration
-    decoder = "qsv" if args.qsv else "d3d11va" if args.d3d11va else "software"\n    info, normalized, _, first_image = _decode_normalized(\n        media, args.ffmpeg, args.ffprobe, args.start, end, decoder\n    )
+    decoder = "qsv" if args.qsv else "d3d11va" if args.d3d11va else "software"
+    info, normalized, _, first_image = _decode_normalized(
+        media, args.ffmpeg, args.ffprobe, args.start, end, decoder
+    )
     if not normalized:
         raise RuntimeError("FFmpeg produced no normalized frames.")
 
