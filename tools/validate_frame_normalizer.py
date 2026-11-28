@@ -208,7 +208,7 @@ def main() -> int:
     # conversion so any discrepancy is easy to diagnose.
     rates = [int(value) for value in args.rates.split(",")]
     for rate in rates:
-        expected = list(iter_sampled_frames(media, TimeRange(args.start, end), rate))
+        expected = list(iter_sampled_frames(media, TimeRange(args.start, end), rate, decoder="software"))
         actual_times = [entry[0] - _timeline_origin(media) for entry in normalized]
         selected = []
         cursor = 0
