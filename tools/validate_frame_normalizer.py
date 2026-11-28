@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import subprocess
 import sys
 from decimal import Decimal
@@ -95,6 +94,10 @@ def _decode_normalized(
         "-an", "-sn", "-dn",
         "-vf", _filter_for(info, absolute_start, absolute_end, qsv),
         "-fps_mode", "passthrough",
+        # Use the demuxer's source time base for the encoder. Otherwise FFmpeg
+        # may choose a frame-rate-derived time base and round source PTS values
+        # (for example, 501 ms to 500.5 ms at 24000/1001 fps).
+        "-enc_time_base:v", "demux",
         # FFV1 is lossless and supports RGB; using a completed file avoids
         # PyAV/FFmpeg pipe lifetime and broken-pipe issues on Windows.
         "-c:v", "ffv1", "-level", "3", "-pix_fmt", "rgb24",
@@ -182,7 +185,7 @@ def main() -> int:
     print(f"Normalized decoded frames: {len(normalized)}")
     first = normalized[0]
     print(
-        f"Output: {first[2]}x{first[3]} {first[4]}, "
+        f"Output: {first[3]}x{first[4]} {first[5]}, "
         f"uint8 RGB array shape {first_image.shape}, dtype {first_image.dtype}"
     )
     print(f"First output timestamp/time base: {first[0]} / {_fraction(first[1])}")
@@ -210,7 +213,12 @@ def main() -> int:
 
         expected_times = [frame.timestamp for frame in expected]
         selected_times = [item[0] for item in selected]
-        passed = selected_times == expected_times
+        passed = len(selected) == len(expected) and all(
+            actual_time == expected_frame.timestamp
+            and actual_frame[2] == expected_frame.pts
+            and actual_frame[1] == expected_frame.time_base
+            for expected_frame, (actual_time, actual_frame) in zip(expected, selected)
+        )
         print(
             f"{rate} FPS selection: {'PASS' if passed else 'MISMATCH'} "
             f"(PyAV {len(expected)} frames, FFmpeg/NUT {len(selected)} frames)"
@@ -218,7 +226,11 @@ def main() -> int:
         if not passed:
             for index, (pyav_frame, ffmpeg_item) in enumerate(zip(expected, selected)):
                 ffmpeg_time, ffmpeg_frame = ffmpeg_item
-                if pyav_frame.timestamp != ffmpeg_time:
+                if (
+                    pyav_frame.timestamp != ffmpeg_time
+                    or pyav_frame.pts != ffmpeg_frame[2]
+                    or pyav_frame.time_base != ffmpeg_frame[1]
+                ):
                     print(f"  First difference at sample {index}, requested {pyav_frame.requested_timestamp}:")
                     print(
                         f"    PyAV:       timestamp={pyav_frame.timestamp}, "
@@ -229,8 +241,8 @@ def main() -> int:
                         f"PTS={ffmpeg_frame[2]}, time_base={_fraction(ffmpeg_frame[1])}"
                     )
                     print(
-                        "    Note: FFmpeg/NUT PTS above is shown as an absolute timestamp; "
-                        "the time base is the muxed output time base."
+                        f"    Exact PTS/time-base match: "
+                        f"{pyav_frame.pts == ffmpeg_frame[2] and pyav_frame.time_base == ffmpeg_frame[1]}"
                     )
                     break
             return 2
