@@ -53,7 +53,7 @@ def main() -> int:
         # Map the QSV surface to its D3D11 representation before downloading.
         # FFmpeg documents this QSV -> D3D11 -> system-memory route.
         "d3d11map": (
-            "hwmap=derive_device=d3d11va,mode=read,format=d3d11,"
+            "hwmap=derive_device=d3d11va:mode=read:format=d3d11,"
             f"hwdownload,format={download_format}"
         ),
     }
