@@ -265,7 +265,7 @@ def _iter_d3d11va_sampled_frames(
         "-fps_mode", "passthrough",
         "-enc_time_base:v", "demux",
         "-c:v", "ffv1", "-level", "3", "-pix_fmt", "rgb24",
-        "-f", "nut", "pipe:1",
+        "-f", "nut",
     ]
 
     interval = Decimal(1) / Decimal(sample_rate)
