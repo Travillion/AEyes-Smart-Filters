@@ -103,6 +103,7 @@ def _decode_normalized(
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     assert process.stdout is not None
     frames = []
+    decode_error = None
     try:
         with av.open(process.stdout, mode="r", format="nut") as output:
             stream = output.streams.video[0]
@@ -120,10 +121,22 @@ def _decode_normalized(
                         frame.to_ndarray(format="rgb24"),
                     )
                 )
+    except Exception as exc:
+        decode_error = exc
     finally:
         process.stdout.close()
+
     stderr = process.stderr.read().decode("utf-8", errors="replace") if process.stderr else ""
     return_code = process.wait()
+    if decode_error is not None:
+        details = stderr.strip() or "(FFmpeg produced no diagnostic output.)"
+        raise RuntimeError(
+            "PyAV could not read the FFmpeg NUT output. "
+            f"FFmpeg exit code: {return_code}.\n"
+            f"Command: {subprocess.list2cmdline(command)}\n"
+            f"FFmpeg diagnostics:\n{details}\n"
+            f"Original read error: {decode_error}"
+        ) from decode_error
     if return_code:
         raise RuntimeError(f"FFmpeg normalization failed ({return_code}):\n{stderr}")
     return info, frames, stderr
