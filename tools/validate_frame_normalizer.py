@@ -31,14 +31,14 @@ def _timeline_origin(path: Path) -> Decimal:
             return Decimal(stream.start_time) * Decimal(base.numerator) / Decimal(base.denominator)
     return Decimal(0)
 
-def _filter_for(info, start: Decimal, end: Decimal, qsv: bool) -> str:
+def _filter_for(info, start: Decimal, end: Decimal, decoder: str) -> str:
     # Keep source PTS intact: trim/select do not synthesize a new frame clock.
     # The sampler's exact first-frame-at-or-after rule is applied in Python
     # after reading the timestamp-preserving NUT stream.
     # QSV decoder frames are hardware surfaces. Download them before CPU-only
     # zscale/tonemap filters; use the source bit depth's expected transfer format.
     download = ""
-    if qsv:
+    if decoder in {"qsv", "d3d11va"}:
         pixel_format = (info.pixel_format or "").lower()
         download_format = "p010le" if "10" in pixel_format or "12" in pixel_format else "nv12"
         download = f"hwdownload,format={download_format},"
@@ -69,7 +69,7 @@ def _decode_normalized(
     ffprobe: str,
     start: Decimal,
     end: Decimal,
-    qsv: bool,
+    decoder: str,
 ):
     info = probe_media(path, ffprobe_path=ffprobe).primary_video
     if info is None:
@@ -80,7 +80,7 @@ def _decode_normalized(
     absolute_end = source_start + end
 
     command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
-    if qsv:
+    if decoder == "qsv":
         command += [
             "-init_hw_device", "d3d11va=igpu:,vendor_id=0x8086",
             "-init_hw_device", "qsv=qs@igpu",
@@ -88,11 +88,18 @@ def _decode_normalized(
             "-hwaccel", "qsv",
             "-hwaccel_output_format", "qsv",
         ]
+    elif decoder == "d3d11va":
+        command += [
+            "-init_hw_device", "d3d11va=igpu:,vendor_id=0x8086",
+            "-filter_hw_device", "igpu",
+            "-hwaccel", "d3d11va",
+            "-hwaccel_output_format", "d3d11",
+        ]
     command += [
         "-copyts", "-i", str(path),
         "-map", f"0:{info.index}",
         "-an", "-sn", "-dn",
-        "-vf", _filter_for(info, absolute_start, absolute_end, qsv),
+        "-vf", _filter_for(info, absolute_start, absolute_end, decoder),
         "-fps_mode", "passthrough",
         # Use the demuxer's source time base for the encoder. Otherwise FFmpeg
         # may choose a frame-rate-derived time base and round source PTS values
@@ -162,7 +169,7 @@ def main() -> int:
     parser.add_argument("--rates", default="2,4,6,12", help="Comma-separated sample rates to compare.")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--ffprobe", default="ffprobe")
-    parser.add_argument("--qsv", action="store_true", help="Use Intel Quick Sync hardware decoding.")
+    decoder_group = parser.add_mutually_exclusive_group()\n    decoder_group.add_argument("--qsv", action="store_true", help="Use Intel Quick Sync hardware decoding.")\n    decoder_group.add_argument("--d3d11va", action="store_true", help="Use Intel D3D11VA hardware decoding.")
     args = parser.parse_args()
 
     media = args.media.expanduser().resolve()
@@ -172,16 +179,14 @@ def main() -> int:
         parser.error("--start must be non-negative and --duration must be positive.")
 
     end = args.start + args.duration
-    info, normalized, _, first_image = _decode_normalized(
-        media, args.ffmpeg, args.ffprobe, args.start, end, args.qsv
-    )
+    decoder = "qsv" if args.qsv else "d3d11va" if args.d3d11va else "software"\n    info, normalized, _, first_image = _decode_normalized(\n        media, args.ffmpeg, args.ffprobe, args.start, end, decoder\n    )
     if not normalized:
         raise RuntimeError("FFmpeg produced no normalized frames.")
 
     print(f"Input: {media}")
     print(f"Detected transfer: {info.color_transfer or 'unspecified'}")
     print(f"HDR path: {'yes' if info.is_hdr else 'no'}")
-    print(f"Decode: {'Intel Quick Sync' if args.qsv else 'FFmpeg default'}")
+    print(f"Decode: {decoder}")
     print(f"Normalized decoded frames: {len(normalized)}")
     first = normalized[0]
     print(
