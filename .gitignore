@@ -1,0 +1,68 @@
+﻿# Python environments
+.venv/
+venv/
+env/
+
+# Python generated files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Model weights and downloaded models
+models/
+model_cache/
+*.safetensors
+*.gguf
+*.onnx
+*.pt
+*.pth
+*.bin
+
+# Local movie projects and generated evidence
+projects/
+outputs/
+evidence/
+previews/
+cache/
+logs/
+local_data/
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Editor and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Generated Python package metadata
+*.egg-info/
+
+# HDR development experiment output
+aeyes_hdr_batch_prototype/
+aeyes_hdr_pipe_prototype/
+aeyes_qsv_hybrid_test/
+
+# Standalone HDR test images
+/aeyes_hdr_pipe_test.png
+/aeyes_hdr_test.png
+/qsv_cpu_tonemap_test.png
+/qsv_test.png
+
+# Standalone HDR development scripts
+/aeyes_hdr_batch_prototype.py
+/aeyes_hdr_pipe_eof_diagnostic.py
+/aeyes_hdr_pipe_prototype.py
+/aeyes_qsv_hybrid_test.py
