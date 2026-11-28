@@ -203,7 +203,7 @@ def _run_case(media: Path, ffmpeg: str, ffprobe: str, requested: RequestedRange,
 
     print(f"  Preparing PyAV timestamp reference for {requested.label}...", flush=True)
     expected = []
-    for frame in iter_sampled_frames(media, TimeRange(requested.start, requested.end), rate):
+    for frame in iter_sampled_frames(media, TimeRange(requested.start, requested.end), rate, decoder="software"):
         expected.append((frame.pts, frame.time_base, frame.timestamp, frame.requested_timestamp))
 
     if not expected:
