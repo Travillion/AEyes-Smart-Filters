@@ -209,8 +209,10 @@ def _normalization_filter(
             "format=rgb24"
         )
     else:
+        # Keep the YUV matrix valid for the YUV input. The following format
+        # conversion produces RGB; matrix=gbr is not valid on YUV frames.
         color = (
-            "zscale=primaries=bt709:transfer=bt709:matrix=gbr:range=full,"
+            "zscale=primaries=bt709:transfer=bt709:matrix=bt709:range=full,"
             "format=rgb24"
         )
     metadata = (
