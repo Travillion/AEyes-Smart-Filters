@@ -33,11 +33,6 @@ def test_windows_cover_movie_with_configured_overlap():
         )
     )
 
-    assert [window.time_range for window in windows] == [
-        pytest.approx(windows[0].time_range),
-        pytest.approx(windows[1].time_range),
-        pytest.approx(windows[2].time_range),
-    ]
     assert [(window.start, window.end) for window in windows] == [
         (Decimal(0), Decimal(15)),
         (Decimal(12), Decimal(27)),
