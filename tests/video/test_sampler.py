@@ -6,6 +6,7 @@ import pytest
 
 from aeyes.video.sampler import (
     SUPPORTED_SAMPLE_RATES,
+    _normalization_filter,
     iter_sampled_frames,
 )
 from aeyes.video.timestamps import TimeRange
@@ -135,5 +136,48 @@ def test_unsupported_sample_rate_is_rejected():
                 TimeRange(Decimal(0), Decimal(5)),
                 sample_rate=3,
                 decoder="software",
+            )
+        )
+
+
+
+def test_d3d11va_filter_normalizes_hdr_and_removes_metadata():
+    filters = _normalization_filter(
+        "yuv420p10le",
+        True,
+        Decimal("10"),
+        Decimal("12"),
+        2,
+    )
+
+    assert filters.startswith("hwdownload,format=p010le,")
+    assert "select=gte(t\\,10+selected_n*0.5)*lt(t\\,12)" in filters
+    assert "tonemap=tonemap=hable:desat=0" in filters
+    assert "format=rgb24" in filters
+    assert "MASTERING_DISPLAY_METADATA" in filters
+    assert "CONTENT_LIGHT_LEVEL" in filters
+
+
+def test_d3d11va_filter_converts_sdr_without_tone_mapping():
+    filters = _normalization_filter(
+        "yuv420p",
+        False,
+        Decimal("0"),
+        Decimal("5"),
+        4,
+    )
+
+    assert "format=nv12" in filters
+    assert "zscale=primaries=bt709:transfer=bt709:matrix=gbr:range=full" in filters
+    assert "tonemap=" not in filters
+
+
+def test_unavailable_decoder_is_rejected():
+    with pytest.raises(ValueError, match="Unsupported decoder"):
+        list(
+            iter_sampled_frames(
+                "unused.mp4",
+                TimeRange(Decimal(0), Decimal(5)),
+                decoder="qsv",
             )
         )
