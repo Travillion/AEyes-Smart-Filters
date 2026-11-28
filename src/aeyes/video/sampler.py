@@ -282,6 +282,7 @@ def _iter_d3d11va_sampled_frames(
             stdout=subprocess.PIPE,
             stderr=error_log,
         )
+        completed = False
         try:
             if process.stdout is None:
                 raise MediaSamplingError("Could not open FFmpeg output stream.")
@@ -325,13 +326,14 @@ def _iter_d3d11va_sampled_frames(
                     )
                     sample_index += 1
                     requested_time += interval
+                completed = True
         finally:
             if process.stdout is not None:
                 process.stdout.close()
-            if process.poll() is None:
+            if not completed and process.poll() is None:
                 process.terminate()
             return_code = process.wait()
-            if return_code:
+            if completed and return_code:
                 error_log.seek(0)
                 details = error_log.read().decode("utf-8", errors="replace").strip()
                 raise MediaSamplingError(
