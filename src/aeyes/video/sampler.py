@@ -5,6 +5,9 @@ from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 
 import av
 import numpy as np
@@ -75,10 +78,10 @@ def _timeline_origin(
     return Decimal(0)
 
 
-def iter_sampled_frames(
+def _iter_pyav_sampled_frames(
     media_path: str | Path,
     time_range: TimeRange,
-    sample_rate: int = 2,
+    sample_rate: int,
 ) -> Iterator[SampledFrame]:
     """
     Decode frames at regular requested intervals within a movie range.
@@ -178,3 +181,193 @@ def iter_sampled_frames(
 
             sample_index += 1
             requested_time += interval
+
+
+def _normalization_filter(
+    pixel_format: str | None,
+    is_hdr: bool,
+    start: Decimal,
+    end: Decimal,
+    sample_rate: int,
+) -> str:
+    """Build the validated D3D11VA download, sampling, and SDR filter chain."""
+    source_format = (pixel_format or "").lower()
+    download_format = (
+        "p010le" if "10" in source_format or "12" in source_format else "nv12"
+    )
+    interval = Decimal(1) / Decimal(sample_rate)
+    selection = (
+        f"select=gte(t\\,{start}+selected_n*{interval})"
+        f"*lt(t\\,{end})"
+    )
+    if is_hdr:
+        color = (
+            "zscale=transfer=linear:npl=100,"
+            "format=gbrpf32le,"
+            "tonemap=tonemap=hable:desat=0,"
+            "zscale=primaries=bt709:transfer=bt709:matrix=gbr:range=full,"
+            "format=rgb24"
+        )
+    else:
+        color = (
+            "zscale=primaries=bt709:transfer=bt709:matrix=gbr:range=full,"
+            "format=rgb24"
+        )
+    metadata = (
+        "sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,"
+        "sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL"
+    )
+    return (
+        f"hwdownload,format={download_format},{selection},"
+        f"{color},{metadata}"
+    )
+
+
+def _iter_d3d11va_sampled_frames(
+    source: Path,
+    time_range: TimeRange,
+    sample_rate: int,
+    ffmpeg_path: str,
+) -> Iterator[SampledFrame]:
+    """Stream D3D11VA-decoded, normalized samples from FFmpeg through NUT."""
+    from aeyes.video.probe import probe_media
+
+    info = probe_media(source).primary_video
+    if info is None:
+        raise MediaSamplingError("The media file contains no video stream.")
+
+    with av.open(str(source), mode="r") as reference:
+        if not reference.streams.video:
+            raise MediaSamplingError("The media file contains no video stream.")
+        source_stream = reference.streams.video[0]
+        if not source_stream.time_base:
+            raise MediaSamplingError("The video stream has no usable time base.")
+        source_time_base = Fraction(source_stream.time_base)
+        origin = _timeline_origin(reference, source_stream)
+
+    absolute_start = origin + time_range.start
+    absolute_end = origin + time_range.end
+    command = [
+        ffmpeg_path,
+        "-hide_banner", "-loglevel", "error", "-nostdin",
+        "-init_hw_device", "d3d11va=igpu:,vendor_id=0x8086",
+        "-filter_hw_device", "igpu",
+        "-hwaccel", "d3d11va",
+        "-hwaccel_output_format", "d3d11",
+        "-ss", str(time_range.start),
+        "-t", str(time_range.end - time_range.start),
+        "-copyts", "-i", str(source),
+        "-map", f"0:{info.index}",
+        "-an", "-sn", "-dn",
+        "-vf", _normalization_filter(
+            info.pixel_format, info.is_hdr, absolute_start, absolute_end, sample_rate
+        ),
+        "-fps_mode", "passthrough",
+        "-enc_time_base:v", "demux",
+        "-c:v", "ffv1", "-level", "3", "-pix_fmt", "rgb24",
+        "-f", "nut", "pipe:1",
+    ]
+
+    interval = Decimal(1) / Decimal(sample_rate)
+    requested_time = time_range.start
+    sample_index = 0
+    ffmpeg = shutil.which(ffmpeg_path) if not Path(ffmpeg_path).is_file() else ffmpeg_path
+    if not ffmpeg:
+        raise MediaSamplingError("FFmpeg was not found. Install FFmpeg and ensure it is on PATH.")
+    command[0] = str(ffmpeg)
+
+    with tempfile.TemporaryFile() as error_log:
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=error_log,
+        )
+        try:
+            if process.stdout is None:
+                raise MediaSamplingError("Could not open FFmpeg output stream.")
+            with av.open(process.stdout, mode="r", format="nut") as normalized:
+                if not normalized.streams.video:
+                    raise MediaSamplingError("FFmpeg produced no normalized video stream.")
+                output_stream = normalized.streams.video[0]
+                for frame in normalized.decode(output_stream):
+                    if frame.pts is None or frame.time_base is None:
+                        raise MediaSamplingError("Normalized frame lost its presentation timestamp.")
+
+                    output_time_base = Fraction(frame.time_base)
+                    absolute_pts_time = Fraction(frame.pts) * output_time_base
+                    source_pts_value = absolute_pts_time / source_time_base
+                    if source_pts_value.denominator != 1:
+                        raise MediaSamplingError(
+                            "Normalized timestamp cannot be represented exactly in the source time base."
+                        )
+                    source_pts = source_pts_value.numerator
+                    timestamp = (
+                        Decimal(absolute_pts_time.numerator)
+                        / Decimal(absolute_pts_time.denominator)
+                        - origin
+                    )
+
+                    if timestamp < requested_time:
+                        continue
+                    if timestamp >= time_range.end:
+                        break
+
+                    image = frame.to_ndarray(format="rgb24")
+                    yield SampledFrame(
+                        index=sample_index,
+                        requested_timestamp=requested_time,
+                        timestamp=timestamp,
+                        pts=source_pts,
+                        time_base=source_time_base,
+                        width=frame.width,
+                        height=frame.height,
+                        image=image,
+                    )
+                    sample_index += 1
+                    requested_time += interval
+        finally:
+            if process.stdout is not None:
+                process.stdout.close()
+            if process.poll() is None:
+                process.terminate()
+            return_code = process.wait()
+            if return_code:
+                error_log.seek(0)
+                details = error_log.read().decode("utf-8", errors="replace").strip()
+                raise MediaSamplingError(
+                    f"FFmpeg D3D11VA sampling failed ({return_code}): {details}"
+                )
+
+
+def iter_sampled_frames(
+    media_path: str | Path,
+    time_range: TimeRange,
+    sample_rate: int = 2,
+    decoder: str = "d3d11va",
+) -> Iterator[SampledFrame]:
+    """
+    Yield timestamp-accurate, normalized RGB samples.
+
+    D3D11VA is the default hardware decoder. Pass decoder="software" for the
+    legacy PyAV path or diagnostics. QSV remains available in the standalone
+    validation tools while its decode corruption is investigated.
+    """
+    if decoder == "software":
+        yield from _iter_pyav_sampled_frames(media_path, time_range, sample_rate)
+        return
+    if decoder != "d3d11va":
+        raise ValueError("Unsupported decoder. Choose 'd3d11va' or 'software'.")
+
+    if isinstance(sample_rate, bool) or sample_rate not in SUPPORTED_SAMPLE_RATES:
+        raise ValueError(
+            f"Unsupported sample rate: {sample_rate}. Choose one of {SUPPORTED_SAMPLE_RATES}."
+        )
+    if time_range.start < 0 or time_range.end <= time_range.start:
+        raise ValueError("Time range must be non-negative and end after start.")
+
+    source = Path(media_path).expanduser().resolve()
+    if not source.is_file():
+        raise FileNotFoundError(f"Media file not found: {source}")
+    yield from _iter_d3d11va_sampled_frames(
+        source, time_range, sample_rate, "ffmpeg"
+    )
