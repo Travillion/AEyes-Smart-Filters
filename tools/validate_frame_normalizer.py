@@ -213,11 +213,13 @@ def main() -> int:
 
         expected_times = [frame.timestamp for frame in expected]
         selected_times = [item[0] for item in selected]
+        # Compare exact presentation instants as rational numbers. The NUT
+        # muxer may choose a different time base (for example 1/64000 instead
+        # of the source 1/1000) while preserving every timestamp exactly.
         passed = len(selected) == len(expected) and all(
-            actual_time == expected_frame.timestamp
-            and actual_frame[2] == expected_frame.pts
-            and actual_frame[1] == expected_frame.time_base
-            for expected_frame, (actual_time, actual_frame) in zip(expected, selected)
+            Fraction(actual_frame[2]) * actual_frame[1]
+            == Fraction(expected_frame.pts) * expected_frame.time_base
+            for expected_frame, (_, actual_frame) in zip(expected, selected)
         )
         print(
             f"{rate} FPS selection: {'PASS' if passed else 'MISMATCH'} "
@@ -227,9 +229,8 @@ def main() -> int:
             for index, (pyav_frame, ffmpeg_item) in enumerate(zip(expected, selected)):
                 ffmpeg_time, ffmpeg_frame = ffmpeg_item
                 if (
-                    pyav_frame.timestamp != ffmpeg_time
-                    or pyav_frame.pts != ffmpeg_frame[2]
-                    or pyav_frame.time_base != ffmpeg_frame[1]
+                    Fraction(pyav_frame.pts) * pyav_frame.time_base
+                    != Fraction(ffmpeg_frame[2]) * ffmpeg_frame[1]
                 ):
                     print(f"  First difference at sample {index}, requested {pyav_frame.requested_timestamp}:")
                     print(
@@ -241,8 +242,8 @@ def main() -> int:
                         f"PTS={ffmpeg_frame[2]}, time_base={_fraction(ffmpeg_frame[1])}"
                     )
                     print(
-                        f"    Exact PTS/time-base match: "
-                        f"{pyav_frame.pts == ffmpeg_frame[2] and pyav_frame.time_base == ffmpeg_frame[1]}"
+                        f"    Exact presentation-time match: "
+                        f"{Fraction(pyav_frame.pts) * pyav_frame.time_base == Fraction(ffmpeg_frame[2]) * ffmpeg_frame[1]}"
                     )
                     break
             return 2
