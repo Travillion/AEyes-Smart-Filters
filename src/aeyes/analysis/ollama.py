@@ -103,8 +103,11 @@ class LocalOllamaAnalyzer:
         jpeg_quality: int = DEFAULT_JPEG_QUALITY,
     ) -> None:
         self.base_url = _validate_local_url(base_url)
-        if not model.strip():
+        model = model.strip()
+        if not model:
             raise ValueError("Ollama model name cannot be empty.")
+        if model.lower().endswith("-cloud") or model.lower().endswith(":cloud"):
+            raise ValueError("Cloud-hosted Ollama model tags are not permitted.")
         if timeout_seconds <= 0:
             raise ValueError("Ollama timeout must be positive.")
         if max_images < 1:
