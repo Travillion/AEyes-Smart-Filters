@@ -42,7 +42,7 @@ def valid_payload() -> dict:
                 "end": 18.25,
                 "confidence": 0.92,
                 "description": "Majority of the breast is visibly exposed.",
-                "evidence_frame_indices": [1, 2],
+                "evidence_frame_indices": [0, 1],
             }
         ]
     }
@@ -57,21 +57,25 @@ def test_parser_builds_findings_and_resolves_window_frame_references(window):
     assert finding.subcategory.value == "female_breast"
     assert finding.time_range == TimeRange(Decimal("16.0"), Decimal("18.25"))
     assert finding.confidence == Decimal("0.92")
-    assert finding.evidence_frames[0].sample_index == 31
-    assert finding.evidence_frames[1].timestamp == Decimal("26.5")
+    assert finding.evidence_frames[0].sample_index == 30
+    assert finding.evidence_frames[1].timestamp == Decimal("16.0")
 
 
 def test_parser_accepts_json_text(window):
     import json
 
-    assert parse_analyzer_response(json.dumps(valid_payload()), window)[0].category.value == "nudity"
+    finding = parse_analyzer_response(json.dumps(valid_payload()), window)[0]
+    assert finding.category.value == "nudity"
 
 
 def test_parser_accepts_empty_findings(window):
     assert parse_analyzer_response({"findings": []}, window) == ()
 
 
-@pytest.mark.parametrize("response", ["{", "[]", {}, {"findings": {}}, {"findings": [], "extra": 1}, None])
+@pytest.mark.parametrize(
+    "response",
+    ["{", "[]", {}, {"findings": {}}, {"findings": [], "extra": 1}, None],
+)
 def test_parser_rejects_invalid_top_level_response(response, window):
     with pytest.raises(AnalyzerResponseError):
         parse_analyzer_response(response, window)
