@@ -4,6 +4,7 @@ import base64
 import io
 import ipaddress
 import json
+import math
 from dataclasses import replace
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -108,7 +109,7 @@ class LocalOllamaAnalyzer:
             raise ValueError("Ollama model name cannot be empty.")
         if model.lower().endswith("-cloud") or model.lower().endswith(":cloud"):
             raise ValueError("Cloud-hosted Ollama model tags are not permitted.")
-        if timeout_seconds <= 0:
+        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
             raise ValueError("Ollama timeout must be positive.")
         if max_images < 1:
             raise ValueError("Maximum images per request must be at least one.")
@@ -239,10 +240,14 @@ def _validate_local_url(base_url: str) -> str:
         raise ValueError("Remote Ollama hosts are disabled; AEyes only supports loopback URLs.")
 
     try:
-        parsed.port  # Validate the port syntax.
+        port = parsed.port
     except ValueError as exc:
         raise ValueError("Ollama URL contains an invalid port.") from exc
-    return f"http://{parsed.netloc}"
+
+    netloc = f"[{hostname}]" if ":" in hostname else hostname
+    if port is not None:
+        netloc = f"{netloc}:{port}"
+    return f"http://{netloc}"
 
 
 def _select_frames(frames: tuple, maximum: int) -> tuple:
