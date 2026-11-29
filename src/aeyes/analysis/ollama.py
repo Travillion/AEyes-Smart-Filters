@@ -74,7 +74,7 @@ seconds, not offsets; ranges are half-open and must fit inside the supplied
 analysis window. Estimate the visible event's interval from the frame timestamps
 provided; do not invent precision. evidence_frame_indices are zero-based
 positions in the attached image list and must cite only images that support the
-finding. Confidence must be between 0 and 1. Return {{"findings": []}} when nothing
+finding. Confidence must be between 0 and 1. Return {"findings": []} when nothing
 qualifies. Do not include markdown or any text outside the JSON object."""
 
 USER_PROMPT = """Analyze this movie window.
@@ -111,10 +111,16 @@ class LocalOllamaAnalyzer:
             raise ValueError("Cloud-hosted Ollama model tags are not permitted.")
         if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
             raise ValueError("Ollama timeout must be positive.")
-        if max_images < 1:
-            raise ValueError("Maximum images per request must be at least one.")
-        if image_max_side < 1:
-            raise ValueError("Maximum image side must be at least one pixel.")
+        if isinstance(max_images, bool) or not isinstance(max_images, int) or max_images < 1:
+            raise ValueError("Maximum images per request must be a positive integer.")
+        if (
+            isinstance(image_max_side, bool)
+            or not isinstance(image_max_side, int)
+            or image_max_side < 1
+        ):
+            raise ValueError("Maximum image side must be a positive integer.")
+        if isinstance(jpeg_quality, bool) or not isinstance(jpeg_quality, int):
+            raise ValueError("JPEG quality must be an integer.")
         if not 1 <= jpeg_quality <= 100:
             raise ValueError("JPEG quality must be between 1 and 100.")
 
@@ -245,8 +251,7 @@ def _validate_local_url(base_url: str) -> str:
         raise ValueError("Ollama URL contains an invalid port.") from exc
 
     netloc = f"[{hostname}]" if ":" in hostname else hostname
-    if port is not None:
-        netloc = f"{netloc}:{port}"
+    netloc = f"{netloc}:{port or 11434}"
     return f"http://{netloc}"
 
 
