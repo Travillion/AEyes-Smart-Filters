@@ -67,7 +67,10 @@ def _parse_finding(
     if missing:
         raise AnalyzerResponseError(f"{prefix} is missing fields: {', '.join(sorted(missing))}.")
     if unknown:
-        raise AnalyzerResponseError(f"{prefix} contains unsupported fields: {', '.join(sorted(unknown))}.")
+        fields = ", ".join(sorted(unknown))
+        raise AnalyzerResponseError(
+            f"{prefix} contains unsupported fields: {fields}."
+        )
 
     start = _decimal_number(raw["start"], f"{prefix} start")
     end = _decimal_number(raw["end"], f"{prefix} end")
