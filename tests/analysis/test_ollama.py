@@ -4,6 +4,7 @@ import base64
 import io
 import json
 from decimal import Decimal
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -28,7 +29,7 @@ def make_frame(index: int, timestamp: int) -> SampledFrame:
         requested_timestamp=Decimal(timestamp),
         timestamp=Decimal(timestamp),
         pts=timestamp * 24,
-        time_base=__import__("fractions").Fraction(1, 24),
+        time_base=Fraction(1, 24),
         width=8,
         height=8,
         image=np.full((8, 8, 3), index, dtype=np.uint8),
@@ -202,6 +203,7 @@ def test_check_available_uses_local_tags_endpoint(monkeypatch) -> None:
         {"model": ""},
         {"model": "qwen3-vl:235b-cloud"},
         {"timeout_seconds": 0},
+        {"timeout_seconds": float("nan")},
         {"max_images": 0},
         {"image_max_side": 0},
         {"jpeg_quality": 0},
