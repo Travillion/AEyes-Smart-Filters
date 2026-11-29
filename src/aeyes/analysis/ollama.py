@@ -251,7 +251,7 @@ def _validate_local_url(base_url: str) -> str:
         raise ValueError("Ollama URL contains an invalid port.") from exc
 
     netloc = f"[{hostname}]" if ":" in hostname else hostname
-    netloc = f"{netloc}:{port or 11434}"
+    netloc = f"{netloc}:{11434 if port is None else port}"
     return f"http://{netloc}"
 
 
