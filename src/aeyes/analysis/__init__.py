@@ -1,4 +1,5 @@
 from aeyes.analysis.models import EvidenceFrame, Finding
+from aeyes.analysis.ollama import LocalOllamaAnalyzer, LocalOllamaError
 from aeyes.analysis.pipeline import analyze_windows
 from aeyes.analysis.protocol import Analyzer
 from aeyes.analysis.response import AnalyzerResponseError, parse_analyzer_response
@@ -19,6 +20,8 @@ __all__ = [
     "Analyzer",
     "EvidenceFrame",
     "Finding",
+    "LocalOllamaAnalyzer",
+    "LocalOllamaError",
     "FindingCategory",
     "FindingSubcategory",
     "TAXONOMY_ID",
