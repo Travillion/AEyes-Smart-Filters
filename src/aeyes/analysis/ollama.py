@@ -4,9 +4,7 @@ import base64
 import io
 import ipaddress
 import json
-import logging
 from dataclasses import replace
-from decimal import Decimal
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
@@ -16,8 +14,6 @@ from PIL import Image
 from aeyes.analysis.models import Finding
 from aeyes.analysis.response import AnalyzerResponseError, parse_analyzer_response
 from aeyes.analysis.windows import AnalysisWindow
-
-LOGGER = logging.getLogger(__name__)
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_MODEL = "qwen3-vl:8b-instruct"
@@ -77,7 +73,7 @@ seconds, not offsets; ranges are half-open and must fit inside the supplied
 analysis window. Estimate the visible event's interval from the frame timestamps
 provided; do not invent precision. evidence_frame_indices are zero-based
 positions in the attached image list and must cite only images that support the
-finding. Confidence must be between 0 and 1. Return {"findings": []} when nothing
+finding. Confidence must be between 0 and 1. Return {{"findings": []}} when nothing
 qualifies. Do not include markdown or any text outside the JSON object."""
 
 USER_PROMPT = """Analyze this movie window.
@@ -240,11 +236,9 @@ def _validate_local_url(base_url: str) -> str:
         raise ValueError("Remote Ollama hosts are disabled; AEyes only supports loopback URLs.")
 
     try:
-        port = parsed.port
+        parsed.port  # Validate the port syntax.
     except ValueError as exc:
         raise ValueError("Ollama URL contains an invalid port.") from exc
-    if port is None:
-        port = 80
     return f"http://{parsed.netloc}"
 
 
@@ -269,7 +263,7 @@ def _encode_image(image, max_side: int, quality: int) -> str:
     if width < 1 or height < 1:
         raise ValueError("Sampled images must not be empty.")
 
-    with Image.fromarray(image, mode="RGB") as frame:
+    with Image.fromarray(image) as frame:
         frame.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
         output = io.BytesIO()
         frame.save(output, format="JPEG", quality=quality, optimize=True)
