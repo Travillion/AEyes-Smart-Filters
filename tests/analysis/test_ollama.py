@@ -200,6 +200,7 @@ def test_check_available_uses_local_tags_endpoint(monkeypatch) -> None:
     "kwargs",
     [
         {"model": ""},
+        {"model": "qwen3-vl:235b-cloud"},
         {"timeout_seconds": 0},
         {"max_images": 0},
         {"image_max_side": 0},
