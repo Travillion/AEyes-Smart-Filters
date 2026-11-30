@@ -171,7 +171,7 @@ def test_real_video_provider_reports_timestamp_beyond_video_duration(short_sdr_v
     # request is valid for the window, but the decoder cannot satisfy it.
     window = make_window(short_sdr_video, end="8")
 
-    with pytest.raises(MediaSamplingError, match="0 frames; 1 were requested"):
+    with pytest.raises(MediaSamplingError, match="Video ended before a frame could be extracted"):
         analyze_windows_iteratively(
             [window],
             RequestOnlyAnalyzer(7.0),
