@@ -122,9 +122,16 @@ def parse_iterative_analyzer_response(
     if isinstance(request_round, bool) or not isinstance(request_round, int) or request_round < 0:
         raise AnalyzerResponseError("Request round must be a non-negative integer.")
 
-    primary_end = window.end if not has_successor or primary_region_end is None else primary_region_end
-    if primary_end <= window.start or primary_end > window.end:
-        raise AnalyzerResponseError("Primary-region end must be inside the analysis window.")
+    if not isinstance(has_successor, bool):
+        raise AnalyzerResponseError("has_successor must be a boolean.")
+    if has_successor and primary_region_end is None:
+        raise AnalyzerResponseError(
+            "primary_region_end is required when the window has a successor."
+        )
+    primary_end = window.end if not has_successor else primary_region_end
+    assert primary_end is not None
+    if not primary_end.is_finite() or primary_end <= window.start or primary_end > window.end:
+        raise AnalyzerResponseError("Primary-region end must be finite and inside the analysis window.")
 
     if decision is AnalysisDecision.COMPLETE:
         _require_keys(payload, {"decision", "findings"})
