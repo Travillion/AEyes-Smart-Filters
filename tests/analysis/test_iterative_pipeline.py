@@ -41,11 +41,13 @@ class SequenceAnalyzer:
     def __init__(self, responses):
         self.responses = iter(responses)
         self.frame_counts = []
-        self.submitted_timestamps = []\n        self.contexts = []
+        self.submitted_timestamps = []
+        self.contexts = []
 
     def analyze(self, window, context):
         self.frame_counts.append(len(window.frames))
-        self.submitted_timestamps.append(tuple(frame.timestamp for frame in window.frames))\n        self.contexts.append(context)
+        self.submitted_timestamps.append(tuple(frame.timestamp for frame in window.frames))
+        self.contexts.append(context)
         return next(self.responses)
 
 
