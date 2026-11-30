@@ -157,7 +157,7 @@ class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
             frame_count=len(window.frames),
             remaining_budget=context.remaining_image_budget,
             request_round=context.request_round,
-            frame_list="\\n".join(frame_lines),
+            frame_list="\n".join(frame_lines),
         )
         encoded_images = [
             _encode_image(frame.image, self.image_max_side, self.jpeg_quality)
