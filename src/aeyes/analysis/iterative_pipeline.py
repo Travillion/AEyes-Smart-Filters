@@ -15,7 +15,11 @@ from aeyes.analysis.iterative import (
     UncertainCandidate,
     parse_iterative_analyzer_response,
 )
-from aeyes.analysis.iterative_protocol import (\n    AdditionalFrameProvider,\n    IterativeAnalysisContext,\n    IterativeAnalyzer,\n)
+from aeyes.analysis.iterative_protocol import (
+    AdditionalFrameProvider,
+    IterativeAnalysisContext,
+    IterativeAnalyzer,
+)
 from aeyes.analysis.models import Finding
 from aeyes.analysis.response import AnalyzerResponseError
 from aeyes.analysis.windows import AnalysisWindow
