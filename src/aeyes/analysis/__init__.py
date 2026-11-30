@@ -10,7 +10,7 @@ from aeyes.analysis.iterative import (
     parse_iterative_analyzer_response,
 )
 from aeyes.analysis.models import EvidenceFrame, Finding
-from aeyes.analysis.ollama import LocalOllamaAnalyzer, LocalOllamaError
+from aeyes.analysis.ollama import LocalOllamaAnalyzer, LocalOllamaError\nfrom aeyes.analysis.ollama_iterative import LocalOllamaIterativeAnalyzer
 from aeyes.analysis.iterative_pipeline import (
     IterativePipelineResult,
     WindowAnalysisResult,
@@ -49,7 +49,7 @@ __all__ = [
     "DeferredObservation",
     "UncertainCandidate",
     "WindowAnalysisResult",
-    "LocalOllamaAnalyzer",
+    "LocalOllamaAnalyzer",\n    "LocalOllamaIterativeAnalyzer",
     "LocalOllamaError",
     "FindingCategory",
     "FindingSubcategory",
