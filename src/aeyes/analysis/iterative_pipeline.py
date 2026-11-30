@@ -93,16 +93,15 @@ def analyze_windows_iteratively(
         while True:
             submitted_window = replace(window, frames=frames)
             raw_response = analyzer.analyze(submitted_window)
-            try:
-                parsed = parse_iterative_analyzer_response(
-                    raw_response,
-                    submitted_window,
-                    primary_region_end=primary_end,
-                    has_successor=has_successor,
-                    remaining_image_budget=remaining_budget,
-                    request_round=request_round,
-                    already_sampled_timestamps=tuple(frame.timestamp for frame in frames),
-                )
+            parsed = parse_iterative_analyzer_response(
+                raw_response,
+                submitted_window,
+                primary_region_end=primary_end,
+                has_successor=has_successor,
+                remaining_image_budget=remaining_budget,
+                request_round=request_round,
+                already_sampled_timestamps=tuple(frame.timestamp for frame in frames),
+            )
             if parsed.decision is not AnalysisDecision.REQUEST_MORE:
                 results.append(WindowAnalysisResult(window.index, parsed))
                 break
