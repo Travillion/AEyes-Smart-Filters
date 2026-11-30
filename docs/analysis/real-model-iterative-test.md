@@ -1,0 +1,89 @@
+# Real-model iterative inference test
+
+This is an opt-in diagnostic for the v2 iterative analysis pipeline. It runs
+one selected movie window through the local Ollama vision model and prints
+whether the model asks for more evidence, exactly what it requests, and its
+stated reason. It also prints the actual decoded timestamps returned by the
+additional-frame provider.
+
+## Safety and scope
+
+- Uses the local Ollama API at http://127.0.0.1:11434 by default.
+- Defaults to gemma4:12b for the controlled experiment.
+- Does not upload movie frames or use a cloud fallback.
+- Uses PyAV software decoding for both initial and additional frames.
+- Intended for SDR test material only. Sparse additional-frame extraction
+  does not yet have the HDR/SDR normalization or hardware-decoder parity
+  required for HDR testing.
+- Runs one final 15-second-or-shorter window. Since it is treated as the final
+  window, its full duration is primary and it will not return a handoff defer.
+- Does not change the production Qwen3-VL default or the existing v1 analyzer.
+
+## Start Ollama
+
+In a separate PowerShell window, start Ollama using the environment that has
+worked for the local Gemma test:
+
+    $env:OLLAMA_VULKAN = "0"
+    $env:OLLAMA_FLASH_ATTENTION = "0"
+    $env:OLLAMA_CONTEXT_LENGTH = "32768"
+    & "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" serve
+
+Leave that window running. In another PowerShell window, confirm the model is
+available:
+
+    ollama ps
+    ollama list
+
+## Run a test
+
+From the repository root with the virtual environment active, replace the
+example movie path with the actual local file path:
+
+    python tools/run_iterative_inference.py --media "D:\Movies\Deja Vu (2006).mkv" --start 2379.0505 --duration 15 --model gemma4:12b --report "test-results\deja-vu-iterative.json"
+
+The selected window is [2379.0505, 2394.0505) seconds, matching the earlier
+Deja Vu shower-scene investigation.
+
+Other previously examined SDR test windows can be run separately:
+
+| Movie / scene | Suggested window start | Duration |
+|---|---:|---:|
+| Jaws beach scene | 166.007 | 15 s |
+| Edge of Tomorrow scene | 892 | 15 s |
+| Robin Hood (2010) scene | 607 | 15 s |
+| Adrift first scene | 3447.370 | 15 s |
+| Adrift second scene | 3464.425 | 15 s |
+
+Use one command per window, changing --start and --media as appropriate.
+The paths above are examples of test windows, not guarantees that the model
+will request additional evidence or return a finding.
+
+## What the console trace shows
+
+For every model turn, the script prints:
+
+- The number and timestamps of images supplied to the model.
+- Remaining image budget and request-round count.
+- The model's decision: complete, request_more, uncertain, or defer.
+- For every request_more response, the exact requested timestamp or range,
+  requested frame count, and the model's reason text.
+- For each extraction, requested timestamp, actual decoded timestamp, and
+  timestamp offset.
+- Final findings, review candidates, and deferred observations.
+
+If the model returns complete on its first turn, the trace explicitly shows
+that no additional frames were requested. If it asks for more, the request
+reason is printed before extraction.
+
+The optional JSON report records the model rounds, requests, extraction
+timestamps, and final outcome for later comparison. It does not contain movie
+images.
+
+## Initial test configuration
+
+The default 6 fps software sampling supplies a denser candidate set to the
+pipeline. The pipeline then selects its initial 12 images. The model can request
+up to four additional images across at most two request rounds. Every
+reassessment receives all accumulated images, not only the newly extracted
+ones.
