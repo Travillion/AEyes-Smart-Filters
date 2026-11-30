@@ -124,11 +124,11 @@ def test_provider_rejects_frame_outside_analysis_window(monkeypatch):
     monkeypatch.setattr(
         frame_provider,
         "iter_frames_at_timestamps",
-        lambda *args, **kwargs: iter([make_frame(0, "12", "12.042")]),
+        lambda *args, **kwargs: iter([make_frame(0, "24.9", "25.042")]),
     )
     provider = PyAVAdditionalFrameProvider("movie.mkv")
     request = FrameRequest(
-        timestamp=Decimal("12"),
+        timestamp=Decimal("24.9"),
         reason="Inspect this timestamp.",
     )
 
