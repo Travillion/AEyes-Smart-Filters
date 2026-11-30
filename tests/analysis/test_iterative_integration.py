@@ -15,7 +15,6 @@ from aeyes.video.timestamps import TimeRange
 
 FRAME_RATE_NUMERATOR = 24_000
 FRAME_RATE_DENOMINATOR = 1_001
-FRAME_DURATION = Decimal(FRAME_RATE_DENOMINATOR) / Decimal(FRAME_RATE_NUMERATOR)
 
 
 @pytest.fixture(scope="module")
