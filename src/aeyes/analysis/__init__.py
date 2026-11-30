@@ -1,3 +1,4 @@
+from aeyes.analysis.frame_provider import PyAVAdditionalFrameProvider
 from aeyes.analysis.iterative import (
     ADDITIONAL_IMAGE_BUDGET,
     INITIAL_IMAGE_BUDGET,
@@ -38,6 +39,7 @@ from aeyes.analysis.windows import (
 
 __all__ = [
     "ADDITIONAL_IMAGE_BUDGET",
+    "PyAVAdditionalFrameProvider",
     "AdditionalFrameProvider",
     "AnalysisDecision",
     "AnalysisWindow",
