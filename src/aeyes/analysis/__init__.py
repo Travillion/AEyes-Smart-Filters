@@ -16,7 +16,7 @@ from aeyes.analysis.iterative_pipeline import (
     WindowAnalysisResult,
     analyze_windows_iteratively,
 )
-from aeyes.analysis.iterative_protocol import AdditionalFrameProvider, IterativeAnalyzer
+from aeyes.analysis.iterative_protocol import (\n    AdditionalFrameProvider,\n    IterativeAnalysisContext,\n    IterativeAnalyzer,\n)
 from aeyes.analysis.pipeline import analyze_windows
 from aeyes.analysis.protocol import Analyzer
 from aeyes.analysis.response import AnalyzerResponseError, parse_analyzer_response
@@ -42,7 +42,7 @@ __all__ = [
     "Finding",
     "FrameRequest",
     "INITIAL_IMAGE_BUDGET",
-    "IterativeAnalysisResponse",
+    "IterativeAnalysisResponse",\n    "IterativeAnalysisContext",
     "IterativeAnalyzer",
     "IterativePipelineResult",
     "MAX_ADDITIONAL_ROUNDS",
