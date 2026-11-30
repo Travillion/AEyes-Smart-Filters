@@ -72,7 +72,7 @@ def test_iterative_analyzer_sends_all_accumulated_frames_in_exact_order(monkeypa
     assert "Primary region ends at: 12 seconds" in prompt
     assert "Additional-image budget remaining: 0" in prompt
     assert "Frame 15: timestamp 7.5 seconds" in prompt
-    assert "Assess all accumulated images together" in prompt
+    assert "Assess all accumulated images together" in " ".join(prompt.split())
 
 
 def test_iterative_analyzer_rejects_more_than_sixteen_frames():
