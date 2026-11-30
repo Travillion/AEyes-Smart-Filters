@@ -66,7 +66,7 @@ def test_diversity_selection_returns_temporally_ordered_unique_frames() -> None:
 
     selected = diversity_aware_frames(frames, 6)
     assert len(selected) == 6
-    assert list(selected) == sorted(selected, key=lambda frame: frame.timestamp)
+    assert [frame.timestamp for frame in selected] == sorted(frame.timestamp for frame in selected)
     assert len({frame.index for frame in selected}) == 6
 
 
