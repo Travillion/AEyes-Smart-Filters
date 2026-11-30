@@ -129,6 +129,12 @@ def main() -> int:
     parser.add_argument("--sample-rate", type=int, default=None)
     parser.add_argument("--decoder", choices=("d3d11va", "software"), default="d3d11va")
     parser.add_argument("--timeout", type=float, default=300)
+    parser.add_argument(
+        "--num-ctx",
+        type=int,
+        default=8192,
+        help="Ollama context window in tokens (default: 8192).",
+    )
     parser.add_argument("--case-id", action="append", dest="case_ids")
     parser.add_argument(
         "--fresh",
@@ -162,6 +168,7 @@ def main() -> int:
             image_max_side=1280,
             jpeg_quality=90,
             frame_selector=selector,
+            context_length=args.num_ctx,
         )
         for name, selector in SELECTORS.items()
     }
