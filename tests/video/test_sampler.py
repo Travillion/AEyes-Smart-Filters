@@ -186,3 +186,57 @@ def test_unavailable_decoder_is_rejected():
                 decoder="qsv",
             )
         )
+
+
+def test_exact_timestamp_sampling_returns_distinct_frames_in_order(sample_video):
+    from aeyes.video.sampler import iter_frames_at_timestamps
+
+    requested = (
+        Decimal("1.1"),
+        Decimal("1.7"),
+        Decimal("2.35"),
+    )
+    frames = list(
+        iter_frames_at_timestamps(
+            sample_video,
+            requested,
+            decoder="software",
+        )
+    )
+
+    assert len(frames) == len(requested)
+    assert [frame.requested_timestamp for frame in frames] == list(requested)
+    assert [frame.timestamp for frame in frames] == sorted(
+        frame.timestamp for frame in frames
+    )
+    assert len({frame.timestamp for frame in frames}) == len(frames)
+    assert all(
+        frame.timestamp >= frame.requested_timestamp
+        for frame in frames
+    )
+    assert all(frame.image.shape == (360, 640, 3) for frame in frames)
+
+
+def test_exact_timestamp_sampling_rejects_non_increasing_targets():
+    from aeyes.video.sampler import iter_frames_at_timestamps
+
+    with pytest.raises(ValueError, match="strictly increasing"):
+        list(
+            iter_frames_at_timestamps(
+                "unused.mp4",
+                [Decimal("1"), Decimal("1")],
+            )
+        )
+
+
+def test_exact_timestamp_sampling_rejects_hardware_decoder():
+    from aeyes.video.sampler import iter_frames_at_timestamps
+
+    with pytest.raises(ValueError, match="only the software decoder"):
+        list(
+            iter_frames_at_timestamps(
+                "unused.mp4",
+                [Decimal("1")],
+                decoder="d3d11va",
+            )
+        )
