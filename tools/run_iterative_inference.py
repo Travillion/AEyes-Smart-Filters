@@ -1,0 +1,388 @@
+from __future__ import annotations
+
+import argparse
+import json
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+import sys
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+from aeyes.analysis.frame_provider import PyAVAdditionalFrameProvider  # noqa: E402
+from aeyes.analysis.iterative import AnalysisDecision  # noqa: E402
+from aeyes.analysis.iterative_pipeline import (  # noqa: E402
+    IterativePipelineResult,
+    analyze_windows_iteratively,
+)
+from aeyes.analysis.iterative_protocol import IterativeAnalysisContext  # noqa: E402
+from aeyes.analysis.ollama_iterative import LocalOllamaIterativeAnalyzer  # noqa: E402
+from aeyes.analysis.windows import AnalysisWindow  # noqa: E402
+from aeyes.video.sampler import SampledFrame, iter_sampled_frames  # noqa: E402
+from aeyes.video.timestamps import TimeRange  # noqa: E402
+
+
+DEFAULT_MODEL = "gemma4:12b"
+
+
+def decimal_argument(value: str) -> Decimal:
+    try:
+        result = Decimal(value)
+    except InvalidOperation as exc:
+        raise argparse.ArgumentTypeError("Must be a valid number of seconds.") from exc
+    if not result.is_finite():
+        raise argparse.ArgumentTypeError("Must be a finite number.")
+    return result
+
+
+class ConsoleTrace:
+    """Collect a readable console trace and an optional JSON report."""
+
+    def __init__(self) -> None:
+        self.rounds: list[dict[str, Any]] = []
+        self.extractions: list[dict[str, Any]] = []
+
+    def record_round(
+        self,
+        window: AnalysisWindow,
+        context: IterativeAnalysisContext,
+        payload: Any,
+    ) -> None:
+        decision = payload.get("decision") if isinstance(payload, dict) else None
+        record: dict[str, Any] = {
+            "model_round": context.request_round + 1,
+            "request_round": context.request_round,
+            "window": [str(window.start), str(window.end)],
+            "primary_region_end": str(context.primary_region_end),
+            "has_successor": context.has_successor,
+            "input_frame_count": len(window.frames),
+            "input_frame_timestamps": [str(frame.timestamp) for frame in window.frames],
+            "remaining_image_budget": context.remaining_image_budget,
+            "decision": decision,
+            "requests": [],
+        }
+
+        print()
+        print("=" * 76)
+        print(f"MODEL ROUND {context.request_round + 1}")
+        print(f"Decision: {decision or 'UNREADABLE RESPONSE'}")
+        print(
+            f"Evidence supplied: {len(window.frames)} images | "
+            f"additional-image budget remaining: {context.remaining_image_budget} | "
+            f"request rounds used: {context.request_round}/2"
+        )
+        print(
+            f"Window: [{window.start}, {window.end}) seconds | "
+            f"primary region ends: {context.primary_region_end} | "
+            f"successor: {'yes' if context.has_successor else 'no'}"
+        )
+
+        if decision == AnalysisDecision.REQUEST_MORE.value:
+            requests = payload.get("requests", [])
+            for index, request in enumerate(requests, start=1):
+                if "timestamp" in request:
+                    target = f"timestamp {request['timestamp']}s (one frame)"
+                    frame_count = 1
+                else:
+                    target = (
+                        f"range [{request.get('start')}, {request.get('end')})s "
+                        f"({request.get('frame_count')} frames)"
+                    )
+                    frame_count = request.get("frame_count")
+                entry = {
+                    "target": target,
+                    "frame_count": frame_count,
+                    "reason": request.get("reason", ""),
+                }
+                record["requests"].append(entry)
+                print(f"  Additional request {index}: {target}")
+                print(f"    WHY: {entry['reason']}")
+        elif decision == AnalysisDecision.COMPLETE.value:
+            findings = payload.get("findings", [])
+            print(f"  Completed assessment: {len(findings)} confirmed finding(s).")
+        elif decision == AnalysisDecision.UNCERTAIN.value:
+            candidates = payload.get("candidates", [])
+            print(f"  Human-review outcome: {len(candidates)} uncertain candidate(s).")
+        elif decision == AnalysisDecision.DEFER.value:
+            observations = payload.get("observations", [])
+            print(f"  Handoff outcome: {len(observations)} deferred observation(s).")
+
+        self.rounds.append(record)
+
+    def record_extraction(
+        self,
+        request: Any,
+        frames: tuple[SampledFrame, ...],
+    ) -> None:
+        entry = {
+            "request_reason": request.reason,
+            "requested_timestamp": (
+                str(request.timestamp) if request.timestamp is not None else None
+            ),
+            "requested_range": (
+                [str(request.time_range.start), str(request.time_range.end)]
+                if request.time_range is not None
+                else None
+            ),
+            "requested_frame_count": request.frame_count,
+            "frames": [
+                {
+                    "requested_timestamp": str(frame.requested_timestamp),
+                    "actual_timestamp": str(frame.timestamp),
+                    "timestamp_error": str(frame.timestamp_error),
+                    "width": frame.width,
+                    "height": frame.height,
+                }
+                for frame in frames
+            ],
+        }
+        self.extractions.append(entry)
+        print(f"  EXTRACTED: {len(frames)} additional frame(s)")
+        for frame in frames:
+            print(
+                f"    requested {frame.requested_timestamp}s -> "
+                f"decoded {frame.timestamp}s "
+                f"(offset {frame.timestamp_error:+}s)"
+            )
+
+    def report(
+        self,
+        media: Path,
+        model: str,
+        window: AnalysisWindow,
+        sample_rate: int,
+        result: IterativePipelineResult,
+    ) -> dict[str, Any]:
+        final = result.windows[0].response
+        return {
+            "media": str(media),
+            "model": model,
+            "sample_rate_fps": sample_rate,
+            "window": [str(window.start), str(window.end)],
+            "rounds": self.rounds,
+            "extractions": self.extractions,
+            "final": {
+                "decision": final.decision.value,
+                "findings": [
+                    {
+                        "category": finding.category.value,
+                        "subcategory": (
+                            finding.subcategory.value if finding.subcategory else None
+                        ),
+                        "start": str(finding.time_range.start),
+                        "end": str(finding.time_range.end),
+                        "confidence": str(finding.confidence),
+                        "description": finding.description,
+                        "evidence_frames": [
+                            {
+                                "sample_index": frame.sample_index,
+                                "timestamp": str(frame.timestamp),
+                            }
+                            for frame in finding.evidence_frames
+                        ],
+                    }
+                    for finding in final.findings
+                ],
+                "uncertain_candidates": [
+                    {
+                        "category": candidate.category.value,
+                        "subcategory": (
+                            candidate.subcategory.value if candidate.subcategory else None
+                        ),
+                        "start": str(candidate.time_range.start),
+                        "end": str(candidate.time_range.end),
+                        "reason": candidate.reason,
+                    }
+                    for candidate in final.candidates
+                ],
+                "deferred_observations": [
+                    {
+                        "start": str(observation.time_range.start),
+                        "end": str(observation.time_range.end),
+                        "reason": observation.reason,
+                    }
+                    for observation in final.observations
+                ],
+            },
+        }
+
+
+class TracingAnalyzer:
+    def __init__(self, analyzer: LocalOllamaIterativeAnalyzer, trace: ConsoleTrace) -> None:
+        self.analyzer = analyzer
+        self.trace = trace
+
+    def analyze(self, window: AnalysisWindow, context: IterativeAnalysisContext) -> str:
+        raw = self.analyzer.analyze(window, context)
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            payload = None
+            print("\nMODEL RESPONSE: invalid JSON; the pipeline will report validation details.")
+        self.trace.record_round(window, context, payload)
+        return raw
+
+
+class TracingFrameProvider:
+    def __init__(self, provider: PyAVAdditionalFrameProvider, trace: ConsoleTrace) -> None:
+        self.provider = provider
+        self.trace = trace
+
+    def extract(self, window: AnalysisWindow, request: Any) -> tuple[SampledFrame, ...]:
+        print(f"\nEXTRACTING REQUEST: {request.reason}")
+        frames = tuple(self.provider.extract(window, request))
+        self.trace.record_extraction(request, frames)
+        return frames
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Run one real-media AEyes v2 iterative analysis window with a local "
+            "Ollama vision model and a visible request/extraction trace."
+        )
+    )
+    parser.add_argument("--media", required=True, type=Path, help="Local movie file.")
+    parser.add_argument(
+        "--start",
+        required=True,
+        type=decimal_argument,
+        help="Start time in seconds on the movie timeline.",
+    )
+    parser.add_argument(
+        "--duration",
+        type=decimal_argument,
+        default=Decimal("15"),
+        help="Window duration in seconds (default: 15).",
+    )
+    parser.add_argument(
+        "--sample-rate",
+        type=int,
+        choices=(2, 4, 6, 12),
+        default=6,
+        help="Initial software-decoder sampling rate (default: 6 fps).",
+    )
+    parser.add_argument(
+        "--model",
+        default=DEFAULT_MODEL,
+        help=f"Ollama model (default: {DEFAULT_MODEL}).",
+    )
+    parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=900,
+        help="Per-request timeout in seconds.",
+    )
+    parser.add_argument(
+        "--report",
+        type=Path,
+        help="Optional path for a JSON trace report.",
+    )
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+    media = args.media.expanduser().resolve()
+    if not media.is_file():
+        raise SystemExit(f"Media file not found: {media}")
+    if args.start < 0:
+        raise SystemExit("--start must be non-negative.")
+    if args.duration <= 0 or args.duration > Decimal("15"):
+        raise SystemExit("--duration must be greater than zero and no more than 15 seconds.")
+
+    end = args.start + args.duration
+    time_range = TimeRange(args.start, end)
+
+    print("AEyes Smart Filters — real-model iterative inference test")
+    print(f"Media: {media}")
+    print(f"Model: {args.model}")
+    print(f"Window: [{args.start}, {end}) seconds")
+    print(f"Initial sampling: {args.sample_rate} fps, software decoder")
+    print("Additional evidence: PyAV software decoder")
+    print("This is a local-only test; no media is uploaded.")
+
+    frames = tuple(
+        iter_sampled_frames(
+            media,
+            time_range,
+            sample_rate=args.sample_rate,
+            decoder="software",
+        )
+    )
+    if not frames:
+        raise SystemExit("No frames were decoded in the requested window.")
+
+    window = AnalysisWindow(index=0, time_range=time_range, frames=frames)
+    print(
+        f"Decoded {len(frames)} initial candidate frames; "
+        "the iterative pipeline will select up to 12."
+    )
+
+    analyzer = LocalOllamaIterativeAnalyzer(
+        base_url=args.ollama_url,
+        model=args.model,
+        timeout_seconds=args.timeout,
+    )
+    analyzer.check_available()
+    provider = PyAVAdditionalFrameProvider(media)
+    trace = ConsoleTrace()
+
+    result = analyze_windows_iteratively(
+        [window],
+        TracingAnalyzer(analyzer, trace),
+        TracingFrameProvider(provider, trace),
+    )
+
+    final = result.windows[0].response
+    print()
+    print("=" * 76)
+    print("FINAL RESULT")
+    print(f"Decision: {final.decision.value}")
+    print(f"Model rounds: {len(trace.rounds)}")
+    print(
+        "Additional frames extracted: "
+        f"{sum(len(item['frames']) for item in trace.extractions)}"
+    )
+    print(f"Confirmed findings: {len(final.findings)}")
+    print(f"Uncertain candidates for review: {len(final.candidates)}")
+    print(f"Deferred observations: {len(final.observations)}")
+
+    for finding in final.findings:
+        label = finding.category.value
+        if finding.subcategory:
+            label += f"/{finding.subcategory.value}"
+        print(
+            f"  FINDING {label}: [{finding.time_range.start}, "
+            f"{finding.time_range.end})s, confidence {finding.confidence}"
+        )
+        print(f"    {finding.description}")
+
+    for candidate in final.candidates:
+        print(
+            f"  REVIEW {candidate.category.value}: "
+            f"[{candidate.time_range.start}, {candidate.time_range.end})s"
+        )
+        print(f"    WHY UNCERTAIN: {candidate.reason}")
+
+    for observation in final.observations:
+        print(
+            f"  DEFERRED: [{observation.time_range.start}, "
+            f"{observation.time_range.end})s"
+        )
+        print(f"    WHY DEFERRED: {observation.reason}")
+
+    if args.report:
+        report = trace.report(media, args.model, window, args.sample_rate, result)
+        report_path = args.report.expanduser().resolve()
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print(f"\nJSON trace report written to: {report_path}")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
