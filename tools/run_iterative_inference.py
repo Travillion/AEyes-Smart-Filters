@@ -81,6 +81,9 @@ class ConsoleTrace:
         if decision == AnalysisDecision.REQUEST_MORE.value:
             requests = payload.get("requests", [])
             for index, request in enumerate(requests, start=1):
+                if not isinstance(request, dict):
+                    print(f"  Additional request {index}: malformed request object.")
+                    continue
                 if "timestamp" in request:
                     target = f"timestamp {request['timestamp']}s (one frame)"
                     frame_count = 1
@@ -109,7 +112,7 @@ class ConsoleTrace:
             print(f"  Handoff outcome: {len(observations)} deferred observation(s).")
 
         if decision != AnalysisDecision.REQUEST_MORE.value:
-            print("  No additional frames requested in this round.")
+            print("  No additional frame requests were returned in this round.")
 
         self.rounds.append(record)
 
