@@ -184,7 +184,7 @@ def test_iterative_pipeline_preserves_deferred_observations_and_final_window():
     [
         ([], "returned 0 images"),
         ([make_frame(50, "8.2"), make_frame(51, "8.2")], "duplicates"),
-        ([make_frame(50, "9.2")], "outside its requested time range"),
+        ([make_frame(50, "9.2"), make_frame(51, "8.2")], "outside its requested time range"),
     ],
 )
 def test_iterative_pipeline_rejects_invalid_frame_provider_results(
