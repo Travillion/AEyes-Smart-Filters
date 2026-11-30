@@ -1,0 +1,210 @@
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+from decimal import Decimal
+
+from aeyes.analysis.iterative import (
+    ADDITIONAL_IMAGE_BUDGET,
+    INITIAL_IMAGE_BUDGET,
+    MAX_ADDITIONAL_ROUNDS,
+    AnalysisDecision,
+    DeferredObservation,
+    FrameRequest,
+    IterativeAnalysisResponse,
+    UncertainCandidate,
+    parse_iterative_analyzer_response,
+)
+from aeyes.analysis.iterative_protocol import AdditionalFrameProvider, IterativeAnalyzer
+from aeyes.analysis.models import Finding
+from aeyes.analysis.response import AnalyzerResponseError
+from aeyes.analysis.windows import AnalysisWindow
+from aeyes.video.sampler import SampledFrame
+
+
+@dataclass(frozen=True)
+class WindowAnalysisResult:
+    """Final validated v2 outcome for one analysis window."""
+
+    window_index: int
+    response: IterativeAnalysisResponse
+
+
+@dataclass(frozen=True)
+class IterativePipelineResult:
+    """All per-window outcomes, retaining findings, review candidates, and handoffs."""
+
+    windows: tuple[WindowAnalysisResult, ...]
+
+    @property
+    def findings(self) -> tuple[Finding, ...]:
+        return tuple(
+            finding
+            for result in self.windows
+            for finding in result.response.findings
+        )
+
+    @property
+    def candidates(self) -> tuple[UncertainCandidate, ...]:
+        return tuple(
+            candidate
+            for result in self.windows
+            for candidate in result.response.candidates
+        )
+
+    @property
+    def observations(self) -> tuple[DeferredObservation, ...]:
+        return tuple(
+            observation
+            for result in self.windows
+            for observation in result.response.observations
+        )
+
+
+def analyze_windows_iteratively(
+    windows: Iterable[AnalysisWindow],
+    analyzer: IterativeAnalyzer,
+    frame_provider: AdditionalFrameProvider,
+) -> IterativePipelineResult:
+    """Run the v2 request/response loop, retaining every supplied evidence frame.
+
+    One-window lookahead determines ownership: the next window's start is the
+    current window's handoff boundary. The legacy one-shot pipeline is separate
+    and remains unchanged.
+    """
+    results: list[WindowAnalysisResult] = []
+    for window, next_window in _with_successor(windows):
+        if not window.frames:
+            raise ValueError(
+                f"Analysis window {window.index} has no sampled frames to analyze."
+            )
+        has_successor = next_window is not None
+        primary_end = window.end
+        if next_window is not None and next_window.start < window.end:
+            if next_window.start <= window.start:
+                raise ValueError("Successive analysis windows must advance in time.")
+            primary_end = next_window.start
+
+        frames = _reindex_frames(_select_initial_frames(window.frames))
+        remaining_budget = ADDITIONAL_IMAGE_BUDGET
+        request_round = 0
+
+        while True:
+            submitted_window = replace(window, frames=frames)
+            raw_response = analyzer.analyze(submitted_window)
+            try:
+                parsed = parse_iterative_analyzer_response(
+                    raw_response,
+                    submitted_window,
+                    primary_region_end=primary_end,
+                    has_successor=has_successor,
+                    remaining_image_budget=remaining_budget,
+                    request_round=request_round,
+                    already_sampled_timestamps=tuple(frame.timestamp for frame in frames),
+                )
+            except AnalyzerResponseError:
+                raise
+
+            if parsed.decision is not AnalysisDecision.REQUEST_MORE:
+                results.append(WindowAnalysisResult(window.index, parsed))
+                break
+
+            if request_round >= MAX_ADDITIONAL_ROUNDS:
+                raise AnalyzerResponseError("Maximum additional request rounds have been reached.")
+
+            new_frames: list[SampledFrame] = []
+            for request in parsed.requests:
+                extracted = tuple(frame_provider.extract(window, request))
+                _validate_extracted_frames(
+                    extracted,
+                    request,
+                    window,
+                    tuple(frame.timestamp for frame in frames) + tuple(
+                        frame.timestamp for frame in new_frames
+                    ),
+                )
+                new_frames.extend(extracted)
+
+            if len(new_frames) > remaining_budget:
+                raise AnalyzerResponseError(
+                    "Frame provider returned more images than the remaining evidence budget."
+                )
+            if not new_frames:
+                raise AnalyzerResponseError("Frame provider returned no frames for a non-empty request.")
+
+            frames = _reindex_frames(tuple(sorted(
+                (*frames, *new_frames),
+                key=lambda frame: frame.timestamp,
+            )))
+            remaining_budget -= len(new_frames)
+            request_round += 1
+
+    return IterativePipelineResult(tuple(results))
+
+
+def _with_successor(
+    windows: Iterable[AnalysisWindow],
+):
+    iterator = iter(windows)
+    current = next(iterator, None)
+    while current is not None:
+        following = next(iterator, None)
+        yield current, following
+        current = following
+
+
+def _select_initial_frames(frames: tuple[SampledFrame, ...]) -> tuple[SampledFrame, ...]:
+    """Evenly select at most the initial 12 frames, preserving both endpoints."""
+    if len(frames) <= INITIAL_IMAGE_BUDGET:
+        return tuple(frames)
+    last_index = len(frames) - 1
+    indices = tuple(
+        index * last_index // (INITIAL_IMAGE_BUDGET - 1)
+        for index in range(INITIAL_IMAGE_BUDGET)
+    )
+    return tuple(frames[index] for index in indices)
+
+
+def _reindex_frames(frames: tuple[SampledFrame, ...]) -> tuple[SampledFrame, ...]:
+    """Give the submitted frame sequence unique stable evidence indices."""
+    return tuple(replace(frame, index=index) for index, frame in enumerate(frames))
+
+
+def _validate_extracted_frames(
+    frames: tuple[SampledFrame, ...],
+    request: FrameRequest,
+    window: AnalysisWindow,
+    already_sampled: tuple[Decimal, ...],
+) -> None:
+    if len(frames) != request.frame_count:
+        raise AnalyzerResponseError(
+            f"Frame provider returned {len(frames)} images for a request of "
+            f"{request.frame_count}."
+        )
+
+    seen = set(already_sampled)
+    for index, frame in enumerate(frames):
+        if not isinstance(frame, SampledFrame):
+            raise AnalyzerResponseError("Frame provider must return SampledFrame objects.")
+        timestamp = frame.timestamp
+        if not timestamp.is_finite() or timestamp < window.start or timestamp >= window.end:
+            raise AnalyzerResponseError(
+                f"Additional frame {index} timestamp is outside the analysis window."
+            )
+        if timestamp in seen:
+            raise AnalyzerResponseError(
+                f"Additional frame {index} duplicates an already-sampled timestamp."
+            )
+        seen.add(timestamp)
+
+        if request.timestamp is not None:
+            if timestamp < request.timestamp:
+                raise AnalyzerResponseError(
+                    f"Additional frame {index} precedes its requested timestamp."
+                )
+        else:
+            assert request.time_range is not None
+            if not request.time_range.start <= timestamp < request.time_range.end:
+                raise AnalyzerResponseError(
+                    f"Additional frame {index} is outside its requested time range."
+                )
