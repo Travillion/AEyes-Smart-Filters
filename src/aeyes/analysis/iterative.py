@@ -281,3 +281,148 @@ def _reject_overlapping_requests(requests: tuple[FrameRequest, ...]) -> None:
             raise AnalyzerResponseError("Frame requests contain overlapping timestamps or ranges.")
         ranges.append((start, end))
 
+
+
+
+def _parse_candidate(
+    raw: Any,
+    index: int,
+    window: AnalysisWindow,
+    primary_end: Decimal,
+) -> UncertainCandidate:
+    prefix = f"Uncertain candidate {index}"
+    required = {"category", "start", "end", "reason"}
+    optional = {"subcategory", "evidence_frame_indices"}
+    if not isinstance(raw, Mapping):
+        raise AnalyzerResponseError(f"{prefix} must be an object.")
+    _validate_fields(raw, required, optional, prefix)
+    start, end = _parse_observation_range(raw, prefix, window)
+    if start >= primary_end:
+        raise AnalyzerResponseError(
+            f"{prefix} begins in the handoff region and must be deferred."
+        )
+    reason = _parse_reason(raw["reason"], prefix)
+    category, subcategory = _parse_taxonomy(raw["category"], raw.get("subcategory"), prefix)
+    evidence = _parse_evidence_frames(raw.get("evidence_frame_indices", []), prefix, window)
+    return UncertainCandidate(
+        category=category,
+        subcategory=subcategory,
+        time_range=TimeRange(start, end),
+        reason=reason,
+        evidence_frames=evidence,
+    )
+
+
+def _parse_observation(
+    raw: Any,
+    index: int,
+    window: AnalysisWindow,
+    primary_end: Decimal,
+) -> DeferredObservation:
+    prefix = f"Deferred observation {index}"
+    required = {"start", "end", "reason"}
+    optional = {"category", "subcategory", "evidence_frame_indices"}
+    if not isinstance(raw, Mapping):
+        raise AnalyzerResponseError(f"{prefix} must be an object.")
+    _validate_fields(raw, required, optional, prefix)
+    start, end = _parse_observation_range(raw, prefix, window)
+    if start < primary_end:
+        raise AnalyzerResponseError(
+            f"{prefix} must begin in the handoff region."
+        )
+    reason = _parse_reason(raw["reason"], prefix)
+    if "subcategory" in raw and "category" not in raw:
+        raise AnalyzerResponseError(f"{prefix} cannot specify a subcategory without a category.")
+    category = subcategory = None
+    if "category" in raw:
+        category, subcategory = _parse_taxonomy(
+            raw["category"], raw.get("subcategory"), prefix
+        )
+    evidence = _parse_evidence_frames(raw.get("evidence_frame_indices", []), prefix, window)
+    return DeferredObservation(
+        time_range=TimeRange(start, end),
+        reason=reason,
+        category=category,
+        subcategory=subcategory,
+        evidence_frames=evidence,
+    )
+
+
+def _validate_fields(
+    raw: Mapping[str, Any],
+    required: set[str],
+    optional: set[str],
+    prefix: str,
+) -> None:
+    missing = required - set(raw)
+    unknown = set(raw) - required - optional
+    if missing or unknown:
+        details = []
+        if missing:
+            details.append(f"missing {', '.join(sorted(missing))}")
+        if unknown:
+            details.append(f"unsupported {', '.join(sorted(unknown))}")
+        raise AnalyzerResponseError(f"{prefix} has invalid fields: {'; '.join(details)}.")
+
+
+def _parse_observation_range(
+    raw: Mapping[str, Any],
+    prefix: str,
+    window: AnalysisWindow,
+) -> tuple[Decimal, Decimal]:
+    start = _decimal_number(raw["start"], f"{prefix} start")
+    end = _decimal_number(raw["end"], f"{prefix} end")
+    if start < window.start or end > window.end or end <= start:
+        raise AnalyzerResponseError(
+            f"{prefix} time range must be ordered and fit inside its analysis window."
+        )
+    return start, end
+
+
+def _parse_reason(value: Any, prefix: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise AnalyzerResponseError(f"{prefix} reason must be a non-empty string.")
+    return value
+
+
+def _parse_taxonomy(
+    raw_category: Any,
+    raw_subcategory: Any,
+    prefix: str,
+) -> tuple[FindingCategory, FindingSubcategory | None]:
+    if not isinstance(raw_category, str):
+        raise AnalyzerResponseError(f"{prefix} category must be a string.")
+    if raw_subcategory is not None and not isinstance(raw_subcategory, str):
+        raise AnalyzerResponseError(f"{prefix} subcategory must be a string or null.")
+    try:
+        category = normalize_category(raw_category)
+        subcategory = normalize_subcategory(category, raw_subcategory)
+    except (TypeError, ValueError) as exc:
+        raise AnalyzerResponseError(f"{prefix} has invalid taxonomy: {exc}") from exc
+    return category, subcategory
+
+
+def _parse_evidence_frames(
+    raw_indices: Any,
+    prefix: str,
+    window: AnalysisWindow,
+) -> tuple[EvidenceFrame, ...]:
+    if not isinstance(raw_indices, list):
+        raise AnalyzerResponseError(f"{prefix} evidence_frame_indices must be a list.")
+    evidence: list[EvidenceFrame] = []
+    seen: set[int] = set()
+    for frame_index in raw_indices:
+        if isinstance(frame_index, bool) or not isinstance(frame_index, int):
+            raise AnalyzerResponseError(f"{prefix} evidence frame indices must be integers.")
+        if frame_index < 0 or frame_index >= len(window.frames):
+            raise AnalyzerResponseError(
+                f"{prefix} evidence frame index {frame_index} is outside the supplied window."
+            )
+        if frame_index in seen:
+            raise AnalyzerResponseError(
+                f"{prefix} contains duplicate evidence frame index {frame_index}."
+            )
+        seen.add(frame_index)
+        frame = window.frames[frame_index]
+        evidence.append(EvidenceFrame(frame.index, frame.timestamp))
+    return tuple(evidence)
