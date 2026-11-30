@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from decimal import Decimal
 
@@ -85,7 +85,8 @@ def analyze_windows_iteratively(
                 raise ValueError("Successive analysis windows must advance in time.")
             primary_end = next_window.start
 
-        frames = _reindex_frames(_select_initial_frames(window.frames))
+        ordered_frames = tuple(sorted(window.frames, key=lambda frame: frame.timestamp))
+        frames = _reindex_frames(_select_initial_frames(ordered_frames))
         remaining_budget = ADDITIONAL_IMAGE_BUDGET
         request_round = 0
 
@@ -102,9 +103,6 @@ def analyze_windows_iteratively(
                     request_round=request_round,
                     already_sampled_timestamps=tuple(frame.timestamp for frame in frames),
                 )
-            except AnalyzerResponseError:
-                raise
-
             if parsed.decision is not AnalysisDecision.REQUEST_MORE:
                 results.append(WindowAnalysisResult(window.index, parsed))
                 break
@@ -144,7 +142,7 @@ def analyze_windows_iteratively(
 
 def _with_successor(
     windows: Iterable[AnalysisWindow],
-):
+) -> Iterator[tuple[AnalysisWindow, AnalysisWindow | None]]:
     iterator = iter(windows)
     current = next(iterator, None)
     while current is not None:
@@ -187,7 +185,12 @@ def _validate_extracted_frames(
         if not isinstance(frame, SampledFrame):
             raise AnalyzerResponseError("Frame provider must return SampledFrame objects.")
         timestamp = frame.timestamp
-        if not timestamp.is_finite() or timestamp < window.start or timestamp >= window.end:
+        if (
+            not isinstance(timestamp, Decimal)
+            or not timestamp.is_finite()
+            or timestamp < window.start
+            or timestamp >= window.end
+        ):
             raise AnalyzerResponseError(
                 f"Additional frame {index} timestamp is outside the analysis window."
             )
