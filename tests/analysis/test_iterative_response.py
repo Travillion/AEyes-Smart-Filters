@@ -140,7 +140,7 @@ def test_request_more_enforces_remaining_budget_and_round_limit(window, kwargs, 
 
 
 @pytest.mark.parametrize(
-    "request",
+    "frame_request",
     [
         {"timestamp": 15, "reason": "Outside window."},
         {"timestamp": 8, "reason": "Already sampled."},
@@ -151,10 +151,10 @@ def test_request_more_enforces_remaining_budget_and_round_limit(window, kwargs, 
         {"timestamp": 8, "reason": "Duplicate.", "frame_count": 1},
     ],
 )
-def test_request_more_rejects_invalid_requests(request, window):
+def test_request_more_rejects_invalid_requests(frame_request, window):
     with pytest.raises(AnalyzerResponseError):
         parse(
-            {"decision": "request_more", "requests": [request]},
+            {"decision": "request_more", "requests": [frame_request]},
             window,
             already_sampled_timestamps=(Decimal("8"),),
         )
