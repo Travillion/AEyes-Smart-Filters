@@ -183,6 +183,94 @@ def _iter_pyav_sampled_frames(
             requested_time += interval
 
 
+
+def iter_frames_at_timestamps(
+    media_path: str | Path,
+    timestamps: tuple[Decimal, ...] | list[Decimal],
+    decoder: str = "software",
+) -> Iterator[SampledFrame]:
+    """Decode the first frame at or after each requested movie timestamp.
+
+    This exact-timestamp path currently uses PyAV's software decoder. It is
+    intended for sparse, targeted evidence requests rather than regular-rate
+    movie sampling. Requested timestamps must be strictly increasing so each
+    decoded frame is consumed at most once.
+    """
+    if decoder != "software":
+        raise ValueError(
+            "Exact-timestamp extraction currently supports only the software decoder."
+        )
+    requested = tuple(timestamps)
+    if not requested:
+        return
+    previous: Decimal | None = None
+    for timestamp in requested:
+        if not isinstance(timestamp, Decimal) or not timestamp.is_finite() or timestamp < 0:
+            raise ValueError("Requested timestamps must be finite, non-negative Decimals.")
+        if previous is not None and timestamp <= previous:
+            raise ValueError("Requested timestamps must be strictly increasing.")
+        previous = timestamp
+
+    source = Path(media_path).expanduser().resolve()
+    if not source.is_file():
+        raise FileNotFoundError(f"Media file not found: {source}")
+
+    with av.open(str(source), mode="r") as container:
+        if not container.streams.video:
+            raise MediaSamplingError("The media file contains no video stream.")
+        stream = container.streams.video[0]
+        if not stream.time_base:
+            raise MediaSamplingError("The video stream has no usable time base.")
+
+        origin = _timeline_origin(container, stream)
+        stream_time_base = _fraction_to_decimal(Fraction(stream.time_base))
+        first_timestamp = requested[0]
+        if first_timestamp > 0:
+            seek_offset = int((first_timestamp + origin) / stream_time_base)
+            if stream.start_time is not None:
+                seek_offset = max(seek_offset, stream.start_time)
+            container.seek(
+                seek_offset,
+                stream=stream,
+                backward=True,
+                any_frame=False,
+            )
+
+        decoded_frames = iter(container.decode(stream))
+        for index, requested_timestamp in enumerate(requested):
+            selected = None
+            selected_timestamp = None
+            selected_time_base = None
+            for frame in decoded_frames:
+                timing = _frame_timestamp(frame, stream, origin)
+                if timing is None:
+                    continue
+                actual_timestamp, frame_time_base = timing
+                if actual_timestamp < requested_timestamp:
+                    continue
+                selected = frame
+                selected_timestamp = actual_timestamp
+                selected_time_base = frame_time_base
+                break
+
+            if selected is None:
+                raise MediaSamplingError(
+                    f"Video ended before a frame could be extracted at "
+                    f"{requested_timestamp} seconds."
+                )
+
+            image = selected.to_ndarray(format="rgb24")
+            yield SampledFrame(
+                index=index,
+                requested_timestamp=requested_timestamp,
+                timestamp=selected_timestamp,
+                pts=selected.pts,
+                time_base=selected_time_base,
+                width=selected.width,
+                height=selected.height,
+                image=image,
+            )
+
 def _normalization_filter(
     pixel_format: str | None,
     is_hdr: bool,
