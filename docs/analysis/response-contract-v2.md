@@ -1,9 +1,9 @@
 # Analyzer Response Contract v2
 
 **Applies to:** iterative, provider-independent scene detection  
-**Status:** Design contract for implementation
+**Status:** Implemented and covered by automated tests
 
-This contract adds iterative evidence gathering to the existing analyzer boundary. It does not change the v1 contract, the `Finding` model, or the downstream temporal-refinement stage.
+This contract adds iterative evidence gathering to the existing analyzer boundary. The provider-independent pipeline and local Ollama adapter implement this contract. The pipeline supplies each analyzer turn with explicit primary-region ownership, successor status, remaining image budget, and request-round context. It does not change the v1 contract, the `Finding` model, or the downstream temporal-refinement stage.
 
 ## Responsibilities
 
