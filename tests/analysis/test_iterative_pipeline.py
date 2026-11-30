@@ -1,0 +1,238 @@
+from decimal import Decimal
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+from aeyes.analysis.iterative import AnalysisDecision
+from aeyes.analysis.iterative_pipeline import analyze_windows_iteratively
+from aeyes.analysis.response import AnalyzerResponseError
+from aeyes.analysis.windows import AnalysisWindow
+from aeyes.video.sampler import SampledFrame
+from aeyes.video.timestamps import TimeRange
+
+
+def make_frame(index: int, timestamp: str) -> SampledFrame:
+    return SampledFrame(
+        index=index,
+        requested_timestamp=Decimal(timestamp),
+        timestamp=Decimal(timestamp),
+        pts=index,
+        time_base=Fraction(1, 24),
+        width=2,
+        height=2,
+        image=np.zeros((2, 2, 3), dtype=np.uint8),
+    )
+
+
+def make_window(index=0, start="0", end="15", frame_count=30):
+    frames = tuple(
+        make_frame(i, str(Decimal(start) + Decimal("0.1") + Decimal(i) / 2))
+        for i in range(frame_count)
+    )
+    return AnalysisWindow(
+        index=index,
+        time_range=TimeRange(Decimal(start), Decimal(end)),
+        frames=frames,
+    )
+
+
+class SequenceAnalyzer:
+    def __init__(self, responses):
+        self.responses = iter(responses)
+        self.frame_counts = []
+        self.submitted_timestamps = []
+
+    def analyze(self, window):
+        self.frame_counts.append(len(window.frames))
+        self.submitted_timestamps.append(tuple(frame.timestamp for frame in window.frames))
+        return next(self.responses)
+
+
+class MappingFrameProvider:
+    def __init__(self, by_request):
+        self.by_request = by_request
+        self.calls = []
+
+    def extract(self, window, request):
+        self.calls.append(request)
+        key = request.timestamp if request.timestamp is not None else request.time_range.start
+        return tuple(self.by_request[key])
+
+
+def test_iterative_pipeline_selects_initial_twelve_and_resubmits_all_evidence():
+    window = make_window()
+    analyzer = SequenceAnalyzer(
+        [
+            {
+                "decision": "request_more",
+                "requests": [
+                    {
+                        "start": 8,
+                        "end": 9,
+                        "frame_count": 2,
+                        "reason": "Inspect the possible brief exposure.",
+                    }
+                ],
+            },
+            {
+                "decision": "request_more",
+                "requests": [
+                    {"timestamp": 12.5, "reason": "Check the transition."}
+                ],
+            },
+            {
+                "decision": "complete",
+                "findings": [
+                    {
+                        "category": "nudity",
+                        "subcategory": "female_breast",
+                        "start": 8.2,
+                        "end": 8.8,
+                        "confidence": 0.9,
+                        "description": "Majority of the breast is visible.",
+                        "evidence_frame_indices": [7, 8, 12],
+                    }
+                ],
+            },
+        ]
+    )
+    provider = MappingFrameProvider(
+        {
+            Decimal("8"): [make_frame(100, "8.2"), make_frame(101, "8.4")],
+            Decimal("12.5"): [make_frame(102, "12.6")],
+        }
+    )
+
+    result = analyze_windows_iteratively([window], analyzer, provider)
+
+    assert analyzer.frame_counts == [12, 14, 15]
+    assert len(provider.calls) == 2
+    assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
+    assert len(result.findings) == 1
+    assert [frame.timestamp for frame in result.findings[0].evidence_frames] == [
+        Decimal("8.2"),
+        Decimal("8.4"),
+        Decimal("12.6"),
+    ]
+    assert analyzer.submitted_timestamps[0] == tuple(sorted(analyzer.submitted_timestamps[0]))
+    assert analyzer.submitted_timestamps[1] == tuple(sorted(analyzer.submitted_timestamps[1]))
+    assert analyzer.submitted_timestamps[2] == tuple(sorted(analyzer.submitted_timestamps[2]))
+
+
+def test_iterative_pipeline_keeps_uncertain_candidates_separate_from_findings():
+    window = make_window(frame_count=12)
+    analyzer = SequenceAnalyzer(
+        [
+            {
+                "decision": "uncertain",
+                "candidates": [
+                    {
+                        "category": "nudity",
+                        "subcategory": "buttocks",
+                        "start": 4,
+                        "end": 5,
+                        "reason": "Low-light image leaves anatomy unclear.",
+                    }
+                ],
+            }
+        ]
+    )
+    provider = MappingFrameProvider({})
+
+    result = analyze_windows_iteratively([window], analyzer, provider)
+
+    assert result.findings == ()
+    assert len(result.candidates) == 1
+    assert result.candidates[0].reason.startswith("Low-light")
+
+
+def test_iterative_pipeline_preserves_deferred_observations_and_final_window():
+    first = make_window(index=0, start="0", end="15", frame_count=12)
+    second = make_window(index=1, start="12", end="27", frame_count=12)
+    analyzer = SequenceAnalyzer(
+        [
+            {
+                "decision": "defer",
+                "observations": [
+                    {
+                        "start": 12.2,
+                        "end": 14,
+                        "reason": "Possible event begins in the handoff overlap.",
+                        "category": "gore",
+                    }
+                ],
+            },
+            {"decision": "complete", "findings": []},
+        ]
+    )
+
+    result = analyze_windows_iteratively(
+        [first, second], analyzer, MappingFrameProvider({})
+    )
+
+    assert len(result.observations) == 1
+    assert result.observations[0].category.value == "gore"
+    assert [item.response.decision for item in result.windows] == [
+        AnalysisDecision.DEFER,
+        AnalysisDecision.COMPLETE,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("returned_frames", "expected_message"),
+    [
+        ([], "returned 0 images"),
+        ([make_frame(50, "8.2"), make_frame(51, "8.2")], "duplicates"),
+        ([make_frame(50, "9.2")], "outside its requested time range"),
+    ],
+)
+def test_iterative_pipeline_rejects_invalid_frame_provider_results(
+    returned_frames, expected_message
+):
+    window = make_window(frame_count=12)
+    analyzer = SequenceAnalyzer(
+        [
+            {
+                "decision": "request_more",
+                "requests": [
+                    {
+                        "start": 8,
+                        "end": 9,
+                        "frame_count": 2,
+                        "reason": "Need more detail.",
+                    }
+                ],
+            }
+        ]
+    )
+    provider = MappingFrameProvider({Decimal("8"): returned_frames})
+
+    with pytest.raises(AnalyzerResponseError, match=expected_message):
+        analyze_windows_iteratively([window], analyzer, provider)
+
+
+def test_iterative_pipeline_rejects_findings_owned_by_next_window():
+    first = make_window(index=0, start="0", end="15", frame_count=12)
+    second = make_window(index=1, start="12", end="27", frame_count=12)
+    analyzer = SequenceAnalyzer(
+        [
+            {
+                "decision": "complete",
+                "findings": [
+                    {
+                        "category": "gore",
+                        "start": 12.1,
+                        "end": 13,
+                        "confidence": 0.8,
+                        "description": "Graphic injury begins in the handoff region.",
+                    }
+                ],
+            }
+        ]
+    )
+
+    with pytest.raises(AnalyzerResponseError, match="handoff"):
+        analyze_windows_iteratively(
+            [first, second], analyzer, MappingFrameProvider({})
+        )
