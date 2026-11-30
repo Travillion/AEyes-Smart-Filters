@@ -62,10 +62,11 @@ pipeline; the analyzer itself has no media-file or decoder access.
 
 This initial sparse-extraction implementation uses PyAV's software decoder as
 the correctness reference. It does not yet provide D3D11VA/NVDEC parity or the
-HDR/SDR normalization performed by the hardware sampling path. For now, use
-the software sampling path for both initial and additional evidence in an
-end-to-end iterative run. Hardware-decoder parity and consistent color
-normalization are required before enabling mixed-decoder production runs.
+HDR/SDR normalization performed by the hardware sampling path. Keep initial
+and additional evidence on the same software-decoding path during integration
+tests, and use SDR test clips for now. Do not use this provider for HDR movie
+analysis yet. Hardware-decoder parity and consistent color normalization are
+required before enabling mixed-decoder production runs.
 
 Example:
 
