@@ -45,3 +45,38 @@ result = analyze_windows_iteratively(windows, analyzer, frame_provider)
 
 The additional-frame provider is supplied separately. The analyzer cannot
 access the movie file, invoke FFmpeg, or control decoding.
+
+## Additional-frame extraction
+
+`PyAVAdditionalFrameProvider` is the first concrete provider for the
+iterative pipeline. It accepts only validated `FrameRequest` objects from the
+pipeline; the analyzer itself has no media-file or decoder access.
+
+- A timestamp request selects the first decoded frame at or after that time.
+- A range request selects the requested number of frames at evenly spaced
+  targets across the half-open range.
+- Returned frames retain both requested and actual movie timestamps.
+- The provider fails explicitly if it cannot return the exact requested count,
+  if timestamps fall outside the requested range, or if a frame falls outside
+  the owning analysis window.
+
+This initial sparse-extraction implementation uses PyAV's software decoder as
+the correctness reference. It does not yet provide D3D11VA/NVDEC parity or the
+HDR/SDR normalization performed by the hardware sampling path. For now, use
+the software sampling path for both initial and additional evidence in an
+end-to-end iterative run. Hardware-decoder parity and consistent color
+normalization are required before enabling mixed-decoder production runs.
+
+Example:
+
+```python
+from aeyes.analysis import (
+    LocalOllamaIterativeAnalyzer,
+    PyAVAdditionalFrameProvider,
+    analyze_windows_iteratively,
+)
+
+analyzer = LocalOllamaIterativeAnalyzer()
+provider = PyAVAdditionalFrameProvider("path/to/movie.mkv")
+result = analyze_windows_iteratively(windows, analyzer, provider)
+```
