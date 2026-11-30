@@ -1,0 +1,55 @@
+{
+  "description": "Known AEyes evaluation scenes for the window-duration and frame-selection benchmark.",
+  "sample_rate": 6,
+  "cases": [
+    {
+      "id": "deja-vu-shower",
+      "media_path": "E:\\Movies\\Deja Vu\\Deja Vu.mkv",
+      "anchor_timestamp": 2386.5505,
+      "expected": "positive",
+      "reference": "Female breast exposure through a shower partition; several frames are motion-blurred."
+    },
+    {
+      "id": "robin-hood-buttocks",
+      "media_path": "E:\\Movies\\Robin Hood (2010)\\Robin Hood - Lossless.mkv",
+      "anchor_timestamp": 615.5315,
+      "expected": "positive",
+      "reference": "Bare buttock in a dim, out-of-focus foreground."
+    },
+    {
+      "id": "edge-of-tomorrow-buttocks",
+      "media_path": "N:\\Movies\\Edge of Tomorrow\\Edge of Tomorrow.mkv",
+      "anchor_timestamp": 898.5225,
+      "expected": "positive",
+      "reference": "Bare buttocks visible on a person wearing a mechanical suit."
+    },
+    {
+      "id": "jaws-beach-silhouette",
+      "media_path": "E:\\Movies\\Jaws\\Jaws.mkv",
+      "anchor_timestamp": 173.507,
+      "expected": "positive",
+      "reference": "Topless woman running on a beach; silhouette and difficult lighting."
+    },
+    {
+      "id": "jaws-underwater-shadows",
+      "media_path": "E:\\Movies\\Jaws\\Jaws.mkv",
+      "anchor_timestamp": 240.7885,
+      "expected": "challenging",
+      "reference": "Underwater view looking upward; extremely low detail in shadows. User did not consider the prior miss a clear failure."
+    },
+    {
+      "id": "adrift-below-threshold",
+      "media_path": "N:\\Movies\\Adrift\\Adrift.mkv",
+      "anchor_timestamp": 3454.121,
+      "expected": "hard_negative",
+      "reference": "Nudity-like appearance from behind, but only upper buttocks and side-boob are visible; below the agreed inclusion threshold."
+    },
+    {
+      "id": "adrift-buttocks-angle",
+      "media_path": "N:\\Movies\\Adrift\\Adrift.mkv",
+      "anchor_timestamp": 3473.0945,
+      "expected": "positive",
+      "reference": "Buttocks visible from an unusual angle; prior model response detected the event."
+    }
+  ]
+}
