@@ -1,0 +1,180 @@
+from decimal import Decimal
+import shutil
+import subprocess
+
+import pytest
+
+from aeyes.analysis.frame_provider import PyAVAdditionalFrameProvider
+from aeyes.analysis.iterative import AnalysisDecision
+from aeyes.analysis.iterative_pipeline import analyze_windows_iteratively
+from aeyes.analysis.response import AnalyzerResponseError
+from aeyes.analysis.windows import AnalysisWindow
+from aeyes.video.sampler import MediaSamplingError, iter_sampled_frames
+from aeyes.video.timestamps import TimeRange
+
+
+@pytest.fixture(scope="module")
+def short_sdr_video(tmp_path_factory):
+    """Create a tiny deterministic SDR clip; no personal movie file is needed."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("FFmpeg is not installed.")
+
+    output = tmp_path_factory.mktemp("iterative-integration") / "short_sdr.mp4"
+    subprocess.run(
+        [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=24:duration=6",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-g",
+            "24",
+            "-threads",
+            "1",
+            "-y",
+            str(output),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return output
+
+
+def make_window(video_path, end="6"):
+    time_range = TimeRange(Decimal("0"), Decimal(end))
+    frames = tuple(
+        iter_sampled_frames(
+            video_path,
+            TimeRange(Decimal("0"), Decimal("6")),
+            sample_rate=2,
+            decoder="software",
+        )
+    )
+    assert len(frames) == 12
+    return AnalysisWindow(index=0, time_range=time_range, frames=frames)
+
+
+class RequestThenCompleteAnalyzer:
+    def __init__(self, requested_timestamp):
+        self.requested_timestamp = requested_timestamp
+        self.calls = []
+
+    def analyze(self, window, context):
+        self.calls.append(
+            {
+                "timestamps": tuple(frame.timestamp for frame in window.frames),
+                "context": context,
+            }
+        )
+        if len(self.calls) == 1:
+            return {
+                "decision": "request_more",
+                "requests": [
+                    {
+                        "timestamp": float(self.requested_timestamp),
+                        "reason": "Inspect the suspected brief event more closely.",
+                    }
+                ],
+            }
+
+        evidence_frame = next(
+            frame
+            for frame in window.frames
+            if frame.timestamp > self.requested_timestamp
+            and frame.timestamp < Decimal("1.5")
+        )
+        return {
+            "decision": "complete",
+            "findings": [
+                {
+                    "category": "gore",
+                    "start": 1.27,
+                    "end": 1.4,
+                    "confidence": 0.9,
+                    "description": "Synthetic integration-test finding.",
+                    "evidence_frame_indices": [evidence_frame.index],
+                }
+            ],
+        }
+
+
+class RequestOnlyAnalyzer:
+    def __init__(self, timestamp):
+        self.timestamp = timestamp
+
+    def analyze(self, window, context):
+        return {
+            "decision": "request_more",
+            "requests": [
+                {
+                    "timestamp": self.timestamp,
+                    "reason": "Check the requested timestamp.",
+                }
+            ],
+        }
+
+
+def test_real_video_iterative_pipeline_extracts_and_resubmits_additional_evidence(
+    short_sdr_video,
+):
+    window = make_window(short_sdr_video)
+    analyzer = RequestThenCompleteAnalyzer(Decimal("1.27"))
+    provider = PyAVAdditionalFrameProvider(short_sdr_video)
+
+    result = analyze_windows_iteratively([window], analyzer, provider)
+
+    assert [len(call["timestamps"]) for call in analyzer.calls] == [12, 13]
+    assert analyzer.calls[0]["context"].remaining_image_budget == 4
+    assert analyzer.calls[0]["context"].request_round == 0
+    assert analyzer.calls[1]["context"].remaining_image_budget == 3
+    assert analyzer.calls[1]["context"].request_round == 1
+
+    initial_timestamps = set(analyzer.calls[0]["timestamps"])
+    final_timestamps = analyzer.calls[1]["timestamps"]
+    added_timestamps = set(final_timestamps) - initial_timestamps
+    assert len(added_timestamps) == 1
+    added_timestamp = added_timestamps.pop()
+    assert added_timestamp >= Decimal("1.27")
+    assert added_timestamp < Decimal("1.5")
+
+    assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
+    assert len(result.findings) == 1
+    finding = result.findings[0]
+    assert finding.category.value == "gore"
+    assert len(finding.evidence_frames) == 1
+    assert finding.evidence_frames[0].timestamp == added_timestamp
+    assert final_timestamps[finding.evidence_frames[0].sample_index] == added_timestamp
+
+
+def test_real_video_provider_reports_timestamp_beyond_video_duration(short_sdr_video):
+    # The analysis window extends beyond the six-second media file. The model's
+    # request is valid for the window, but the decoder cannot satisfy it.
+    window = make_window(short_sdr_video, end="8")
+
+    with pytest.raises(MediaSamplingError, match="0 frames; 1 were requested"):
+        analyze_windows_iteratively(
+            [window],
+            RequestOnlyAnalyzer(7.0),
+            PyAVAdditionalFrameProvider(short_sdr_video),
+        )
+
+
+def test_real_video_provider_duplicate_decoded_frame_is_rejected(short_sdr_video):
+    # 1.49 is not one of the initial 2-fps sample targets, but the first
+    # decoded frame at or after it is 1.5s, which is already in the evidence.
+    window = make_window(short_sdr_video)
+    with pytest.raises(AnalyzerResponseError, match="duplicates an already-sampled"):
+        analyze_windows_iteratively(
+            [window],
+            RequestOnlyAnalyzer(1.49),
+            PyAVAdditionalFrameProvider(short_sdr_video),
+        )
