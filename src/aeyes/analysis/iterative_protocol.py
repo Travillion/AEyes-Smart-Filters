@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, Protocol
 
 from aeyes.analysis.iterative import FrameRequest
@@ -22,5 +22,5 @@ class AdditionalFrameProvider(Protocol):
         self,
         window: AnalysisWindow,
         request: FrameRequest,
-    ) -> tuple[SampledFrame, ...]:
+    ) -> Iterable[SampledFrame]:
         ...
