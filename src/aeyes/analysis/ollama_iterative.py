@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from aeyes.analysis.iterative import (\n    ADDITIONAL_IMAGE_BUDGET,\n    INITIAL_IMAGE_BUDGET,\n    MAX_ADDITIONAL_ROUNDS,\n)
+from aeyes.analysis.iterative import (
+    ADDITIONAL_IMAGE_BUDGET,
+    INITIAL_IMAGE_BUDGET,
+    MAX_ADDITIONAL_ROUNDS,
+)
 from aeyes.analysis.iterative_protocol import IterativeAnalysisContext
 from aeyes.analysis.ollama import (
     DEFAULT_IMAGE_MAX_SIDE,
@@ -93,7 +97,8 @@ Primary region ends at: {primary_end} seconds.
 Successor window exists: {has_successor}.
 Images supplied: {frame_count}.
 Additional-image budget remaining: {remaining_budget}.
-Additional request round: {request_round}.\nAdditional request rounds remaining: {rounds_remaining}.
+Additional request round: {request_round}.
+Additional request rounds remaining: {rounds_remaining}.
 The attached images are in this exact order:
 {frame_list}
 
@@ -157,6 +162,7 @@ class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
             frame_count=len(window.frames),
             remaining_budget=context.remaining_image_budget,
             request_round=context.request_round,
+            rounds_remaining=max(0, MAX_ADDITIONAL_ROUNDS - context.request_round),
             rounds_remaining=max(0, MAX_ADDITIONAL_ROUNDS - context.request_round),
             frame_list="\n".join(frame_lines),
         )
