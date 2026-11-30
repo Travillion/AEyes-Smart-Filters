@@ -10,13 +10,18 @@ from aeyes.analysis.iterative import (
     parse_iterative_analyzer_response,
 )
 from aeyes.analysis.models import EvidenceFrame, Finding
-from aeyes.analysis.ollama import LocalOllamaAnalyzer, LocalOllamaError\nfrom aeyes.analysis.ollama_iterative import LocalOllamaIterativeAnalyzer
+from aeyes.analysis.ollama import LocalOllamaAnalyzer, LocalOllamaError
+from aeyes.analysis.ollama_iterative import LocalOllamaIterativeAnalyzer
 from aeyes.analysis.iterative_pipeline import (
     IterativePipelineResult,
     WindowAnalysisResult,
     analyze_windows_iteratively,
 )
-from aeyes.analysis.iterative_protocol import (\n    AdditionalFrameProvider,\n    IterativeAnalysisContext,\n    IterativeAnalyzer,\n)
+from aeyes.analysis.iterative_protocol import (
+    AdditionalFrameProvider,
+    IterativeAnalysisContext,
+    IterativeAnalyzer,
+)
 from aeyes.analysis.pipeline import analyze_windows
 from aeyes.analysis.protocol import Analyzer
 from aeyes.analysis.response import AnalyzerResponseError, parse_analyzer_response
@@ -42,14 +47,16 @@ __all__ = [
     "Finding",
     "FrameRequest",
     "INITIAL_IMAGE_BUDGET",
-    "IterativeAnalysisResponse",\n    "IterativeAnalysisContext",
+    "IterativeAnalysisResponse",
+    "IterativeAnalysisContext",
     "IterativeAnalyzer",
     "IterativePipelineResult",
     "MAX_ADDITIONAL_ROUNDS",
     "DeferredObservation",
     "UncertainCandidate",
     "WindowAnalysisResult",
-    "LocalOllamaAnalyzer",\n    "LocalOllamaIterativeAnalyzer",
+    "LocalOllamaAnalyzer",
+    "LocalOllamaIterativeAnalyzer",
     "LocalOllamaError",
     "FindingCategory",
     "FindingSubcategory",
