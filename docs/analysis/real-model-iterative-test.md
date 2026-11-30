@@ -37,8 +37,12 @@ available:
 
 ## Run a test
 
-From the repository root with the virtual environment active, replace the
-example movie path with the actual local file path:
+First, from the repository root with the virtual environment active, verify
+that the script starts and displays its options:
+
+    python tools/run_iterative_inference.py --help
+
+Then replace the example movie path below with the actual local file path:
 
     python tools/run_iterative_inference.py --media "D:\Movies\Deja Vu (2006).mkv" --start 2379.0505 --duration 15 --model gemma4:12b --report "test-results\deja-vu-iterative.json"
 
