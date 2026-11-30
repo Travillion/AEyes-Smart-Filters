@@ -147,6 +147,28 @@ def test_analyze_sends_only_selected_images_and_maps_evidence(monkeypatch) -> No
 
 
 
+def test_analyze_sends_configured_context_length(monkeypatch) -> None:
+    analyzer = LocalOllamaAnalyzer(context_length=8192)
+    captured: dict[str, object] = {}
+
+    monkeypatch.setattr(
+        "aeyes.analysis.ollama._encode_image",
+        lambda image, max_side, quality: "encoded",
+    )
+    monkeypatch.setattr(
+        analyzer,
+        "_request_json",
+        lambda method, path, payload=None: (
+            captured.setdefault("payload", payload)
+            or {"message": {"content": json.dumps({"findings": []})}}
+        ),
+    )
+
+    analyzer.analyze(make_window(1))
+
+    assert captured["payload"]["options"] == {"temperature": 0, "num_ctx": 8192}
+
+
 def test_analyzer_uses_injected_frame_selector(monkeypatch) -> None:
     frames = make_window(5).frames
     selected = (frames[1], frames[3])
@@ -229,6 +251,9 @@ def test_check_available_uses_local_tags_endpoint(monkeypatch) -> None:
         {"image_max_side": 0},
         {"jpeg_quality": 0},
         {"jpeg_quality": 101},
+        {"context_length": 0},
+        {"context_length": -1},
+        {"context_length": True},
     ],
 )
 def test_rejects_invalid_configuration(kwargs: dict[str, object]) -> None:
