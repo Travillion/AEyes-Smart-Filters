@@ -9,11 +9,13 @@ from dataclasses import replace
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
+from collections.abc import Callable
 
 from PIL import Image
 
 from aeyes.analysis.models import Finding
 from aeyes.analysis.response import AnalyzerResponseError, parse_analyzer_response
+from aeyes.analysis.selection import FrameSelector, evenly_spaced_frames
 from aeyes.analysis.windows import AnalysisWindow
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
@@ -102,6 +104,7 @@ class LocalOllamaAnalyzer:
         max_images: int = DEFAULT_MAX_IMAGES,
         image_max_side: int = DEFAULT_IMAGE_MAX_SIDE,
         jpeg_quality: int = DEFAULT_JPEG_QUALITY,
+        frame_selector: FrameSelector | None = None,
     ) -> None:
         self.base_url = _validate_local_url(base_url)
         model = model.strip()
@@ -129,6 +132,7 @@ class LocalOllamaAnalyzer:
         self.max_images = max_images
         self.image_max_side = image_max_side
         self.jpeg_quality = jpeg_quality
+        self.frame_selector = frame_selector or evenly_spaced_frames
         # Bypass environment-configured HTTP proxies. Requests must stay on loopback.
         self._opener = build_opener(ProxyHandler({}))
 
@@ -141,7 +145,7 @@ class LocalOllamaAnalyzer:
         if not window.frames:
             return ()
 
-        selected_frames = _select_frames(window.frames, self.max_images)
+        selected_frames = self.frame_selector(window.frames, self.max_images)
         prompt_lines = [
             f"- Frame {index}: timestamp {frame.timestamp} seconds"
             for index, frame in enumerate(selected_frames)
