@@ -155,6 +155,7 @@ def test_analyze_sends_configured_context_length(monkeypatch) -> None:
         "aeyes.analysis.ollama._encode_image",
         lambda image, max_side, quality: "encoded",
     )
+
     def fake_request(method, path, payload=None):
         captured["payload"] = payload
         return {"message": {"content": json.dumps({"findings": []})}}
