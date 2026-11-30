@@ -277,3 +277,36 @@ def test_defer_rejects_observation_outside_handoff_and_final_window(window):
 def test_parser_rejects_malformed_or_unknown_v2_responses(payload, window):
     with pytest.raises(AnalyzerResponseError):
         parse(payload, window)
+
+
+
+def test_non_final_window_requires_explicit_primary_region_boundary(window):
+    with pytest.raises(AnalyzerResponseError, match="primary_region_end is required"):
+        parse_iterative_analyzer_response(
+            {"decision": "complete", "findings": []},
+            window,
+            has_successor=True,
+        )
+
+
+def test_final_window_uses_its_full_duration_as_primary_region(window):
+    payload = {
+        "decision": "complete",
+        "findings": [
+            {
+                "category": "gore",
+                "start": 14,
+                "end": 14.8,
+                "confidence": 0.8,
+                "description": "Graphic injury near the end of the movie.",
+            }
+        ],
+    }
+
+    result = parse_iterative_analyzer_response(
+        payload,
+        window,
+        has_successor=False,
+    )
+
+    assert result.findings[0].time_range.start == Decimal("14")
