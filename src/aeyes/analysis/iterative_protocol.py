@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Protocol
 
+from aeyes.analysis.iterative import FrameRequest
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
 
@@ -20,6 +21,6 @@ class AdditionalFrameProvider(Protocol):
     def extract(
         self,
         window: AnalysisWindow,
-        request: object,
+        request: FrameRequest,
     ) -> tuple[SampledFrame, ...]:
         ...
