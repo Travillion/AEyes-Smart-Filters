@@ -15,7 +15,7 @@ from aeyes.analysis.iterative import (
     UncertainCandidate,
     parse_iterative_analyzer_response,
 )
-from aeyes.analysis.iterative_protocol import AdditionalFrameProvider, IterativeAnalyzer
+from aeyes.analysis.iterative_protocol import (\n    AdditionalFrameProvider,\n    IterativeAnalysisContext,\n    IterativeAnalyzer,\n)
 from aeyes.analysis.models import Finding
 from aeyes.analysis.response import AnalyzerResponseError
 from aeyes.analysis.windows import AnalysisWindow
@@ -92,7 +92,13 @@ def analyze_windows_iteratively(
 
         while True:
             submitted_window = replace(window, frames=frames)
-            raw_response = analyzer.analyze(submitted_window)
+            context = IterativeAnalysisContext(
+                primary_region_end=primary_end,
+                has_successor=has_successor,
+                remaining_image_budget=remaining_budget,
+                request_round=request_round,
+            )
+            raw_response = analyzer.analyze(submitted_window, context)
             parsed = parse_iterative_analyzer_response(
                 raw_response,
                 submitted_window,
