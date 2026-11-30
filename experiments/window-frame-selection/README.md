@@ -21,6 +21,7 @@ All nine configurations use:
 - A maximum image side of 1280 pixels.
 - JPEG quality 90.
 - Temperature 0.
+- An explicit Ollama context window of 8,192 tokens (`num_ctx=8192`), sent with every benchmark request rather than relying on the server's startup default.
 - The same curated scenes and the same event-centered window anchor for each scene.
 
 The script samples the longest, 15-second context once per scene. The 12- and 9-second candidate sets are subsets of that same sampled sequence. Their starts align with the 6-fps sampling grid, so all three durations are compared using the same underlying decoded frames.
@@ -93,7 +94,7 @@ From the repository root in the activated project virtual environment:
 python scripts/benchmark_frame_selection.py
 ```
 
-The default model is `gemma4:12b`, matching the model used for the recent controlled scene tests. Confirm that Ollama is running locally and that the model is installed before starting.
+The default model is `gemma4:12b`, matching the model used for the recent controlled scene tests. The runner explicitly requests an 8,192-token context window for every inference request, so a restart that resets Ollama's server default will not silently reduce the benchmark context. Confirm that Ollama is running locally and that the model is installed before starting. You can override the context size with `--num-ctx` if needed.
 
 The full run performs 7 cases × 3 durations × 3 selectors = **63 model requests**. It is sequential and may take a while. A smaller pilot can be run first:
 
