@@ -99,7 +99,7 @@ def _sharpness_score(image: np.ndarray) -> float:
 def _thumbnail(image: np.ndarray) -> np.ndarray:
     with Image.fromarray(image) as frame:
         frame.thumbnail((16, 9), Image.Resampling.BILINEAR)
-        return np.asarray(frame.convert("RGB"), dtype=np.float32) / 255.0
+        return np.asarray(frame.convert("RGB"), dtype=np.float32).copy() / 255.0
 
 
 def _visual_distance(first: np.ndarray, second: np.ndarray) -> float:
