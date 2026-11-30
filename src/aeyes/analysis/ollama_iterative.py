@@ -163,7 +163,6 @@ class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
             remaining_budget=context.remaining_image_budget,
             request_round=context.request_round,
             rounds_remaining=max(0, MAX_ADDITIONAL_ROUNDS - context.request_round),
-            rounds_remaining=max(0, MAX_ADDITIONAL_ROUNDS - context.request_round),
             frame_list="\n".join(frame_lines),
         )
         encoded_images = [
