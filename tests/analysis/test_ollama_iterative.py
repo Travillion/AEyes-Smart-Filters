@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import json
+from decimal import Decimal
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+from aeyes.analysis.iterative_protocol import IterativeAnalysisContext
+from aeyes.analysis.ollama import LocalOllamaError
+from aeyes.analysis.ollama_iterative import (
+    MAX_ITERATIVE_IMAGES,
+    LocalOllamaIterativeAnalyzer,
+)
+from aeyes.analysis.windows import AnalysisWindow
+from aeyes.video.sampler import SampledFrame
+from aeyes.video.timestamps import TimeRange
+
+
+def make_window(frame_count: int = 16) -> AnalysisWindow:
+    frames = tuple(
+        SampledFrame(
+            index=index,
+            requested_timestamp=Decimal(index) / 2,
+            timestamp=Decimal(index) / 2,
+            pts=index,
+            time_base=Fraction(1, 24),
+            width=4,
+            height=4,
+            image=np.full((4, 4, 3), index, dtype=np.uint8),
+        )
+        for index in range(frame_count)
+    )
+    return AnalysisWindow(0, TimeRange(Decimal(0), Decimal(15)), frames)
+
+
+def make_context(frame_count: int = 16) -> IterativeAnalysisContext:
+    return IterativeAnalysisContext(
+        primary_region_end=Decimal(12),
+        has_successor=True,
+        remaining_image_budget=MAX_ITERATIVE_IMAGES - frame_count,
+        request_round=1,
+    )
+
+
+def test_iterative_analyzer_sends_all_accumulated_frames_in_exact_order(monkeypatch):
+    analyzer = LocalOllamaIterativeAnalyzer()
+    captured = {}
+    monkeypatch.setattr(
+        "aeyes.analysis.ollama_iterative._encode_image",
+        lambda image, max_side, quality: f"encoded-{int(image[0, 0, 0])}",
+    )
+    raw = json.dumps({"decision": "complete", "findings": []})
+
+    def fake_request(method, path, payload=None):
+        captured["payload"] = payload
+        return {"message": {"content": raw}}
+
+    monkeypatch.setattr(analyzer, "_request_json", fake_request)
+    result = analyzer.analyze(make_window(), make_context())
+
+    payload = captured["payload"]
+    assert result == raw
+    assert payload["model"] == analyzer.model
+    assert payload["format"] == "json"
+    assert payload["options"] == {"temperature": 0}
+    assert payload["messages"][1]["images"] == [
+        f"encoded-{index}" for index in range(16)
+    ]
+    prompt = payload["messages"][1]["content"]
+    assert "Primary region ends at: 12 seconds" in prompt
+    assert "Additional-image budget remaining: 0" in prompt
+    assert "Frame 15: timestamp 7.5 seconds" in prompt
+    assert "Assess all accumulated images together" in prompt
+
+
+def test_iterative_analyzer_rejects_more_than_sixteen_frames():
+    analyzer = LocalOllamaIterativeAnalyzer()
+    with pytest.raises(LocalOllamaError, match="maximum is 16"):
+        analyzer.analyze(make_window(17), make_context(17))
+
+
+def test_iterative_analyzer_rejects_inconsistent_budget():
+    analyzer = LocalOllamaIterativeAnalyzer()
+    bad_context = IterativeAnalysisContext(
+        primary_region_end=Decimal(12),
+        has_successor=True,
+        remaining_image_budget=4,
+        request_round=0,
+    )
+    with pytest.raises(LocalOllamaError, match="budget is inconsistent"):
+        analyzer.analyze(make_window(13), bad_context)
+
+
+def test_iterative_analyzer_rejects_unexpected_response(monkeypatch):
+    analyzer = LocalOllamaIterativeAnalyzer()
+    monkeypatch.setattr(analyzer, "_request_json", lambda *args, **kwargs: {})
+    with pytest.raises(LocalOllamaError, match="missing message content"):
+        analyzer.analyze(make_window(12), make_context(12))
