@@ -41,11 +41,11 @@ class SequenceAnalyzer:
     def __init__(self, responses):
         self.responses = iter(responses)
         self.frame_counts = []
-        self.submitted_timestamps = []
+        self.submitted_timestamps = []\n        self.contexts = []
 
-    def analyze(self, window):
+    def analyze(self, window, context):
         self.frame_counts.append(len(window.frames))
-        self.submitted_timestamps.append(tuple(frame.timestamp for frame in window.frames))
+        self.submitted_timestamps.append(tuple(frame.timestamp for frame in window.frames))\n        self.contexts.append(context)
         return next(self.responses)
 
 
@@ -236,3 +236,24 @@ def test_iterative_pipeline_rejects_findings_owned_by_next_window():
         analyze_windows_iteratively(
             [first, second], analyzer, MappingFrameProvider({})
         )
+
+
+def test_iterative_pipeline_passes_exact_ownership_and_budget_context():
+    first = make_window(index=0, start="0", end="15", frame_count=12)
+    second = make_window(index=1, start="12", end="27", frame_count=12)
+    analyzer = SequenceAnalyzer(
+        [
+            {"decision": "complete", "findings": []},
+            {"decision": "complete", "findings": []},
+        ]
+    )
+
+    analyze_windows_iteratively([first, second], analyzer, MappingFrameProvider({}))
+
+    first_context, second_context = analyzer.contexts
+    assert first_context.primary_region_end == Decimal("12")
+    assert first_context.has_successor is True
+    assert first_context.remaining_image_budget == 4
+    assert first_context.request_round == 0
+    assert second_context.primary_region_end == Decimal("27")
+    assert second_context.has_successor is False
