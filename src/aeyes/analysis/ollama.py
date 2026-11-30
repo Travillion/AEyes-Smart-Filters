@@ -104,6 +104,7 @@ class LocalOllamaAnalyzer:
         image_max_side: int = DEFAULT_IMAGE_MAX_SIDE,
         jpeg_quality: int = DEFAULT_JPEG_QUALITY,
         frame_selector: FrameSelector | None = None,
+        context_length: int | None = None,
     ) -> None:
         self.base_url = _validate_local_url(base_url)
         model = model.strip()
@@ -125,12 +126,19 @@ class LocalOllamaAnalyzer:
             raise ValueError("JPEG quality must be an integer.")
         if not 1 <= jpeg_quality <= 100:
             raise ValueError("JPEG quality must be between 1 and 100.")
+        if context_length is not None and (
+            isinstance(context_length, bool)
+            or not isinstance(context_length, int)
+            or context_length < 1
+        ):
+            raise ValueError("Ollama context length must be a positive integer.")
 
         self.model = model
         self.timeout_seconds = timeout_seconds
         self.max_images = max_images
         self.image_max_side = image_max_side
         self.jpeg_quality = jpeg_quality
+        self.context_length = context_length
         self.frame_selector = frame_selector or _select_frames
         # Bypass environment-configured HTTP proxies. Requests must stay on loopback.
         self._opener = build_opener(ProxyHandler({}))
@@ -160,12 +168,16 @@ class LocalOllamaAnalyzer:
             for frame in selected_frames
         ]
 
+        options: dict[str, int | float] = {"temperature": 0}
+        if self.context_length is not None:
+            options["num_ctx"] = self.context_length
+
         payload = {
             "model": self.model,
             "stream": False,
             "format": "json",
             "keep_alive": "10m",
-            "options": {"temperature": 0},
+            "options": options,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {
