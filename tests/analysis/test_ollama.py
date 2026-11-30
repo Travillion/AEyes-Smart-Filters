@@ -146,6 +146,27 @@ def test_analyze_sends_only_selected_images_and_maps_evidence(monkeypatch) -> No
     assert findings[0].evidence_frames[0].timestamp == Decimal(2)
 
 
+
+def test_analyzer_uses_injected_frame_selector(monkeypatch) -> None:
+    frames = make_window(5).frames
+    selected = (frames[1], frames[3])
+    analyzer = LocalOllamaAnalyzer(frame_selector=lambda candidates, maximum: selected)
+    captured: dict[str, object] = {}
+
+    monkeypatch.setattr(
+        "aeyes.analysis.ollama._encode_image",
+        lambda image, max_side, quality: f"encoded-{int(image[0, 0, 0])}",
+    )
+
+    def fake_request(method, path, payload=None):
+        captured["payload"] = payload
+        return {"message": {"content": json.dumps({"findings": []})}}
+
+    monkeypatch.setattr(analyzer, "_request_json", fake_request)
+    assert analyzer.analyze(make_window()) == ()
+    assert captured["payload"]["messages"][1]["images"] == ["encoded-1", "encoded-3"]
+
+
 def test_analyze_returns_empty_without_contacting_ollama(monkeypatch) -> None:
     analyzer = LocalOllamaAnalyzer()
     monkeypatch.setattr(
