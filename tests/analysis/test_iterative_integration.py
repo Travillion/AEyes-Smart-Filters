@@ -13,14 +13,19 @@ from aeyes.video.sampler import MediaSamplingError, iter_sampled_frames
 from aeyes.video.timestamps import TimeRange
 
 
+FRAME_RATE_NUMERATOR = 24_000
+FRAME_RATE_DENOMINATOR = 1_001
+FRAME_DURATION = Decimal(FRAME_RATE_DENOMINATOR) / Decimal(FRAME_RATE_NUMERATOR)
+
+
 @pytest.fixture(scope="module")
 def short_sdr_video(tmp_path_factory):
-    """Create a tiny deterministic SDR clip; no personal movie file is needed."""
+    """Create a tiny deterministic 23.976-fps SDR clip; no movie file is needed."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         pytest.skip("FFmpeg is not installed.")
 
-    output = tmp_path_factory.mktemp("iterative-integration") / "short_sdr.mp4"
+    output = tmp_path_factory.mktemp("iterative-integration") / "short_sdr_23976.mp4"
     subprocess.run(
         [
             ffmpeg,
@@ -30,7 +35,7 @@ def short_sdr_video(tmp_path_factory):
             "-f",
             "lavfi",
             "-i",
-            "testsrc2=size=320x180:rate=24:duration=6",
+            "testsrc2=size=320x180:rate=24000/1001:duration=6",
             "-an",
             "-c:v",
             "libx264",
@@ -146,6 +151,13 @@ def test_real_video_iterative_pipeline_extracts_and_resubmits_additional_evidenc
     assert added_timestamp >= Decimal("1.27")
     assert added_timestamp < Decimal("1.5")
 
+    # 1.27s falls between frames 30 and 31 at 24000/1001 fps.
+    # The sampler must select frame 31, not round to a nominal 24-fps time.
+    expected_timestamp = (
+        Decimal(31 * FRAME_RATE_DENOMINATOR) / Decimal(FRAME_RATE_NUMERATOR)
+    )
+    assert added_timestamp == expected_timestamp
+
     assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
     assert len(result.findings) == 1
     finding = result.findings[0]
@@ -169,8 +181,8 @@ def test_real_video_provider_reports_timestamp_beyond_video_duration(short_sdr_v
 
 
 def test_real_video_provider_duplicate_decoded_frame_is_rejected(short_sdr_video):
-    # 1.49 is not one of the initial 2-fps sample targets, but the first
-    # decoded frame at or after it is 1.5s, which is already in the evidence.
+    # 1.49s resolves to the same 23.976-fps frame selected by the initial
+    # 1.5s sampling target (frame 36 at 1.5015s).
     window = make_window(short_sdr_video)
     with pytest.raises(AnalyzerResponseError, match="duplicates an already-sampled"):
         analyze_windows_iteratively(
@@ -178,3 +190,27 @@ def test_real_video_provider_duplicate_decoded_frame_is_rejected(short_sdr_video
             RequestOnlyAnalyzer(1.49),
             PyAVAdditionalFrameProvider(short_sdr_video),
         )
+
+
+def test_initial_sample_timestamps_preserve_23976_frame_cadence(short_sdr_video):
+    frames = tuple(
+        iter_sampled_frames(
+            short_sdr_video,
+            TimeRange(Decimal("0"), Decimal("6")),
+            sample_rate=2,
+            decoder="software",
+        )
+    )
+
+    assert len(frames) == 12
+    for frame in frames:
+        expected_timestamp = (
+            Decimal(frame.pts * frame.time_base.numerator)
+            / Decimal(frame.time_base.denominator)
+        )
+        assert frame.timestamp == expected_timestamp
+
+    assert all(
+        earlier.timestamp < later.timestamp
+        for earlier, later in zip(frames, frames[1:])
+    )
