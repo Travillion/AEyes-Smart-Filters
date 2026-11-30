@@ -108,6 +108,9 @@ class ConsoleTrace:
             observations = payload.get("observations", [])
             print(f"  Handoff outcome: {len(observations)} deferred observation(s).")
 
+        if decision != AnalysisDecision.REQUEST_MORE.value:
+            print("  No additional frames requested in this round.")
+
         self.rounds.append(record)
 
     def record_extraction(
@@ -342,10 +345,14 @@ def main() -> int:
     print("FINAL RESULT")
     print(f"Decision: {final.decision.value}")
     print(f"Model rounds: {len(trace.rounds)}")
-    print(
-        "Additional frames extracted: "
-        f"{sum(len(item['frames']) for item in trace.extractions)}"
+    requested_frames = sum(
+        request["frame_count"]
+        for model_round in trace.rounds
+        for request in model_round["requests"]
     )
+    extracted_frames = sum(len(item["frames"]) for item in trace.extractions)
+    print(f"Additional frames requested: {requested_frames}")
+    print(f"Additional frames extracted: {extracted_frames}")
     print(f"Confirmed findings: {len(final.findings)}")
     print(f"Uncertain candidates for review: {len(final.candidates)}")
     print(f"Deferred observations: {len(final.observations)}")
