@@ -370,7 +370,7 @@ def test_suspicious_fallback_skips_targets_that_decode_to_sampled_frames():
     frames = list(window.frames)
     # Keep exactly 12 initially selected frames, with a sampled PTS 1 ms
     # after the +0.25s fallback target from the suspicious 1.6s frame.
-    frames[4] = make_frame(99, "1.851")
+    frames[5] = make_frame(99, "1.851")
     window = AnalysisWindow(
         index=window.index,
         time_range=window.time_range,
