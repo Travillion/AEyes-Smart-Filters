@@ -88,6 +88,9 @@ def test_iterative_analyzer_sends_all_accumulated_frames_in_exact_order(monkeypa
     assert "A shot change is not automatically clear or context_only" in normalized_prompt
     assert "total frame_count across" in ITERATIVE_SYSTEM_PROMPT
     assert "Already-sampled timestamps (do not request these again)" in prompt
+    assert "roughly 250–500 ms" in " ".join(ITERATIVE_SYSTEM_PROMPT.split())
+    assert "This is a preference, not a hard minimum" in " ".join(ITERATIVE_SYSTEM_PROMPT.split())
+    assert "1–50 ms away" in " ".join(ITERATIVE_SYSTEM_PROMPT.split())
     assert "Evaluate every later frame independently" not in ITERATIVE_SYSTEM_PROMPT
     assert "frame_indices" in ITERATIVE_SYSTEM_PROMPT
     assert "evidence_frame_indices" not in ITERATIVE_SYSTEM_PROMPT
