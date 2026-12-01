@@ -314,7 +314,7 @@ def _reason_indicates_unresolved_exposure(reason):
     text = " ".join(reason.casefold().split())
     anatomy = (
         "topless", "bare chest", "bare breast", "breast visibility",
-        "visible breast", "exposed breast", "genital", "buttock",
+        "visible breast", "exposed breast", "chest appears bare", "genital", "buttock",
     )
     uncertainty = (
         "difficult to confirm", "hard to confirm", "cannot confirm",
