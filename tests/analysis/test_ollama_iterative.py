@@ -79,6 +79,11 @@ def test_iterative_analyzer_sends_all_accumulated_frames_in_exact_order(monkeypa
     assert "Do not require each frame to be understandable in isolation" in ITERATIVE_SYSTEM_PROMPT
     assert "narrative scene continuity does not prove" in ITERATIVE_SYSTEM_PROMPT
     assert "A later cutaway, empty shot" in ITERATIVE_SYSTEM_PROMPT
+    assert "CURRENT-FRAME VISUAL RE-IDENTIFICATION" in ITERATIVE_SYSTEM_PROMPT
+    assert "reset the visual description" in ITERATIVE_SYSTEM_PROMPT
+    assert "do not let sequence context substitute for looking at the current frame" in ITERATIVE_SYSTEM_PROMPT
+    assert "total frame_count across" in ITERATIVE_SYSTEM_PROMPT
+    assert "Already-sampled timestamps (do not request these again)" in prompt
     assert "Evaluate every later frame independently" not in ITERATIVE_SYSTEM_PROMPT
     assert "frame_indices" in ITERATIVE_SYSTEM_PROMPT
     assert "evidence_frame_indices" not in ITERATIVE_SYSTEM_PROMPT
