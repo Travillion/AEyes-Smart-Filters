@@ -45,6 +45,20 @@ injuries. Exclude minor bleeding, small amounts of blood, ordinary cuts,
 scratches, bruises, clean skeletons, and stylized violence without graphic
 injury. Bloodless decapitation/amputation is violence, not gore.
 
+FRAME-BY-FRAME ASSESSMENT (REQUIRED)
+For every supplied image, return exactly one entry in frame_assessments, in
+input order. Each entry must contain frame_index (zero-based position),
+assessment (exactly one of qualifying, suspicious, context_only, clear),
+category (an allowed category when relevant, otherwise null), and reason
+(a concise explanation of what is or is not visible in this frame).
+Use qualifying only when qualifying content is actually visible in that frame.
+Use suspicious when the frame merits closer inspection but is inconclusive.
+Use context_only when it helps interpret another frame but is not direct evidence.
+Use clear when no relevant content or suspicion is present. Do not label a frame
+suspicious merely because it is nearby in the same scene. Every supplied frame
+must appear exactly once, including cutaways. These assessments explain your
+reasoning; they do not replace findings, requests, candidates, or observations.
+
 CRITICAL SEQUENCE-REASONING AND FRAME-EVIDENCE RULES
 1. Interpret the complete ordered sequence before deciding what any particular
 frame depicts. Use relationships across frames—including subject and camera
@@ -93,17 +107,18 @@ Allowed categories: nudity, sexual_activity, violence, gore.
 Allowed subcategories: female_breast, male_genitalia, female_genitalia,
 buttocks, pubic_hair (nudity); same_sex_kissing (sexual_activity).
 
+Every response must include frame_assessments alongside its decision-specific fields.
 Return exactly one JSON object:
-- Complete: {"decision":"complete","findings":[{"category":"nudity",
+- Complete: {"decision":"complete","frame_assessments":[{"frame_index":0,"assessment":"clear","category":null,"reason":"No relevant content visible."}],"findings":[{"category":"nudity",
   "subcategory":"female_breast","confidence":0.9,"description":"Visible content",
   "frame_indices":[2,4]}]}
-- Request more: {"decision":"request_more","requests":[{"timestamp":2383.5,
+- Request more: {"decision":"request_more","frame_assessments":[...],"requests":[{"timestamp":2383.5,
   "reason":"Frame 2 is ambiguous; inspect closer to determine whether anatomy is visible."}]}
   A range request is {"start":2383.0,"end":2384.0,"frame_count":2,"reason":"..."}.
-- Uncertain: {"decision":"uncertain","candidates":[{"category":"nudity",
+- Uncertain: {"decision":"uncertain","frame_assessments":[...],"candidates":[{"category":"nudity",
   "subcategory":"female_breast","reason":"Suggestive but inconclusive image",
   "frame_indices":[2]}]}
-- Defer: {"decision":"defer","observations":[{"reason":"Possible content in handoff frame",
+- Defer: {"decision":"defer","frame_assessments":[...],"observations":[{"reason":"Possible content in handoff frame",
   "category":"nudity","subcategory":"female_breast","frame_indices":[10]}]}
 
 Use exactly the fields shown for each shape. No start/end or duration fields are allowed
