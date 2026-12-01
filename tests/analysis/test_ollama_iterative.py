@@ -82,6 +82,9 @@ def test_iterative_analyzer_sends_all_accumulated_frames_in_exact_order(monkeypa
     assert "CURRENT-FRAME VISUAL RE-IDENTIFICATION" in ITERATIVE_SYSTEM_PROMPT
     assert "reset the visual description" in ITERATIVE_SYSTEM_PROMPT
     assert "do not let sequence context substitute for looking at the current frame" in ITERATIVE_SYSTEM_PROMPT
+    assert "Do not copy a previous frame's subject description forward." in ITERATIVE_SYSTEM_PROMPT
+    assert "If a person or object is no longer visible, do not describe it as still present." in ITERATIVE_SYSTEM_PROMPT
+    assert "A shot change is not automatically clear or context_only" in ITERATIVE_SYSTEM_PROMPT
     assert "total frame_count across" in ITERATIVE_SYSTEM_PROMPT
     assert "Already-sampled timestamps (do not request these again)" in prompt
     assert "Evaluate every later frame independently" not in ITERATIVE_SYSTEM_PROMPT
