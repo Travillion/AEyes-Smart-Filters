@@ -364,3 +364,38 @@ def test_iterative_pipeline_passes_exact_ownership_and_budget_context():
     assert first_context.request_round == 0
     assert second_context.primary_region_end == Decimal("27")
     assert second_context.has_successor is False
+
+def test_suspicious_fallback_skips_targets_that_decode_to_sampled_frames():
+    window = make_window(frame_count=12)
+    window = AnalysisWindow(
+        index=window.index,
+        time_range=window.time_range,
+        frames=tuple(sorted(
+            (*window.frames, make_frame(99, "1.851")),
+            key=lambda frame: frame.timestamp,
+        )),
+    )
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "complete",
+            "frame_assessments": frame_assessments(13, suspicious_index=3),
+            "findings": [],
+        },
+        {
+            "decision": "complete",
+            "frame_assessments": frame_assessments(14),
+            "findings": [],
+        },
+    ])
+    provider = MappingFrameProvider({
+        Decimal("1.35"): [make_frame(100, "1.4")],
+    })
+
+    result = analyze_windows_iteratively([window], analyzer, provider)
+
+    # The +0.25s target is 1.850s, just before the sampled 1.851s PTS.
+    # Since extraction chooses the first frame at/after a target, that target
+    # would decode to the already-sampled 1.851s frame and must be skipped.
+    assert [request.timestamp for request in provider.calls] == [Decimal("1.35")]
+    assert analyzer.frame_counts == [13, 14]
+    assert result.candidates == ()
