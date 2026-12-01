@@ -141,11 +141,29 @@ class ConsoleTrace:
         assessments = payload.get("frame_assessments", []) if isinstance(payload, dict) else []
         if isinstance(assessments, list):
             print(f"Frame-by-frame assessment: {len(assessments)} entr(y/ies)")
+            if len(assessments) != len(window.frames):
+                print(
+                    f"  WARNING: expected exactly {len(window.frames)} assessments "
+                    f"for supplied images; received {len(assessments)}."
+                )
             for item in assessments:
                 if not isinstance(item, dict):
                     print("  FRAME ASSESSMENT: malformed entry")
                     continue
-                print(f"  Frame {item.get('frame_index', '?')}: {item.get('assessment', 'UNSPECIFIED')} [{item.get('category') or 'no category'}] — {item.get('reason', '')}")
+                frame_index = item.get("frame_index")
+                timestamp = (
+                    f" @ {window.frames[frame_index].timestamp}s"
+                    if isinstance(frame_index, int)
+                    and not isinstance(frame_index, bool)
+                    and 0 <= frame_index < len(window.frames)
+                    else ""
+                )
+                print(
+                    f"  Frame {frame_index if frame_index is not None else '?'}"
+                    f"{timestamp}: {item.get('assessment', 'UNSPECIFIED')} "
+                    f"[{item.get('category') or 'no category'}] — "
+                    f"{item.get('reason', '')}"
+                )
         else:
             print("Frame-by-frame assessment: MISSING OR MALFORMED")
         print(
