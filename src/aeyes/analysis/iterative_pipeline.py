@@ -367,7 +367,7 @@ def _requests_for_suspicious_frames(suspicious, frames, window, remaining_budget
         selected.append(request)
         centers.remove(center)
         sampled.add(request.timestamp)
-    return tuple(selected)
+    return tuple(sorted(selected, key=lambda request: request.timestamp))
 
 
 def _preserve_suspicious_candidates(response, suspicious, frames):
