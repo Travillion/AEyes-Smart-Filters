@@ -208,7 +208,7 @@ def test_extra_out_of_range_frame_assessment_is_ignored_without_shifting_real_fr
         {"decision": "complete", "findings": []},
     ])
     provider = MappingFrameProvider({
-        Decimal("2.25"): [make_frame(100, "2.2")],
+        Decimal("2.25"): [make_frame(100, "2.3")],
     })
 
     result = analyze_windows_iteratively([window], analyzer, provider)
