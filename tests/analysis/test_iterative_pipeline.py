@@ -89,11 +89,9 @@ def test_iterative_pipeline_selects_initial_twelve_and_resubmits_all_evidence():
                     {
                         "category": "nudity",
                         "subcategory": "female_breast",
-                        "start": 8.2,
-                        "end": 8.8,
                         "confidence": 0.9,
                         "description": "Majority of the breast is visible.",
-                        "evidence_frame_indices": [7, 8, 12],
+                        "frame_indices": [7, 8, 12],
                     }
                 ],
             },
@@ -132,8 +130,6 @@ def test_iterative_pipeline_keeps_uncertain_candidates_separate_from_findings():
                     {
                         "category": "nudity",
                         "subcategory": "buttocks",
-                        "start": 4,
-                        "end": 5,
                         "reason": "Low-light image leaves anatomy unclear.",
                     }
                 ],
@@ -158,8 +154,6 @@ def test_iterative_pipeline_preserves_deferred_observations_and_final_window():
                 "decision": "defer",
                 "observations": [
                     {
-                        "start": 12.2,
-                        "end": 14,
                         "reason": "Possible event begins in the handoff overlap.",
                         "category": "gore",
                     }
@@ -224,8 +218,6 @@ def test_iterative_pipeline_rejects_findings_owned_by_next_window():
                 "findings": [
                     {
                         "category": "gore",
-                        "start": 12.1,
-                        "end": 13,
                         "confidence": 0.8,
                         "description": "Graphic injury begins in the handoff region.",
                     }
