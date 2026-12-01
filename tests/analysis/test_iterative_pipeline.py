@@ -131,6 +131,7 @@ def test_iterative_pipeline_keeps_uncertain_candidates_separate_from_findings():
                         "category": "nudity",
                         "subcategory": "buttocks",
                         "reason": "Low-light image leaves anatomy unclear.",
+                        "frame_indices": [7],
                     }
                 ],
             }
@@ -210,7 +211,7 @@ def test_iterative_pipeline_rejects_invalid_frame_provider_results(
 
 
 def test_iterative_pipeline_rejects_findings_owned_by_next_window():
-    first = make_window(index=0, start="0", end="15", frame_count=12)
+    first = make_window(index=0, start="0", end="15", frame_count=30)
     second = make_window(index=1, start="12", end="27", frame_count=12)
     analyzer = SequenceAnalyzer(
         [
