@@ -161,14 +161,11 @@ def analyze_windows_iteratively(
 
             new_frames: list[SampledFrame] = []
             for request in parsed.requests:
-                extracted = tuple(frame_provider.extract(window, request))
-                _validate_extracted_frames(
-                    extracted,
-                    request,
-                    window,
-                    tuple(frame.timestamp for frame in frames) + tuple(
-                        frame.timestamp for frame in new_frames
-                    ),
+                already_sampled = tuple(frame.timestamp for frame in frames) + tuple(
+                    frame.timestamp for frame in new_frames
+                )
+                extracted = _extract_request_with_duplicate_recovery(
+                    frame_provider, window, request, already_sampled
                 )
                 new_frames.extend(extracted)
 
@@ -187,6 +184,55 @@ def analyze_windows_iteratively(
             request_round += 1
 
     return IterativePipelineResult(tuple(results))
+
+
+
+def _extract_request_with_duplicate_recovery(
+    frame_provider: AdditionalFrameProvider,
+    window: AnalysisWindow,
+    request: FrameRequest,
+    already_sampled: tuple[Decimal, ...],
+) -> tuple[SampledFrame, ...]:
+    """Retry a timestamp request at a nearby useful offset if decoding duplicates evidence.
+
+    The decoder selects the first presentation frame at or after a target, so
+    two distinct targets can resolve to the same actual frame. Only this
+    recoverable duplicate condition triggers retries; malformed provider
+    results and range requests retain their strict validation behavior.
+    """
+    extracted = tuple(frame_provider.extract(window, request))
+    try:
+        _validate_extracted_frames(extracted, request, window, already_sampled)
+        return extracted
+    except AnalyzerResponseError as exc:
+        if request.timestamp is None or "duplicates an already-sampled timestamp" not in str(exc):
+            raise
+
+    sampled = set(already_sampled)
+    offsets = (Decimal("-0.25"), Decimal("0.25"), Decimal("-0.5"), Decimal("0.5"))
+    for offset in offsets:
+        target = request.timestamp + offset
+        if not window.start <= target < window.end or target in sampled:
+            continue
+        # Avoid retry targets that the first-at-or-after decoder is likely to
+        # resolve to an already-sampled presentation timestamp.
+        if any(
+            Decimal(0) <= timestamp - target <= FRAME_DEDUPLICATION_WINDOW_SECONDS
+            for timestamp in sampled
+        ):
+            continue
+        retry = replace(request, timestamp=target)
+        extracted = tuple(frame_provider.extract(window, retry))
+        try:
+            _validate_extracted_frames(extracted, retry, window, already_sampled)
+            return extracted
+        except AnalyzerResponseError as exc:
+            if "duplicates an already-sampled timestamp" not in str(exc):
+                raise
+    raise AnalyzerResponseError(
+        "Additional frame request decoded to an already-sampled frame, and nearby retries "
+        "did not produce unique evidence."
+    )
 
 
 def _suspicious_assessments(raw_response, window, primary_end):
