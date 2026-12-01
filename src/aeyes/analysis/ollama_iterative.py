@@ -113,3 +113,112 @@ to the exact supplied image list. A complete response with an empty findings lis
 means no qualifying or suspicious content was identified. If uncertainty could be
 resolved with more images, request them rather than prematurely completing.
 JSON only."""
+
+
+
+class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
+    """Analyze every accumulated frame with the local Ollama vision model."""
+
+    def __init__(
+        self,
+        base_url: str = DEFAULT_OLLAMA_URL,
+        model: str = DEFAULT_MODEL,
+        timeout_seconds: float = 600,
+        max_images: int = MAX_ITERATIVE_IMAGES,
+        image_max_side: int = DEFAULT_IMAGE_MAX_SIDE,
+        jpeg_quality: int = DEFAULT_JPEG_QUALITY,
+    ) -> None:
+        if max_images != MAX_ITERATIVE_IMAGES:
+            raise ValueError(
+                f"Iterative Ollama analysis requires max_images={MAX_ITERATIVE_IMAGES}."
+            )
+        super().__init__(
+            base_url=base_url,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            max_images=max_images,
+            image_max_side=image_max_side,
+            jpeg_quality=jpeg_quality,
+        )
+
+    def analyze(
+        self,
+        window: AnalysisWindow,
+        context: IterativeAnalysisContext,
+    ) -> str:
+        """Return the raw model response for the exact ordered evidence sequence."""
+        frame_count = len(window.frames)
+        if frame_count == 0:
+            raise LocalOllamaError("Iterative analysis requires at least one sampled frame.")
+        if frame_count > MAX_ITERATIVE_IMAGES:
+            raise LocalOllamaError(
+                f"Iterative analysis supports a maximum is {MAX_ITERATIVE_IMAGES} images."
+            )
+        if not isinstance(context, IterativeAnalysisContext):
+            raise LocalOllamaError("Iterative analysis context has an invalid type.")
+        if (
+            isinstance(context.remaining_image_budget, bool)
+            or not isinstance(context.remaining_image_budget, int)
+            or context.remaining_image_budget != MAX_ITERATIVE_IMAGES - frame_count
+        ):
+            raise LocalOllamaError("Iterative image budget is inconsistent with supplied frames.")
+        if (
+            isinstance(context.request_round, bool)
+            or not isinstance(context.request_round, int)
+            or not 0 <= context.request_round <= MAX_ADDITIONAL_ROUNDS
+        ):
+            raise LocalOllamaError("Iterative request round is outside the supported range.")
+        if not isinstance(context.has_successor, bool):
+            raise LocalOllamaError("Iterative successor flag must be a boolean.")
+        if not context.primary_region_end.is_finite():
+            raise LocalOllamaError("Primary-region boundary must be finite.")
+        if not window.start < context.primary_region_end <= window.end:
+            raise LocalOllamaError("Primary-region boundary must be inside the analysis window.")
+
+        frame_lines = [
+            f"- Frame {index}: timestamp {frame.timestamp} seconds"
+            for index, frame in enumerate(window.frames)
+        ]
+        user_prompt = (
+            "Analyze the complete ordered sequence of accumulated movie frames. "
+            "Use temporal context across all images to interpret ambiguous frames, "
+            "then cite only frames where qualifying content is actually visible.\n\n"
+            f"Window: {window.start} to {window.end} seconds on the original movie timeline.\n"
+            f"Primary region ends at: {context.primary_region_end} seconds.\n"
+            f"Has successor window: {str(context.has_successor).lower()}.\n"
+            f"Additional-image budget remaining: {context.remaining_image_budget}.\n"
+            f"Request round: {context.request_round}.\n"
+            f"Assess all accumulated images together. The following {frame_count} "
+            "images are attached in this exact order:\n"
+            + "\n".join(frame_lines)
+            + "\n\nReturn exactly one JSON object using the system response contract."
+        )
+        encoded_images = [
+            _encode_image(frame.image, self.image_max_side, self.jpeg_quality)
+            for frame in window.frames
+        ]
+        payload = {
+            "model": self.model,
+            "stream": False,
+            "format": "json",
+            "keep_alive": "10m",
+            "options": {"temperature": 0},
+            "messages": [
+                {"role": "system", "content": ITERATIVE_SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": user_prompt,
+                    "images": encoded_images,
+                },
+            ],
+        }
+        response = self._request_json("POST", "/api/chat", payload)
+        try:
+            content = response["message"]["content"]
+        except (KeyError, TypeError) as exc:
+            raise LocalOllamaError(
+                "Ollama returned an unexpected response: missing message content."
+            ) from exc
+        if not isinstance(content, str):
+            raise LocalOllamaError("Ollama returned non-text message content.")
+        return content
