@@ -73,6 +73,11 @@ def test_iterative_analyzer_sends_all_accumulated_frames_in_exact_order(monkeypa
     assert "Additional-image budget remaining: 0" in prompt
     assert "Frame 15: timestamp 7.5 seconds" in prompt
     assert "Assess all accumulated images together" in " ".join(prompt.split())
+    from aeyes.analysis.ollama_iterative import ITERATIVE_SYSTEM_PROMPT
+    assert "Never infer a start time, end time, duration" in ITERATIVE_SYSTEM_PROMPT
+    assert "Evaluate every later frame independently" in ITERATIVE_SYSTEM_PROMPT
+    assert "frame_indices" in ITERATIVE_SYSTEM_PROMPT
+    assert "evidence_frame_indices" not in ITERATIVE_SYSTEM_PROMPT
 
 
 def test_iterative_analyzer_rejects_more_than_sixteen_frames():
