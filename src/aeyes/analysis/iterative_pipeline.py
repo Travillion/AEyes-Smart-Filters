@@ -29,6 +29,12 @@ from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
 
 
+# Additional extraction selects the first decoded frame at or after its target.
+# Keep fallback targets at least 50 ms before an already-sampled frame so a
+# target just before that frame does not decode to the same presentation frame.
+FRAME_DEDUPLICATION_WINDOW_SECONDS = Decimal("0.05")
+
+
 @dataclass(frozen=True)
 class WindowAnalysisResult:
     """Final validated v2 outcome for one analysis window."""
@@ -240,14 +246,24 @@ def _requests_for_suspicious_frames(suspicious, frames, window, remaining_budget
         center = evidence.timestamp
         for offset in offsets:
             target = center + offset
-            if window.start <= target < window.end and target not in sampled:
-                requests.append(FrameRequest(
-                    reason=f"Investigate suspicious {category.value} frame at {center}s: {reason}",
-                    timestamp=target,
-                ))
-                sampled.add(target)
-                if len(requests) == remaining_budget:
-                    return tuple(requests)
+            if not window.start <= target < window.end or target in sampled:
+                continue
+            # The provider selects the first decoded frame at or after target.
+            # A target just before a sampled PTS can therefore decode to that
+            # exact same frame even though the requested Decimal differs.
+            if any(
+                Decimal(0) <= sampled_timestamp - target
+                <= FRAME_DEDUPLICATION_WINDOW_SECONDS
+                for sampled_timestamp in sampled
+            ):
+                continue
+            requests.append(FrameRequest(
+                reason=f"Investigate suspicious {category.value} frame at {center}s: {reason}",
+                timestamp=target,
+            ))
+            sampled.add(target)
+            if len(requests) == remaining_budget:
+                return tuple(requests)
     return tuple(requests)
 
 
