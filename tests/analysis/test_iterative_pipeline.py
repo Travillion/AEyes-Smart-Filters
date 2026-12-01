@@ -203,18 +203,18 @@ def test_extra_out_of_range_frame_assessment_is_ignored_without_shifting_real_fr
         {
             "decision": "request_more",
             "frame_assessments": assessments,
-            "requests": [{"timestamp": 2.1, "reason": "Inspect a potentially ambiguous moment."}],
+            "requests": [{"timestamp": 2.25, "reason": "Inspect a potentially ambiguous moment."}],
         },
         {"decision": "complete", "findings": []},
     ])
     provider = MappingFrameProvider({
-        Decimal("2.1"): [make_frame(100, "2.2")],
+        Decimal("2.25"): [make_frame(100, "2.2")],
     })
 
     result = analyze_windows_iteratively([window], analyzer, provider)
 
     assert analyzer.frame_counts == [12, 13]
-    assert [request.timestamp for request in provider.calls] == [Decimal("2.1")]
+    assert [request.timestamp for request in provider.calls] == [Decimal("2.25")]
     assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
 
 
