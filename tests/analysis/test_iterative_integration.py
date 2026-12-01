@@ -109,20 +109,22 @@ class RequestThenCompleteAnalyzer:
         }
 
 
-class RequestOnlyAnalyzer:
+class DuplicateRequestThenCompleteAnalyzer:
     def __init__(self, timestamp):
         self.timestamp = timestamp
+        self.calls = 0
 
     def analyze(self, window, context):
-        return {
-            "decision": "request_more",
-            "requests": [
-                {
+        self.calls += 1
+        if self.calls == 1:
+            return {
+                "decision": "request_more",
+                "requests": [{
                     "timestamp": self.timestamp,
                     "reason": "Check the requested timestamp.",
-                }
-            ],
-        }
+                }],
+            }
+        return {"decision": "complete", "findings": []}
 
 
 def test_real_video_iterative_pipeline_extracts_and_resubmits_additional_evidence(
@@ -177,16 +179,21 @@ def test_real_video_provider_reports_timestamp_beyond_video_duration(short_sdr_v
         )
 
 
-def test_real_video_provider_duplicate_decoded_frame_is_rejected(short_sdr_video):
+def test_real_video_provider_duplicate_decoded_frame_retries_successfully(short_sdr_video):
     # 1.49s resolves to the same 23.976-fps frame selected by the initial
-    # 1.5s sampling target (frame 36 at 1.5015s).
+    # 1.5s sampling target (frame 36 at 1.5015s). The pipeline should retry
+    # at a nearby timestamp and submit genuinely new evidence.
     window = make_window(short_sdr_video)
-    with pytest.raises(AnalyzerResponseError, match="duplicates an already-sampled"):
-        analyze_windows_iteratively(
-            [window],
-            RequestOnlyAnalyzer(1.49),
-            PyAVAdditionalFrameProvider(short_sdr_video),
-        )
+    analyzer = DuplicateRequestThenCompleteAnalyzer(Decimal("1.49"))
+    result = analyze_windows_iteratively(
+        [window],
+        analyzer,
+        PyAVAdditionalFrameProvider(short_sdr_video),
+    )
+
+    assert analyzer.calls == 2
+    assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
+    assert result.candidates == ()
 
 
 def test_initial_sample_timestamps_preserve_23976_frame_cadence(short_sdr_video):
