@@ -10,6 +10,7 @@ from aeyes.analysis.iterative import (
     MAX_ADDITIONAL_ROUNDS,
     AnalysisDecision,
     DeferredObservation,
+    FrameFinding,
     FrameRequest,
     IterativeAnalysisResponse,
     UncertainCandidate,
@@ -20,7 +21,6 @@ from aeyes.analysis.iterative_protocol import (
     IterativeAnalysisContext,
     IterativeAnalyzer,
 )
-from aeyes.analysis.models import Finding
 from aeyes.analysis.response import AnalyzerResponseError
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
@@ -41,7 +41,7 @@ class IterativePipelineResult:
     windows: tuple[WindowAnalysisResult, ...]
 
     @property
-    def findings(self) -> tuple[Finding, ...]:
+    def findings(self) -> tuple[FrameFinding, ...]:
         return tuple(
             finding
             for result in self.windows
