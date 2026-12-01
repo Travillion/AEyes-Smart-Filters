@@ -190,15 +190,50 @@ def test_invalid_overlapping_oversized_request_falls_back_to_suspicious_sampling
     assert result.candidates == ()
 
 
-def test_frame_assessments_must_match_supplied_images_exactly():
+def test_extra_out_of_range_frame_assessment_is_ignored_without_shifting_real_frames():
     window = make_window(frame_count=12)
+    assessments = frame_assessments(12)
+    assessments.append({
+        "frame_index": 12,
+        "assessment": "clear",
+        "category": None,
+        "reason": "Extra hallucinated frame not present in the supplied images.",
+    })
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "request_more",
+            "frame_assessments": assessments,
+            "requests": [{"timestamp": 2.1, "reason": "Inspect a potentially ambiguous moment."}],
+        },
+        {"decision": "complete", "findings": []},
+    ])
+    provider = MappingFrameProvider({
+        Decimal("2.1"): [make_frame(100, "2.2")],
+    })
+
+    result = analyze_windows_iteratively([window], analyzer, provider)
+
+    assert analyzer.frame_counts == [12, 13]
+    assert [request.timestamp for request in provider.calls] == [Decimal("2.1")]
+    assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
+
+
+def test_frame_assessments_must_cover_every_supplied_image_exactly_once():
+    window = make_window(frame_count=12)
+    assessments = frame_assessments(11)
+    assessments.append({
+        "frame_index": 12,
+        "assessment": "clear",
+        "category": None,
+        "reason": "Extra hallucinated frame cannot replace a missing supplied frame.",
+    })
     analyzer = SequenceAnalyzer([{
         "decision": "complete",
-        "frame_assessments": frame_assessments(14),
+        "frame_assessments": assessments,
         "findings": [],
     }])
 
-    with pytest.raises(AnalyzerResponseError, match="exactly 12 entries"):
+    with pytest.raises(AnalyzerResponseError, match="missing"):
         analyze_windows_iteratively([window], analyzer, MappingFrameProvider({}))
 
 
