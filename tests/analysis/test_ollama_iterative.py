@@ -64,6 +64,7 @@ def test_iterative_analyzer_sends_all_accumulated_frames_in_exact_order(monkeypa
     assert result == raw
     assert payload["model"] == analyzer.model
     assert payload["format"] == "json"
+    assert payload["think"] is False
     assert payload["options"] == {"temperature": 0}
     assert payload["messages"][1]["images"] == [
         f"encoded-{index}" for index in range(16)
@@ -127,4 +128,27 @@ def test_iterative_analyzer_rejects_unexpected_response(monkeypatch):
     analyzer = LocalOllamaIterativeAnalyzer()
     monkeypatch.setattr(analyzer, "_request_json", lambda *args, **kwargs: {})
     with pytest.raises(LocalOllamaError, match="missing message content"):
+        analyzer.analyze(make_window(12), make_context(12))
+
+
+
+def test_iterative_analyzer_reports_metadata_for_empty_model_content(monkeypatch):
+    analyzer = LocalOllamaIterativeAnalyzer()
+    monkeypatch.setattr(
+        "aeyes.analysis.ollama_iterative._encode_image",
+        lambda image, max_side, quality: "encoded",
+    )
+    monkeypatch.setattr(
+        analyzer,
+        "_request_json",
+        lambda *args, **kwargs: {
+            "message": {"content": "", "thinking": "internal reasoning"},
+            "done_reason": "stop",
+            "eval_count": 4,
+        },
+    )
+    with pytest.raises(
+        LocalOllamaError,
+        match=r"empty assistant response.*done_reason=stop.*eval_count=4.*thinking_chars=18",
+    ):
         analyzer.analyze(make_window(12), make_context(12))
