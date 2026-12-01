@@ -367,23 +367,24 @@ def test_iterative_pipeline_passes_exact_ownership_and_budget_context():
 
 def test_suspicious_fallback_skips_targets_that_decode_to_sampled_frames():
     window = make_window(frame_count=12)
+    frames = list(window.frames)
+    # Keep exactly 12 initially selected frames, with a sampled PTS 1 ms
+    # after the +0.25s fallback target from the suspicious 1.6s frame.
+    frames[4] = make_frame(99, "1.851")
     window = AnalysisWindow(
         index=window.index,
         time_range=window.time_range,
-        frames=tuple(sorted(
-            (*window.frames, make_frame(99, "1.851")),
-            key=lambda frame: frame.timestamp,
-        )),
+        frames=tuple(sorted(frames, key=lambda frame: frame.timestamp)),
     )
     analyzer = SequenceAnalyzer([
         {
             "decision": "complete",
-            "frame_assessments": frame_assessments(13, suspicious_index=3),
+            "frame_assessments": frame_assessments(12, suspicious_index=3),
             "findings": [],
         },
         {
             "decision": "complete",
-            "frame_assessments": frame_assessments(14),
+            "frame_assessments": frame_assessments(13),
             "findings": [],
         },
     ])
@@ -393,13 +394,11 @@ def test_suspicious_fallback_skips_targets_that_decode_to_sampled_frames():
 
     result = analyze_windows_iteratively([window], analyzer, provider)
 
-    # The +0.25s target is 1.850s, just before the sampled 1.851s PTS.
-    # Since extraction chooses the first frame at/after a target, that target
-    # would decode to the already-sampled 1.851s frame and must be skipped.
+    # The +0.25s target is 1.850s, just before sampled 1.851s. It is
+    # skipped; the -0.25s target at 1.35s supplies genuinely new evidence.
     assert [request.timestamp for request in provider.calls] == [Decimal("1.35")]
-    assert analyzer.frame_counts == [13, 14]
+    assert analyzer.frame_counts == [12, 13]
     assert result.candidates == ()
-
 
 
 def test_timestamp_request_retries_at_a_new_offset_when_decoder_returns_duplicate():
