@@ -174,7 +174,7 @@ def test_real_video_provider_reports_timestamp_beyond_video_duration(short_sdr_v
     with pytest.raises(MediaSamplingError, match="Video ended before a frame could be extracted"):
         analyze_windows_iteratively(
             [window],
-            RequestOnlyAnalyzer(7.0),
+            DuplicateRequestThenCompleteAnalyzer(Decimal("7.0")),
             PyAVAdditionalFrameProvider(short_sdr_video),
         )
 
