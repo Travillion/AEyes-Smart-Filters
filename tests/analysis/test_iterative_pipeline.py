@@ -422,6 +422,7 @@ def test_timestamp_request_retries_at_a_new_offset_when_decoder_returns_duplicat
         Decimal("1.85"): [make_frame(100, "1.851")],
         # The earlier retry target also resolves to the same sampled frame.
         Decimal("1.60"): [make_frame(102, "1.851")],
+        Decimal("1.35"): [make_frame(103, "1.851")],
         Decimal("2.35"): [make_frame(101, "2.36")],
     })
 
