@@ -7,6 +7,8 @@ from pathlib import Path
 import sys
 from typing import Any
 
+from PIL import Image, ImageDraw
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
@@ -24,6 +26,9 @@ from aeyes.video.timestamps import TimeRange  # noqa: E402
 
 
 DEFAULT_MODEL = "gemma4:12b"
+CONTACT_SHEET_THUMBNAIL_WIDTH = 480
+CONTACT_SHEET_THUMBNAIL_HEIGHT = 270
+CONTACT_SHEET_LABEL_HEIGHT = 42
 
 
 def decimal_argument(value: str) -> Decimal:
@@ -36,12 +41,75 @@ def decimal_argument(value: str) -> Decimal:
     return result
 
 
+def save_evidence_contact_sheet(
+    window: AnalysisWindow,
+    destination: Path,
+) -> Path:
+    """Save a labeled sheet of the exact frames supplied in this model round."""
+    frames = window.frames
+    if not frames:
+        raise ValueError("Cannot create an evidence contact sheet without frames.")
+
+    columns = 3 if len(frames) <= 12 else 4
+    rows = (len(frames) + columns - 1) // columns
+    cell_height = CONTACT_SHEET_THUMBNAIL_HEIGHT + CONTACT_SHEET_LABEL_HEIGHT
+    sheet = Image.new(
+        "RGB",
+        (columns * CONTACT_SHEET_THUMBNAIL_WIDTH, rows * cell_height),
+        color=(24, 24, 24),
+    )
+    draw = ImageDraw.Draw(sheet)
+
+    for position, frame in enumerate(frames):
+        column = position % columns
+        row = position // columns
+        left = column * CONTACT_SHEET_THUMBNAIL_WIDTH
+        top = row * cell_height
+        thumbnail = Image.fromarray(frame.image)
+        thumbnail.thumbnail(
+            (CONTACT_SHEET_THUMBNAIL_WIDTH, CONTACT_SHEET_THUMBNAIL_HEIGHT),
+            Image.Resampling.LANCZOS,
+        )
+        image_left = left + (CONTACT_SHEET_THUMBNAIL_WIDTH - thumbnail.width) // 2
+        image_top = top + (CONTACT_SHEET_THUMBNAIL_HEIGHT - thumbnail.height) // 2
+        sheet.paste(thumbnail, (image_left, image_top))
+
+        label = (
+            f"#{frame.index:02d}  {frame.timestamp}s  "
+            f"{frame.width}x{frame.height}"
+        )
+        draw.text(
+            (left + 8, top + CONTACT_SHEET_THUMBNAIL_HEIGHT + 8),
+            label,
+            fill=(255, 255, 255),
+        )
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(destination, format="PNG")
+    return destination
+
+
 class ConsoleTrace:
     """Collect a readable console trace and an optional JSON report."""
 
-    def __init__(self) -> None:
+    def __init__(self, evidence_dir: Path | None = None) -> None:
         self.rounds: list[dict[str, Any]] = []
         self.extractions: list[dict[str, Any]] = []
+        self.evidence_sheets: list[str] = []
+        self.evidence_dir = evidence_dir
+
+    def record_evidence(
+        self,
+        window: AnalysisWindow,
+        context: IterativeAnalysisContext,
+    ) -> None:
+        """Save exactly the frames about to be submitted to the model."""
+        if self.evidence_dir is None:
+            return
+        destination = self.evidence_dir / f"model-round-{context.request_round + 1:02d}.png"
+        saved = save_evidence_contact_sheet(window, destination)
+        self.evidence_sheets.append(str(saved))
+        print(f"  EVIDENCE SHEET: {saved}")
 
     def record_round(
         self,
@@ -168,6 +236,7 @@ class ConsoleTrace:
             "window": [str(window.start), str(window.end)],
             "rounds": self.rounds,
             "extractions": self.extractions,
+            "evidence_contact_sheets": self.evidence_sheets,
             "final": {
                 "decision": final.decision.value,
                 "findings": [
@@ -220,6 +289,7 @@ class TracingAnalyzer:
         self.trace = trace
 
     def analyze(self, window: AnalysisWindow, context: IterativeAnalysisContext) -> str:
+        self.trace.record_evidence(window, context)
         raw = self.analyzer.analyze(window, context)
         try:
             payload = json.loads(raw)
@@ -286,6 +356,14 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Optional path for a JSON trace report.",
     )
+    parser.add_argument(
+        "--evidence-dir",
+        type=Path,
+        help=(
+            "Optional directory for labeled PNG contact sheets of the exact "
+            "images supplied in each model round."
+        ),
+    )
     return parser
 
 
@@ -334,7 +412,8 @@ def main() -> int:
     )
     analyzer.check_available()
     provider = PyAVAdditionalFrameProvider(media)
-    trace = ConsoleTrace()
+    evidence_dir = args.evidence_dir.expanduser().resolve() if args.evidence_dir else None
+    trace = ConsoleTrace(evidence_dir=evidence_dir)
 
     result = analyze_windows_iteratively(
         [window],
