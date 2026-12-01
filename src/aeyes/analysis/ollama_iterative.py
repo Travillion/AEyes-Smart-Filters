@@ -290,6 +290,7 @@ class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
             "model": self.model,
             "stream": False,
             "format": "json",
+            "think": false,
             "keep_alive": "10m",
             "options": {"temperature": 0},
             "messages": [
@@ -310,4 +311,20 @@ class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
             ) from exc
         if not isinstance(content, str):
             raise LocalOllamaError("Ollama returned non-text message content.")
+        if not content.strip():
+            message = response.get("message")
+            message = message if isinstance(message, dict) else {}
+            thinking = message.get("thinking")
+            thinking_length = len(thinking) if isinstance(thinking, str) else 0
+            details = [
+                f"done_reason={response.get('done_reason', 'unknown')}",
+                f"eval_count={response.get('eval_count', 'unknown')}",
+                f"thinking_chars={thinking_length}",
+            ]
+            raise LocalOllamaError(
+                "Ollama returned an empty assistant response. "
+                "Gemma 4 may have produced no final content; "
+                + ", ".join(details)
+                + "."
+            )
         return content
