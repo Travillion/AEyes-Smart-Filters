@@ -429,7 +429,7 @@ def test_timestamp_request_retries_at_a_new_offset_when_decoder_returns_duplicat
     result = analyze_windows_iteratively([window], analyzer, provider)
 
     assert [request.timestamp for request in provider.calls] == [
-        Decimal("1.85"), Decimal("2.35")
+        Decimal("1.85"), Decimal("1.60"), Decimal("1.35"), Decimal("2.35")
     ]
     assert analyzer.frame_counts == [12, 13]
     assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
