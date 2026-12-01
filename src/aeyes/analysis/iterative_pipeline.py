@@ -276,9 +276,13 @@ def _suspicious_assessments(raw_response, window, primary_end):
             )
         seen_indices.add(index)
         assessment = item.get("assessment")
+        reason, category_raw = item.get("reason"), item.get("category")
+        if assessment == "clear" and _reason_indicates_unresolved_exposure(reason):
+            assessment = "suspicious"
+            if category_raw is None:
+                category_raw = "nudity"
         if assessment not in allowed:
             raise AnalyzerResponseError(f"Frame {index} has an invalid assessment value.")
-        reason, category_raw = item.get("reason"), item.get("category")
         if not isinstance(reason, str) or not reason.strip():
             raise AnalyzerResponseError(f"Frame {index} assessment requires a non-empty reason.")
         if category_raw is not None and not isinstance(category_raw, str):
@@ -302,6 +306,24 @@ def _suspicious_assessments(raw_response, window, primary_end):
         )
     return tuple(found)
 
+
+
+def _reason_indicates_unresolved_exposure(reason):
+    if not isinstance(reason, str):
+        return False
+    text = " ".join(reason.casefold().split())
+    anatomy = (
+        "topless", "bare chest", "bare breast", "breast visibility",
+        "visible breast", "exposed breast", "genital", "buttock",
+    )
+    uncertainty = (
+        "difficult to confirm", "hard to confirm", "cannot confirm",
+        "can't confirm", "unclear", "blurry", "blurred", "obscured",
+        "appears to be", "appears bare", "possibly", "possible",
+    )
+    return any(term in text for term in anatomy) and any(
+        term in text for term in uncertainty
+    )
 
 def _requests_for_suspicious_frames(suspicious, frames, window, remaining_budget):
     sampled = {frame.timestamp for frame in frames}
