@@ -102,6 +102,7 @@ def analyze_windows_iteratively(
         frames = _reindex_frames(_select_initial_frames(ordered_frames))
         remaining_budget = ADDITIONAL_IMAGE_BUDGET
         request_round = 0
+        unresolved_suspicious = []
 
         while True:
             submitted_window = replace(window, frames=frames)
@@ -113,6 +114,10 @@ def analyze_windows_iteratively(
             )
             raw_response = analyzer.analyze(submitted_window, context)
             suspicious = _suspicious_assessments(raw_response, submitted_window, primary_end)
+            for item in suspicious:
+                key = (item[1], item[2], item[4].timestamp)
+                if all((old[1], old[2], old[4].timestamp) != key for old in unresolved_suspicious):
+                    unresolved_suspicious.append(item)
             try:
                 parsed = parse_iterative_analyzer_response(
                     raw_response,
@@ -154,7 +159,7 @@ def analyze_windows_iteratively(
                     if requests:
                         parsed = replace(parsed, decision=AnalysisDecision.REQUEST_MORE, requests=requests)
                 if parsed.decision is not AnalysisDecision.REQUEST_MORE:
-                    parsed = _preserve_suspicious_candidates(parsed, suspicious)
+                    parsed = _preserve_suspicious_candidates(parsed, unresolved_suspicious, frames)
             if parsed.decision is not AnalysisDecision.REQUEST_MORE:
                 results.append(WindowAnalysisResult(window.index, parsed))
                 break
@@ -300,45 +305,71 @@ def _suspicious_assessments(raw_response, window, primary_end):
 
 def _requests_for_suspicious_frames(suspicious, frames, window, remaining_budget):
     sampled = {frame.timestamp for frame in frames}
-    requests = []
     offsets = (Decimal("-0.25"), Decimal("0.25"), Decimal("-0.5"), Decimal("0.5"))
-    for index, category, subcategory, reason, evidence in suspicious:
+    # Build viable targets per suspicious timestamp first. Then use farthest-
+    # point selection so a cluster of adjacent suspicious frames cannot consume
+    # the entire budget around one instant.
+    by_center = {}
+    for _, category, _, reason, evidence in suspicious:
         center = evidence.timestamp
+        targets = []
         for offset in offsets:
             target = center + offset
             if not window.start <= target < window.end or target in sampled:
                 continue
-            # The provider selects the first decoded frame at or after target.
-            # A target just before a sampled PTS can therefore decode to that
-            # exact same frame even though the requested Decimal differs.
             if any(
-                Decimal(0) <= sampled_timestamp - target
-                <= FRAME_DEDUPLICATION_WINDOW_SECONDS
-                for sampled_timestamp in sampled
+                Decimal(0) <= timestamp - target <= FRAME_DEDUPLICATION_WINDOW_SECONDS
+                for timestamp in sampled
             ):
                 continue
-            requests.append(FrameRequest(
+            targets.append(FrameRequest(
                 reason=f"Investigate suspicious {category.value} frame at {center}s: {reason}",
                 timestamp=target,
             ))
-            sampled.add(target)
-            if len(requests) == remaining_budget:
-                return tuple(requests)
-    return tuple(requests)
+        if targets:
+            by_center.setdefault(center, targets)
+
+    selected = []
+    centers = sorted(by_center)
+    while centers and len(selected) < remaining_budget:
+        if not selected:
+            # Start near the middle of the suspicious timeline, not at its first
+            # frame, to avoid systematically spending the budget at one edge.
+            center = centers[len(centers) // 2]
+        else:
+            center = max(
+                centers,
+                key=lambda value: min(abs(value - request.timestamp) for request in selected),
+            )
+        request = by_center[center][0]
+        selected.append(request)
+        centers.remove(center)
+        sampled.add(request.timestamp)
+    return tuple(selected)
 
 
-def _preserve_suspicious_candidates(response, suspicious):
+def _preserve_suspicious_candidates(response, suspicious, frames):
     candidates = list(response.candidates)
-    existing = {frame.sample_index for candidate in candidates for frame in candidate.evidence_frames}
-    for index, category, subcategory, reason, evidence in suspicious:
-        if evidence.sample_index in existing:
+    existing = {
+        (candidate.category, candidate.subcategory, frame.timestamp)
+        for candidate in candidates for frame in candidate.evidence_frames
+    }
+    timestamp_to_index = {frame.timestamp: frame.index for frame in frames}
+    confirmed = {
+        (finding.category, finding.subcategory, frame.timestamp)
+        for finding in response.findings for frame in finding.evidence_frames
+    }
+    for _, category, subcategory, reason, evidence in suspicious:
+        key = (category, subcategory, evidence.timestamp)
+        if key in existing or key in confirmed or evidence.timestamp not in timestamp_to_index:
             continue
         candidates.append(UncertainCandidate(
             category=category,
             subcategory=subcategory,
             reason=f"Unresolved suspicious frame: {reason}",
-            evidence_frames=(evidence,),
+            evidence_frames=(EvidenceFrame(timestamp_to_index[evidence.timestamp], evidence.timestamp),),
         ))
+        existing.add(key)
     return replace(
         response,
         decision=AnalysisDecision.UNCERTAIN if candidates else response.decision,
