@@ -160,6 +160,41 @@ def test_suspicious_assessment_forces_sampling_even_when_model_says_complete():
     assert result.candidates == ()
 
 
+def test_malformed_complete_with_extra_uncertain_candidates_recovers_suspicious_sampling():
+    window = make_window(frame_count=12)
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "complete",
+            "frame_assessments": frame_assessments(12, suspicious_index=3),
+            "findings": [],
+            "uncertain_candidates": [{
+                "category": "nudity",
+                "subcategory": "female_breast",
+                "reason": "The model emitted a non-contract field.",
+                "frame_indices": [3],
+            }],
+        },
+        {
+            "decision": "complete",
+            "frame_assessments": frame_assessments(14),
+            "findings": [],
+        },
+    ])
+    provider = MappingFrameProvider({
+        Decimal("1.35"): [make_frame(100, "1.4")],
+        Decimal("1.85"): [make_frame(101, "1.9")],
+    })
+
+    result = analyze_windows_iteratively([window], analyzer, provider)
+
+    assert analyzer.frame_counts == [12, 14]
+    assert [request.timestamp for request in provider.calls] == [
+        Decimal("1.35"), Decimal("1.85")
+    ]
+    assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
+    assert result.candidates == ()
+
+
 def test_invalid_overlapping_oversized_request_falls_back_to_suspicious_sampling():
     window = make_window(frame_count=12)
     analyzer = SequenceAnalyzer([
