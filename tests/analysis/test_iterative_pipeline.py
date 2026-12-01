@@ -389,14 +389,14 @@ def test_suspicious_fallback_skips_targets_that_decode_to_sampled_frames():
         },
     ])
     provider = MappingFrameProvider({
-        Decimal("2.1"): [make_frame(100, "2.2")],
+        Decimal("1.35"): [make_frame(100, "1.4")],
     })
 
     result = analyze_windows_iteratively([window], analyzer, provider)
 
-    # The nearby fallback targets that resolve to sampled frames are skipped;
-    # the next viable target at 2.1s supplies genuinely new evidence.
-    assert [request.timestamp for request in provider.calls] == [Decimal("2.1")]
+    # The +0.25s target is 1.850s, just before sampled 1.851s. It is
+    # skipped; the -0.25s target at 1.35s supplies genuinely new evidence.
+    assert [request.timestamp for request in provider.calls] == [Decimal("1.35")]
     assert analyzer.frame_counts == [12, 13]
     assert result.candidates == ()
 
