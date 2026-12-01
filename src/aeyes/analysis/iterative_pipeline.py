@@ -131,7 +131,10 @@ def analyze_windows_iteratively(
                 if (
                     not suspicious
                     or not isinstance(payload, Mapping)
-                    or payload.get("decision") != AnalysisDecision.REQUEST_MORE.value
+                    or payload.get("decision") not in {
+                        AnalysisDecision.COMPLETE.value,
+                        AnalysisDecision.REQUEST_MORE.value,
+                    }
                 ):
                     raise
                 parsed = parse_iterative_analyzer_response(
