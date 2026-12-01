@@ -160,6 +160,48 @@ def test_suspicious_assessment_forces_sampling_even_when_model_says_complete():
     assert result.candidates == ()
 
 
+def test_invalid_overlapping_oversized_request_falls_back_to_suspicious_sampling():
+    window = make_window(frame_count=12)
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "request_more",
+            "frame_assessments": frame_assessments(12, suspicious_index=3),
+            "requests": [{
+                "start": 1,
+                "end": 4,
+                "frame_count": 5,
+                "reason": "Inspect the obscured shower scene.",
+            }],
+        },
+        {"decision": "complete", "findings": []},
+    ])
+    provider = MappingFrameProvider({
+        Decimal("1.35"): [make_frame(100, "1.35")],
+        Decimal("1.85"): [make_frame(101, "1.85")],
+    })
+
+    result = analyze_windows_iteratively([window], analyzer, provider)
+
+    assert analyzer.frame_counts == [12, 14]
+    assert {request.timestamp for request in provider.calls} == {
+        Decimal("1.35"), Decimal("1.85")
+    }
+    assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
+    assert result.candidates == ()
+
+
+def test_frame_assessments_must_match_supplied_images_exactly():
+    window = make_window(frame_count=12)
+    analyzer = SequenceAnalyzer([{
+        "decision": "complete",
+        "frame_assessments": frame_assessments(14),
+        "findings": [],
+    }])
+
+    with pytest.raises(AnalyzerResponseError, match="exactly 12 entries"):
+        analyze_windows_iteratively([window], analyzer, MappingFrameProvider({}))
+
+
 def test_suspicious_assessment_becomes_candidate_when_budget_is_exhausted():
     window = make_window(frame_count=12)
     analyzer = SequenceAnalyzer([
