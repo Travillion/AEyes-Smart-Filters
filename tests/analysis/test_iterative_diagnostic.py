@@ -70,3 +70,17 @@ def test_contact_sheet_rejects_empty_evidence(tmp_path):
         assert "without frames" in str(exc)
     else:
         raise AssertionError("Expected an empty evidence set to be rejected.")
+
+
+def test_trace_retains_exact_raw_model_response(tmp_path):
+    trace = ConsoleTrace(evidence_dir=tmp_path)
+    window = make_window(2)
+    context = IterativeAnalysisContext(
+        primary_region_end=Decimal(12),
+        has_successor=True,
+        remaining_image_budget=4,
+        request_round=0,
+    )
+    raw = '{ "decision" : "complete", "findings" : [] }'
+    trace.record_round(window, context, {"decision": "complete", "findings": []}, raw)
+    assert trace.rounds[0]["raw_response"] == raw
