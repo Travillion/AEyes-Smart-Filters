@@ -3,8 +3,10 @@
 This is an opt-in diagnostic for the v2 iterative analysis pipeline. It runs
 one selected movie window through the local Ollama vision model and prints
 whether the model asks for more evidence, exactly what it requests, and its
-stated reason. It can also save contact sheets of the exact frames submitted
-to each model round.
+stated reason. Detection is frame-level: the model identifies individual
+frames with visible content or suspicious clues and never estimates scene
+start/end times or duration. The diagnostic saves contact sheets of the exact
+frames submitted to each model round and preserves each unmodified raw model response in the JSON report.
 
 ## Safety and scope
 
@@ -88,15 +90,15 @@ For every model turn, the script prints:
   requested frame count, and the model's reason text.
 - For each extraction, requested timestamp, actual decoded timestamp, and
   timestamp offset.
-- Final findings, review candidates, and deferred observations.
+- Final frame-level findings, review candidates, and deferred observations, with exact frame indices and timestamps.
 
 If the model returns complete on its first turn, the trace explicitly shows
 that no additional frames were requested. If it asks for more, the request
 reason is printed before extraction.
 
-The optional JSON report records the model rounds, requests, extraction
-timestamps, contact-sheet paths, and final outcome. It does not embed movie
-images.
+The optional JSON report records the exact raw model response for every
+round, model decisions, requests, extraction timestamps, contact-sheet paths,
+and final frame-level outcome. It does not embed movie images.
 
 ## Initial test configuration
 
@@ -105,3 +107,8 @@ pipeline. The pipeline then selects its initial 12 images. The model can request
 up to four additional images across at most two request rounds. Every
 reassessment receives all accumulated images, not only the newly extracted
 ones.
+
+
+## Interpreting detection results
+
+A confirmed finding must cite only frames where qualifying content is directly visible. Suggestive silhouettes, obscured shapes, and other inconclusive clues should trigger a targeted request_more response when useful budget remains; otherwise they belong in uncertain candidates for human review. Later cutaways or shots where the subject is no longer visible must not inherit the earlier frame's finding. The later temporal-refinement pass—not this diagnostic—will determine exact exposure boundaries.
