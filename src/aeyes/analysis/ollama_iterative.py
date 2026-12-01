@@ -45,6 +45,17 @@ injuries. Exclude minor bleeding, small amounts of blood, ordinary cuts,
 scratches, bruises, clean skeletons, and stylized violence without graphic
 injury. Bloodless decapitation/amputation is violence, not gore.
 
+SUSPICIOUS-EVIDENCE FOLLOW-UP (REQUIRED)
+Any frame assessed as suspicious must be investigated further whenever the
+additional-image budget and request-round limit permit. Do not return complete
+while any primary-region frame remains suspicious. Request nearby frames around
+each suspicious timestamp, prioritizing the most informative unresolved frames.
+If no additional sampling budget or request rounds remain, return uncertain and
+include every unresolved suspicious frame as a candidate for human review.
+Never downgrade a suspicious assessment to clear solely because the budget is
+exhausted. A qualifying assessment does not cancel suspicious assessments on
+other frames; all suspicious frames must be accounted for independently.
+
 FRAME-BY-FRAME ASSESSMENT (REQUIRED)
 For every supplied image, return exactly one entry in frame_assessments, in
 input order. Each entry must contain frame_index (zero-based position),
