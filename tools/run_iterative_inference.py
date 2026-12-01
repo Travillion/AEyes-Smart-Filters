@@ -116,6 +116,7 @@ class ConsoleTrace:
         window: AnalysisWindow,
         context: IterativeAnalysisContext,
         payload: Any,
+        raw_response: str,
     ) -> None:
         decision = payload.get("decision") if isinstance(payload, dict) else None
         record: dict[str, Any] = {
@@ -128,6 +129,7 @@ class ConsoleTrace:
             "input_frame_timestamps": [str(frame.timestamp) for frame in window.frames],
             "remaining_image_budget": context.remaining_image_budget,
             "decision": decision,
+            "raw_response": raw_response,
             "requests": [],
         }
 
@@ -245,15 +247,11 @@ class ConsoleTrace:
                         "subcategory": (
                             finding.subcategory.value if finding.subcategory else None
                         ),
-                        "start": str(finding.time_range.start),
-                        "end": str(finding.time_range.end),
                         "confidence": str(finding.confidence),
                         "description": finding.description,
+                        "frame_indices": [frame.sample_index for frame in finding.evidence_frames],
                         "evidence_frames": [
-                            {
-                                "sample_index": frame.sample_index,
-                                "timestamp": str(frame.timestamp),
-                            }
+                            {"sample_index": frame.sample_index, "timestamp": str(frame.timestamp)}
                             for frame in finding.evidence_frames
                         ],
                     }
@@ -265,17 +263,23 @@ class ConsoleTrace:
                         "subcategory": (
                             candidate.subcategory.value if candidate.subcategory else None
                         ),
-                        "start": str(candidate.time_range.start),
-                        "end": str(candidate.time_range.end),
                         "reason": candidate.reason,
+                        "frame_indices": [frame.sample_index for frame in candidate.evidence_frames],
+                        "evidence_frames": [
+                            {"sample_index": frame.sample_index, "timestamp": str(frame.timestamp)}
+                            for frame in candidate.evidence_frames
+                        ],
                     }
                     for candidate in final.candidates
                 ],
                 "deferred_observations": [
                     {
-                        "start": str(observation.time_range.start),
-                        "end": str(observation.time_range.end),
                         "reason": observation.reason,
+                        "frame_indices": [frame.sample_index for frame in observation.evidence_frames],
+                        "evidence_frames": [
+                            {"sample_index": frame.sample_index, "timestamp": str(frame.timestamp)}
+                            for frame in observation.evidence_frames
+                        ],
                     }
                     for observation in final.observations
                 ],
@@ -296,7 +300,7 @@ class TracingAnalyzer:
         except json.JSONDecodeError:
             payload = None
             print("\nMODEL RESPONSE: invalid JSON; the pipeline will report validation details.")
-        self.trace.record_round(window, context, payload)
+        self.trace.record_round(window, context, payload, raw)
         return raw
 
 
@@ -443,24 +447,18 @@ def main() -> int:
         label = finding.category.value
         if finding.subcategory:
             label += f"/{finding.subcategory.value}"
-        print(
-            f"  FINDING {label}: [{finding.time_range.start}, "
-            f"{finding.time_range.end})s, confidence {finding.confidence}"
-        )
+        frame_list = ", ".join(f"#{frame.sample_index} @ {frame.timestamp}s" for frame in finding.evidence_frames)
+        print(f"  FINDING {label}: confidence {finding.confidence}; evidence {frame_list}")
         print(f"    {finding.description}")
 
     for candidate in final.candidates:
-        print(
-            f"  REVIEW {candidate.category.value}: "
-            f"[{candidate.time_range.start}, {candidate.time_range.end})s"
-        )
+        frame_list = ", ".join(f"#{frame.sample_index} @ {frame.timestamp}s" for frame in candidate.evidence_frames)
+        print(f"  REVIEW {candidate.category.value}: evidence {frame_list}")
         print(f"    WHY UNCERTAIN: {candidate.reason}")
 
     for observation in final.observations:
-        print(
-            f"  DEFERRED: [{observation.time_range.start}, "
-            f"{observation.time_range.end})s"
-        )
+        frame_list = ", ".join(f"#{frame.sample_index} @ {frame.timestamp}s" for frame in observation.evidence_frames)
+        print(f"  DEFERRED: evidence {frame_list}")
         print(f"    WHY DEFERRED: {observation.reason}")
 
     if args.report:
