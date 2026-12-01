@@ -229,7 +229,7 @@ def test_iterative_pipeline_rejects_findings_owned_by_next_window():
         ]
     )
 
-    with pytest.raises(AnalyzerResponseError, match="handoff"):
+    with pytest.raises(AnalyzerResponseError, match="primary"):
         analyze_windows_iteratively(
             [first, second], analyzer, MappingFrameProvider({})
         )
