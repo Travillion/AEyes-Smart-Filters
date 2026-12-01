@@ -247,21 +247,26 @@ def _suspicious_assessments(raw_response, window, primary_end):
     assessments = payload["frame_assessments"]
     if not isinstance(assessments, list):
         raise AnalyzerResponseError("'frame_assessments' must be a list.")
-    if len(assessments) != len(window.frames):
-        raise AnalyzerResponseError(
-            f"'frame_assessments' must contain exactly {len(window.frames)} entries "
-            f"for the {len(window.frames)} supplied images; received {len(assessments)}."
-        )
     found = []
     allowed = {"qualifying", "suspicious", "context_only", "clear"}
-    for expected_index, item in enumerate(assessments):
+    expected_indices = set(range(len(window.frames)))
+    seen_indices = set()
+    for item in assessments:
         if not isinstance(item, Mapping):
             raise AnalyzerResponseError("Every frame assessment must be an object.")
         index = item.get("frame_index")
-        if isinstance(index, bool) or not isinstance(index, int) or index != expected_index:
+        if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+            raise AnalyzerResponseError("Every frame assessment must have a non-negative integer frame_index.")
+        # Vision models occasionally invent an extra numbered frame after
+        # correctly assessing every supplied image. Ignore only those
+        # out-of-range entries; never let them shift or replace real evidence.
+        if index >= len(window.frames):
+            continue
+        if index in seen_indices:
             raise AnalyzerResponseError(
-                "Frame assessments must contain each supplied frame_index exactly once in input order."
+                f"Frame assessments contain duplicate supplied frame_index {index}."
             )
+        seen_indices.add(index)
         assessment = item.get("assessment")
         if assessment not in allowed:
             raise AnalyzerResponseError(f"Frame {index} has an invalid assessment value.")
@@ -281,6 +286,12 @@ def _suspicious_assessments(raw_response, window, primary_end):
             frame = window.frames[index]
             if frame.timestamp < primary_end:
                 found.append((index, category, subcategory, reason, EvidenceFrame(frame.index, frame.timestamp)))
+    if seen_indices != expected_indices:
+        missing = sorted(expected_indices - seen_indices)
+        raise AnalyzerResponseError(
+            "Frame assessments must cover every supplied frame_index exactly once; "
+            f"missing {missing}."
+        )
     return tuple(found)
 
 
