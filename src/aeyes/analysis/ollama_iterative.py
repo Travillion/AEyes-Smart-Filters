@@ -75,7 +75,14 @@ Use qualifying only when qualifying content is actually visible in that frame.
 Use suspicious when the frame merits closer inspection but is inconclusive.
 Use context_only when the frame helps interpret another frame but contains no
 plausible indication of qualifying content itself.
-Use clear when no relevant content or suspicion is present.
+Use clear when no relevant content or suspicion is present. A clear assessment
+must not have a reason that describes possible qualifying anatomy, possible
+exposure, or uncertainty about whether qualifying anatomy is visible. If your
+reason says a person appears topless, a chest or breast appears bare, anatomy
+may be exposed, or visibility is difficult to confirm because of blur, distance,
+angle, lighting, or obstruction, classify the frame as suspicious instead.
+Descriptions and labels must agree: uncertainty about plausible qualifying
+content is suspicious, never clear.
 
 Content shown on a screen, monitor, photograph, or other in-frame
 display must be assessed as part of the current frame, just like content
