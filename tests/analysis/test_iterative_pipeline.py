@@ -307,7 +307,7 @@ def test_clear_reason_describing_possible_toplessness_is_normalized_to_suspiciou
         {"decision": "complete", "frame_assessments": frame_assessments(13), "findings": []},
     ])
     provider = MappingFrameProvider({
-        Decimal("0.1"): [make_frame(100, "0.2")],
+        Decimal("0.35"): [make_frame(100, "0.36")],
     })
 
     result = analyze_windows_iteratively([window], analyzer, provider)
