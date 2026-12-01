@@ -290,7 +290,7 @@ class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
             "model": self.model,
             "stream": False,
             "format": "json",
-            "think": false,
+            "think": False,
             "keep_alive": "10m",
             "options": {"temperature": 0},
             "messages": [
