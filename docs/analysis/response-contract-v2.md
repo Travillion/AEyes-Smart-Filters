@@ -17,7 +17,9 @@ The v1 analyzer, v1 `Finding` model, and existing one-shot pipeline remain uncha
 
 ## Detection contract
 
-The model must assess every supplied frame independently. It must distinguish direct visible evidence from ambiguous clues and absent content. A finding may cite only frames where qualifying content is actually visible. Contextual frames do not count as direct evidence. A later cutaway or empty shot must not inherit a previous frame's classification.
+The model must first interpret the complete ordered sequence as a continuous visual stream. Temporal relationships—subject and camera movement, changes in lighting or obstruction, appearance or disappearance of shapes, and changes in viewpoint—may be used to clarify what an ambiguous frame depicts. Do not require each frame to be understandable in isolation.
+
+After sequence-level interpretation, attribute findings at frame level. A frame may be classified when sequence context clarifies what is visibly depicted in that frame, even if it is ambiguous alone. A finding may cite only frames in which qualifying content is actually visible. Contextual frames that help interpret a finding are not automatically evidence for it. Scene continuity does not prove that qualifying content remains visible: a later cutaway, empty shot, changed angle, or person no longer visible must not inherit an earlier frame's classification. If a frame remains ambiguous after considering the sequence, request closer evidence when useful budget remains, or return it as an uncertain candidate.
 
 No finding, candidate, or deferred observation may contain `start`, `end`, duration, or interval fields. Frame indices are zero-based positions in the exact accumulated image list supplied for that model turn. AEyes resolves those indices to the exact sampled timestamps.
 
