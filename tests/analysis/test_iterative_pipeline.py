@@ -146,7 +146,7 @@ def test_iterative_pipeline_keeps_uncertain_candidates_separate_from_findings():
 
 
 def test_iterative_pipeline_preserves_deferred_observations_and_final_window():
-    first = make_window(index=0, start="0", end="15", frame_count=12)
+    first = make_window(index=0, start="0", end="15", frame_count=30)
     second = make_window(index=1, start="12", end="27", frame_count=12)
     analyzer = SequenceAnalyzer(
         [
@@ -156,6 +156,7 @@ def test_iterative_pipeline_preserves_deferred_observations_and_final_window():
                     {
                         "reason": "Possible event begins in the handoff overlap.",
                         "category": "gore",
+                        "frame_indices": [11],
                     }
                 ],
             },
@@ -220,6 +221,7 @@ def test_iterative_pipeline_rejects_findings_owned_by_next_window():
                         "category": "gore",
                         "confidence": 0.8,
                         "description": "Graphic injury begins in the handoff region.",
+                        "frame_indices": [11],
                     }
                 ],
             }
