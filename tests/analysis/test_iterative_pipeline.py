@@ -120,15 +120,27 @@ def test_iterative_pipeline_selects_initial_twelve_and_resubmits_all_evidence():
     assert analyzer.submitted_timestamps[2] == tuple(sorted(analyzer.submitted_timestamps[2]))
 
 
+def frame_assessments(count, suspicious_index=None):
+    return [
+        {
+            "frame_index": index,
+            "assessment": "suspicious" if index == suspicious_index else "clear",
+            "category": "nudity" if index == suspicious_index else None,
+            "reason": (
+                "Possible breast exposure behind a curtain."
+                if index == suspicious_index else "No relevant content visible in this frame."
+            ),
+        }
+        for index in range(count)
+    ]
+
+
 def test_suspicious_assessment_forces_sampling_even_when_model_says_complete():
     window = make_window(frame_count=12)
     analyzer = SequenceAnalyzer([
         {
             "decision": "complete",
-            "frame_assessments": [
-                {"frame_index": 3, "assessment": "suspicious", "category": "nudity",
-                 "reason": "Possible breast exposure behind a curtain."}
-            ],
+            "frame_assessments": frame_assessments(12, suspicious_index=3),
             "findings": [],
         },
         {"decision": "complete", "frame_assessments": [], "findings": []},
@@ -160,10 +172,7 @@ def test_suspicious_assessment_becomes_candidate_when_budget_is_exhausted():
         },
         {
             "decision": "complete",
-            "frame_assessments": [
-                {"frame_index": 5, "assessment": "suspicious", "category": "nudity",
-                 "reason": "Possible exposure remains obscured."}
-            ],
+            "frame_assessments": frame_assessments(16, suspicious_index=5),
             "findings": [],
         },
     ])
