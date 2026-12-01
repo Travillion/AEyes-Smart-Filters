@@ -151,8 +151,8 @@ def analyze_windows_iteratively(
                     request_round=request_round,
                     already_sampled_timestamps=tuple(frame.timestamp for frame in frames),
                 )
-            if suspicious and parsed.decision is not AnalysisDecision.REQUEST_MORE:
-                if remaining_budget > 0 and request_round < MAX_ADDITIONAL_ROUNDS:
+            if unresolved_suspicious and parsed.decision is not AnalysisDecision.REQUEST_MORE:
+                if suspicious and remaining_budget > 0 and request_round < MAX_ADDITIONAL_ROUNDS:
                     requests = _requests_for_suspicious_frames(
                         suspicious, frames, window, remaining_budget
                     )
