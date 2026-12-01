@@ -251,6 +251,27 @@ class ConsoleTrace:
                 f"(offset {frame.timestamp_error:+}s)"
             )
 
+    def failure_report(
+        self,
+        media: Path,
+        model: str,
+        window: AnalysisWindow,
+        sample_rate: int,
+        error: Exception,
+    ) -> dict[str, Any]:
+        """Preserve raw model responses and evidence when analysis aborts."""
+        return {
+            "media": str(media),
+            "model": model,
+            "sample_rate_fps": sample_rate,
+            "window": [str(window.start), str(window.end)],
+            "status": "error",
+            "error": f"{type(error).__name__}: {error}",
+            "rounds": self.rounds,
+            "extractions": self.extractions,
+            "evidence_contact_sheets": self.evidence_sheets,
+        }
+
     def report(
         self,
         media: Path,
@@ -448,11 +469,24 @@ def main() -> int:
     evidence_dir = args.evidence_dir.expanduser().resolve() if args.evidence_dir else None
     trace = ConsoleTrace(evidence_dir=evidence_dir)
 
-    result = analyze_windows_iteratively(
-        [window],
-        TracingAnalyzer(analyzer, trace),
-        TracingFrameProvider(provider, trace),
-    )
+    try:
+        result = analyze_windows_iteratively(
+            [window],
+            TracingAnalyzer(analyzer, trace),
+            TracingFrameProvider(provider, trace),
+        )
+    except Exception as exc:
+        if args.report:
+            report_path = args.report.expanduser().resolve()
+            report_path.parent.mkdir(parents=True, exist_ok=True)
+            failure_report = trace.failure_report(
+                media, args.model, window, args.sample_rate, exc
+            )
+            report_path.write_text(
+                json.dumps(failure_report, indent=2), encoding="utf-8"
+            )
+            print(f"\nFailure trace report written to: {report_path}")
+        raise
 
     final = result.windows[0].response
     print()
