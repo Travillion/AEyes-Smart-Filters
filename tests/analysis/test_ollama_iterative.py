@@ -86,6 +86,15 @@ def test_iterative_analyzer_sends_all_accumulated_frames_in_exact_order(monkeypa
     assert "Do not copy a previous frame's subject description forward." in normalized_prompt
     assert "If a person or object is no longer visible, do not describe it as still present." in normalized_prompt
     assert "A shot change is not automatically clear or context_only" in normalized_prompt
+    assert "ASSESSMENT PRIORITY (REQUIRED)" in ITERATIVE_SYSTEM_PROMPT
+    assert "1. qualifying" in normalized_prompt
+    assert "2. suspicious" in normalized_prompt
+    assert "3. context_only" in normalized_prompt
+    assert "4. clear" in normalized_prompt
+    assert "suspicious takes precedence over context_only" in normalized_prompt
+    assert "Content displayed on a television, monitor, phone, photograph" in normalized_prompt
+    assert "Do not treat displayed content as context_only merely because it appears on a screen" in normalized_prompt
+    assert "lighting, distance, resolution, obstruction, or image quality" in normalized_prompt
     assert "total frame_count across" in ITERATIVE_SYSTEM_PROMPT
     assert "Already-sampled timestamps (do not request these again)" in prompt
     assert "roughly 250–500 ms" in " ".join(ITERATIVE_SYSTEM_PROMPT.split())
