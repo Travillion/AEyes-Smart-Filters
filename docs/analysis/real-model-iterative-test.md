@@ -3,8 +3,8 @@
 This is an opt-in diagnostic for the v2 iterative analysis pipeline. It runs
 one selected movie window through the local Ollama vision model and prints
 whether the model asks for more evidence, exactly what it requests, and its
-stated reason. It also prints the actual decoded timestamps returned by the
-additional-frame provider.
+stated reason. It can also save contact sheets of the exact frames submitted
+to each model round.
 
 ## Safety and scope
 
@@ -42,9 +42,10 @@ that the script starts and displays its options:
 
     python tools/run_iterative_inference.py --help
 
-Then replace the example movie path below with the actual local file path:
+Then replace the example movie path below with the actual local file path.
+This example also saves the evidence images sent to Gemma:
 
-    python tools/run_iterative_inference.py --media "D:\Movies\Deja Vu (2006).mkv" --start 2379.0505 --duration 15 --model gemma4:12b --report "test-results\deja-vu-iterative.json"
+    python tools/run_iterative_inference.py --media "D:\Movies\Deja Vu (2006).mkv" --start 2379.0505 --duration 15 --model gemma4:12b --report "test-results\deja-vu-iterative.json" --evidence-dir "test-results\deja-vu-evidence"
 
 The selected window is [2379.0505, 2394.0505) seconds, matching the earlier
 Deja Vu shower-scene investigation.
@@ -62,6 +63,19 @@ Other previously examined SDR test windows can be run separately:
 Use one command per window, changing --start and --media as appropriate.
 The paths above are examples of test windows, not guarantees that the model
 will request additional evidence or return a finding.
+
+## Evidence contact sheets
+
+When --evidence-dir is supplied, the diagnostic writes one PNG contact sheet
+per model round. Each sheet contains the exact accumulated frames passed to
+that round's Ollama request—not every decoded candidate frame. Each thumbnail
+is labeled with its evidence index, actual movie timestamp, and source image
+dimensions. If the model requests more frames, the next round's sheet includes
+the original frames plus the newly extracted frames.
+
+The JSON report lists the generated contact-sheet paths under
+evidence_contact_sheets. The images remain on the local machine and are not
+uploaded. Without --evidence-dir, no image files are written.
 
 ## What the console trace shows
 
@@ -81,7 +95,7 @@ that no additional frames were requested. If it asks for more, the request
 reason is printed before extraction.
 
 The optional JSON report records the model rounds, requests, extraction
-timestamps, and final outcome for later comparison. It does not contain movie
+timestamps, contact-sheet paths, and final outcome. It does not embed movie
 images.
 
 ## Initial test configuration
