@@ -145,19 +145,16 @@ def test_suspicious_assessment_forces_sampling_even_when_model_says_complete():
         },
         {"decision": "complete", "frame_assessments": frame_assessments(14), "findings": []},
     ])
-    requested = [Decimal("1.35"), Decimal("1.85"), Decimal("1.10"), Decimal("2.10")]
     provider = MappingFrameProvider({
-        timestamp: [make_frame(100 + index, str(timestamp))]
-        for index, timestamp in enumerate(requested)
+        Decimal("1.35"): [make_frame(100, "1.4")],
     })
 
     result = analyze_windows_iteratively([window], analyzer, provider)
 
     assert analyzer.frame_counts == [12, 14]
-    assert len(provider.calls) == 2
-    assert {call.timestamp for call in provider.calls} == {Decimal("1.35"), Decimal("1.85")}
-    assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
-    assert result.candidates == ()
+    assert [call.timestamp for call in provider.calls] == [Decimal("1.35")]
+    assert result.windows[0].response.decision is AnalysisDecision.UNCERTAIN
+    assert len(result.candidates) == 1
 
 
 def test_malformed_complete_with_extra_uncertain_candidates_recovers_suspicious_sampling():
@@ -182,17 +179,14 @@ def test_malformed_complete_with_extra_uncertain_candidates_recovers_suspicious_
     ])
     provider = MappingFrameProvider({
         Decimal("1.35"): [make_frame(100, "1.4")],
-        Decimal("1.85"): [make_frame(101, "1.9")],
     })
 
     result = analyze_windows_iteratively([window], analyzer, provider)
 
     assert analyzer.frame_counts == [12, 14]
-    assert [request.timestamp for request in provider.calls] == [
-        Decimal("1.35"), Decimal("1.85")
-    ]
-    assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
-    assert result.candidates == ()
+    assert [request.timestamp for request in provider.calls] == [Decimal("1.35")]
+    assert result.windows[0].response.decision is AnalysisDecision.UNCERTAIN
+    assert len(result.candidates) == 1
 
 
 def test_invalid_overlapping_oversized_request_falls_back_to_suspicious_sampling():
@@ -218,11 +212,9 @@ def test_invalid_overlapping_oversized_request_falls_back_to_suspicious_sampling
     result = analyze_windows_iteratively([window], analyzer, provider)
 
     assert analyzer.frame_counts == [12, 14]
-    assert {request.timestamp for request in provider.calls} == {
-        Decimal("1.35"), Decimal("1.85")
-    }
-    assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
-    assert result.candidates == ()
+    assert [request.timestamp for request in provider.calls] == [Decimal("1.35")]
+    assert result.windows[0].response.decision is AnalysisDecision.UNCERTAIN
+    assert len(result.candidates) == 1
 
 
 def test_extra_out_of_range_frame_assessment_is_ignored_without_shifting_real_frames():
@@ -298,6 +290,82 @@ def test_suspicious_assessment_becomes_candidate_when_budget_is_exhausted():
     assert len(result.candidates) == 1
     assert result.candidates[0].reason.startswith("Unresolved suspicious frame")
     assert result.candidates[0].evidence_frames[0].sample_index == 5
+
+
+
+def test_clear_reason_describing_possible_toplessness_is_normalized_to_suspicious():
+    window = make_window(frame_count=12)
+    assessments = frame_assessments(12)
+    assessments[0] = {
+        "frame_index": 0,
+        "assessment": "clear",
+        "category": None,
+        "reason": "She appears to be topless, but the angle makes breast visibility difficult to confirm.",
+    }
+    analyzer = SequenceAnalyzer([
+        {"decision": "complete", "frame_assessments": assessments, "findings": []},
+        {"decision": "complete", "frame_assessments": frame_assessments(13), "findings": []},
+    ])
+    provider = MappingFrameProvider({
+        Decimal("0.1"): [make_frame(100, "0.2")],
+    })
+
+    result = analyze_windows_iteratively([window], analyzer, provider)
+
+    assert len(provider.calls) == 1
+    assert result.windows[0].response.decision is AnalysisDecision.UNCERTAIN
+    assert len(result.candidates) == 1
+    assert result.candidates[0].category.value == "nudity"
+
+
+def test_suspicious_evidence_from_first_round_survives_later_clear_reassessment():
+    window = make_window(frame_count=12)
+    analyzer = SequenceAnalyzer([
+        {"decision": "complete", "frame_assessments": frame_assessments(12, suspicious_index=3), "findings": []},
+        {"decision": "complete", "frame_assessments": frame_assessments(13), "findings": []},
+    ])
+    provider = MappingFrameProvider({
+        Decimal("1.35"): [make_frame(100, "1.4")],
+    })
+
+    result = analyze_windows_iteratively([window], analyzer, provider)
+
+    candidate = result.candidates[0]
+    assert result.windows[0].response.decision is AnalysisDecision.UNCERTAIN
+    assert candidate.evidence_frames[0].timestamp == Decimal("1.6")
+    assert candidate.evidence_frames[0].sample_index == 3
+
+
+def test_follow_up_sampling_spreads_requests_across_suspicious_timeline():
+    window = make_window(frame_count=12)
+    assessments = frame_assessments(12)
+    for index in (1, 3, 5, 7, 9):
+        assessments[index] = {
+            "frame_index": index,
+            "assessment": "suspicious",
+            "category": "nudity",
+            "reason": "Possible breast exposure is obscured.",
+        }
+    analyzer = SequenceAnalyzer([
+        {"decision": "complete", "frame_assessments": assessments, "findings": []},
+        {"decision": "complete", "frame_assessments": frame_assessments(16), "findings": []},
+    ])
+    # The selected targets should represent distinct early, middle, and late
+    # portions of the suspicious interval, rather than adjacent early frames.
+    targets = [Decimal("1.35"), Decimal("2.35"), Decimal("3.35"), Decimal("4.35")]
+    provider = MappingFrameProvider({
+        target: [make_frame(100 + i, str(target + Decimal("0.01")))]
+        for i, target in enumerate(targets)
+    })
+
+    result = analyze_windows_iteratively([window], analyzer, provider)
+
+    actual = [call.timestamp for call in provider.calls]
+    assert len(actual) == 4
+    assert actual == sorted(actual)
+    assert actual[0] < Decimal("2")
+    assert actual[-1] > Decimal("3")
+
 
 
 def test_iterative_pipeline_keeps_uncertain_candidates_separate_from_findings():
@@ -468,7 +536,8 @@ def test_suspicious_fallback_skips_targets_that_decode_to_sampled_frames():
     # skipped; the -0.25s target at 1.35s supplies genuinely new evidence.
     assert [request.timestamp for request in provider.calls] == [Decimal("1.35")]
     assert analyzer.frame_counts == [12, 13]
-    assert result.candidates == ()
+    assert result.windows[0].response.decision is AnalysisDecision.UNCERTAIN
+    assert len(result.candidates) == 1
 
 
 def test_timestamp_request_retries_at_a_new_offset_when_decoder_returns_duplicate():
