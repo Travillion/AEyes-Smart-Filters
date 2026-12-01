@@ -14,15 +14,19 @@ the supplied `AnalysisWindow`, in exactly the supplied order. It does not
 resample, reorder, or silently discard accumulated evidence. The maximum is
 16 images per window assessment.
 
-Evidence indices in the model response refer to zero-based positions in the
-exact image list sent in that call. The adapter returns raw response text;
+Frame indices in the model response refer to zero-based positions in the exact
+image list sent in that call. The adapter returns raw response text;
 `analyze_windows_iteratively` validates it against the strict v2 parser and
-maps evidence indices to AEyes frame references.
+maps frame indices to AEyes frame references. The diagnostic runner preserves
+the exact raw model response for every round and saves a contact sheet of the
+exact submitted images.
 
-The pipeline also supplies explicit context for the primary-region boundary,
-successor existence, remaining image budget, and request round. This ensures
-the model can defer events that begin in the handoff overlap, while the final
-window never defers.
+The pipeline also supplies the primary-region boundary, successor existence,
+remaining image budget, and request round. The model classifies individual
+frames only: it must not infer event intervals, durations, or start/end times.
+Frames in the handoff region are deferred to the successor; the final window
+never defers. Ambiguous but suggestive frames should trigger a targeted
+request_more response when budget remains.
 
 ## Local-only behavior
 
@@ -81,3 +85,8 @@ analyzer = LocalOllamaIterativeAnalyzer()
 provider = PyAVAdditionalFrameProvider("path/to/movie.mkv")
 result = analyze_windows_iteratively(windows, analyzer, provider)
 ```
+
+
+## Detection versus temporal refinement
+
+Pass 1 identifies specific frames containing visible objectionable content or suspicious frames requiring review. It does not estimate duration. Pass 2 will expand around those frame timestamps at higher temporal resolution to establish exact exposure boundaries for EDL output. Do not interpret adjacent detections as proof of continuous exposure.
