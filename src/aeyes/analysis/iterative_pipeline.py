@@ -106,16 +106,37 @@ def analyze_windows_iteratively(
                 request_round=request_round,
             )
             raw_response = analyzer.analyze(submitted_window, context)
-            parsed = parse_iterative_analyzer_response(
-                raw_response,
-                submitted_window,
-                primary_region_end=primary_end,
-                has_successor=has_successor,
-                remaining_image_budget=remaining_budget,
-                request_round=request_round,
-                already_sampled_timestamps=tuple(frame.timestamp for frame in frames),
-            )
             suspicious = _suspicious_assessments(raw_response, submitted_window, primary_end)
+            try:
+                parsed = parse_iterative_analyzer_response(
+                    raw_response,
+                    submitted_window,
+                    primary_region_end=primary_end,
+                    has_successor=has_successor,
+                    remaining_image_budget=remaining_budget,
+                    request_round=request_round,
+                    already_sampled_timestamps=tuple(frame.timestamp for frame in frames),
+                )
+            except AnalyzerResponseError:
+                # A bad model-generated request must not discard valid suspicious
+                # frame evidence. Re-parse the non-request outcome, then let AEyes
+                # generate bounded, unsampled follow-up timestamps deterministically.
+                payload = json.loads(raw_response) if isinstance(raw_response, str) else raw_response
+                if (
+                    not suspicious
+                    or not isinstance(payload, Mapping)
+                    or payload.get("decision") != AnalysisDecision.REQUEST_MORE.value
+                ):
+                    raise
+                parsed = parse_iterative_analyzer_response(
+                    {"decision": AnalysisDecision.COMPLETE.value, "findings": []},
+                    submitted_window,
+                    primary_region_end=primary_end,
+                    has_successor=has_successor,
+                    remaining_image_budget=remaining_budget,
+                    request_round=request_round,
+                    already_sampled_timestamps=tuple(frame.timestamp for frame in frames),
+                )
             if suspicious and parsed.decision is not AnalysisDecision.REQUEST_MORE:
                 if remaining_budget > 0 and request_round < MAX_ADDITIONAL_ROUNDS:
                     requests = _requests_for_suspicious_frames(
@@ -169,28 +190,45 @@ def _suspicious_assessments(raw_response, window, primary_end):
         raise AnalyzerResponseError("Model response is not valid JSON.") from exc
     if not isinstance(payload, Mapping):
         return ()
-    assessments = payload.get("frame_assessments", [])
+    if "frame_assessments" not in payload:
+        return ()
+    assessments = payload["frame_assessments"]
     if not isinstance(assessments, list):
         raise AnalyzerResponseError("'frame_assessments' must be a list.")
+    if len(assessments) != len(window.frames):
+        raise AnalyzerResponseError(
+            f"'frame_assessments' must contain exactly {len(window.frames)} entries "
+            f"for the {len(window.frames)} supplied images; received {len(assessments)}."
+        )
     found = []
-    for item in assessments:
-        if not isinstance(item, Mapping) or item.get("assessment") != "suspicious":
-            continue
+    allowed = {"qualifying", "suspicious", "context_only", "clear"}
+    for expected_index, item in enumerate(assessments):
+        if not isinstance(item, Mapping):
+            raise AnalyzerResponseError("Every frame assessment must be an object.")
         index = item.get("frame_index")
-        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(window.frames):
-            raise AnalyzerResponseError("Suspicious assessment has an invalid frame_index.")
-        frame = window.frames[index]
-        if frame.timestamp >= primary_end:
-            continue
+        if isinstance(index, bool) or not isinstance(index, int) or index != expected_index:
+            raise AnalyzerResponseError(
+                "Frame assessments must contain each supplied frame_index exactly once in input order."
+            )
+        assessment = item.get("assessment")
+        if assessment not in allowed:
+            raise AnalyzerResponseError(f"Frame {index} has an invalid assessment value.")
         reason, category_raw = item.get("reason"), item.get("category")
-        if not isinstance(reason, str) or not reason.strip() or not isinstance(category_raw, str):
-            raise AnalyzerResponseError("Suspicious assessment requires a category and reason.")
-        try:
-            category = normalize_category(category_raw)
-            subcategory = normalize_subcategory(category, item.get("subcategory"))
-        except (TypeError, ValueError) as exc:
-            raise AnalyzerResponseError(f"Invalid suspicious assessment taxonomy: {exc}") from exc
-        found.append((index, category, subcategory, reason, EvidenceFrame(frame.index, frame.timestamp)))
+        if not isinstance(reason, str) or not reason.strip():
+            raise AnalyzerResponseError(f"Frame {index} assessment requires a non-empty reason.")
+        if category_raw is not None and not isinstance(category_raw, str):
+            raise AnalyzerResponseError(f"Frame {index} category must be a string or null.")
+        if assessment == "suspicious":
+            if not isinstance(category_raw, str):
+                raise AnalyzerResponseError("Suspicious assessment requires a category and reason.")
+            try:
+                category = normalize_category(category_raw)
+                subcategory = normalize_subcategory(category, item.get("subcategory"))
+            except (TypeError, ValueError) as exc:
+                raise AnalyzerResponseError(f"Invalid suspicious assessment taxonomy: {exc}") from exc
+            frame = window.frames[index]
+            if frame.timestamp < primary_end:
+                found.append((index, category, subcategory, reason, EvidenceFrame(frame.index, frame.timestamp)))
     return tuple(found)
 
 
