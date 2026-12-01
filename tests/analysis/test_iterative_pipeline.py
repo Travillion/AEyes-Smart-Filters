@@ -120,6 +120,64 @@ def test_iterative_pipeline_selects_initial_twelve_and_resubmits_all_evidence():
     assert analyzer.submitted_timestamps[2] == tuple(sorted(analyzer.submitted_timestamps[2]))
 
 
+def test_suspicious_assessment_forces_sampling_even_when_model_says_complete():
+    window = make_window(frame_count=12)
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "complete",
+            "frame_assessments": [
+                {"frame_index": 3, "assessment": "suspicious", "category": "nudity",
+                 "reason": "Possible breast exposure behind a curtain."}
+            ],
+            "findings": [],
+        },
+        {"decision": "complete", "frame_assessments": [], "findings": []},
+    ])
+    requested = [Decimal("1.35"), Decimal("1.85"), Decimal("1.10"), Decimal("2.10")]
+    provider = MappingFrameProvider({
+        timestamp: [make_frame(100 + index, str(timestamp))]
+        for index, timestamp in enumerate(requested)
+    })
+
+    result = analyze_windows_iteratively([window], analyzer, provider)
+
+    assert analyzer.frame_counts == [12, 16]
+    assert len(provider.calls) == 4
+    assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
+    assert result.candidates == ()
+
+
+def test_suspicious_assessment_becomes_candidate_when_budget_is_exhausted():
+    window = make_window(frame_count=12)
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "request_more",
+            "requests": [{
+                "start": 8, "end": 9, "frame_count": 4,
+                "reason": "Inspect an initially ambiguous scene.",
+            }],
+        },
+        {
+            "decision": "complete",
+            "frame_assessments": [
+                {"frame_index": 5, "assessment": "suspicious", "category": "nudity",
+                 "reason": "Possible exposure remains obscured."}
+            ],
+            "findings": [],
+        },
+    ])
+    extracted = [make_frame(100 + i, str(Decimal("8.1") + Decimal(i) / 10)) for i in range(4)]
+    provider = MappingFrameProvider({Decimal("8"): extracted})
+
+    result = analyze_windows_iteratively([window], analyzer, provider)
+
+    assert analyzer.frame_counts == [12, 16]
+    assert result.windows[0].response.decision is AnalysisDecision.UNCERTAIN
+    assert len(result.candidates) == 1
+    assert result.candidates[0].reason.startswith("Unresolved suspicious frame")
+    assert result.candidates[0].evidence_frames[0].sample_index == 5
+
+
 def test_iterative_pipeline_keeps_uncertain_candidates_separate_from_findings():
     window = make_window(frame_count=12)
     analyzer = SequenceAnalyzer(
