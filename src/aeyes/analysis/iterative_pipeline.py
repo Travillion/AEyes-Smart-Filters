@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
+import json
 from dataclasses import dataclass, replace
 from decimal import Decimal
 
@@ -22,6 +23,8 @@ from aeyes.analysis.iterative_protocol import (
     IterativeAnalyzer,
 )
 from aeyes.analysis.response import AnalyzerResponseError
+from aeyes.analysis.taxonomy import normalize_category, normalize_subcategory
+from aeyes.analysis.models import EvidenceFrame
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
 
@@ -112,6 +115,16 @@ def analyze_windows_iteratively(
                 request_round=request_round,
                 already_sampled_timestamps=tuple(frame.timestamp for frame in frames),
             )
+            suspicious = _suspicious_assessments(raw_response, submitted_window, primary_end)
+            if suspicious and parsed.decision is not AnalysisDecision.REQUEST_MORE:
+                if remaining_budget > 0 and request_round < MAX_ADDITIONAL_ROUNDS:
+                    requests = _requests_for_suspicious_frames(
+                        suspicious, frames, window, remaining_budget
+                    )
+                    if requests:
+                        parsed = replace(parsed, decision=AnalysisDecision.REQUEST_MORE, requests=requests)
+                if parsed.decision is not AnalysisDecision.REQUEST_MORE:
+                    parsed = _preserve_suspicious_candidates(parsed, suspicious)
             if parsed.decision is not AnalysisDecision.REQUEST_MORE:
                 results.append(WindowAnalysisResult(window.index, parsed))
                 break
@@ -147,6 +160,77 @@ def analyze_windows_iteratively(
             request_round += 1
 
     return IterativePipelineResult(tuple(results))
+
+
+def _suspicious_assessments(raw_response, window, primary_end):
+    try:
+        payload = json.loads(raw_response) if isinstance(raw_response, str) else raw_response
+    except json.JSONDecodeError as exc:
+        raise AnalyzerResponseError("Model response is not valid JSON.") from exc
+    if not isinstance(payload, Mapping):
+        return ()
+    assessments = payload.get("frame_assessments", [])
+    if not isinstance(assessments, list):
+        raise AnalyzerResponseError("'frame_assessments' must be a list.")
+    found = []
+    for item in assessments:
+        if not isinstance(item, Mapping) or item.get("assessment") != "suspicious":
+            continue
+        index = item.get("frame_index")
+        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(window.frames):
+            raise AnalyzerResponseError("Suspicious assessment has an invalid frame_index.")
+        frame = window.frames[index]
+        if frame.timestamp >= primary_end:
+            continue
+        reason, category_raw = item.get("reason"), item.get("category")
+        if not isinstance(reason, str) or not reason.strip() or not isinstance(category_raw, str):
+            raise AnalyzerResponseError("Suspicious assessment requires a category and reason.")
+        try:
+            category = normalize_category(category_raw)
+            subcategory = normalize_subcategory(category, item.get("subcategory"))
+        except (TypeError, ValueError) as exc:
+            raise AnalyzerResponseError(f"Invalid suspicious assessment taxonomy: {exc}") from exc
+        found.append((index, category, subcategory, reason, EvidenceFrame(frame.index, frame.timestamp)))
+    return tuple(found)
+
+
+def _requests_for_suspicious_frames(suspicious, frames, window, remaining_budget):
+    sampled = {frame.timestamp for frame in frames}
+    requests = []
+    offsets = (Decimal("-0.25"), Decimal("0.25"), Decimal("-0.5"), Decimal("0.5"))
+    for index, category, subcategory, reason, evidence in suspicious:
+        center = evidence.timestamp
+        for offset in offsets:
+            target = center + offset
+            if window.start <= target < window.end and target not in sampled:
+                requests.append(FrameRequest(
+                    reason=f"Investigate suspicious {category.value} frame at {center}s: {reason}",
+                    timestamp=target,
+                ))
+                sampled.add(target)
+                if len(requests) == remaining_budget:
+                    return tuple(requests)
+    return tuple(requests)
+
+
+def _preserve_suspicious_candidates(response, suspicious):
+    candidates = list(response.candidates)
+    existing = {frame.sample_index for candidate in candidates for frame in candidate.evidence_frames}
+    for index, category, subcategory, reason, evidence in suspicious:
+        if evidence.sample_index in existing:
+            continue
+        candidates.append(UncertainCandidate(
+            category=category,
+            subcategory=subcategory,
+            reason=f"Unresolved suspicious frame: {reason}",
+            evidence_frames=(evidence,),
+        ))
+    return replace(
+        response,
+        decision=AnalysisDecision.UNCERTAIN if candidates else response.decision,
+        candidates=tuple(candidates),
+        requests=(),
+    )
 
 
 def _with_successor(
