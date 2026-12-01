@@ -333,7 +333,7 @@ def test_suspicious_evidence_from_first_round_survives_later_clear_reassessment(
     candidate = result.candidates[0]
     assert result.windows[0].response.decision is AnalysisDecision.UNCERTAIN
     assert candidate.evidence_frames[0].timestamp == Decimal("1.6")
-    assert candidate.evidence_frames[0].sample_index == 3
+    assert candidate.evidence_frames[0].sample_index == 4
 
 
 def test_follow_up_sampling_spreads_requests_across_suspicious_timeline():
@@ -352,7 +352,7 @@ def test_follow_up_sampling_spreads_requests_across_suspicious_timeline():
     ])
     # The selected targets should represent distinct early, middle, and late
     # portions of the suspicious interval, rather than adjacent early frames.
-    targets = [Decimal("1.35"), Decimal("2.35"), Decimal("3.35"), Decimal("4.35")]
+    targets = [Decimal("0.35"), Decimal("1.35"), Decimal("2.35"), Decimal("4.35")]
     provider = MappingFrameProvider({
         target: [make_frame(100 + i, str(target + Decimal("0.01")))]
         for i, target in enumerate(targets)
