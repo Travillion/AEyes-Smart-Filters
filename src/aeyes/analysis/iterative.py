@@ -172,7 +172,7 @@ def _load_payload(response: str | Mapping[str, Any]) -> Any:
 
 
 def _require_keys(payload: Mapping[str, Any], expected: set[str]) -> None:
-    missing, unknown = expected - set(payload), set(payload) - expected
+    missing, unknown = expected - set(payload), set(payload) - expected - {"frame_assessments"}
     if missing:
         raise AnalyzerResponseError(f"Analyzer response is missing fields: {', '.join(sorted(missing))}.")
     if unknown:
