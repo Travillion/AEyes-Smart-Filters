@@ -141,8 +141,9 @@ def test_suspicious_assessment_forces_sampling_even_when_model_says_complete():
 
     result = analyze_windows_iteratively([window], analyzer, provider)
 
-    assert analyzer.frame_counts == [12, 16]
-    assert len(provider.calls) == 4
+    assert analyzer.frame_counts == [12, 14]
+    assert len(provider.calls) == 2
+    assert {call.timestamp for call in provider.calls} == {Decimal("1.35"), Decimal("1.85")}
     assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
     assert result.candidates == ()
 
