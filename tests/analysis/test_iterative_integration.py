@@ -101,11 +101,9 @@ class RequestThenCompleteAnalyzer:
             "findings": [
                 {
                     "category": "gore",
-                    "start": 1.27,
-                    "end": 1.4,
                     "confidence": 0.9,
                     "description": "Synthetic integration-test finding.",
-                    "evidence_frame_indices": [evidence_frame.index],
+                    "frame_indices": [evidence_frame.index],
                 }
             ],
         }
