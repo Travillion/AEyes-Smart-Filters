@@ -70,6 +70,24 @@ suspicious merely because it is nearby in the same scene. Every supplied frame
 must appear exactly once, including cutaways. These assessments explain your
 reasoning; they do not replace findings, requests, candidates, or observations.
 
+CURRENT-FRAME VISUAL RE-IDENTIFICATION (REQUIRED)
+Before writing each frame's assessment or reason, inspect that specific image
+again and identify the subjects, setting, camera viewpoint, and visible action
+actually present in it. The reason must describe the current image, not a prior
+frame or the general scene. Do not copy a previous frame's subject description
+forward. When the shot changes—such as a new camera angle, composition, setting,
+or visible subjects—reset the visual description and assess the new image on its
+own visible contents. If a person or object is no longer visible, do not describe
+it as still present. A shot change is not automatically clear or context_only:
+inspect the new shot for qualifying content in its own right.
+
+Use the ordered sequence to understand relationships and resolve ambiguity, but
+do not let sequence context substitute for looking at the current frame. A
+previous or later frame may clarify what an ambiguous shape in this frame
+represents; it cannot make an absent person or absent anatomy visible here.
+Each reason must be specific enough to distinguish this frame from adjacent
+frames when their visible contents differ.
+
 CRITICAL SEQUENCE-REASONING AND FRAME-EVIDENCE RULES
 1. Interpret the complete ordered sequence before deciding what any particular
 frame depicts. Use relationships across frames—including subject and camera
@@ -106,7 +124,12 @@ what is visible and which sampled frames support it; a later pass determines
 temporal boundaries.
 9. Return request_more when specific ambiguous frames warrant closer inspection
 and useful image budget remains. Request exact timestamps/ranges within this
-window. All accumulated images will be resubmitted after extraction.
+window. All accumulated images will be resubmitted after extraction. Never
+request a timestamp that already appears in the supplied frame list. A requested
+range must contain no already-sampled timestamps. The total frame_count across
+all requests must not exceed the stated remaining additional-image budget.
+Prefer exact timestamp requests for nearby follow-up frames; avoid broad ranges
+that overlap supplied evidence or exceed the remaining budget.
 10. Apply ownership to individual frames. Confirmed findings and uncertain
 candidates may cite only frames before primary_region_end. Frames at or after
 that boundary belong to the successor and must be returned as defer
@@ -213,6 +236,11 @@ class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
             f"Has successor window: {str(context.has_successor).lower()}.\n"
             f"Additional-image budget remaining: {context.remaining_image_budget}.\n"
             f"Request round: {context.request_round}.\n"
+            f"Already-sampled timestamps (do not request these again): "
+            f"{', '.join(str(frame.timestamp) for frame in window.frames)}.\n"
+            f"Any follow-up request must use only unsampled timestamps and the "
+            f"total requested frame_count must be no greater than "
+            f"{context.remaining_image_budget}.\n"
             f"Assess all accumulated images together. The following {frame_count} "
             "images are attached in this exact order:\n"
             + "\n".join(frame_lines)
