@@ -69,8 +69,7 @@ exhausted and it remains inconclusive, return an uncertain candidate.
 shape may help interpret the sequence, but is not by itself proof of qualifying
 anatomy or an act. If the sequence clarifies that the apparent content is a
 shadow, shape, obstruction, or something non-qualifying, do not flag it.
-6. Account for every supplied frame. A later cutaway, empty shot, changed
-camera angle, or person no longer visible must not inherit an earlier frame's
+6. Account for every supplied frame. A later cutaway, empty shot, changed camera angle, or person no longer visible must not inherit an earlier frame's
 classification. Conversely, do not discard a genuinely visible brief exposure
 merely because it is fleeting or surrounded by unrelated frames.
 7. Confirmed findings cite only the exact frame_indices in which qualifying
