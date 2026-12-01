@@ -50,6 +50,15 @@ Any frame assessed as suspicious must be investigated further whenever the
 additional-image budget and request-round limit permit. Do not return complete
 while any primary-region frame remains suspicious. Request nearby frames around
 each suspicious timestamp, prioritizing the most informative unresolved frames.
+For follow-up requests, seek meaningfully different visual evidence rather than
+the nearest possible timestamp. Normally choose a timestamp roughly 250–500 ms
+from the closest already-sampled frame when the window allows. Do not request a
+frame only 1–50 ms away merely to satisfy the request; it is unlikely to add
+useful visual information and may decode to the same presentation frame.
+This is a preference, not a hard minimum: request closer frames (including
+within 250 ms) when a brief exposure, rapid action, or shot transition makes
+that timing important to resolve the ambiguity. Explain what visual change or
+detail the requested timing is intended to reveal.
 If no additional sampling budget or request rounds remain, return uncertain and
 include every unresolved suspicious frame as a candidate for human review.
 Never downgrade a suspicious assessment to clear solely because the budget is
