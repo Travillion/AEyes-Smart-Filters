@@ -75,7 +75,11 @@ def test_iterative_analyzer_sends_all_accumulated_frames_in_exact_order(monkeypa
     assert "Assess all accumulated images together" in " ".join(prompt.split())
     from aeyes.analysis.ollama_iterative import ITERATIVE_SYSTEM_PROMPT
     assert "Never infer a start time, end time, duration" in ITERATIVE_SYSTEM_PROMPT
-    assert "Evaluate every later frame independently" in ITERATIVE_SYSTEM_PROMPT
+    assert "Interpret the complete ordered sequence" in ITERATIVE_SYSTEM_PROMPT
+    assert "Do not require each frame to be understandable in isolation" in ITERATIVE_SYSTEM_PROMPT
+    assert "narrative scene continuity does not prove" in ITERATIVE_SYSTEM_PROMPT
+    assert "A later cutaway, empty shot" in ITERATIVE_SYSTEM_PROMPT
+    assert "Evaluate every later frame independently" not in ITERATIVE_SYSTEM_PROMPT
     assert "frame_indices" in ITERATIVE_SYSTEM_PROMPT
     assert "evidence_frame_indices" not in ITERATIVE_SYSTEM_PROMPT
 
