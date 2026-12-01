@@ -399,3 +399,34 @@ def test_suspicious_fallback_skips_targets_that_decode_to_sampled_frames():
     assert [request.timestamp for request in provider.calls] == [Decimal("1.35")]
     assert analyzer.frame_counts == [13, 14]
     assert result.candidates == ()
+
+
+
+def test_timestamp_request_retries_at_a_new_offset_when_decoder_returns_duplicate():
+    window = make_window(frame_count=12)
+    frames = list(window.frames)
+    frames[3] = make_frame(3, "1.851")
+    window = AnalysisWindow(
+        index=window.index,
+        time_range=window.time_range,
+        frames=tuple(sorted(frames, key=lambda frame: frame.timestamp)),
+    )
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "request_more",
+            "requests": [{"timestamp": 1.85, "reason": "Inspect the ambiguous exposure."}],
+        },
+        {"decision": "complete", "findings": []},
+    ])
+    provider = MappingFrameProvider({
+        Decimal("1.85"): [make_frame(100, "1.851")],
+        Decimal("2.35"): [make_frame(101, "2.36")],
+    })
+
+    result = analyze_windows_iteratively([window], analyzer, provider)
+
+    assert [request.timestamp for request in provider.calls] == [
+        Decimal("1.85"), Decimal("2.35")
+    ]
+    assert analyzer.frame_counts == [12, 13]
+    assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
