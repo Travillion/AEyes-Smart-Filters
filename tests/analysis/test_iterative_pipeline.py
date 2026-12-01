@@ -143,7 +143,7 @@ def test_suspicious_assessment_forces_sampling_even_when_model_says_complete():
             "frame_assessments": frame_assessments(12, suspicious_index=3),
             "findings": [],
         },
-        {"decision": "complete", "frame_assessments": [], "findings": []},
+        {"decision": "complete", "frame_assessments": frame_assessments(14), "findings": []},
     ])
     requested = [Decimal("1.35"), Decimal("1.85"), Decimal("1.10"), Decimal("2.10")]
     provider = MappingFrameProvider({
