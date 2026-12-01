@@ -130,6 +130,7 @@ class ConsoleTrace:
             "remaining_image_budget": context.remaining_image_budget,
             "decision": decision,
             "raw_response": raw_response,
+            "frame_assessments": payload.get("frame_assessments", []) if isinstance(payload, dict) else [],
             "requests": [],
         }
 
@@ -137,6 +138,16 @@ class ConsoleTrace:
         print("=" * 76)
         print(f"MODEL ROUND {context.request_round + 1}")
         print(f"Decision: {decision or 'UNREADABLE RESPONSE'}")
+        assessments = payload.get("frame_assessments", []) if isinstance(payload, dict) else []
+        if isinstance(assessments, list):
+            print(f"Frame-by-frame assessment: {len(assessments)} entr(y/ies)")
+            for item in assessments:
+                if not isinstance(item, dict):
+                    print("  FRAME ASSESSMENT: malformed entry")
+                    continue
+                print(f"  Frame {item.get('frame_index', '?')}: {item.get('assessment', 'UNSPECIFIED')} [{item.get('category') or 'no category'}] — {item.get('reason', '')}")
+        else:
+            print("Frame-by-frame assessment: MISSING OR MALFORMED")
         print(
             f"Evidence supplied: {len(window.frames)} images | "
             f"additional-image budget remaining: {context.remaining_image_budget} | "
