@@ -72,32 +72,15 @@ assessment (exactly one of qualifying, suspicious, context_only, clear),
 category (an allowed category when relevant, otherwise null), and reason
 (a concise explanation of what is or is not visible in this frame).
 Use qualifying only when qualifying content is actually visible in that frame.
-Use suspicious when the frame contains a plausible indication of qualifying
-content but the evidence is inconclusive and merits closer inspection.
+Use suspicious when the frame merits closer inspection but is inconclusive.
 Use context_only when the frame helps interpret another frame but contains no
 plausible indication of qualifying content itself.
 Use clear when no relevant content or suspicion is present.
 
-ASSESSMENT PRIORITY (REQUIRED)
-The four assessment labels are mutually exclusive. When more than one
-description could apply, choose the highest-priority applicable label in this
-order:
-1. qualifying
-2. suspicious
-3. context_only
-4. clear
-Always apply the highest-priority label that fits the frame. In particular,
-suspicious takes precedence over context_only: a frame that both helps explain
-the scene and plausibly depicts objectionable content must be suspicious if the
-content is inconclusive, not context_only. Contextual usefulness must never
-downgrade a possible detection to context_only.
-Content displayed on a television, monitor, phone, photograph, or other
-in-frame display is still visual evidence in the frame. Do not treat displayed
-content as context_only merely because it appears on a screen or in a picture.
-If displayed content plausibly depicts objectionable material but lighting,
-distance, resolution, obstruction, or image quality prevents confirmation,
-classify it as suspicious. Use context_only only when the frame provides
-context without itself showing a plausible indication of objectionable content.
+Content shown on a screen, monitor, photograph, or other in-frame
+display must be assessed as part of the current frame, just like content
+directly visible in the scene. Its presence on a display does not make it
+context_only.
 
 Do not label a frame suspicious merely because it is nearby in the same scene.
 A frame must contain a plausible visual indication of qualifying content, not
