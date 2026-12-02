@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Validate PyAV -> source-format NUT -> system FFmpeg normalization.
+r"""Validate PyAV -> source-format NUT -> system FFmpeg normalization.
 
 Run from the repository root with the project virtual environment active:
   python tools/validate_ffmpeg_normalization.py --media "E:\Movies\HDR Movie.mkv" --mode hdr --timestamps 120,121.5,300
@@ -119,6 +119,16 @@ def write_source_nut(frames: list[av.VideoFrame], path: Path) -> None:
         stream.height = first.height
         stream.pix_fmt = fmt
         stream.time_base = Fraction(first.time_base)
+
+        # FFV1/NUT does not reliably inherit these properties from decoded
+        # frames. Put the source values on the encoder context explicitly so
+        # the NUT stream advertises the correct interpretation to FFmpeg.
+        codec_context = stream.codec_context
+        codec_context.color_range = first.color_range
+        codec_context.colorspace = first.colorspace
+        codec_context.color_primaries = first.color_primaries
+        codec_context.color_trc = first.color_trc
+
         for frame in frames:
             for packet in stream.encode(frame):
                 output.mux(packet)
@@ -250,8 +260,9 @@ def main() -> int:
         }
         if changed_color:
             raise RuntimeError(
-                f"Frame {index}: color metadata changed during NUT transport: "
-                f"{changed_color}"
+                f"Frame {index}: color metadata changed during NUT transport "
+                f"even after explicitly setting FFV1 encoder metadata: "
+                f"{changed_color}. This may indicate a PyAV/FFV1/NUT limitation."
             )
         source_time = Fraction(before["timestamp"])
         nut_time = Fraction(transported["timestamp"])
