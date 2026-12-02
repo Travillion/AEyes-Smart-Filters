@@ -9,6 +9,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from aeyes.analysis.taxonomy import normalize_category, normalize_subcategory
+
 ARTIFACT_SCHEMA_VERSION = "1.0.0"
 WINDOW_FILENAME_RE = re.compile(
     r"^window-(?P<index>\d{6,})-(?P<hours>\d{2,})-(?P<minutes>\d{2})-"
@@ -201,10 +203,24 @@ class FrameObservation:
         _non_empty(self.model_id, "FrameObservation model_id")
         if self.category is not None:
             _non_empty(self.category, "FrameObservation category")
+            try:
+                category = normalize_category(self.category)
+            except (TypeError, ValueError) as exc:
+                raise ArtifactValidationError(f"FrameObservation category is invalid: {exc}") from exc
+            object.__setattr__(self, "category", category.value)
         if self.subcategory is not None:
             _non_empty(self.subcategory, "FrameObservation subcategory")
             if self.category is None:
                 raise ArtifactValidationError("A subcategory requires a category.")
+            try:
+                subcategory = normalize_subcategory(
+                    normalize_category(self.category), self.subcategory
+                )
+            except (TypeError, ValueError) as exc:
+                raise ArtifactValidationError(
+                    f"FrameObservation subcategory is invalid: {exc}"
+                ) from exc
+            object.__setattr__(self, "subcategory", subcategory.value)
         if self.confidence is not None:
             confidence = _decimal(self.confidence, "FrameObservation confidence")
             if not Decimal(0) <= confidence <= Decimal(1):
