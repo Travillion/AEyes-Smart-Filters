@@ -11,8 +11,8 @@ from typing import Any
 
 ARTIFACT_SCHEMA_VERSION = "1.0.0"
 WINDOW_FILENAME_RE = re.compile(
-    r"^window-(?P<index>\\d{6,})-(?P<hours>\\d{2,})-(?P<minutes>\\d{2})-"
-    r"(?P<seconds>\\d{2})(?:-f(?P<fraction>\\d+))?\\.json$"
+    r"^window-(?P<index>\d{6,})-(?P<hours>\d{2,})-(?P<minutes>\d{2})-"
+    r"(?P<seconds>\d{2})(?:-f(?P<fraction>\d+))?\.json$"
 )
 
 
@@ -459,7 +459,7 @@ def write_window_artifact(directory: str | Path, artifact: WindowArtifact) -> Pa
     target_dir.mkdir(parents=True, exist_ok=True)
     path = target_dir / window_artifact_filename(artifact.window_index, artifact.start_seconds)
     payload = json.dumps(artifact_to_dict(artifact), indent=2, ensure_ascii=False, allow_nan=False)
-    serialized = payload + "\\n"
+    serialized = payload + "\n"
     if path.exists():
         existing = path.read_text(encoding="utf-8")
         if existing != serialized:
