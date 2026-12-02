@@ -63,10 +63,24 @@ This work does not attempt to add filters to PyAV or solve GPU decoding.
 - Record the PyAV version and the software-decoded pixel formats encountered
   for representative SDR and HDR samples.
 - Do not start full-movie inference.
+- Run `python tools/diagnose_nut_transport.py` to capture the local capability
+  baseline. The script reports PyAV's linked libraries and filter availability
+  separately from the system FFmpeg executable.
 
 ### Phase 1 — NUT transport proof
 
-Implement a small, independently testable helper for writing a finite sequence
+The initial diagnostic at `tools/diagnose_nut_transport.py` can exercise a
+finite set of real source frames using the local PyAV software decoder. It
+writes those frames to a temporary FFV1/NUT file, reads them back, and reports
+frame count, exact presentation timestamps, pixel format, dimensions, and color
+metadata. Run it against both representative SDR and HDR media.
+
+This is a proof script, not yet the production helper. If a source pixel format
+is not advertised by the installed FFV1 encoder, it deliberately fails rather
+than inserting an unrequested conversion.
+
+After the diagnostic establishes the viable format/timestamp behavior, implement
+a small, independently testable production helper for writing a finite sequence
 of already-selected PyAV frames to a temporary NUT file and reading it back.
 
 Acceptance criteria:
