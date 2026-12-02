@@ -112,15 +112,6 @@ def _iter_pyav_sampled_frames(
     normalizer = FrameNormalizer()
     interval = Decimal(1) / Decimal(sample_rate)
 
-    from aeyes.video.probe import probe_media
-
-    media_info = probe_media(source)
-    video_info = media_info.primary_video
-    if video_info is None:
-        raise MediaSamplingError("The media file contains no video stream.")
-    is_hdr = video_info.is_hdr
-    normalizer = FrameNormalizer()
-
     with av.open(str(source), mode="r") as container:
         if not container.streams.video:
             raise MediaSamplingError("The media file contains no video stream.")
@@ -233,6 +224,15 @@ def iter_frames_at_timestamps(
     source = Path(media_path).expanduser().resolve()
     if not source.is_file():
         raise FileNotFoundError(f"Media file not found: {source}")
+
+    from aeyes.video.probe import probe_media
+
+    media_info = probe_media(source)
+    video_info = media_info.primary_video
+    if video_info is None:
+        raise MediaSamplingError("The media file contains no video stream.")
+    is_hdr = video_info.is_hdr
+    normalizer = FrameNormalizer()
 
     with av.open(str(source), mode="r") as container:
         if not container.streams.video:
