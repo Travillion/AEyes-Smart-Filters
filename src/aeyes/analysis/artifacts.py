@@ -454,12 +454,20 @@ def artifact_from_dict(data: Mapping[str, Any]) -> WindowArtifact:
 
 
 def write_window_artifact(directory: str | Path, artifact: WindowArtifact) -> Path:
-    """Write a validated artifact using its deterministic window filename."""
+    """Write a validated artifact idempotently without mutating completed records."""
     target_dir = Path(directory)
     target_dir.mkdir(parents=True, exist_ok=True)
     path = target_dir / window_artifact_filename(artifact.window_index, artifact.start_seconds)
     payload = json.dumps(artifact_to_dict(artifact), indent=2, ensure_ascii=False, allow_nan=False)
-    path.write_text(payload + "\n", encoding="utf-8")
+    serialized = payload + "\\n"
+    if path.exists():
+        existing = path.read_text(encoding="utf-8")
+        if existing != serialized:
+            raise FileExistsError(
+                f"Refusing to overwrite immutable window artifact with different content: {path}"
+            )
+        return path
+    path.write_text(serialized, encoding="utf-8")
     return path
 
 
