@@ -57,6 +57,12 @@ def _integer(value: Any, field: str, minimum: int = 0) -> int:
     return value
 
 
+def _signed_integer(value: Any, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ArtifactValidationError(f"{field} must be an integer.")
+    return value
+
+
 @dataclass(frozen=True)
 class MovieIdentity:
     """Stable identity and source metadata for the movie analyzed."""
@@ -139,7 +145,7 @@ class ImageReference:
             if value < 0:
                 raise ArtifactValidationError(f"ImageReference {field} cannot be negative.")
             object.__setattr__(self, field, value)
-        _integer(self.pts, "ImageReference pts")
+        _signed_integer(self.pts, "ImageReference pts")
         _integer(self.width, "ImageReference width", 1)
         _integer(self.height, "ImageReference height", 1)
         _integer(self.time_base_numerator, "ImageReference time_base_numerator", 1)
@@ -186,7 +192,7 @@ class FrameObservation:
             raise ArtifactValidationError("FrameObservation status is invalid.") from None
         object.__setattr__(self, "status", status)
         _non_empty(self.reason, "FrameObservation reason")
-        _integer(self.pts, "FrameObservation pts")
+        _signed_integer(self.pts, "FrameObservation pts")
         _integer(self.time_base_numerator, "FrameObservation time_base_numerator", 1)
         _integer(self.time_base_denominator, "FrameObservation time_base_denominator", 1)
         _integer(self.source_window_index, "FrameObservation source_window_index")
