@@ -67,11 +67,13 @@ so the records can be consumed after image caches are deleted.
 
 ## Compatibility and boundaries
 
-The original `analyze_windows_iteratively` API and behavior remain unchanged.
-The artifact-aware function delegates all response validation, follow-up
-sampling, ownership, and final decisions to that existing pipeline. It writes
-artifacts only after the pipeline returns successfully; failed/incomplete
-windows are not represented as completed artifacts.
+The original `analyze_windows_iteratively` call pattern and behavior remain
+unchanged. An optional completion callback was added; callers that do not pass
+it see no persistence behavior. The artifact-aware function delegates response
+validation, follow-up sampling, ownership, and final decisions to the existing
+pipeline, then writes each window immediately after that window completes. If a
+later window fails, artifacts for earlier completed windows remain available;
+the incomplete window is not represented as a completed artifact.
 
 Writes use the existing immutable, idempotent artifact writer. Re-running with
 identical content returns the existing file; different content for the same
