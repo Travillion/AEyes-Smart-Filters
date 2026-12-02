@@ -260,6 +260,10 @@ def nut_transport_test(
             "all_dimensions_preserved": all(
                 item["dimensions_preserved"] for item in comparisons
             ),
+            "all_color_metadata_preserved": all(
+                item["color_metadata_before"] == item["color_metadata_after"]
+                for item in comparisons
+            ),
             "temporary_file_removed": not nut_path.exists(),
         }
 
@@ -329,6 +333,7 @@ def main() -> int:
             and transport["all_timestamps_exact"]
             and transport["all_pixel_formats_preserved"]
             and transport["all_dimensions_preserved"]
+            and transport["all_color_metadata_preserved"]
         )
         if not passed:
             print("\nDIAGNOSTIC RESULT: FAIL — NUT transport proof did not pass.", file=sys.stderr)
