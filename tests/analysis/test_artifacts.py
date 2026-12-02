@@ -210,6 +210,25 @@ def test_observation_rejects_confidence_outside_unit_interval(confidence):
         )
 
 
+def test_observation_rejects_category_subcategory_mismatch():
+    with pytest.raises(ArtifactValidationError, match="not valid for category"):
+        FrameObservation(
+            observation_id="bad-taxonomy",
+            timestamp=Decimal("36"),
+            pts=900,
+            time_base_numerator=1,
+            time_base_denominator=25,
+            status="qualifying",
+            reason="A finding is visible.",
+            source_window_index=3,
+            source_frame_index=0,
+            request_round=0,
+            model_id="test-model",
+            category="gore",
+            subcategory="female_breast",
+        )
+
+
 def test_unknown_schema_version_is_rejected():
     payload = artifact_to_dict(make_artifact())
     payload["schema_version"] = "99.0.0"
