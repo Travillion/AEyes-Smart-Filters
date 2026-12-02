@@ -45,6 +45,20 @@ def version_tuple(value: Any) -> str:
         return str(value)
 
 
+def listed_names(output: str) -> set[str]:
+    """Extract FFmpeg component names from its tabular listing output.
+
+    FFmpeg listings put capability flags in column 1 and the component name
+    in column 2. Descriptions or media-type arrows follow in later columns.
+    """
+    names: set[str] = set()
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) >= 2 and fields[0][0:1] in {"A", "D", "E", "V", ".", " "}:
+            names.update(fields[1].split(","))
+    return names
+
+
 def ffmpeg_diagnostics() -> dict[str, Any]:
     executable = shutil.which("ffmpeg")
     report: dict[str, Any] = {"executable": executable}
@@ -52,28 +66,30 @@ def ffmpeg_diagnostics() -> dict[str, Any]:
         return report
 
     version = run_command([executable, "-hide_banner", "-version"])
-    report["version"] = version["stdout"].splitlines()[:3]
+    report["version"] = version.get("stdout", "").splitlines()[:3]
     filters = run_command([executable, "-hide_banner", "-filters"])
-    filter_text = filters.get("stdout", "")
+    encoders = run_command([executable, "-hide_banner", "-encoders"])
+    muxers = run_command([executable, "-hide_banner", "-muxers"])
+    demuxers = run_command([executable, "-hide_banner", "-demuxers"])
+
+    filter_names = listed_names(filters.get("stdout", ""))
+    encoder_names = listed_names(encoders.get("stdout", ""))
+    muxer_names = listed_names(muxers.get("stdout", ""))
+    demuxer_names = listed_names(demuxers.get("stdout", ""))
+
+    report["listing_commands"] = {
+        "filters": {key: value.get("returncode") for key, value in filters.items() if key != "stdout"},
+        "encoders": {key: value.get("returncode") for key, value in encoders.items() if key != "stdout"},
+        "muxers": {key: value.get("returncode") for key, value in muxers.items() if key != "stdout"},
+        "demuxers": {key: value.get("returncode") for key, value in demuxers.items() if key != "stdout"},
+    }
     report["filters"] = {
-        name: any(line.split()[-1:] == [name] for line in filter_text.splitlines())
+        name: name in filter_names
         for name in ("scale", "zscale", "tonemap", "format", "sidedata")
     }
-    encoders = run_command([executable, "-hide_banner", "-encoders"])
-    encoder_text = encoders.get("stdout", "")
-    report["ffv1_encoder"] = any(
-        line.split()[-1:] == ["ffv1"] for line in encoder_text.splitlines()
-    )
-    muxers = run_command([executable, "-hide_banner", "-muxers"])
-    muxer_text = muxers.get("stdout", "")
-    report["nut_muxer"] = any(
-        "nut" in line.split()[-1:] for line in muxer_text.splitlines()
-    )
-    demuxers = run_command([executable, "-hide_banner", "-demuxers"])
-    demuxer_text = demuxers.get("stdout", "")
-    report["nut_demuxer"] = any(
-        "nut" in line.split()[-1:] for line in demuxer_text.splitlines()
-    )
+    report["ffv1_encoder"] = "ffv1" in encoder_names
+    report["nut_muxer"] = "nut" in muxer_names
+    report["nut_demuxer"] = "nut" in demuxer_names
     report["filter_help"] = {
         name: run_command([executable, "-hide_banner", "-h", f"filter={name}"])
         for name in ("scale", "zscale", "tonemap")
@@ -84,9 +100,7 @@ def ffmpeg_diagnostics() -> dict[str, Any]:
 def pyav_diagnostics() -> dict[str, Any]:
     try:
         ffv1 = av.codec.Codec("ffv1", "w")
-        ffv1_formats = sorted(
-            fmt.name for fmt in (ffv1.video_formats or [])
-        )
+        ffv1_formats = sorted(fmt.name for fmt in (ffv1.video_formats or []))
         ffv1_error = None
     except Exception as exc:
         ffv1_formats = []
@@ -96,8 +110,7 @@ def pyav_diagnostics() -> dict[str, Any]:
     return {
         "version": av.__version__,
         "library_versions": {
-            name: version_tuple(value)
-            for name, value in av.library_versions.items()
+            name: version_tuple(value) for name, value in av.library_versions.items()
         },
         "filters": {
             name: name in available_filters
@@ -134,7 +147,6 @@ def select_frames(
         stream = container.streams.video[0]
         if stream.time_base is None:
             raise RuntimeError("Input video stream has no time base.")
-        first_absolute = timestamps[0]
         origin = (
             Fraction(container.start_time, av.time_base)
             if container.start_time is not None
@@ -142,11 +154,9 @@ def select_frames(
             if stream.start_time is not None
             else Fraction(0)
         )
-        seek_pts = int((first_absolute + origin) / Fraction(stream.time_base))
+        seek_pts = int((timestamps[0] + origin) / Fraction(stream.time_base))
         if seek_pts > 0:
-            container.seek(
-                seek_pts, stream=stream, backward=True, any_frame=False
-            )
+            container.seek(seek_pts, stream=stream, backward=True, any_frame=False)
 
         decoded = iter(container.decode(stream))
         for requested in timestamps:
@@ -187,8 +197,7 @@ def nut_transport_test(
             f"No conversion was attempted. Supported formats: {sorted(supported)}"
         )
     if any(
-        frame.width != first.width
-        or frame.height != first.height
+        frame.width != first.width or frame.height != first.height
         or frame.format.name != pixel_format
         for frame in frames
     ):
@@ -225,10 +234,8 @@ def nut_transport_test(
 
         comparisons = []
         for index, (before, after) in enumerate(zip(frames, roundtrip)):
-            source_tb = Fraction(before.time_base)
-            output_tb = Fraction(after["time_base"])
-            source_time = Fraction(before.pts) * source_tb
-            output_time = Fraction(after["pts"]) * output_tb
+            source_time = Fraction(before.pts) * Fraction(before.time_base)
+            output_time = Fraction(after["pts"]) * Fraction(after["time_base"])
             comparisons.append({
                 "index": index,
                 "timestamp_exact": source_time == output_time,
@@ -301,7 +308,9 @@ def main() -> int:
         try:
             report["nut_transport"] = nut_transport_test(media, args.timestamps)
         except Exception as exc:
-            report["nut_transport"] = {"passed": False, "error": f"{type(exc).__name__}: {exc}"}
+            report["nut_transport"] = {
+                "passed": False, "error": f"{type(exc).__name__}: {exc}"
+            }
     else:
         report["nut_transport"] = {
             "status": "not run",
@@ -344,5 +353,5 @@ def main() -> int:
     return 0
 
 
-if __name__ == "__main__":
+if __call__ == "__main__":
     raise SystemExit(main())
