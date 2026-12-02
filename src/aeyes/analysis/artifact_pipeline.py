@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
@@ -18,7 +17,7 @@ from aeyes.analysis.artifacts import (
     WindowArtifact,
     write_window_artifact,
 )
-from aeyes.analysis.iterative_pipeline import IterativePipelineResult, analyze_windows_iteratively
+from aeyes.analysis.iterative_pipeline import IterativePipelineResult, WindowAnalysisResult, analyze_windows_iteratively
 from aeyes.analysis.iterative_protocol import AdditionalFrameProvider, IterativeAnalysisContext, IterativeAnalyzer
 from aeyes.analysis.windows import AnalysisWindow
 
@@ -85,16 +84,16 @@ def analyze_windows_iteratively_with_artifacts(
     validation, follow-up extraction, and final decisions.
     """
     recording = _RecordingAnalyzer(analyzer)
-    result = analyze_windows_iteratively(windows, recording, frame_provider)
 
-    interactions_by_window: dict[int, list[_CapturedInteraction]] = defaultdict(list)
-    for interaction in recording.interactions:
-        interactions_by_window[interaction.window.index].append(interaction)
-
-    for window_result in result.windows:
-        captured = interactions_by_window[window_result.window_index]
+    def persist_completed_window(window_result: WindowAnalysisResult) -> None:
+        captured = [
+            item for item in recording.interactions
+            if item.window.index == window_result.window_index
+        ]
         if not captured:
-            raise RuntimeError(f"No model interactions were captured for window {window_result.window_index}.")
+            raise RuntimeError(
+                f"No model interactions were captured for window {window_result.window_index}."
+            )
         first_window = captured[0].window
         model_interactions = tuple(
             ModelInteraction(
@@ -140,8 +139,12 @@ def analyze_windows_iteratively_with_artifacts(
         )
         write_window_artifact(config.output_directory, artifact)
 
-    return result
-
+    return analyze_windows_iteratively(
+        windows,
+        recording,
+        frame_provider,
+        on_window_complete=persist_completed_window,
+    )
 
 def _observations_for_window(
     interactions: list[_CapturedInteraction],
