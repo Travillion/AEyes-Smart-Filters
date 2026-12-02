@@ -143,7 +143,7 @@ def test_suspicious_assessment_forces_sampling_even_when_model_says_complete():
             "frame_assessments": frame_assessments(12, suspicious_index=3),
             "findings": [],
         },
-        {"decision": "complete", "frame_assessments": frame_assessments(14), "findings": []},
+        {"decision": "complete", "frame_assessments": frame_assessments(13), "findings": []},
     ])
     provider = MappingFrameProvider({
         Decimal("1.35"): [make_frame(100, "1.4")],
@@ -151,7 +151,7 @@ def test_suspicious_assessment_forces_sampling_even_when_model_says_complete():
 
     result = analyze_windows_iteratively([window], analyzer, provider)
 
-    assert analyzer.frame_counts == [12, 14]
+    assert analyzer.frame_counts == [12, 13]
     assert [call.timestamp for call in provider.calls] == [Decimal("1.35")]
     assert result.windows[0].response.decision is AnalysisDecision.UNCERTAIN
     assert len(result.candidates) == 1
