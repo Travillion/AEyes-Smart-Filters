@@ -1,6 +1,9 @@
 import shutil
 import subprocess
 from decimal import Decimal
+from fractions import Fraction
+
+import av
 
 import pytest
 
@@ -9,6 +12,7 @@ from aeyes.video.sampler import (
     _normalization_filter,
     iter_sampled_frames,
 )
+from aeyes.video.normalization import FrameNormalizer
 from aeyes.video.timestamps import TimeRange
 
 
@@ -240,3 +244,22 @@ def test_exact_timestamp_sampling_rejects_hardware_decoder():
                 decoder="d3d11va",
             )
         )
+
+
+
+def test_software_frame_normalizer_converts_limited_range_sdr_to_rgb():
+    frame = av.VideoFrame(32, 32, "yuv420p")
+    frame.planes[0].update(bytes([16]) * frame.planes[0].buffer_size)
+    frame.planes[1].update(bytes([128]) * frame.planes[1].buffer_size)
+    frame.planes[2].update(bytes([128]) * frame.planes[2].buffer_size)
+    frame.pts = 1234
+    frame.time_base = Fraction(1, 1000)
+
+    normalized = FrameNormalizer().normalize(frame, is_hdr=False)
+    image = normalized.to_ndarray()
+
+    assert normalized.format.name == "rgb24"
+    assert image.shape == (32, 32, 3)
+    assert str(image.dtype) == "uint8"
+    # Limited-range black (Y=16, Cb=Cr=128) becomes full-range RGB black.
+    assert int(image.max()) <= 2
