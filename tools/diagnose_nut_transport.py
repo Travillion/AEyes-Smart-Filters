@@ -353,5 +353,5 @@ def main() -> int:
     return 0
 
 
-if __call__ == "__main__":
+if __name__ == "__main__":
     raise SystemExit(main())
