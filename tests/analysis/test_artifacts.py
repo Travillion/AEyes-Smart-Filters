@@ -112,6 +112,22 @@ def test_artifact_file_write_and_read(tmp_path):
     assert json.loads(path.read_text(encoding="utf-8"))["schema_version"] == ARTIFACT_SCHEMA_VERSION
 
 
+def test_window_artifact_write_is_idempotent_but_refuses_mutation(tmp_path):
+    artifact = make_artifact()
+    path = write_window_artifact(tmp_path, artifact)
+    assert write_window_artifact(tmp_path, artifact) == path
+
+    changed = make_artifact((make_observation(),))
+    changed = WindowArtifact(
+        run_id="different-run", movie=changed.movie, window_index=changed.window_index,
+        start_seconds=changed.start_seconds, end_seconds=changed.end_seconds,
+        processing=changed.processing, interactions=changed.interactions,
+        observations=changed.observations,
+    )
+    with pytest.raises(FileExistsError, match="immutable window artifact"):
+        write_window_artifact(tmp_path, changed)
+
+
 def test_artifact_remains_valid_without_retained_images():
     artifact = make_artifact(observations=(make_observation(),))
     payload = artifact_to_dict(artifact)
