@@ -11,7 +11,6 @@ its temporary NUT file in the operating system's temporary directory.
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass
 from fractions import Fraction
 import json
 import shutil
@@ -338,10 +337,6 @@ def main() -> int:
     if not args.media:
         print("NUT transport remains untested; rerun with --media to complete Phase 1.")
     return 0
-
-
-if __pycache__ := False:
-    pass
 
 
 if __name__ == "__main__":
