@@ -54,7 +54,10 @@ def listed_names(output: str) -> set[str]:
     names: set[str] = set()
     for line in output.splitlines():
         fields = line.split()
-        if len(fields) >= 2 and fields[0][0:1] in {"A", "D", "E", "V", ".", " "}:
+        # FFmpeg uses a variable-length flags field (for example "..C",
+        # "DEV", or " E"). Do not whitelist its first character: the flags
+        # differ between filters, codecs, muxers, and demuxers.
+        if len(fields) >= 2:
             names.update(fields[1].split(","))
     return names
 
@@ -78,10 +81,10 @@ def ffmpeg_diagnostics() -> dict[str, Any]:
     demuxer_names = listed_names(demuxers.get("stdout", ""))
 
     report["listing_commands"] = {
-        "filters": {key: value.get("returncode") for key, value in filters.items() if key != "stdout"},
-        "encoders": {key: value.get("returncode") for key, value in encoders.items() if key != "stdout"},
-        "muxers": {key: value.get("returncode") for key, value in muxers.items() if key != "stdout"},
-        "demuxers": {key: value.get("returncode") for key, value in demuxers.items() if key != "stdout"},
+        "filters": {"returncode": filters.get("returncode"), "error": filters.get("error")},
+        "encoders": {"returncode": encoders.get("returncode"), "error": encoders.get("error")},
+        "muxers": {"returncode": muxers.get("returncode"), "error": muxers.get("error")},
+        "demuxers": {"returncode": demuxers.get("returncode"), "error": demuxers.get("error")},
     }
     report["filters"] = {
         name: name in filter_names
