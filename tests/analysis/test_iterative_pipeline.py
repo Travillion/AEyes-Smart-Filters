@@ -173,7 +173,7 @@ def test_malformed_complete_with_extra_uncertain_candidates_recovers_suspicious_
         },
         {
             "decision": "complete",
-            "frame_assessments": frame_assessments(14),
+            "frame_assessments": frame_assessments(13),
             "findings": [],
         },
     ])
@@ -183,7 +183,7 @@ def test_malformed_complete_with_extra_uncertain_candidates_recovers_suspicious_
 
     result = analyze_windows_iteratively([window], analyzer, provider)
 
-    assert analyzer.frame_counts == [12, 14]
+    assert analyzer.frame_counts == [12, 13]
     assert [request.timestamp for request in provider.calls] == [Decimal("1.35")]
     assert result.windows[0].response.decision is AnalysisDecision.UNCERTAIN
     assert len(result.candidates) == 1
@@ -211,7 +211,7 @@ def test_invalid_overlapping_oversized_request_falls_back_to_suspicious_sampling
 
     result = analyze_windows_iteratively([window], analyzer, provider)
 
-    assert analyzer.frame_counts == [12, 14]
+    assert analyzer.frame_counts == [12, 13]
     assert [request.timestamp for request in provider.calls] == [Decimal("1.35")]
     assert result.windows[0].response.decision is AnalysisDecision.UNCERTAIN
     assert len(result.candidates) == 1
