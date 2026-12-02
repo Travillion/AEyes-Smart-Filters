@@ -13,6 +13,7 @@ import av
 import numpy as np
 from numpy.typing import NDArray
 
+from aeyes.video.normalization import FrameNormalizer
 from aeyes.video.timestamps import TimeRange
 
 SUPPORTED_SAMPLE_RATES = (2, 4, 6, 12)
@@ -101,7 +102,24 @@ def _iter_pyav_sampled_frames(
     if not source.is_file():
         raise FileNotFoundError(f"Media file not found: {source}")
 
+    from aeyes.video.probe import probe_media
+
+    media_info = probe_media(source)
+    video_info = media_info.primary_video
+    if video_info is None:
+        raise MediaSamplingError("The media file contains no video stream.")
+    is_hdr = video_info.is_hdr
+    normalizer = FrameNormalizer()
     interval = Decimal(1) / Decimal(sample_rate)
+
+    from aeyes.video.probe import probe_media
+
+    media_info = probe_media(source)
+    video_info = media_info.primary_video
+    if video_info is None:
+        raise MediaSamplingError("The media file contains no video stream.")
+    is_hdr = video_info.is_hdr
+    normalizer = FrameNormalizer()
 
     with av.open(str(source), mode="r") as container:
         if not container.streams.video:
@@ -166,7 +184,8 @@ def _iter_pyav_sampled_frames(
             if selected_frame is None:
                 return
 
-            image = selected_frame.to_ndarray(format="rgb24")
+            normalized_frame = normalizer.normalize(selected_frame, is_hdr=is_hdr)
+            image = normalized_frame.to_ndarray()
 
             yield SampledFrame(
                 index=sample_index,
@@ -174,8 +193,8 @@ def _iter_pyav_sampled_frames(
                 timestamp=selected_timestamp,
                 pts=selected_frame.pts,
                 time_base=selected_time_base,
-                width=selected_frame.width,
-                height=selected_frame.height,
+                width=normalized_frame.width,
+                height=normalized_frame.height,
                 image=image,
             )
 
@@ -259,15 +278,16 @@ def iter_frames_at_timestamps(
                     f"{requested_timestamp} seconds."
                 )
 
-            image = selected.to_ndarray(format="rgb24")
+            normalized_frame = normalizer.normalize(selected, is_hdr=is_hdr)
+            image = normalized_frame.to_ndarray()
             yield SampledFrame(
                 index=index,
                 requested_timestamp=requested_timestamp,
                 timestamp=selected_timestamp,
                 pts=selected.pts,
                 time_base=selected_time_base,
-                width=selected.width,
-                height=selected.height,
+                width=normalized_frame.width,
+                height=normalized_frame.height,
                 image=image,
             )
 
@@ -439,9 +459,9 @@ def iter_sampled_frames(
     """
     Yield timestamp-accurate, normalized RGB samples.
 
-    D3D11VA is the default hardware decoder. Pass decoder="software" for the
-    legacy PyAV path or diagnostics. QSV remains available in the standalone
-    validation tools while its decode corruption is investigated.
+    Both decoders normalize selected frames to full-range BT.709 RGB. The
+    software path keeps PyAV responsible for decode and timestamp selection;
+    normalization is applied only after each source frame has been selected.
     """
     if decoder == "software":
         yield from _iter_pyav_sampled_frames(media_path, time_range, sample_rate)
