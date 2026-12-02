@@ -242,6 +242,17 @@ def main() -> int:
             transported["width"], transported["height"]
         ):
             raise RuntimeError(f"Frame {index}: dimensions changed during NUT transport.")
+        color_fields = ("color_range", "colorspace", "color_primaries", "color_trc")
+        changed_color = {
+            key: (before[key], transported[key])
+            for key in color_fields
+            if before[key] != transported[key]
+        }
+        if changed_color:
+            raise RuntimeError(
+                f"Frame {index}: color metadata changed during NUT transport: "
+                f"{changed_color}"
+            )
         source_time = Fraction(before["timestamp"])
         nut_time = Fraction(transported["timestamp"])
         if source_time != nut_time:
