@@ -25,7 +25,7 @@ for example, `--start 2380 --end 2410` selects the same 30-second range as
 `--start 39:40 --end 40:10`. Omitting both processes the complete movie;
 omitting only `--end` processes from `--start` through the movie's end.
 
-The default initial sampling rate is 0.8 fps (four-fifths of a frame per second), matching the 12-frame initial image budget across a 15-second window. The sampler also supports 2, 4, 6, and 12 fps for controlled comparisons. The default configuration uses 15-second windows with 3 seconds of overlap.
+The default initial sampling rate is 0.8 fps (four-fifths of a frame per second), nominally 12 samples per 15-second window. Because sampling is one continuous stream anchored to the selected range while windows advance by 12 seconds, a full window can contain 11 or 12 samples depending on its alignment with the sampling grid. The sampler also supports 2, 4, 6, and 12 fps for controlled comparisons. The default configuration uses 15-second windows with 3 seconds of overlap.
 The default output is a new run directory beside the movie:
 
 ```text
@@ -104,7 +104,7 @@ result = analyze_movie_pass1(
 - The full movie is probed to validate the selected range and preserve its
   identity and duration in every artifact.
 - The sampler decodes only the selected range, not the entire movie.
-- The default 0.8 fps sampling grid yields approximately the 12 initial frames needed per 15-second window, avoiding the former 6 fps decode-and-discard overhead. Window selection uses every available sampled frame up to the 12-image initial budget; follow-up requests continue to extract their requested timestamps independently.
+- The default 0.8 fps sampling grid yields approximately the 12 initial frames needed per 15-second window (11 or 12 for full windows, depending on grid alignment), avoiding the former 6 fps decode-and-discard overhead. Window selection uses every available sampled frame up to the 12-image initial budget; follow-up requests continue to extract their requested timestamps independently.
 - Sampling, window boundaries, follow-up evidence requests, and persisted
   observations retain timestamps relative to the original movie timeline;
   timestamps are never rebased to zero.

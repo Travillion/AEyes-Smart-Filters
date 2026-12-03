@@ -3,11 +3,10 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from dataclasses import replace
-from fractions import Fraction
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 
 from aeyes.analysis.artifact_pipeline import (
