@@ -6,6 +6,7 @@ four filter graphs against each built-in clip:
 
   B  download every decoded frame, then discard output (current ordering)
   C  select on D3D11 frames, then download selected frames
+  D  download every decoded frame, then select (current raw ordering)
   F  current download -> select -> production SDR/HDR normalization
   E  candidate select -> download -> production SDR/HDR normalization
 
@@ -468,7 +469,7 @@ def main() -> int:
             for result in successful("E")
         ]
         correctness = {
-            "all_four_graphs_all_runs_pass": all(
+            "all_five_graphs_all_runs_pass": all(
                 len(successful(name)) == args.runs for name in graphs
             ),
             "current_download_observes_more_frames_than_selected": (
