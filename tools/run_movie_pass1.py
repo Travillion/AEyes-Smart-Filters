@@ -194,6 +194,7 @@ def main() -> int:
         "uncertain_candidates": len(result.pipeline.candidates),
         "deferred_observations": len(result.pipeline.observations),
         "artifact_directory": str(result.output_directory),
+        "run_manifest": str(result.output_directory / "run-manifest.json"),
         "status": "completed",
     }
     output.mkdir(parents=True, exist_ok=True)
@@ -201,6 +202,7 @@ def main() -> int:
     summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))
     print(f"Run summary: {summary_path}")
+    print(f"Run manifest: {result.output_directory / 'run-manifest.json'}")
     return 0
 
 
