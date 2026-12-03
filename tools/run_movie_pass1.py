@@ -12,6 +12,7 @@ from aeyes.analysis.movie_orchestrator import MovieAnalysisConfig, analyze_movie
 from aeyes.analysis.ollama_iterative import LocalOllamaIterativeAnalyzer
 from aeyes.analysis.ollama import DEFAULT_MODEL, DEFAULT_OLLAMA_URL
 from aeyes.video.sampler import SUPPORTED_SAMPLE_RATES
+from aeyes.video.timestamps import parse_timestamp
 
 
 def _decimal(value: str) -> Decimal:
@@ -24,11 +25,20 @@ def _decimal(value: str) -> Decimal:
     return result
 
 
+def _timestamp(value: str) -> Decimal:
+    try:
+        return parse_timestamp(value)
+    except (TypeError, ValueError) as exc:
+        raise argparse.ArgumentTypeError(
+            "Expected seconds or a timestamp in MM:SS or HH:MM:SS format."
+        ) from exc
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Run a complete local-only AEyes Pass 1 movie analysis and persist "
-            "one immutable JSON artifact per completed window."
+            "Run a local-only AEyes Pass 1 analysis over a movie or selected "
+            "time range, persisting one immutable JSON artifact per completed window."
         )
     )
     parser.add_argument("--media", required=True, type=Path, help="Local movie file.")
@@ -54,6 +64,19 @@ def build_parser() -> argparse.ArgumentParser:
         default="d3d11va",
         help="Initial movie sampling decoder (default: d3d11va).",
     )
+    parser.add_argument(
+        "--start",
+        type=_timestamp,
+        default=Decimal(0),
+        metavar="TIME",
+        help="Inclusive movie timestamp to begin analysis (seconds, MM:SS, or HH:MM:SS; default: 0).",
+    )
+    parser.add_argument(
+        "--end",
+        type=_timestamp,
+        metavar="TIME",
+        help="Exclusive movie timestamp to stop analysis (same formats; default: movie end).",
+    )
     parser.add_argument("--window-seconds", type=_decimal, default=Decimal("15"))
     parser.add_argument("--overlap-seconds", type=_decimal, default=Decimal("3"))
     return parser
@@ -70,6 +93,8 @@ def main() -> int:
         raise SystemExit("--window-seconds must be positive.")
     if args.overlap_seconds < 0 or args.overlap_seconds >= args.window_seconds:
         raise SystemExit("--overlap-seconds must be non-negative and less than window duration.")
+    if args.end is not None and args.end <= args.start:
+        raise SystemExit("--end must be greater than --start.")
 
     created_at = datetime.now(timezone.utc).isoformat()
     run_id = args.run_id or datetime.now(timezone.utc).strftime("pass1-%Y%m%dT%H%M%SZ")
@@ -78,18 +103,21 @@ def main() -> int:
         if args.output
         else media.parent / "aeyes-pass1" / run_id
     )
+    sampling_metadata = {
+        "sample_rate": args.sample_rate,
+        "decoder": args.decoder,
+        "window_seconds": str(args.window_seconds),
+        "overlap_seconds": str(args.overlap_seconds),
+        "start_seconds": str(args.start),
+        "end_seconds": str(args.end) if args.end is not None else None,
+    }
     processing = ProcessingMetadata(
         stage="pass1",
         created_at=created_at,
         model_id=args.model,
         prompt_version="iterative-v2",
         response_schema_version="iterative-response-v2",
-        sampling={
-            "sample_rate": args.sample_rate,
-            "decoder": args.decoder,
-            "window_seconds": str(args.window_seconds),
-            "overlap_seconds": str(args.overlap_seconds),
-        },
+        sampling=sampling_metadata,
         preprocessing_version="ffmpeg-normalization-v1",
         algorithm_version="pass1-movie-orchestrator-v1",
     )
@@ -101,6 +129,8 @@ def main() -> int:
         decoder=args.decoder,
         window_seconds=args.window_seconds,
         overlap_seconds=args.overlap_seconds,
+        start_seconds=args.start,
+        end_seconds=args.end,
     )
 
     analyzer = LocalOllamaIterativeAnalyzer(
@@ -111,20 +141,23 @@ def main() -> int:
     analyzer.check_available()
     provider = PyAVAdditionalFrameProvider(media)
 
-    print("AEyes Smart Filters — movie-wide Pass 1")
+    print("AEyes Smart Filters — Pass 1")
     print(f"Media: {media}")
     print(f"Model: {args.model}")
     print(f"Sampling: {args.sample_rate} fps, {args.decoder}")
+    print(f"Requested range: {args.start}s to {args.end if args.end is not None else 'movie end'}")
     print(f"Windows: {args.window_seconds}s with {args.overlap_seconds}s overlap")
     print(f"Run ID: {run_id}")
     print(f"Artifacts: {output}")
     print("Local-only processing; movie frames are not uploaded to a remote service.")
 
-    def report_progress(completed: int, total: int, processed: Decimal, duration: Decimal) -> None:
-        percent = (processed / duration * Decimal(100)) if duration else Decimal(100)
+    def report_progress(completed: int, total: int, processed: Decimal, range_end: Decimal) -> None:
+        range_duration = range_end - args.start
+        elapsed = processed - args.start
+        percent = (elapsed / range_duration * Decimal(100)) if range_duration else Decimal(100)
         print(
             f"[{completed}/{total}] window complete — "
-            f"approximately {processed:.1f}/{duration:.1f}s ({percent:.1f}%)"
+            f"approximately {processed:.1f}s ({percent:.1f}% of selected range)"
         )
 
     result = analyze_movie_pass1(
@@ -137,7 +170,11 @@ def main() -> int:
     summary = {
         "run_id": result.run_id,
         "media": str(result.media.path),
-        "duration_seconds": str(result.media.duration),
+        "movie_duration_seconds": str(result.media.duration),
+        "analysis_range": {
+            "start_seconds": str(result.analysis_range.start),
+            "end_seconds": str(result.analysis_range.end),
+        },
         "completed_windows": result.completed_window_count,
         "findings": len(result.pipeline.findings),
         "uncertain_candidates": len(result.pipeline.candidates),
