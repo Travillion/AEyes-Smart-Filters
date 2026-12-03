@@ -9,6 +9,7 @@ import pytest
 
 from aeyes.video.sampler import (
     SUPPORTED_SAMPLE_RATES,
+    _d3d11va_decoder_options,
     _normalization_filter,
     _sampling_target,
     iter_sampled_frames,
@@ -301,3 +302,14 @@ def test_sampling_targets_are_anchored_to_original_start():
     assert targets[45] == Fraction(173507, 1000)
     assert targets == sorted(targets)
     assert len(targets) == len(set(targets))
+
+
+
+@pytest.mark.parametrize("codec", ["vc1", "VC1"])
+def test_vc1_d3d11va_requests_extra_hardware_frames(codec):
+    assert _d3d11va_decoder_options(codec) == ["-extra_hw_frames", "32"]
+
+
+@pytest.mark.parametrize("codec", ["h264", "hevc", "mpeg2video", None, ""])
+def test_other_codecs_keep_default_d3d11va_frame_allocation(codec):
+    assert _d3d11va_decoder_options(codec) == []
