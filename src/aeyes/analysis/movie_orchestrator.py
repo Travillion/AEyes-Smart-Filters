@@ -221,18 +221,10 @@ def analyze_movie_pass1(
         finish_movie_run_manifest(manifest_path, status="completed")
         _write_movie_run_summary(result)
     except Exception as exc:
-        finish_movie_run_manifest(
-            manifest_path,
-            status="failed",
-            error=f"{type(exc).__name__}: {exc}",
-        )
+        _record_terminal_state_after_error(manifest_path, "failed", exc)
         raise
     except BaseException as exc:
-        finish_movie_run_manifest(
-            manifest_path,
-            status="interrupted",
-            error=f"{type(exc).__name__}: {exc}",
-        )
+        _record_terminal_state_after_error(manifest_path, "interrupted", exc)
         raise
 
     return result
@@ -280,3 +272,23 @@ def _write_movie_run_summary(result: MovieAnalysisResult) -> Path:
         if os.path.exists(temporary_name):
             os.unlink(temporary_name)
     return target
+
+
+
+def _record_terminal_state_after_error(
+    manifest_path: Path,
+    status: str,
+    original_error: BaseException,
+) -> None:
+    """Record failure/interruption without masking the original exception."""
+    try:
+        finish_movie_run_manifest(
+            manifest_path,
+            status=status,
+            error=f"{type(original_error).__name__}: {original_error}",
+        )
+    except Exception as manifest_error:
+        original_error.add_note(
+            "Additionally, the movie run manifest could not be updated: "
+            f"{type(manifest_error).__name__}: {manifest_error}"
+        )
