@@ -367,3 +367,32 @@ def test_movie_orchestrator_marks_artifact_persistence_failure_as_failed(
     assert manifest["completed_window_count"] == 0
     assert all(item["status"] == "pending" for item in manifest["windows"])
     assert not (_config(tmp_path).output_directory / "run-summary.json").exists()
+
+
+def test_movie_orchestrator_preserves_original_error_if_manifest_update_fails(
+    tmp_path, monkeypatch
+):
+    source, _ = _prepare_orchestrator_test(tmp_path, monkeypatch)
+
+    def fail_analysis(windows, analyzer, provider, artifact_config, *, on_window_complete):
+        raise RuntimeError("original model failure")
+
+    def fail_manifest_update(*args, **kwargs):
+        raise OSError("manifest storage unavailable")
+
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator.analyze_windows_iteratively_with_artifacts",
+        fail_analysis,
+    )
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator.finish_movie_run_manifest",
+        fail_manifest_update,
+    )
+
+    with pytest.raises(RuntimeError, match="original model failure") as captured:
+        analyze_movie_pass1(source, object(), object(), _config(tmp_path))
+
+    assert any(
+        "manifest storage unavailable" in note
+        for note in captured.value.__notes__
+    )
