@@ -18,6 +18,7 @@ from aeyes.analysis.artifacts import (
     write_window_artifact,
 )
 from aeyes.analysis.iterative_pipeline import IterativePipelineResult, WindowAnalysisResult, analyze_windows_iteratively
+from aeyes.analysis.cutsheet import write_window_cutsheet
 from aeyes.analysis.iterative_protocol import AdditionalFrameProvider, IterativeAnalysisContext, IterativeAnalyzer
 from aeyes.analysis.windows import AnalysisWindow
 
@@ -30,6 +31,7 @@ class ArtifactRunConfig:
     run_id: str
     movie: MovieIdentity
     processing: ProcessingMetadata
+    cutsheet_enabled: bool = False
 
     def __post_init__(self) -> None:
         if not self.run_id.strip():
@@ -140,6 +142,8 @@ def analyze_windows_iteratively_with_artifacts(
             observations=observations,
         )
         write_window_artifact(config.output_directory, artifact)
+        if config.cutsheet_enabled:
+            write_window_cutsheet(config.output_directory, captured, window_result)
         if on_window_complete is not None:
             on_window_complete(window_result)
 
