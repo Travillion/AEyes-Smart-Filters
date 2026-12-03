@@ -152,6 +152,10 @@ def main() -> int:
     parser.add_argument("--ffmpeg")
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument(
+        "--extra-hw-frames", type=int,
+        help="Optional D3D11VA decoder surface-pool increase; use 32 for the Deja Vu comparison.",
+    )
     args = parser.parse_args()
 
     media = args.media.expanduser().resolve()
@@ -161,6 +165,8 @@ def main() -> int:
         parser.error("Start must be non-negative and duration must be positive.")
     if args.timeout <= 0:
         parser.error("--timeout must be positive.")
+    if args.extra_hw_frames is not None and args.extra_hw_frames < 0:
+        parser.error("--extra-hw-frames must be non-negative.")
 
     info = probe_media(media).primary_video
     if info is None:
@@ -197,7 +203,8 @@ def main() -> int:
 
     output = args.output_dir.expanduser().resolve() if args.output_dir else (
         Path("artifacts/d3d11va-diagnostics") /
-        f"{media.stem}-{dec(args.start)}s-{dec(args.duration)}s-{args.sample_rate}fps-gop"
+        (f"{media.stem}-{dec(args.start)}s-{dec(args.duration)}s-{args.sample_rate}fps-gop"
+         + (f"-extra{args.extra_hw_frames}" if args.extra_hw_frames is not None else ""))
     )
     output.mkdir(parents=True, exist_ok=True)
     nut_path = output / "hardware-gop.nut"
@@ -209,6 +216,10 @@ def main() -> int:
         "-init_hw_device", "d3d11va=igpu:,vendor_id=0x8086",
         "-filter_hw_device", "igpu", "-hwaccel", "d3d11va",
         "-hwaccel_output_format", "d3d11",
+    ]
+    if args.extra_hw_frames is not None:
+        command += ["-extra_hw_frames", str(args.extra_hw_frames)]
+    command += [
         "-ss", dec(args.start), "-t", dec(args.duration), "-copyts", "-i", str(media),
         "-map", f"0:{info.index}", "-an", "-sn", "-dn",
         "-vf", observed, "-fps_mode", "passthrough", "-enc_time_base:v", "demux",
@@ -248,6 +259,7 @@ def main() -> int:
         "codec": info.codec,
         "stream_index": info.index,
         "detected_mode": "hdr" if info.is_hdr else "sdr",
+        "experiment": {"extra_hw_frames": args.extra_hw_frames},
         "range": {
             "start_movie_seconds": dec(args.start),
             "end_movie_seconds_exclusive": dec(end),
