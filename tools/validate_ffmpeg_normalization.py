@@ -194,10 +194,21 @@ def filter_chain(mode: str, source_frame: dict[str, Any]) -> str:
         )
 
     if mode == "hdr":
+        # Restore the source frame's color description as frame metadata before
+        # normalization. setparams changes interpretation metadata only; it does
+        # not transform pixel values. This compensates for the PyAV/FFV1/NUT
+        # transport path, which does not preserve these fields reliably.
+        setparams = (
+            f"setparams=range={color_range}:"
+            f"color_primaries={primaries}:color_trc={transfer}:"
+            f"colorspace={colorspace},"
+        )
+        # Keep the established HDR normalization chain unchanged. zscale reads
+        # the restored input metadata from the frame rather than receiving a
+        # second, separately specified input colorspace.
         color = (
-            f"zscale=rangein={color_range}:matrixin={colorspace}:"
-            f"primariesin={primaries}:transferin={transfer}:"
-            "transfer=linear:npl=100,"
+            setparams
+            + "zscale=transfer=linear:npl=100,"
             "format=gbrpf32le,"
             "tonemap=tonemap=hable:desat=0,"
             "zscale=primaries=bt709:transfer=bt709:matrix=gbr:range=full,"
