@@ -198,10 +198,26 @@ def filter_chain(mode: str, source_frame: dict[str, Any]) -> str:
         # normalization. setparams changes interpretation metadata only; it does
         # not transform pixel values. This compensates for the PyAV/FFV1/NUT
         # transport path, which does not preserve these fields reliably.
+        # setparams uses libavutil enum names, which differ from zscale's
+        # input-option spellings (for example, bt2020 rather than 2020).
+        setparams_range = {"limited": "limited", "full": "full"}[color_range]
+        setparams_primaries = {"709": "bt709", "2020": "bt2020"}[primaries]
+        setparams_transfer = {
+            "709": "bt709",
+            "2020_10": "bt2020-10",
+            "2020_12": "bt2020-12",
+            "smpte2084": "smpte2084",
+            "arib-std-b67": "arib-std-b67",
+        }[transfer]
+        setparams_colorspace = {
+            "709": "bt709",
+            "2020_ncl": "bt2020nc",
+        }[colorspace]
         setparams = (
-            f"setparams=range={color_range}:"
-            f"color_primaries={primaries}:color_trc={transfer}:"
-            f"colorspace={colorspace},"
+            f"setparams=range={setparams_range}:"
+            f"color_primaries={setparams_primaries}:"
+            f"color_trc={setparams_transfer}:"
+            f"colorspace={setparams_colorspace},"
         )
         # Keep the established HDR normalization chain unchanged. zscale reads
         # the restored input metadata from the frame rather than receiving a
