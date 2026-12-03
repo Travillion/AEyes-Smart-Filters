@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, ROUND_CEILING
 from pathlib import Path
 
 from aeyes.analysis.artifact_pipeline import (
@@ -125,21 +125,23 @@ def analyze_movie_pass1(
         overlap_seconds=config.overlap_seconds,
     )
 
-    completed = 0
+    stride = config.window_seconds - config.overlap_seconds
+    total_windows = int(
+        (media.duration / stride).to_integral_value(rounding=ROUND_CEILING)
+    )
 
     def on_window_complete(window_result) -> None:
-        nonlocal completed
-        completed += 1
         if progress_callback is not None:
-            progress_callback(
-                completed,
-                window_result.window_index,
+            completed_count = window_result.window_index + 1
+            processed_until = min(
                 media.duration,
-                min(
-                    media.duration,
-                    Decimal(window_result.window_index + 1)
-                    * (config.window_seconds - config.overlap_seconds),
-                ),
+                Decimal(completed_count) * stride,
+            )
+            progress_callback(
+                completed_count,
+                total_windows,
+                processed_until,
+                media.duration,
             )
 
     pipeline = analyze_windows_iteratively_with_artifacts(
@@ -147,22 +149,8 @@ def analyze_movie_pass1(
         analyzer,
         frame_provider,
         artifact_config,
+        on_window_complete=on_window_complete,
     )
-    # The artifact callback is owned by the artifact pipeline. Progress is
-    # emitted from the completed result sequence after the run; artifacts are
-    # still persisted incrementally while analysis proceeds.
-    if progress_callback is not None:
-        for index, result in enumerate(pipeline.windows, start=1):
-            progress_callback(
-                index,
-                result.window_index,
-                media.duration,
-                min(
-                    media.duration,
-                    Decimal(result.window_index + 1)
-                    * (config.window_seconds - config.overlap_seconds),
-                ),
-            )
 
     return MovieAnalysisResult(
         media=media,
