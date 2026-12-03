@@ -25,7 +25,6 @@ class FrameNormalizer:
             frame.height,
             frame.format.name,
             Fraction(frame.time_base) if frame.time_base else None,
-            frame.sample_aspect_ratio,
             frame.color_primaries,
             frame.color_trc,
             frame.colorspace,
