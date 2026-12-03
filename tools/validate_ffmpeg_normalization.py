@@ -18,6 +18,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import time
 from typing import Any
 
 import av
@@ -55,29 +56,43 @@ def frame_metadata(frame: av.VideoFrame) -> dict[str, Any]:
 
 
 def select_frames(media: Path, timestamps: list[Fraction]):
+    """Select each requested frame with an independent keyframe seek.
+
+    Each timestamp gets a fresh demux/decode session. This avoids decoding the
+    entire interval between widely separated requests. Inter-frame codecs still
+    require decoding from the preceding keyframe to the selected frame.
+    """
     frames: list[av.VideoFrame] = []
     records: list[dict[str, Any]] = []
-    with av.open(str(media), mode="r") as container:
-        if not container.streams.video:
-            raise RuntimeError("Input contains no video stream.")
-        stream = container.streams.video[0]
-        if not stream.time_base:
-            raise RuntimeError("Input video stream has no time base.")
-        origin = (
-            Fraction(container.start_time, av.time_base)
-            if container.start_time is not None
-            else Fraction(stream.start_time) * Fraction(stream.time_base)
-            if stream.start_time is not None else Fraction(0)
-        )
-        first_absolute = timestamps[0] + origin
-        seek_pts = int(first_absolute / Fraction(stream.time_base))
-        if seek_pts > 0:
-            container.seek(seek_pts, stream=stream, backward=True, any_frame=False)
-        decoded = iter(container.decode(stream))
-        for requested in timestamps:
+
+    for requested in timestamps:
+        seek_started = time.perf_counter()
+        with av.open(str(media), mode="r") as container:
+            if not container.streams.video:
+                raise RuntimeError("Input contains no video stream.")
+            stream = container.streams.video[0]
+            if not stream.time_base:
+                raise RuntimeError("Input video stream has no time base.")
+            origin = (
+                Fraction(container.start_time, av.time_base)
+                if container.start_time is not None
+                else Fraction(stream.start_time) * Fraction(stream.time_base)
+                if stream.start_time is not None else Fraction(0)
+            )
+            absolute_target = requested + origin
+            seek_pts = int(absolute_target / Fraction(stream.time_base))
+            if stream.start_time is not None:
+                seek_pts = max(seek_pts, stream.start_time)
+            if seek_pts > 0:
+                container.seek(seek_pts, stream=stream, backward=True, any_frame=False)
+            seek_seconds = time.perf_counter() - seek_started
+
+            decode_started = __import__("time").perf_counter()
+            decoded_count = 0
             selected = None
             actual = None
-            for frame in decoded:
+            for frame in container.decode(stream):
+                decoded_count += 1
                 if frame.pts is None:
                     continue
                 tb = Fraction(frame.time_base or stream.time_base)
@@ -85,13 +100,19 @@ def select_frames(media: Path, timestamps: list[Fraction]):
                 if relative >= requested:
                     selected, actual = frame, relative
                     break
+            decode_seconds = __import__("time").perf_counter() - decode_started
+
             if selected is None:
                 raise RuntimeError(f"No frame found at or after {float(requested):.6f}s.")
+
             frames.append(selected)
             records.append({
                 "requested_seconds": float(requested),
                 "actual_seconds": float(actual),
                 "source_frame": frame_metadata(selected),
+                "seek_seconds": seek_seconds,
+                "decode_seconds": decode_seconds,
+                "frames_decoded_for_request": decoded_count,
             })
     return frames, records
 
@@ -123,7 +144,13 @@ def write_source_nut(frames: list[av.VideoFrame], path: Path) -> None:
         stream.width = first.width
         stream.height = first.height
         stream.pix_fmt = fmt
-        stream.time_base = Fraction(first.time_base)
+        source_time_base = Fraction(first.time_base)
+        # The stream time_base alone is insufficient: FFV1's encoder can
+        # retain the nominal 1 fps codec timebase from add_stream(rate=1).
+        # Set both explicitly so source PTS values are not quantized to whole
+        # seconds before the NUT muxer sees them.
+        stream.codec_context.time_base = source_time_base
+        stream.time_base = source_time_base
 
         # NUT does not reliably preserve the source color description in
         # this PyAV/FFV1 combination. Keep the original properties in the
@@ -290,7 +317,9 @@ def main() -> int:
         if source_time != nut_time:
             raise RuntimeError(
                 f"Frame {index}: timestamp changed during NUT transport "
-                f"({source_time} -> {nut_time})."
+                f"({source_time} -> {nut_time}); "
+                f"source time_base={before['time_base']}, "
+                f"NUT time_base={transported['time_base']}."
             )
 
     # FFV1 is lossless. Verify the actual decoded pixel planes byte-for-byte,
@@ -362,6 +391,19 @@ def main() -> int:
         "ffmpeg": ffmpeg,
         "ffmpeg_filter_chain": filter_chain(args.mode, selections[0]["source_frame"]),
         "selected_frame_count": len(frames),
+        "seek_strategy": "independent keyframe seek per requested timestamp",
+        "total_frames_decoded_for_selections": sum(
+            item["frames_decoded_for_request"] for item in selections
+        ),
+        "selection_timings": [
+            {
+                "requested_seconds": item["requested_seconds"],
+                "seek_seconds": item["seek_seconds"],
+                "decode_seconds": item["decode_seconds"],
+                "frames_decoded": item["frames_decoded_for_request"],
+            }
+            for item in selections
+        ],
         "nut_frame_count": len(roundtrip),
         "normalized_png_count": len(pngs),
         "source_nut": source_nut.name,
