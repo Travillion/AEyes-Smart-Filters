@@ -36,13 +36,17 @@ def iter_analysis_windows(
     movie_duration: str | float | Decimal,
     window_seconds: str | float | Decimal = DEFAULT_WINDOW_SECONDS,
     overlap_seconds: str | float | Decimal = DEFAULT_OVERLAP_SECONDS,
+    *,
+    start_seconds: str | float | Decimal = Decimal(0),
+    end_seconds: str | float | Decimal | None = None,
 ) -> Iterator[AnalysisWindow]:
     """
     Group timestamped samples into fixed-duration, overlapping windows.
 
-    Windows use half-open time ranges. A frame is included in every window
-    whose range contains its timestamp; frames in an overlap are shared by
-    both neighboring windows. Frame objects and image arrays are not copied.
+    Windows use half-open time ranges and retain their original movie
+    timestamps. Optional start/end bounds select a portion of the movie
+    without rebasing timestamps to zero. Frames in overlaps are shared by
+    neighboring windows; frame objects and image arrays are not copied.
 
     The input must be ordered by actual movie timestamp. Frames are consumed
     incrementally and older frames are released once no later window needs
@@ -51,13 +55,21 @@ def iter_analysis_windows(
     duration = parse_timestamp(movie_duration)
     window_size = parse_timestamp(window_seconds)
     overlap = parse_timestamp(overlap_seconds)
+    range_start = parse_timestamp(start_seconds)
+    range_end = duration if end_seconds is None else parse_timestamp(end_seconds)
 
     if duration <= 0:
         raise ValueError("Movie duration must be positive.")
     if window_size <= 0:
         raise ValueError("Window duration must be positive.")
-    if overlap >= window_size:
-        raise ValueError("Window overlap must be less than the window duration.")
+    if overlap < 0 or overlap >= window_size:
+        raise ValueError("Window overlap must be non-negative and less than the window duration.")
+    if range_start >= duration:
+        raise ValueError("Range start must be before the end of the movie.")
+    if range_end > duration:
+        raise ValueError("Range end cannot exceed movie duration.")
+    if range_end <= range_start:
+        raise ValueError("Range end must be greater than range start.")
 
     stride = window_size - overlap
     source = iter(frames)
@@ -75,10 +87,10 @@ def iter_analysis_windows(
         previous_timestamp = timestamp
 
     index = 0
-    start = Decimal(0)
+    start = range_start
 
-    while start < duration:
-        end = min(start + window_size, duration)
+    while start < range_end:
+        end = min(start + window_size, range_end)
 
         while next_frame is not None:
             validate_order(next_frame)
@@ -100,5 +112,4 @@ def iter_analysis_windows(
         while pending and pending[0].timestamp < start:
             pending.popleft()
 
-    # Consume no more input than necessary: frames at or beyond movie_duration
-    # are outside every analysis window and are intentionally ignored.
+    # Frames at or beyond range_end are outside every selected window.
