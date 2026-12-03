@@ -1,4 +1,5 @@
 from decimal import Decimal
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -124,6 +125,14 @@ def test_movie_orchestrator_defaults_to_full_movie_range(tmp_path, monkeypatch):
     assert result.analysis_range.start == Decimal(0)
     assert result.analysis_range.end == Decimal("30")
     assert result.completed_window_count == 3
+    manifest = json.loads(
+        (result.output_directory / "run-manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["status"] == "completed"
+    assert manifest["expected_window_count"] == 3
+    assert manifest["completed_window_count"] == 3
+    assert all(window["status"] == "completed" for window in manifest["windows"])
+    assert all(window["artifact"] for window in manifest["windows"])
 
 
 def test_movie_orchestrator_samples_only_selected_range_without_rebasing(
