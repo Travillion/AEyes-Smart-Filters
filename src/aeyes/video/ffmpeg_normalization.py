@@ -228,7 +228,6 @@ def normalize_selected_frames(
                     f"{frame.format.name} ({frame.width}x{frame.height})."
                 )
 
-        # Copy frames before the temporary directory is removed. PyAV frames
-        # own their decoded buffers, but reformatting also detaches references
-        # from the temporary demuxer and guarantees the public RGB contract.
-        return [frame.reformat(format="rgb24") for frame in output_frames]
+        # Decoded PyAV frames own their buffers and remain valid after the
+        # temporary input container and directory are closed.
+        return output_frames
