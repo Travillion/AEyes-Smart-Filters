@@ -149,6 +149,10 @@ def build_graphs(
         f"{selection},hwdownload,format={download_format},"
         "showinfo@selected_downloaded"
     )
+    current_download_then_select = (
+        f"hwdownload,format={download_format},showinfo@downloaded,"
+        f"{selection},showinfo@selected"
+    )
 
     # F is the current production order. E changes only the position of select.
     current_normalized = production_filter.replace(
@@ -179,6 +183,11 @@ def build_graphs(
         "C": {
             "description": "select on hardware frames, then download selected frames",
             "filter": candidate_select_then_download,
+            "output": "null",
+        },
+        "D": {
+            "description": "download every decoded frame, then select",
+            "filter": current_download_then_select,
             "output": "null",
         },
         "F": {
@@ -384,7 +393,7 @@ def main() -> int:
             target += interval
 
         # Alternate graph order to reduce systematic cache/order bias.
-        schedule = ["B", "C", "F", "E"]
+        schedule = ["B", "C", "D", "F", "E"]
         run_results: dict[str, list[dict]] = {name: [] for name in graphs}
         warmup_results: dict[str, list[dict]] = {name: [] for name in graphs}
 
@@ -446,6 +455,10 @@ def main() -> int:
             len(result.get("stages", {}).get("selected_downloaded", []))
             for result in successful("C")
         ]
+        d_selected_counts = [
+            len(result.get("stages", {}).get("selected", []))
+            for result in successful("D")
+        ]
         f_selected_counts = [
             len(result.get("stages", {}).get("selected", []))
             for result in successful("F")
@@ -466,6 +479,10 @@ def main() -> int:
                 len(c_selected_counts) == args.runs
                 and all(count == expected_count for count in c_selected_counts)
             ),
+            "current_raw_post_download_selection_count_matches_expected": (
+                len(d_selected_counts) == args.runs
+                and all(count == expected_count for count in d_selected_counts)
+            ),
             "current_post_download_selection_count_matches_expected": (
                 len(f_selected_counts) == args.runs
                 and all(count == expected_count for count in f_selected_counts)
@@ -474,7 +491,18 @@ def main() -> int:
                 len(e_selected_counts) == args.runs
                 and all(count == expected_count for count in e_selected_counts)
             ),
-            "candidate_unormalized_and_normalized_pts_match": (
+            "current_and_candidate_raw_selected_pts_match": (
+                len(stage_pts("D", "selected")) == args.runs
+                and len(stage_pts("C", "selected_downloaded")) == args.runs
+                and all(
+                    left == right
+                    for left, right in zip(
+                        stage_pts("D", "selected"),
+                        stage_pts("C", "selected_downloaded"),
+                    )
+                )
+            ),
+            "candidate_unnormalized_and_normalized_pts_match": (
                 len(stage_pts("C", "selected_downloaded")) == args.runs
                 and len(stage_pts("E", "selected_downloaded")) == args.runs
                 and all(
