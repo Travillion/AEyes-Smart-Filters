@@ -10,6 +10,7 @@ import pytest
 from aeyes.video.sampler import (
     SUPPORTED_SAMPLE_RATES,
     _normalization_filter,
+    _sampling_target,
     iter_sampled_frames,
 )
 from aeyes.video.normalization import FrameNormalizer
@@ -281,3 +282,22 @@ def test_software_frame_normalizer_converts_limited_range_sdr_to_rgb():
     assert str(image.dtype) == "uint8"
     # Limited-range black (Y=16, Cb=Cr=128) becomes full-range RGB black.
     assert int(image.max()) <= 2
+
+
+def test_sampling_targets_do_not_accumulate_decimal_interval_drift():
+    start = Decimal("166.007")
+    target = _sampling_target(start, 45, 6)
+
+    # The 46th target is exactly representable as 173.507 seconds. Repeated
+    # Decimal addition of 1/6 used to drift slightly above this boundary.
+    assert target == Fraction(173507, 1000)
+    assert Decimal(target.numerator) / Decimal(target.denominator) == Decimal("173.507")
+
+
+def test_sampling_targets_are_anchored_to_original_start():
+    start = Decimal("166.007")
+    targets = [_sampling_target(start, index, 6) for index in range(90)]
+
+    assert targets[45] == Fraction(173507, 1000)
+    assert targets == sorted(targets)
+    assert len(targets) == len(set(targets))
