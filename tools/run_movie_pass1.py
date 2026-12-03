@@ -79,7 +79,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--window-seconds", type=_decimal, default=Decimal("15"))
     parser.add_argument("--overlap-seconds", type=_decimal, default=Decimal("3"))
-    parser.add_argument("--cutsheet", action="store_true", help="Save suspicious, qualifying, and follow-up frames in an HTML/JSON evidence cutsheet.")
+    parser.add_argument(
+        "--cutsheet",
+        action="store_true",
+        help="Save suspicious, qualifying, and follow-up frames in an HTML/JSON evidence cutsheet.",
+    )
     return parser
 
 
