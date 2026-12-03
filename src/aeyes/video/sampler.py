@@ -16,6 +16,7 @@ from numpy.typing import NDArray
 from aeyes.video.ffmpeg_normalization import normalize_selected_frames
 from aeyes.video.sampling import SUPPORTED_SAMPLE_RATES, UniformFpsPolicy
 from aeyes.video.timestamps import TimeRange
+
 NORMALIZATION_BATCH_SIZE = 120
 
 
