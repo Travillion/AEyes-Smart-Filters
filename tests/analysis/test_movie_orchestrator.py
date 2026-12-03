@@ -342,3 +342,28 @@ def test_movie_orchestrator_marks_run_failed_if_final_summary_cannot_be_saved(
     assert manifest["status"] == "failed"
     assert manifest["completed_window_count"] == 3
     assert not (_config(tmp_path).output_directory / "run-summary.json").exists()
+
+
+def test_movie_orchestrator_marks_artifact_persistence_failure_as_failed(
+    tmp_path, monkeypatch
+):
+    source, _ = _prepare_orchestrator_test(tmp_path, monkeypatch)
+
+    def fail_artifact_write(windows, analyzer, provider, artifact_config, *, on_window_complete):
+        raise OSError("window artifact write failed")
+
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator.analyze_windows_iteratively_with_artifacts",
+        fail_artifact_write,
+    )
+
+    with pytest.raises(OSError, match="window artifact write failed"):
+        analyze_movie_pass1(source, object(), object(), _config(tmp_path))
+
+    manifest = json.loads(
+        (_config(tmp_path).output_directory / "run-manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["status"] == "failed"
+    assert manifest["completed_window_count"] == 0
+    assert all(item["status"] == "pending" for item in manifest["windows"])
+    assert not (_config(tmp_path).output_directory / "run-summary.json").exists()
