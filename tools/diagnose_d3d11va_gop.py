@@ -79,6 +79,7 @@ def software_frames(media: Path, start: Decimal, end: Decimal) -> tuple[list[dic
         if stream.time_base is None:
             raise RuntimeError("Software reference stream has no time base.")
         origin = _timeline_origin(container, stream)
+        stream_time_base = str(stream.time_base)
         tb = Decimal(stream.time_base.numerator) / Decimal(stream.time_base.denominator)
         seek_pts = int((start + origin) / tb)
         if stream.start_time is not None:
@@ -100,7 +101,7 @@ def software_frames(media: Path, start: Decimal, end: Decimal) -> tuple[list[dic
                 "key_frame": bool(frame.key_frame),
                 "picture_type": frame_kind(frame.pict_type),
             })
-    return records, origin, str(stream.time_base)
+    return records, origin, stream_time_base
 
 
 def first_at_or_after(records: list[dict], target: Decimal) -> dict | None:
