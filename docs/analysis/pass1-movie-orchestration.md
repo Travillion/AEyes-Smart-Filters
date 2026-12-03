@@ -35,13 +35,16 @@ The default output is a new run directory beside the movie:
 Before analysis begins, the run writes a durable `run-manifest.json` containing
 the source movie identity, selected range, processing metadata, configuration,
 and the complete expected window plan. Each completed window is persisted as an
-immutable JSON artifact; only after that write succeeds does the manifest mark
-the window completed and record its relative artifact path. The manifest is
+immutable JSON artifact; when cutsheets are enabled, the window cutsheet must
+also finish writing before the manifest marks the window completed and records
+its relative artifact path. The manifest is
 updated throughout the run and ends with a `completed`, `failed`, or
 `interrupted` status. A final `run-summary.json` is written when the selected
-range completes. The summary includes both the full movie duration and the
-selected analysis range, plus the manifest path. Completed window artifacts
-and manifest progress remain available if a later window fails.
+range completes. Summary persistence is part of successful run finalization; if
+it fails, the manifest is changed to `failed` rather than returning a successful
+result without the summary. The summary includes both the full movie duration
+and the selected analysis range, plus the manifest path. Completed window
+artifacts and manifest progress remain available if a later window fails.
 
 Use `--output` to choose another artifact directory, `--run-id` to supply a
 stable run identifier, `--decoder software` to use the software sampler, or
@@ -110,6 +113,22 @@ result = analyze_movie_pass1(
 - The source movie remains local. Only selected, normalized frame images are
   sent to the configured Ollama endpoint; use a local Ollama instance for
   private local processing.
+
+## Overlap ownership
+
+The iterative pipeline uses one-window lookahead. For a non-final window,
+`primary_region_end` is the next window's start; frames at or after that
+boundary belong to the successor. The model instructions require those frames
+to be returned as deferred observations, and the response parser validates that
+explicitly deferred evidence is in the handoff region (and that the final window
+does not defer).
+
+One limitation remains worth validating against real movies: the parser does not
+independently prove that every suspicious frame assessment in the handoff region
+was included in the response's deferred observations. That completeness still
+relies on the model following the ownership instruction. This milestone does not
+change that behavior; record any real-world ownership conflicts for a separate
+review rather than silently reconciling them.
 
 ## Current boundaries
 
