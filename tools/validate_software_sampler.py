@@ -11,6 +11,7 @@ from fractions import Fraction
 import json
 from pathlib import Path
 
+import av
 from PIL import Image
 
 from aeyes.video.probe import probe_media
@@ -53,6 +54,19 @@ def main() -> int:
     )
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    with av.open(str(media), mode="r") as container:
+        stream = container.streams.video[0]
+        if container.start_time is not None:
+            timeline_origin = Decimal(container.start_time) / Decimal(av.time_base)
+        elif stream.start_time is not None and stream.time_base:
+            timeline_origin = (
+                Decimal(stream.start_time)
+                * Decimal(stream.time_base.numerator)
+                / Decimal(stream.time_base.denominator)
+            )
+        else:
+            timeline_origin = Decimal(0)
+
     frames = list(
         iter_frames_at_timestamps(
             media,
@@ -84,6 +98,15 @@ def main() -> int:
         image_name = f"sample-{index:03d}-{requested}.png"
         Image.fromarray(frame.image, mode="RGB").save(output_dir / image_name)
         pts_time = Fraction(frame.pts) * frame.time_base
+        movie_relative_pts_time = (
+            Decimal(pts_time.numerator) / Decimal(pts_time.denominator)
+            - timeline_origin
+        )
+        if movie_relative_pts_time != frame.timestamp:
+            raise RuntimeError(
+                f"Frame {index}: source PTS/time base resolves to "
+                f"{movie_relative_pts_time}s, but sampler reports {frame.timestamp}s."
+            )
         records.append({
             "index": frame.index,
             "requested_seconds": str(frame.requested_timestamp),
@@ -92,6 +115,7 @@ def main() -> int:
             "source_pts": frame.pts,
             "source_time_base": str(frame.time_base),
             "source_pts_time_seconds": str(pts_time),
+            "movie_relative_pts_time_seconds": str(movie_relative_pts_time),
             "width": frame.width,
             "height": frame.height,
             "image_format": "RGB",
