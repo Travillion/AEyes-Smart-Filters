@@ -136,7 +136,6 @@ def _iter_pyav_sampled_frames(
     if video_info is None:
         raise MediaSamplingError("The media file contains no video stream.")
     is_hdr = video_info.is_hdr
-    interval = Decimal(1) / Decimal(sample_rate)
     batch_frames: list[av.VideoFrame] = []
     batch_metadata: list[tuple[Decimal, Decimal, int, Fraction]] = []
     sample_index = 0
