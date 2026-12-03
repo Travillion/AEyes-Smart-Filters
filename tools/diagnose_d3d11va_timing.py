@@ -331,7 +331,7 @@ def main() -> int:
         "hardware_downloaded_frames": downloaded,
         "hardware_selected_frames": selected,
         "hardware_nut_frames": nut_frames,
-        "checks": {"software_count_matches_expected": len(software) >= expected_count,
+        "checks": {"software_reference_covers_all_targets": missing_sw == 0,
                    "hardware_selected_count_matches_expected": len(selected) == expected_count,
                    "nut_count_matches_selected": len(nut_frames) == len(selected),
                    "all_targets_have_software_and_hardware_candidates": missing_sw == 0 and missing_hw == 0,
