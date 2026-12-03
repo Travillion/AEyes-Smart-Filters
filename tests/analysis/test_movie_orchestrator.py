@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from aeyes.analysis.artifacts import ProcessingMetadata
+from aeyes.analysis.artifacts import ProcessingMetadata, window_artifact_filename
 from aeyes.analysis.movie_orchestrator import (
     MovieAnalysisConfig,
     analyze_movie_pass1,
@@ -73,8 +73,21 @@ def _patch_pipeline(monkeypatch, captured):
 
     def fake_analysis(windows, analyzer, provider, artifact_config, *, on_window_complete):
         captured["analysis"] = (windows, analyzer, provider, artifact_config)
-        on_window_complete(SimpleNamespace(window_index=0))
-        return SimpleNamespace(windows=(SimpleNamespace(window_index=0),))
+        _, _, window_seconds, overlap_seconds, bounds = captured["windows"]
+        stride = window_seconds - overlap_seconds
+        start = bounds["start_seconds"]
+        end = bounds["end_seconds"]
+        completed = []
+        index = 0
+        while start < end:
+            artifact = artifact_config.output_directory / window_artifact_filename(index, start)
+            artifact.parent.mkdir(parents=True, exist_ok=True)
+            artifact.write_text("{}", encoding="utf-8")
+            on_window_complete(SimpleNamespace(window_index=index))
+            completed.append(SimpleNamespace(window_index=index))
+            index += 1
+            start += stride
+        return SimpleNamespace(windows=tuple(completed))
 
     monkeypatch.setattr("aeyes.analysis.movie_orchestrator.iter_sampled_frames", fake_sampler)
     monkeypatch.setattr("aeyes.analysis.movie_orchestrator.iter_analysis_windows", fake_windows)
@@ -110,7 +123,7 @@ def test_movie_orchestrator_defaults_to_full_movie_range(tmp_path, monkeypatch):
     assert bounds == {"start_seconds": Decimal(0), "end_seconds": Decimal("30")}
     assert result.analysis_range.start == Decimal(0)
     assert result.analysis_range.end == Decimal("30")
-    assert result.completed_window_count == 1
+    assert result.completed_window_count == 3
 
 
 def test_movie_orchestrator_samples_only_selected_range_without_rebasing(
@@ -148,7 +161,11 @@ def test_movie_orchestrator_samples_only_selected_range_without_rebasing(
     assert result.analysis_range.start == Decimal("2380")
     assert result.analysis_range.end == Decimal("2410")
     assert result.media.duration == Decimal("7200")
-    assert progress == [(1, 3, Decimal("2392"), Decimal("2410"))]
+    assert progress == [
+        (1, 3, Decimal("2392"), Decimal("2410")),
+        (2, 3, Decimal("2404"), Decimal("2410")),
+        (3, 3, Decimal("2410"), Decimal("2410")),
+    ]
 
 
 @pytest.mark.parametrize(
