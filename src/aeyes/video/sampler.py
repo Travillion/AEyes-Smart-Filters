@@ -16,7 +16,7 @@ from numpy.typing import NDArray
 from aeyes.video.ffmpeg_normalization import normalize_selected_frames
 from aeyes.video.timestamps import TimeRange
 
-SUPPORTED_SAMPLE_RATES = (2, 4, 6, 12)
+SUPPORTED_SAMPLE_RATES = (Fraction(4, 5), Fraction(2), Fraction(4), Fraction(6), Fraction(12))
 NORMALIZATION_BATCH_SIZE = 120
 
 
@@ -47,9 +47,12 @@ def _fraction_to_decimal(value: Fraction) -> Decimal:
     return Decimal(value.numerator) / Decimal(value.denominator)
 
 
-def _sampling_target(start: Decimal, sample_index: int, sample_rate: int) -> Fraction:
+def _sampling_target(
+    start: Decimal, sample_index: int, sample_rate: int | Fraction
+) -> Fraction:
     """Return an exact sample target without cumulative Decimal drift."""
-    return Fraction(start) + Fraction(sample_index, sample_rate)
+    rate = Fraction(sample_rate)
+    return Fraction(start) + Fraction(sample_index, 1) / rate
 
 
 def _frame_timestamp(
@@ -112,7 +115,7 @@ def _normalize_sample_batch(
 def _iter_pyav_sampled_frames(
     media_path: str | Path,
     time_range: TimeRange,
-    sample_rate: int,
+    sample_rate: int | Fraction,
 ) -> Iterator[SampledFrame]:
     """
     Decode frames at regular requested intervals within a movie range.
@@ -120,7 +123,11 @@ def _iter_pyav_sampled_frames(
     PyAV owns source decoding and timestamp selection. Selected source-format
     frames are normalized in bounded batches by the standalone FFmpeg helper.
     """
-    if isinstance(sample_rate, bool) or sample_rate not in SUPPORTED_SAMPLE_RATES:
+    if (
+        isinstance(sample_rate, bool)
+        or not isinstance(sample_rate, (int, Fraction))
+        or sample_rate not in SUPPORTED_SAMPLE_RATES
+    ):
         raise ValueError(
             f"Unsupported sample rate: {sample_rate}. Choose one of {SUPPORTED_SAMPLE_RATES}."
         )
@@ -348,9 +355,10 @@ def _normalization_filter(
     download_format = (
         "p010le" if "10" in source_format or "12" in source_format else "nv12"
     )
-    interval = Decimal(1) / Decimal(sample_rate)
+    rate = Fraction(sample_rate)
+    interval = Decimal(rate.denominator) / Decimal(rate.numerator)
     selection = (
-        f"select=gte(t\\,{start}+selected_n*{interval})"
+        f"select=gte(t\\,{start}+selected_n*{format(interval, 'f')})"
         f"*lt(t\\,{end})"
     )
     if is_hdr:
@@ -498,7 +506,7 @@ def _iter_d3d11va_sampled_frames(
 def iter_sampled_frames(
     media_path: str | Path,
     time_range: TimeRange,
-    sample_rate: int = 2,
+    sample_rate: int | Fraction = Fraction(2),
     decoder: str = "d3d11va",
 ) -> Iterator[SampledFrame]:
     """
@@ -514,7 +522,11 @@ def iter_sampled_frames(
     if decoder != "d3d11va":
         raise ValueError("Unsupported decoder. Choose 'd3d11va' or 'software'.")
 
-    if isinstance(sample_rate, bool) or sample_rate not in SUPPORTED_SAMPLE_RATES:
+    if (
+        isinstance(sample_rate, bool)
+        or not isinstance(sample_rate, (int, Fraction))
+        or sample_rate not in SUPPORTED_SAMPLE_RATES
+    ):
         raise ValueError(
             f"Unsupported sample rate: {sample_rate}. Choose one of {SUPPORTED_SAMPLE_RATES}."
         )

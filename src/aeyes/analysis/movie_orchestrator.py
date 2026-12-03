@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from dataclasses import replace
+from fractions import Fraction
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
@@ -41,7 +43,7 @@ class MovieAnalysisConfig:
     output_directory: Path
     run_id: str
     processing: ProcessingMetadata
-    sample_rate: int = 6
+    sample_rate: int | Fraction = Fraction(4, 5)
     decoder: str = "d3d11va"
     window_seconds: Decimal = DEFAULT_WINDOW_SECONDS
     overlap_seconds: Decimal = DEFAULT_OVERLAP_SECONDS
@@ -55,7 +57,11 @@ class MovieAnalysisConfig:
             raise ValueError("run_id cannot be empty.")
         if self.processing.stage != "pass1":
             raise ValueError("Movie analysis requires processing.stage='pass1'.")
-        if isinstance(self.sample_rate, bool) or self.sample_rate not in SUPPORTED_SAMPLE_RATES:
+        if (
+            isinstance(self.sample_rate, bool)
+            or not isinstance(self.sample_rate, (int, Fraction))
+            or self.sample_rate not in SUPPORTED_SAMPLE_RATES
+        ):
             raise ValueError(
                 f"Unsupported sample rate: {self.sample_rate}. "
                 f"Choose one of {SUPPORTED_SAMPLE_RATES}."
@@ -131,8 +137,13 @@ def analyze_movie_pass1(
         expected_windows.append((window_start, window_end))
         window_start += stride
 
+    sample_rate_value = float(Fraction(config.sample_rate))
+    processing = replace(
+        config.processing,
+        sampling={**dict(config.processing.sampling), "sample_rate": sample_rate_value},
+    )
     config_record = {
-        "sample_rate": config.sample_rate,
+        "sample_rate": sample_rate_value,
         "decoder": config.decoder,
         "window_seconds": str(config.window_seconds),
         "overlap_seconds": str(config.overlap_seconds),
@@ -146,7 +157,7 @@ def analyze_movie_pass1(
         manifest_path,
         run_id=config.run_id,
         movie=movie,
-        processing=config.processing,
+        processing=processing,
         analysis_range=analysis_range,
         expected_windows=expected_windows,
         configuration=config_record,
@@ -157,7 +168,7 @@ def analyze_movie_pass1(
             output_directory=config.output_directory,
             run_id=config.run_id,
             movie=movie,
-            processing=config.processing,
+            processing=processing,
             cutsheet_enabled=config.cutsheet_enabled,
         )
         sampled_frames = iter_sampled_frames(

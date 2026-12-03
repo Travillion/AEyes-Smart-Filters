@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 from decimal import Decimal
+from fractions import Fraction
 import json
 from pathlib import Path
 
@@ -26,6 +27,16 @@ def _decimal(value: str) -> Decimal:
         raise argparse.ArgumentTypeError("Expected a decimal number.") from exc
     if not result.is_finite():
         raise argparse.ArgumentTypeError("Value must be finite.")
+    return result
+
+
+def _sample_rate(value: str) -> Fraction:
+    try:
+        result = Fraction(value)
+    except (ValueError, ZeroDivisionError):
+        raise argparse.ArgumentTypeError("Expected a supported frames-per-second value.") from None
+    if result <= 0:
+        raise argparse.ArgumentTypeError("Sample rate must be positive.")
     return result
 
 
@@ -57,10 +68,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=float, default=900)
     parser.add_argument(
         "--sample-rate",
-        type=int,
+        type=_sample_rate,
         choices=SUPPORTED_SAMPLE_RATES,
-        default=6,
-        help="Initial sampling rate in frames per second (default: 6).",
+        default=Fraction(4, 5),
+        help="Initial sampling rate in frames per second (default: 0.8).",
     )
     parser.add_argument(
         "--decoder",
@@ -121,7 +132,7 @@ def main() -> int:
         else media.parent / "aeyes-pass1" / run_id
     )
     sampling_metadata = {
-        "sample_rate": args.sample_rate,
+        "sample_rate": float(args.sample_rate),
         "decoder": args.decoder,
         "window_seconds": str(args.window_seconds),
         "overlap_seconds": str(args.overlap_seconds),
@@ -162,7 +173,7 @@ def main() -> int:
     print("AEyes Smart Filters — Pass 1")
     print(f"Media: {media}")
     print(f"Model: {args.model}")
-    print(f"Sampling: {args.sample_rate} fps, {args.decoder}")
+    print(f"Sampling: {float(args.sample_rate):g} fps, {args.decoder}")
     print(f"Requested range: {args.start}s to {args.end if args.end is not None else 'movie end'}")
     print(f"Windows: {args.window_seconds}s with {args.overlap_seconds}s overlap")
     print(f"Run ID: {run_id}")

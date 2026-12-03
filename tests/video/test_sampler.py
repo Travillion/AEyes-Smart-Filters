@@ -67,6 +67,22 @@ def test_sampling_rates(sample_video, sample_rate):
     assert all(frame.timestamp < time_range.end for frame in frames)
 
 
+def test_fractional_sampling_rate_produces_expected_regular_targets(sample_video):
+    frames = list(
+        iter_sampled_frames(
+            sample_video,
+            TimeRange(Decimal(0), Decimal(5)),
+            sample_rate=Fraction(4, 5),
+            decoder="software",
+        )
+    )
+
+    assert len(frames) == 4
+    assert [frame.requested_timestamp for frame in frames] == [
+        Decimal("0"), Decimal("1.25"), Decimal("2.5"), Decimal("3.75")
+    ]
+
+
 def test_sampled_images_are_rgb(sample_video):
     frames = list(
         iter_sampled_frames(
@@ -153,11 +169,11 @@ def test_d3d11va_filter_normalizes_hdr_and_removes_metadata():
         True,
         Decimal("10"),
         Decimal("12"),
-        2,
+        Fraction(4, 5),
     )
 
     assert filters.startswith("hwdownload,format=p010le,")
-    assert "select=gte(t\\,10+selected_n*0.5)*lt(t\\,12)" in filters
+    assert "select=gte(t\\,10+selected_n*1.25)*lt(t\\,12)" in filters
     assert "tonemap=tonemap=hable:desat=0" in filters
     assert "format=rgb24" in filters
     assert "MASTERING_DISPLAY_METADATA" in filters
@@ -283,6 +299,11 @@ def test_software_frame_normalizer_converts_limited_range_sdr_to_rgb():
     assert str(image.dtype) == "uint8"
     # Limited-range black (Y=16, Cb=Cr=128) becomes full-range RGB black.
     assert int(image.max()) <= 2
+
+
+def test_fractional_sampling_targets_are_exact():
+    start = Decimal("166.007")
+    assert _sampling_target(start, 3, Fraction(4, 5)) == Fraction(169757, 1000)
 
 
 def test_sampling_targets_do_not_accumulate_decimal_interval_drift():

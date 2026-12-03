@@ -1,4 +1,5 @@
 from decimal import Decimal
+from fractions import Fraction
 import json
 from types import SimpleNamespace
 
@@ -117,7 +118,7 @@ def test_movie_orchestrator_defaults_to_full_movie_range(tmp_path, monkeypatch):
     assert sampled_path == source.resolve()
     assert time_range.start == Decimal(0)
     assert time_range.end == Decimal("30")
-    assert rate == 6
+    assert rate == Fraction(4, 5)
     assert decoder == "d3d11va"
     _, duration, window_seconds, overlap_seconds, bounds = captured["windows"]
     assert duration == Decimal("30")
@@ -141,6 +142,8 @@ def test_movie_orchestrator_defaults_to_full_movie_range(tmp_path, monkeypatch):
     assert manifest["status"] == "completed"
     assert summary["completed_windows"] == manifest["completed_window_count"] == 3
     assert summary["run_id"] == manifest["run_id"]
+    assert manifest["configuration"]["sample_rate"] == 0.8
+    assert manifest["processing"]["sampling"]["sample_rate"] == 0.8
 
 
 def test_movie_orchestrator_samples_only_selected_range_without_rebasing(
