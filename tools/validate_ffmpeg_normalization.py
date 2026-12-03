@@ -24,6 +24,8 @@ from typing import Any
 import av
 import numpy as np
 
+from aeyes.video.ffmpeg_normalization import build_normalization_filter
+
 
 def parse_timestamps(value: str) -> list[Fraction]:
     try:
@@ -174,75 +176,12 @@ def read_nut_metadata(path: Path) -> list[dict[str, Any]]:
 
 
 def filter_chain(mode: str, source_frame: dict[str, Any]) -> str:
-    # HDR requires an explicit source description so that setparams can restore
-    # the original interpretation metadata lost by the PyAV/FFV1/NUT transport.
-    color_range = {"1": "limited", "2": "full"}.get(source_frame["color_range"])
-    colorspace = {"1": "709", "9": "2020_ncl"}.get(source_frame["colorspace"])
-    primaries = {"1": "709", "9": "2020"}.get(source_frame["color_primaries"])
-    transfer = {"1": "709", "14": "2020_10", "15": "2020_12",
-                "16": "smpte2084", "18": "arib-std-b67"}.get(source_frame["color_trc"])
-
-    if mode == "hdr":
-        if not all((color_range, colorspace, primaries, transfer)):
-            raise RuntimeError(
-                "Unsupported or unspecified HDR source color description; refusing to "
-                "normalize using guessed metadata: "
-                f"range={source_frame['color_range']}, "
-                f"matrix={source_frame['colorspace']}, "
-                f"primaries={source_frame['color_primaries']}, "
-                f"transfer={source_frame['color_trc']}."
-            )
-        # Restore the source frame's color description as frame metadata before
-        # normalization. setparams changes interpretation metadata only; it does
-        # not transform pixel values. This compensates for the PyAV/FFV1/NUT
-        # transport path, which does not preserve these fields reliably.
-        # setparams uses libavutil enum names, which differ from zscale's
-        # input-option spellings (for example, bt2020 rather than 2020).
-        setparams_range = {"limited": "limited", "full": "full"}[color_range]
-        setparams_primaries = {"709": "bt709", "2020": "bt2020"}[primaries]
-        setparams_transfer = {
-            "709": "bt709",
-            "2020_10": "bt2020-10",
-            "2020_12": "bt2020-12",
-            "smpte2084": "smpte2084",
-            "arib-std-b67": "arib-std-b67",
-        }[transfer]
-        setparams_colorspace = {
-            "709": "bt709",
-            "2020_ncl": "bt2020nc",
-        }[colorspace]
-        setparams = (
-            f"setparams=range={setparams_range}:"
-            f"color_primaries={setparams_primaries}:"
-            f"color_trc={setparams_transfer}:"
-            f"colorspace={setparams_colorspace},"
-        )
-        # Keep the established HDR normalization chain unchanged. zscale reads
-        # the restored input metadata from the frame rather than receiving a
-        # second, separately specified input colorspace.
-        color = (
-            setparams
-            + "zscale=transfer=linear:npl=100,"
-            "format=gbrpf32le,"
-            "tonemap=tonemap=hable:desat=0,"
-            "zscale=primaries=bt709:transfer=bt709:matrix=gbr:range=full,"
-            "format=rgb24"
-        )
-    else:
-        # Project assumption: SDR sources are lossless Blu-ray remuxes, so
-        # BT.709 is the expected matrix. Use FFmpeg's established auto-range
-        # behavior: honor explicit frame range metadata when present, otherwise
-        # use the pixel-format defaults for untagged YUV. Emit full-range RGB.
-        color = (
-            "scale=in_color_matrix=bt709:out_color_matrix=bt709:"
-            "in_range=auto:out_range=pc,"
-            "format=rgb24"
-        )
-    return (
-        color
-        + ",sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA"
-        + ",sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL"
-    )
+    """Use the same production filter definition as the software sampler."""
+    color = {
+        key: source_frame[key]
+        for key in ("color_range", "colorspace", "color_primaries", "color_trc")
+    }
+    return build_normalization_filter(mode == "hdr", color)
 
 
 def run_ffmpeg(
