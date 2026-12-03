@@ -237,14 +237,19 @@ From the repository root in the active virtual environment:
 python tools/diagnose_d3d11va_filter_order.py --case ant-man --case jaws --runs 3 --warmups 1 --output-dir artifacts/d3d11va-filter-order/first-run
 ```
 
-The four cases are:
+The five cases are:
 
 | Case | Filter order | Output | What it measures |
 |---|---|---|---|
 | B | download → observe | null | All decoded frames reaching the download stage |
-| C | select → download → observe | null | Selected frames reaching the download stage |
+| C | select → download → observe | null | Candidate selected frames reaching the download stage |
+| D | download → select → observe | null | Current-order selected frames after full-frame download |
 | F | download → select → normalize | temporary NUT | Current production ordering and normalized output |
 | E | select → download → normalize | temporary NUT | Candidate ordering and normalized output |
+
+The raw C/D comparison is the direct transfer-order timing comparison. B is a
+full-download baseline; it is useful for showing how many frames reach the
+download stage, but B alone is not the current selected-frame path.
 
 B/C deliberately stop before RGB normalization and send the downloaded
 software frames to FFmpeg's null output. E/F use the complete production
