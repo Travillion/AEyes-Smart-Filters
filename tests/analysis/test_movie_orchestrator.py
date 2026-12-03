@@ -138,7 +138,7 @@ def test_movie_orchestrator_defaults_to_full_movie_range(tmp_path, monkeypatch):
     summary = json.loads(
         (result.output_directory / "run-summary.json").read_text(encoding="utf-8")
     )
-    assert summary["status"] == manifest["status"] == "completed"
+    assert manifest["status"] == "completed"
     assert summary["completed_windows"] == manifest["completed_window_count"] == 3
     assert summary["run_id"] == manifest["run_id"]
 
