@@ -21,6 +21,7 @@ import subprocess
 from typing import Any
 
 import av
+import numpy as np
 
 
 def parse_timestamps(value: str) -> list[Fraction]:
@@ -95,9 +96,9 @@ def select_frames(media: Path, timestamps: list[Fraction]):
     return frames, records
 
 
-def _plane_bytes(frame: av.VideoFrame) -> tuple[bytes, ...]:
-    """Capture decoded plane bytes, including line padding, for lossless comparison."""
-    return tuple(bytes(plane) for plane in frame.planes)
+def _pixel_array(frame: av.VideoFrame) -> np.ndarray:
+    """Return source-format pixel samples without comparing encoder line padding."""
+    return frame.to_ndarray()
 
 
 def write_source_nut(frames: list[av.VideoFrame], path: Path) -> None:
@@ -281,12 +282,6 @@ def main() -> int:
             transported["width"], transported["height"]
         ):
             raise RuntimeError(f"Frame {index}: dimensions changed during NUT transport.")
-        color_fields = ("color_range", "colorspace", "color_primaries", "color_trc")
-        changed_color = {
-            key: (before[key], transported[key])
-            for key in color_fields
-            if before[key] != transported[key]
-        }
         # The selected source color description is retained separately and
         # supplied explicitly to the FFmpeg filters below. NUT's metadata
         # fields are not used as an authority for interpreting these pixels.
@@ -304,10 +299,25 @@ def main() -> int:
         transported_frames = list(container.decode(container.streams.video[0]))
     if len(transported_frames) != len(frames):
         raise RuntimeError("Unable to compare source and transported pixel planes.")
-    for index, (source_frame, transported_frame) in enumerate(zip(frames, transported_frames)):
-        if _plane_bytes(source_frame) != _plane_bytes(transported_frame):
+    reference_color = {
+        key: selections[0]["source_frame"][key]
+        for key in ("color_range", "colorspace", "color_primaries", "color_trc")
+    }
+    for index, (selection, source_frame, transported_frame) in enumerate(
+        zip(selections, frames, transported_frames)
+    ):
+        source_color = {
+            key: selection["source_frame"][key]
+            for key in ("color_range", "colorspace", "color_primaries", "color_trc")
+        }
+        if source_color != reference_color:
             raise RuntimeError(
-                f"Frame {index}: decoded pixel planes changed during FFV1/NUT transport."
+                "Selected frames have different source color descriptions; "
+                "one explicit FFmpeg filter chain cannot safely normalize this batch."
+            )
+        if not np.array_equal(_pixel_array(source_frame), _pixel_array(transported_frame)):
+            raise RuntimeError(
+                f"Frame {index}: decoded pixel samples changed during FFV1/NUT transport."
             )
 
     ffmpeg_stderr = run_ffmpeg(
