@@ -218,8 +218,8 @@ def analyze_movie_pass1(
             pipeline=pipeline,
             analysis_range=analysis_range,
         )
-        finish_movie_run_manifest(manifest_path, status="completed")
         _write_movie_run_summary(result)
+        finish_movie_run_manifest(manifest_path, status="completed")
     except Exception as exc:
         _record_terminal_state_after_error(manifest_path, "failed", exc)
         raise
@@ -246,7 +246,6 @@ def movie_analysis_summary(result: MovieAnalysisResult) -> dict[str, object]:
         "deferred_observations": len(result.pipeline.observations),
         "artifact_directory": str(result.output_directory),
         "run_manifest": str(result.output_directory / "run-manifest.json"),
-        "status": "completed",
     }
 
 
