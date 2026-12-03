@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 import json
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -78,6 +78,8 @@ def analyze_windows_iteratively(
     windows: Iterable[AnalysisWindow],
     analyzer: IterativeAnalyzer,
     frame_provider: AdditionalFrameProvider,
+    *,
+    on_window_complete: Callable[[WindowAnalysisResult], None] | None = None,
 ) -> IterativePipelineResult:
     """Run the v2 request/response loop, retaining every supplied evidence frame.
 
@@ -161,7 +163,10 @@ def analyze_windows_iteratively(
                 if parsed.decision is not AnalysisDecision.REQUEST_MORE:
                     parsed = _preserve_suspicious_candidates(parsed, unresolved_suspicious, frames)
             if parsed.decision is not AnalysisDecision.REQUEST_MORE:
-                results.append(WindowAnalysisResult(window.index, parsed))
+                completed = WindowAnalysisResult(window.index, parsed)
+                results.append(completed)
+                if on_window_complete is not None:
+                    on_window_complete(completed)
                 break
 
             if request_round >= MAX_ADDITIONAL_ROUNDS:

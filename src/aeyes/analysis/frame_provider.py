@@ -16,9 +16,9 @@ class PyAVAdditionalFrameProvider:
     inclusive range start. The end remains exclusive. A timestamp request
     selects the first decoded frame at or after that timestamp.
 
-    This first implementation deliberately uses the software decoder as the
-    correctness reference. Hardware-decoder parity and HDR normalization for
-    sparse requests are separate follow-up work.
+    This path deliberately uses the software decoder as the correctness
+    reference. Selected frames are normalized to full-range BT.709 RGB by the
+    shared sampler before they are returned to the analysis pipeline.
     """
 
     def __init__(self, media_path: str | Path) -> None:

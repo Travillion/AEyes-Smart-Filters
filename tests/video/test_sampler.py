@@ -1,14 +1,20 @@
 import shutil
 import subprocess
 from decimal import Decimal
+from fractions import Fraction
+
+import av
 
 import pytest
 
 from aeyes.video.sampler import (
     SUPPORTED_SAMPLE_RATES,
+    _d3d11va_decoder_options,
     _normalization_filter,
+    _sampling_target,
     iter_sampled_frames,
 )
+from aeyes.video.normalization import FrameNormalizer
 from aeyes.video.timestamps import TimeRange
 
 
@@ -240,3 +246,70 @@ def test_exact_timestamp_sampling_rejects_hardware_decoder():
                 decoder="d3d11va",
             )
         )
+
+
+
+
+def test_software_sampling_uses_shared_ffmpeg_normalization(sample_video):
+    frames = list(
+        iter_sampled_frames(
+            sample_video,
+            TimeRange(Decimal("1"), Decimal("2")),
+            sample_rate=2,
+            decoder="software",
+        )
+    )
+
+    assert len(frames) == 2
+    assert all(frame.image.shape == (360, 640, 3) for frame in frames)
+    assert all(frame.image.dtype.name == "uint8" for frame in frames)
+    assert all(frame.time_base > 0 for frame in frames)
+    assert [frame.index for frame in frames] == [0, 1]
+
+
+def test_software_frame_normalizer_converts_limited_range_sdr_to_rgb():
+    frame = av.VideoFrame(32, 32, "yuv420p")
+    frame.planes[0].update(bytes([16]) * frame.planes[0].buffer_size)
+    frame.planes[1].update(bytes([128]) * frame.planes[1].buffer_size)
+    frame.planes[2].update(bytes([128]) * frame.planes[2].buffer_size)
+    frame.pts = 1234
+    frame.time_base = Fraction(1, 1000)
+
+    normalized = FrameNormalizer().normalize(frame, is_hdr=False)
+    image = normalized.to_ndarray()
+
+    assert normalized.format.name == "rgb24"
+    assert image.shape == (32, 32, 3)
+    assert str(image.dtype) == "uint8"
+    # Limited-range black (Y=16, Cb=Cr=128) becomes full-range RGB black.
+    assert int(image.max()) <= 2
+
+
+def test_sampling_targets_do_not_accumulate_decimal_interval_drift():
+    start = Decimal("166.007")
+    target = _sampling_target(start, 45, 6)
+
+    # The 46th target is exactly representable as 173.507 seconds. Repeated
+    # Decimal addition of 1/6 used to drift slightly above this boundary.
+    assert target == Fraction(173507, 1000)
+    assert Decimal(target.numerator) / Decimal(target.denominator) == Decimal("173.507")
+
+
+def test_sampling_targets_are_anchored_to_original_start():
+    start = Decimal("166.007")
+    targets = [_sampling_target(start, index, 6) for index in range(90)]
+
+    assert targets[45] == Fraction(173507, 1000)
+    assert targets == sorted(targets)
+    assert len(targets) == len(set(targets))
+
+
+
+@pytest.mark.parametrize("codec", ["vc1", "VC1"])
+def test_vc1_d3d11va_requests_extra_hardware_frames(codec):
+    assert _d3d11va_decoder_options(codec) == ["-extra_hw_frames", "32"]
+
+
+@pytest.mark.parametrize("codec", ["h264", "hevc", "mpeg2video", None, ""])
+def test_other_codecs_keep_default_d3d11va_frame_allocation(codec):
+    assert _d3d11va_decoder_options(codec) == []
