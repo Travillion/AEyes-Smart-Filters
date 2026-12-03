@@ -432,9 +432,70 @@ def main() -> int:
 
         current_signatures = normalized_signatures("F")
         candidate_signatures = normalized_signatures("E")
+        def stage_pts(name: str, stage: str) -> list[list[int]]:
+            return [
+                [row["pts"] for row in result.get("stages", {}).get(stage, [])]
+                for result in successful(name)
+            ]
+
+        b_download_counts = [
+            len(result.get("stages", {}).get("downloaded", []))
+            for result in successful("B")
+        ]
+        c_selected_counts = [
+            len(result.get("stages", {}).get("selected_downloaded", []))
+            for result in successful("C")
+        ]
+        f_selected_counts = [
+            len(result.get("stages", {}).get("selected", []))
+            for result in successful("F")
+        ]
+        e_selected_counts = [
+            len(result.get("stages", {}).get("selected_downloaded", []))
+            for result in successful("E")
+        ]
         correctness = {
-            "current_normalized_runs_all_pass": len(successful("F")) == args.runs,
-            "candidate_normalized_runs_all_pass": len(successful("E")) == args.runs,
+            "all_four_graphs_all_runs_pass": all(
+                len(successful(name)) == args.runs for name in graphs
+            ),
+            "current_download_observes_more_frames_than_selected": (
+                len(b_download_counts) == args.runs
+                and all(count > expected_count for count in b_download_counts)
+            ),
+            "candidate_pre_download_selection_count_matches_expected": (
+                len(c_selected_counts) == args.runs
+                and all(count == expected_count for count in c_selected_counts)
+            ),
+            "current_post_download_selection_count_matches_expected": (
+                len(f_selected_counts) == args.runs
+                and all(count == expected_count for count in f_selected_counts)
+            ),
+            "candidate_normalized_selection_count_matches_expected": (
+                len(e_selected_counts) == args.runs
+                and all(count == expected_count for count in e_selected_counts)
+            ),
+            "candidate_unormalized_and_normalized_pts_match": (
+                len(stage_pts("C", "selected_downloaded")) == args.runs
+                and len(stage_pts("E", "selected_downloaded")) == args.runs
+                and all(
+                    left == right
+                    for left, right in zip(
+                        stage_pts("C", "selected_downloaded"),
+                        stage_pts("E", "selected_downloaded"),
+                    )
+                )
+            ),
+            "current_and_candidate_selected_pts_match": (
+                len(stage_pts("F", "selected")) == args.runs
+                and len(stage_pts("E", "selected_downloaded")) == args.runs
+                and all(
+                    left == right
+                    for left, right in zip(
+                        stage_pts("F", "selected"),
+                        stage_pts("E", "selected_downloaded"),
+                    )
+                )
+            ),
             "current_frame_count_matches_expected": bool(current_signatures) and all(
                 len(frames) == expected_count for frames in current_signatures
             ),
@@ -463,7 +524,6 @@ def main() -> int:
         status = (
             "PASS"
             if all(correctness.values())
-            and all(len(successful(name)) == args.runs for name in graphs)
             else "DIFFERENCE_OR_ERROR"
         )
         if status != "PASS":
