@@ -104,7 +104,7 @@ result = analyze_movie_pass1(
 - The full movie is probed to validate the selected range and preserve its
   identity and duration in every artifact.
 - The sampler decodes only the selected range, not the entire movie.
-- The default 0.8 fps sampling grid yields approximately the 12 initial frames needed per 15-second window (11 or 12 for full windows, depending on grid alignment), avoiding the former 6 fps decode-and-discard overhead. Window selection uses every available sampled frame up to the 12-image initial budget; follow-up requests continue to extract their requested timestamps independently.
+- The default 0.8 fps sampling grid yields approximately the 12 initial frames needed per 15-second window (11 or 12 for full windows, depending on grid alignment). This reduces the number of selected frames retained and normalized compared with 6 fps. It does not reduce the number of compressed source frames the decoder must process to reach those timestamps. In the D3D11VA path, `hwdownload` currently precedes `select`, so every decoded frame is transferred to system memory before the sampling filter drops unselected frames. End-to-end speedup must therefore be measured rather than inferred from the 7.5x reduction in selected-frame rate. Window selection uses every available sampled frame up to the 12-image initial budget; follow-up requests continue to extract their requested timestamps independently.
 - Sampling, window boundaries, follow-up evidence requests, and persisted
   observations retain timestamps relative to the original movie timeline;
   timestamps are never rebased to zero.
