@@ -133,6 +133,12 @@ def test_movie_orchestrator_defaults_to_full_movie_range(tmp_path, monkeypatch):
     assert manifest["completed_window_count"] == 3
     assert all(window["status"] == "completed" for window in manifest["windows"])
     assert all(window["artifact"] for window in manifest["windows"])
+    summary = json.loads(
+        (result.output_directory / "run-summary.json").read_text(encoding="utf-8")
+    )
+    assert summary["status"] == manifest["status"] == "completed"
+    assert summary["completed_windows"] == manifest["completed_window_count"] == 3
+    assert summary["run_id"] == manifest["run_id"]
 
 
 def test_movie_orchestrator_samples_only_selected_range_without_rebasing(
@@ -242,3 +248,95 @@ def test_movie_config_requires_pass1_processing_stage(tmp_path):
     )
     with pytest.raises(ValueError, match="stage='pass1'"):
         _config(tmp_path, processing=processing)
+
+
+
+def _prepare_orchestrator_test(tmp_path, monkeypatch):
+    source = tmp_path / "movie.mkv"
+    source.write_bytes(b"local movie placeholder")
+    captured = {}
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator.probe_media",
+        lambda path, ffprobe_path=None: _media(path),
+    )
+    _patch_pipeline(monkeypatch, captured)
+    return source, captured
+
+
+def test_movie_orchestrator_preserves_completed_windows_when_later_window_fails(
+    tmp_path, monkeypatch
+):
+    source, captured = _prepare_orchestrator_test(tmp_path, monkeypatch)
+
+    def fail_after_first_window(windows, analyzer, provider, artifact_config, *, on_window_complete):
+        artifact = artifact_config.output_directory / window_artifact_filename(0, Decimal(0))
+        artifact.parent.mkdir(parents=True, exist_ok=True)
+        artifact.write_text("{}", encoding="utf-8")
+        on_window_complete(SimpleNamespace(window_index=0))
+        raise RuntimeError("model failed in the second window")
+
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator.analyze_windows_iteratively_with_artifacts",
+        fail_after_first_window,
+    )
+
+    with pytest.raises(RuntimeError, match="second window"):
+        analyze_movie_pass1(source, object(), object(), _config(tmp_path))
+
+    manifest = json.loads(
+        (_config(tmp_path).output_directory / "run-manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["status"] == "failed"
+    assert manifest["completed_window_count"] == 1
+    assert [item["status"] for item in manifest["windows"]] == [
+        "completed", "pending", "pending"
+    ]
+    assert ( _config(tmp_path).output_directory / manifest["windows"][0]["artifact"]).is_file()
+
+
+def test_movie_orchestrator_records_interruption_without_losing_manifest(
+    tmp_path, monkeypatch
+):
+    source, _ = _prepare_orchestrator_test(tmp_path, monkeypatch)
+
+    def interrupt(windows, analyzer, provider, artifact_config, *, on_window_complete):
+        raise KeyboardInterrupt()
+
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator.analyze_windows_iteratively_with_artifacts",
+        interrupt,
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        analyze_movie_pass1(source, object(), object(), _config(tmp_path))
+
+    manifest = json.loads(
+        (_config(tmp_path).output_directory / "run-manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["status"] == "interrupted"
+    assert manifest["completed_window_count"] == 0
+    assert all(item["status"] == "pending" for item in manifest["windows"])
+
+
+def test_movie_orchestrator_marks_run_failed_if_final_summary_cannot_be_saved(
+    tmp_path, monkeypatch
+):
+    source, _ = _prepare_orchestrator_test(tmp_path, monkeypatch)
+
+    def fail_summary(result):
+        raise OSError("disk full while writing summary")
+
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator._write_movie_run_summary",
+        fail_summary,
+    )
+
+    with pytest.raises(OSError, match="disk full"):
+        analyze_movie_pass1(source, object(), object(), _config(tmp_path))
+
+    manifest = json.loads(
+        (_config(tmp_path).output_directory / "run-manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["status"] == "failed"
+    assert manifest["completed_window_count"] == 3
+    assert not (_config(tmp_path).output_directory / "run-summary.json").exists()
