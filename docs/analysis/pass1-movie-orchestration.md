@@ -32,10 +32,16 @@ The default output is a new run directory beside the movie:
 <Movie directory>/aeyes-pass1/<run-id>/
 ```
 
-Each completed window is persisted immediately as an immutable JSON artifact.
-A final `run-summary.json` is written when the selected range completes. The
-summary includes both the full movie duration and the selected analysis range.
-Completed window artifacts remain available if a later window fails.
+Before analysis begins, the run writes a durable `run-manifest.json` containing
+the source movie identity, selected range, processing metadata, configuration,
+and the complete expected window plan. Each completed window is persisted as an
+immutable JSON artifact; only after that write succeeds does the manifest mark
+the window completed and record its relative artifact path. The manifest is
+updated throughout the run and ends with a `completed`, `failed`, or
+`interrupted` status. A final `run-summary.json` is written when the selected
+range completes. The summary includes both the full movie duration and the
+selected analysis range, plus the manifest path. Completed window artifacts
+and manifest progress remain available if a later window fails.
 
 Use `--output` to choose another artifact directory, `--run-id` to supply a
 stable run identifier, `--decoder software` to use the software sampler, or
@@ -110,7 +116,7 @@ result = analyze_movie_pass1(
 This milestone provides full-movie or selected-range execution and per-window
 persistence. It does not yet provide:
 
-- automatic resume/recovery or a durable movie-level run manifest;
+- automatic resume/recovery from the movie-level manifest;
 - candidate-region consolidation across windows;
 - Pass 2 temporal refinement;
 - named tuning profiles for different detection categories.
