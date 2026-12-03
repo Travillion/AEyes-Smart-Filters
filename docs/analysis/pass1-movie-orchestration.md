@@ -40,10 +40,12 @@ also finish writing before the manifest marks the window completed and records
 its relative artifact path. The manifest is
 updated throughout the run and ends with a `completed`, `failed`, or
 `interrupted` status. A final `run-summary.json` is written when the selected
-range completes. Summary persistence is part of successful run finalization; if
-it fails, the manifest is changed to `failed` rather than returning a successful
-result without the summary. The summary includes both the full movie duration
-and the selected analysis range, plus the manifest path. Completed window
+range completes. The summary is written atomically before the manifest is marked
+`completed`; if summary persistence fails, the manifest is marked `failed`.
+The manifest is the authoritative run-status record. This ordering also means an
+interruption during finalization leaves the manifest non-completed rather than
+claiming success before the summary is durable. The summary includes both the
+full movie duration and the selected analysis range, plus the manifest path. Completed window
 artifacts and manifest progress remain available if a later window fails.
 
 Use `--output` to choose another artifact directory, `--run-id` to supply a
