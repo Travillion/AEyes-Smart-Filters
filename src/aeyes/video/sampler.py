@@ -376,7 +376,7 @@ def _normalization_filter(
         "sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL"
     )
     return (
-        f"hwdownload,format={download_format},{selection},"
+        f"{selection},hwdownload,format={download_format},"
         f"{color},{metadata}"
     )
 
