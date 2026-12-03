@@ -8,7 +8,11 @@ from pathlib import Path
 
 from aeyes.analysis.artifacts import ProcessingMetadata
 from aeyes.analysis.frame_provider import PyAVAdditionalFrameProvider
-from aeyes.analysis.movie_orchestrator import MovieAnalysisConfig, analyze_movie_pass1
+from aeyes.analysis.movie_orchestrator import (
+    MovieAnalysisConfig,
+    analyze_movie_pass1,
+    movie_analysis_summary,
+)
 from aeyes.analysis.ollama_iterative import LocalOllamaIterativeAnalyzer
 from aeyes.analysis.ollama import DEFAULT_MODEL, DEFAULT_OLLAMA_URL
 from aeyes.video.sampler import SUPPORTED_SAMPLE_RATES
@@ -181,25 +185,7 @@ def main() -> int:
         config,
         progress_callback=report_progress,
     )
-    summary = {
-        "run_id": result.run_id,
-        "media": str(result.media.path),
-        "movie_duration_seconds": str(result.media.duration),
-        "analysis_range": {
-            "start_seconds": str(result.analysis_range.start),
-            "end_seconds": str(result.analysis_range.end),
-        },
-        "completed_windows": result.completed_window_count,
-        "findings": len(result.pipeline.findings),
-        "uncertain_candidates": len(result.pipeline.candidates),
-        "deferred_observations": len(result.pipeline.observations),
-        "artifact_directory": str(result.output_directory),
-        "run_manifest": str(result.output_directory / "run-manifest.json"),
-        "status": "completed",
-    }
-    output.mkdir(parents=True, exist_ok=True)
-    summary_path = output / "run-summary.json"
-    summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    summary = movie_analysis_summary(result)
     print(json.dumps(summary, indent=2))
     print(f"Run summary: {summary_path}")
     print(f"Run manifest: {result.output_directory / 'run-manifest.json'}")
