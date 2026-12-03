@@ -186,6 +186,7 @@ def main() -> int:
         progress_callback=report_progress,
     )
     summary = movie_analysis_summary(result)
+    summary_path = result.output_directory / "run-summary.json"
     print(json.dumps(summary, indent=2))
     print(f"Run summary: {summary_path}")
     print(f"Run manifest: {result.output_directory / 'run-manifest.json'}")
