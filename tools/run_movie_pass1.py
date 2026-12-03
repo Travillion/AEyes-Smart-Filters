@@ -79,6 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--window-seconds", type=_decimal, default=Decimal("15"))
     parser.add_argument("--overlap-seconds", type=_decimal, default=Decimal("3"))
+    parser.add_argument("--cutsheet", action="store_true", help="Save suspicious, qualifying, and follow-up frames in an HTML/JSON evidence cutsheet.")
     return parser
 
 
@@ -131,6 +132,7 @@ def main() -> int:
         overlap_seconds=args.overlap_seconds,
         start_seconds=args.start,
         end_seconds=args.end,
+        cutsheet_enabled=args.cutsheet,
     )
 
     analyzer = LocalOllamaIterativeAnalyzer(
