@@ -47,7 +47,7 @@ def dtext(value: Decimal | None) -> str | None:
     return format(value, "f") if value is not None else None
 
 
-def parse_hardware_frames(stderr: str, origin: Decimal) -> tuple[list[dict], list[dict]]:
+def parse_hardware_frames(stderr: str, origin: Decimal, source_time_base: str) -> tuple[list[dict], list[dict]]:
     downloaded: list[dict] = []
     selected: list[dict] = []
     for line in stderr.splitlines():
@@ -57,14 +57,21 @@ def parse_hardware_frames(stderr: str, origin: Decimal) -> tuple[list[dict], lis
         if not match:
             continue
         raw_time = match.group("time")
+        pts = None if match.group("pts") == "NOPTS" else int(match.group("pts"))
+        tb_num, tb_den = (int(part) for part in source_time_base.split("/"))
         try:
-            absolute = Decimal(raw_time)
+            # showinfo's pts_time is formatted for humans and may be rounded.
+            # Integer PTS plus the source stream time base is the authoritative clock.
+            absolute = (Decimal(pts) * Decimal(tb_num) / Decimal(tb_den)
+                        if pts is not None else Decimal(raw_time))
             relative = absolute - origin
         except InvalidOperation:
             absolute = relative = None
         record = {
             "n": int(match.group("n")),
-            "pts": None if match.group("pts") == "NOPTS" else int(match.group("pts")),
+            "pts": pts,
+            "time_base": source_time_base,
+            "showinfo_pts_time": raw_time,
             "absolute_pts_seconds": dtext(absolute),
             "movie_seconds": dtext(relative),
             "pixel_format": match.group("fmt"),
@@ -111,15 +118,15 @@ def software_frames(media: Path, start: Decimal, end: Decimal) -> tuple[list[dic
 
 
 def first_at_or_after(records: list[dict], target: Decimal) -> dict | None:
-    for record in records:
-        value = record.get("movie_seconds")
-        if value is not None and Decimal(value) >= target:
-            return record
-    return None
+    # Do not assume decode/log order is presentation order. Select the earliest
+    # presentation timestamp satisfying the target.
+    candidates = [r for r in records if r.get("movie_seconds") is not None
+                  and Decimal(r["movie_seconds"]) >= target]
+    return min(candidates, key=lambda r: Decimal(r["movie_seconds"])) if candidates else None
 
 
 def gap_stats(records: list[dict]) -> dict[str, Any]:
-    times = [Decimal(x["movie_seconds"]) for x in records if x.get("movie_seconds") is not None]
+    times = sorted(Decimal(x["movie_seconds"]) for x in records if x.get("movie_seconds") is not None)
     gaps = [b - a for a, b in zip(times, times[1:])]
     if not gaps:
         return {"gap_count": 0, "min_seconds": None, "max_seconds": None, "mean_seconds": None}
@@ -259,7 +266,7 @@ def main() -> int:
     log_path.write_text(stderr, encoding="utf-8")
     if result.returncode:
         raise RuntimeError(f"FFmpeg failed ({result.returncode}); inspect {log_path}")
-    downloaded, selected = parse_hardware_frames(stderr, origin)
+    downloaded, selected = parse_hardware_frames(stderr, origin, source_tb)
     software, software_origin, software_tb = software_frames(media, args.start, end)
     if software_origin != origin:
         raise RuntimeError("Software and hardware timeline origins disagree.")
@@ -291,7 +298,7 @@ def main() -> int:
             "hardware_selection_minus_expected_seconds": dtext(select_delta),
             "hardware_selected_matches_first_at_or_after": (
                 chosen is not None and hw is not None
-                and chosen["movie_seconds"] == hw["movie_seconds"]
+                and Decimal(chosen["movie_seconds"]) == Decimal(hw["movie_seconds"])
             ),
         })
 
@@ -312,7 +319,8 @@ def main() -> int:
                   "end_movie_seconds_exclusive": dtext(end), "sample_rate": args.sample_rate,
                   "expected_sample_count": expected_count},
         "source_timing": {"timeline_origin_seconds": dtext(origin), "source_time_base": source_tb,
-                          "software_reference_time_base": software_tb},
+                          "software_reference_time_base": software_tb,
+                          "hardware_timestamp_method": "integer showinfo PTS multiplied by source stream time base; pts_time retained for diagnostics only"},
         "counts": {"software_decoded_frames_in_range": len(software),
                    "hardware_frames_after_hwdownload": len(downloaded),
                    "hardware_selected_frames": len(selected), "hardware_nut_frames": len(nut_frames),
