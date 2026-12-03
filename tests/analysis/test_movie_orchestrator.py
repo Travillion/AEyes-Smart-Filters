@@ -88,7 +88,9 @@ def _patch_pipeline(monkeypatch, captured):
             completed.append(SimpleNamespace(window_index=index))
             index += 1
             start += stride
-        return SimpleNamespace(windows=tuple(completed))
+        return SimpleNamespace(
+            windows=tuple(completed), findings=(), candidates=(), observations=()
+        )
 
     monkeypatch.setattr("aeyes.analysis.movie_orchestrator.iter_sampled_frames", fake_sampler)
     monkeypatch.setattr("aeyes.analysis.movie_orchestrator.iter_analysis_windows", fake_windows)
