@@ -168,11 +168,7 @@ def build_graphs(
         f"{selection},hwdownload,format={download_format},"
         f"showinfo@selected_downloaded,{tail}"
     )
-    candidate_normalized = candidate_normalized.replace(
-        ",sidedata=", ",showinfo@normalized,sidedata=", 1
-    ) if ",sidedata=" in candidate_normalized else (
-        candidate_normalized + ",showinfo@normalized"
-    )
+    candidate_normalized += ",showinfo@normalized"
     current_normalized += ",showinfo@normalized"
 
     return {
