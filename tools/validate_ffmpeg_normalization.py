@@ -174,26 +174,24 @@ def read_nut_metadata(path: Path) -> list[dict[str, Any]]:
 
 
 def filter_chain(mode: str, source_frame: dict[str, Any]) -> str:
-    # FFmpeg's NUT demuxer reports unspecified/default color properties for
-    # this source-format FFV1 intermediate. Reconstruct the source description
-    # from the original decoded frame rather than trusting NUT metadata.
+    # HDR requires an explicit source description so that setparams can restore
+    # the original interpretation metadata lost by the PyAV/FFV1/NUT transport.
     color_range = {"1": "limited", "2": "full"}.get(source_frame["color_range"])
     colorspace = {"1": "709", "9": "2020_ncl"}.get(source_frame["colorspace"])
     primaries = {"1": "709", "9": "2020"}.get(source_frame["color_primaries"])
     transfer = {"1": "709", "14": "2020_10", "15": "2020_12",
                 "16": "smpte2084", "18": "arib-std-b67"}.get(source_frame["color_trc"])
 
-    if not all((color_range, colorspace, primaries, transfer)):
-        raise RuntimeError(
-            "Unsupported or unspecified source color description; refusing to "
-            "normalize using guessed metadata: "
-            f"range={source_frame['color_range']}, "
-            f"matrix={source_frame['colorspace']}, "
-            f"primaries={source_frame['color_primaries']}, "
-            f"transfer={source_frame['color_trc']}."
-        )
-
     if mode == "hdr":
+        if not all((color_range, colorspace, primaries, transfer)):
+            raise RuntimeError(
+                "Unsupported or unspecified HDR source color description; refusing to "
+                "normalize using guessed metadata: "
+                f"range={source_frame['color_range']}, "
+                f"matrix={source_frame['colorspace']}, "
+                f"primaries={source_frame['color_primaries']}, "
+                f"transfer={source_frame['color_trc']}."
+            )
         # Restore the source frame's color description as frame metadata before
         # normalization. setparams changes interpretation metadata only; it does
         # not transform pixel values. This compensates for the PyAV/FFV1/NUT
@@ -231,15 +229,13 @@ def filter_chain(mode: str, source_frame: dict[str, Any]) -> str:
             "format=rgb24"
         )
     else:
-        if colorspace != "709" or primaries != "709" or transfer != "709":
-            raise RuntimeError(
-                "This SDR diagnostic currently supports BT.709 source color "
-                "metadata only; refusing an implicit conversion."
-            )
-        scale_range = "tv" if color_range == "limited" else "pc"
+        # Project assumption: SDR sources are lossless Blu-ray remuxes, so
+        # BT.709 is the expected matrix. Use FFmpeg's established auto-range
+        # behavior: honor explicit frame range metadata when present, otherwise
+        # use the pixel-format defaults for untagged YUV. Emit full-range RGB.
         color = (
             "scale=in_color_matrix=bt709:out_color_matrix=bt709:"
-            f"in_range={scale_range}:out_range=pc,"
+            "in_range=auto:out_range=pc,"
             "format=rgb24"
         )
     return (
@@ -437,8 +433,10 @@ def main() -> int:
         "ffmpeg_stderr": ffmpeg_stderr,
         "nut_color_metadata_note": (
             "NUT color metadata was not preserved by this PyAV/FFV1 path. "
-            "Original decoded-frame color properties were retained in the report "
-            "and explicitly supplied to the FFmpeg normalization filters."
+            "Original decoded-frame color properties were retained in the report. "
+            "HDR normalization restores the explicit source description with setparams; "
+            "SDR normalization uses the project's BT.709 Blu-ray assumption and "
+            "FFmpeg in_range=auto behavior."
         ),
         "pixel_plane_roundtrip": "byte-for-byte verified",
         "frames": report_frames,
