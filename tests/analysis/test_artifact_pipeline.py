@@ -161,7 +161,7 @@ def test_cutsheet_failure_does_not_mark_window_complete(tmp_path, monkeypatch):
             [_window()],
             _Analyzer([{
                 "decision": "complete",
-                "frame_assessments": _assessments(12, suspicious=3),
+                "frame_assessments": _assessments(12),
                 "findings": [],
             }]),
             _Provider(),
@@ -190,7 +190,7 @@ def test_artifact_write_failure_does_not_mark_window_complete(tmp_path, monkeypa
             [_window()],
             _Analyzer([{
                 "decision": "complete",
-                "frame_assessments": _assessments(12, suspicious=3),
+                "frame_assessments": _assessments(12),
                 "findings": [],
             }]),
             _Provider(),
