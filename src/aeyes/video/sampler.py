@@ -326,6 +326,16 @@ def iter_frames_at_timestamps(
             first_index=sample_index,
         )
 
+def _d3d11va_decoder_options(codec: str | None) -> list[str]:
+    """Return decoder options needed for a codec on the Intel D3D11VA path."""
+    if (codec or "").lower() == "vc1":
+        # Intel's VC-1 decoder can exhaust its default D3D11VA surface pool
+        # while seeking/decoding sampled ranges. Keep this workaround codec-
+        # specific so other codecs retain FFmpeg's normal allocation.
+        return ["-extra_hw_frames", "32"]
+    return []
+
+
 def _normalization_filter(
     pixel_format: str | None,
     is_hdr: bool,
@@ -402,6 +412,7 @@ def _iter_d3d11va_sampled_frames(
         "-filter_hw_device", "igpu",
         "-hwaccel", "d3d11va",
         "-hwaccel_output_format", "d3d11",
+        *_d3d11va_decoder_options(info.codec),
         "-ss", str(time_range.start),
         "-t", str(time_range.end - time_range.start),
         "-copyts", "-i", str(source),
