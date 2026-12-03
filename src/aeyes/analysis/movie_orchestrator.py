@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import json
+import os
+import tempfile
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -208,7 +211,15 @@ def analyze_movie_pass1(
             artifact_config,
             on_window_complete=on_window_complete,
         )
+        result = MovieAnalysisResult(
+            media=media,
+            run_id=config.run_id,
+            output_directory=config.output_directory,
+            pipeline=pipeline,
+            analysis_range=analysis_range,
+        )
         finish_movie_run_manifest(manifest_path, status="completed")
+        _write_movie_run_summary(result)
     except Exception as exc:
         finish_movie_run_manifest(
             manifest_path,
@@ -224,10 +235,48 @@ def analyze_movie_pass1(
         )
         raise
 
-    return MovieAnalysisResult(
-        media=media,
-        run_id=config.run_id,
-        output_directory=config.output_directory,
-        pipeline=pipeline,
-        analysis_range=analysis_range,
+    return result
+
+
+def movie_analysis_summary(result: MovieAnalysisResult) -> dict[str, object]:
+    """Build the compact human-readable summary for a completed Pass 1 run."""
+    return {
+        "run_id": result.run_id,
+        "media": str(result.media.path),
+        "movie_duration_seconds": str(result.media.duration),
+        "analysis_range": {
+            "start_seconds": str(result.analysis_range.start),
+            "end_seconds": str(result.analysis_range.end),
+        },
+        "completed_windows": result.completed_window_count,
+        "findings": len(result.pipeline.findings),
+        "uncertain_candidates": len(result.pipeline.candidates),
+        "deferred_observations": len(result.pipeline.observations),
+        "artifact_directory": str(result.output_directory),
+        "run_manifest": str(result.output_directory / "run-manifest.json"),
+        "status": "completed",
+    }
+
+
+def _write_movie_run_summary(result: MovieAnalysisResult) -> Path:
+    """Atomically persist the final summary before returning a successful run."""
+    target = result.output_directory / "run-summary.json"
+    serialized = json.dumps(
+        movie_analysis_summary(result),
+        indent=2,
+        ensure_ascii=False,
+        allow_nan=False,
+    ) + "\\n"
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
     )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\\n") as stream:
+            stream.write(serialized)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_name, target)
+    finally:
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)
+    return target
