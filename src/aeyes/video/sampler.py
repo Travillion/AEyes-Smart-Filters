@@ -14,9 +14,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from aeyes.video.ffmpeg_normalization import normalize_selected_frames
+from aeyes.video.sampling import SUPPORTED_SAMPLE_RATES, UniformFpsPolicy
 from aeyes.video.timestamps import TimeRange
-
-SUPPORTED_SAMPLE_RATES = (2, 4, 6, 12)
 NORMALIZATION_BATCH_SIZE = 120
 
 
@@ -139,6 +138,8 @@ def _iter_pyav_sampled_frames(
     batch_frames: list[av.VideoFrame] = []
     batch_metadata: list[tuple[Decimal, Decimal, int, Fraction]] = []
     sample_index = 0
+    schedule = UniformFpsPolicy(sample_rate).build_schedule(time_range)
+    target_index = 0
 
     with av.open(str(source), mode="r") as container:
         if not container.streams.video:
@@ -162,13 +163,9 @@ def _iter_pyav_sampled_frames(
             )
 
         decoded_frames = iter(container.decode(stream))
-        while True:
-            target = _sampling_target(
-                time_range.start, sample_index + len(batch_frames), sample_rate
-            )
+        while target_index < len(schedule.targets):
+            target = schedule.targets[target_index]
             requested_time = _fraction_to_decimal(target)
-            if target >= Fraction(time_range.end):
-                break
             selected_frame = None
             selected_timestamp = None
             selected_time_base = None
@@ -196,6 +193,7 @@ def _iter_pyav_sampled_frames(
                 selected_frame.pts,
                 selected_time_base,
             ))
+            target_index += 1
             if len(batch_frames) >= NORMALIZATION_BATCH_SIZE:
                 yield from _normalize_sample_batch(
                     batch_frames,
