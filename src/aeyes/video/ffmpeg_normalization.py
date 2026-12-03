@@ -140,6 +140,10 @@ def normalize_selected_frames(
         Fraction(frame.pts) * Fraction(frame.time_base)
         for frame in frames
     ]
+    # PyAV's NUT muxer may rebase the first packet to PTS zero. The absolute
+    # source timestamps are retained by the caller; this transport only needs
+    # to preserve the exact spacing between selected frames.
+    source_offsets = [timestamp - source_times[0] for timestamp in source_times]
 
     with tempfile.TemporaryDirectory(prefix="aeyes-ffmpeg-normalize-") as directory:
         source_nut = Path(directory) / "source.nut"
@@ -207,27 +211,33 @@ def normalize_selected_frames(
                 f"Normalized frame count changed: {len(frames)} -> {len(output_frames)}."
             )
 
-        for index, (source_time, frame) in enumerate(zip(source_times, output_frames)):
+        output_times: list[Fraction] = []
+        for index, frame in enumerate(output_frames):
             if frame.pts is None or frame.time_base is None:
                 raise FFmpegNormalizationError(
                     f"Normalized frame {index} lost its presentation timestamp."
                 )
-            output_time = Fraction(frame.pts) * Fraction(frame.time_base)
-            if output_time != source_time:
+            output_times.append(Fraction(frame.pts) * Fraction(frame.time_base))
+
+        output_offsets = [timestamp - output_times[0] for timestamp in output_times]
+        if output_offsets != source_offsets:
+            raise FFmpegNormalizationError(
+                "Normalized frame presentation intervals changed: "
+                f"{source_offsets} -> {output_offsets}."
+            )
+
+        for index, frame in enumerate(output_frames):
+            if frame.width != first.width or frame.height != first.height:
                 raise FFmpegNormalizationError(
-                    f"Normalized frame {index} timestamp changed: "
-                    f"{source_time} -> {output_time}."
+                    f"Normalized frame {index} has unexpected dimensions "
+                    f"{frame.width}x{frame.height}."
                 )
-            if (
-                frame.width != first.width
-                or frame.height != first.height
-                or frame.format.name != "rgb24"
-            ):
+            if frame.format.name not in {"rgb24", "bgr0"}:
                 raise FFmpegNormalizationError(
                     f"Normalized frame {index} has unexpected output format "
                     f"{frame.format.name} ({frame.width}x{frame.height})."
                 )
 
-        # Decoded PyAV frames own their buffers and remain valid after the
-        # temporary input container and directory are closed.
-        return output_frames
+        # FFV1 may decode its RGB24 stream as bgr0. Convert that representation
+        # explicitly to the public RGB24 contract before returning.
+        return [frame.reformat(format="rgb24") for frame in output_frames]
