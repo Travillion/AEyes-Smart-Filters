@@ -348,7 +348,7 @@ def _normalization_filter(
     is_hdr: bool,
     start: Decimal,
     end: Decimal,
-    sample_rate: int,
+    sample_rate: int | Fraction,
 ) -> str:
     """Build the validated D3D11VA download, sampling, and SDR filter chain."""
     source_format = (pixel_format or "").lower()
@@ -392,7 +392,7 @@ def _normalization_filter(
 def _iter_d3d11va_sampled_frames(
     source: Path,
     time_range: TimeRange,
-    sample_rate: int,
+    sample_rate: int | Fraction,
     ffmpeg_path: str,
 ) -> Iterator[SampledFrame]:
     """Stream D3D11VA-decoded, normalized samples from FFmpeg through NUT."""
