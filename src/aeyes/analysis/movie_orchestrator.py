@@ -266,7 +266,7 @@ def _write_movie_run_summary(result: MovieAnalysisResult) -> Path:
         indent=2,
         ensure_ascii=False,
         allow_nan=False,
-    ) + "\\n"
+    ) + "\n"
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
     )
