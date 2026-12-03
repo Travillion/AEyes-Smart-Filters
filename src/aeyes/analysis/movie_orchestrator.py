@@ -36,7 +36,7 @@ class MovieAnalysisConfig:
     start_seconds: Decimal = Decimal(0)
     end_seconds: Decimal | None = None
     ffprobe_path: str | None = None
-    cutsheet_enabled: bool = False
+    cutsheet_enabled: bool = True
 
     def __post_init__(self) -> None:
         if not self.run_id.strip():
