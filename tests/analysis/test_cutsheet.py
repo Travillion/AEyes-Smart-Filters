@@ -65,9 +65,9 @@ def test_cutsheet_saves_only_flagged_baseline_frames_and_new_followups(tmp_path)
         (tmp_path / "cutsheet" / "manifest.json").read_text(encoding="utf-8")
     )
     frames = manifest["frames"]
-    assert [item["timestamp_seconds"] for item in frames] == ["2.0", "3.0", "2.5"]
+    assert [item["timestamp_seconds"] for item in frames] == ["2.0", "2.5", "3.0"]
     assert [item["sample_reasons"] for item in frames] == [
-        ["suspicious"], ["qualifying"], ["follow_up"]
+        ["suspicious"], ["follow_up"], ["qualifying"]
     ]
     assert len(list((tmp_path / "cutsheet" / "frames").glob("*.png"))) == 3
     assert (tmp_path / "cutsheet" / "index.html").is_file()
