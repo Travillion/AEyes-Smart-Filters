@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 import json
 import os
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -152,58 +152,58 @@ def analyze_movie_pass1(
         configuration=config_record,
     )
 
-    artifact_config = ArtifactRunConfig(
-        output_directory=config.output_directory,
-        run_id=config.run_id,
-        movie=movie,
-        processing=config.processing,
-        cutsheet_enabled=config.cutsheet_enabled,
-    )
-    sampled_frames = iter_sampled_frames(
-        source,
-        analysis_range,
-        sample_rate=config.sample_rate,
-        decoder=config.decoder,
-    )
-    windows = iter_analysis_windows(
-        sampled_frames,
-        movie_duration=media.duration,
-        window_seconds=config.window_seconds,
-        overlap_seconds=config.overlap_seconds,
-        start_seconds=analysis_range.start,
-        end_seconds=analysis_range.end,
-    )
-    total_windows = len(expected_windows)
-
-    def on_window_complete(window_result) -> None:
-        index = window_result.window_index
-        if index < 0 or index >= len(expected_windows):
-            raise RuntimeError(f"Unexpected completed window index: {index}.")
-        start, _ = expected_windows[index]
-        artifact_path = config.output_directory / window_artifact_filename(index, start)
-        if not artifact_path.is_file():
-            raise RuntimeError(
-                f"Window {index} completed without its expected artifact: {artifact_path}"
-            )
-        mark_movie_window_completed(
-            manifest_path,
-            window_index=index,
-            artifact_path=artifact_path,
-        )
-        if progress_callback is not None:
-            completed_count = index + 1
-            processed_until = min(
-                analysis_range.end,
-                analysis_range.start + Decimal(completed_count) * stride,
-            )
-            progress_callback(
-                completed_count,
-                total_windows,
-                processed_until,
-                analysis_range.end,
-            )
-
     try:
+        artifact_config = ArtifactRunConfig(
+            output_directory=config.output_directory,
+            run_id=config.run_id,
+            movie=movie,
+            processing=config.processing,
+            cutsheet_enabled=config.cutsheet_enabled,
+        )
+        sampled_frames = iter_sampled_frames(
+            source,
+            analysis_range,
+            sample_rate=config.sample_rate,
+            decoder=config.decoder,
+        )
+        windows = iter_analysis_windows(
+            sampled_frames,
+            movie_duration=media.duration,
+            window_seconds=config.window_seconds,
+            overlap_seconds=config.overlap_seconds,
+            start_seconds=analysis_range.start,
+            end_seconds=analysis_range.end,
+        )
+        total_windows = len(expected_windows)
+
+        def on_window_complete(window_result) -> None:
+            index = window_result.window_index
+            if index < 0 or index >= len(expected_windows):
+                raise RuntimeError(f"Unexpected completed window index: {index}.")
+            start, _ = expected_windows[index]
+            artifact_path = config.output_directory / window_artifact_filename(index, start)
+            if not artifact_path.is_file():
+                raise RuntimeError(
+                    f"Window {index} completed without its expected artifact: {artifact_path}"
+                )
+            mark_movie_window_completed(
+                manifest_path,
+                window_index=index,
+                artifact_path=artifact_path,
+            )
+            if progress_callback is not None:
+                completed_count = index + 1
+                processed_until = min(
+                    analysis_range.end,
+                    analysis_range.start + Decimal(completed_count) * stride,
+                )
+                progress_callback(
+                    completed_count,
+                    total_windows,
+                    processed_until,
+                    analysis_range.end,
+                )
+
         pipeline = analyze_windows_iteratively_with_artifacts(
             windows,
             analyzer,
@@ -271,7 +271,7 @@ def _write_movie_run_summary(result: MovieAnalysisResult) -> Path:
         prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
     )
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\\n") as stream:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(serialized)
             stream.flush()
             os.fsync(stream.fileno())
