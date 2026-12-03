@@ -94,6 +94,10 @@ def mark_movie_window_completed(
     if window["index"] != window_index:
         raise ValueError("Movie manifest window indices are inconsistent.")
     artifact = Path(artifact_path)
+    if not artifact.is_file():
+        raise FileNotFoundError(
+            f"Cannot complete movie window {window_index}: artifact does not exist: {artifact}"
+        )
     try:
         relative_artifact = artifact.resolve().relative_to(target.parent.resolve())
     except ValueError:
