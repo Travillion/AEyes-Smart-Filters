@@ -9,6 +9,26 @@ executable owns color conversion and HDR tone mapping.
 
 This work does not attempt to add filters to PyAV or solve GPU decoding.
 
+## Implementation status
+
+- The targeted HDR diagnostic passed on *A Knight's Tale* at three timestamps;
+  the user reviewed and approved the normalized images.
+- The targeted SDR diagnostic passed on *Deja Vu* at three timestamps; the user
+  reviewed and approved the normalized images.
+- Both diagnostics used independent keyframe seeks per requested timestamp.
+- `src/aeyes/video/ffmpeg_normalization.py` now provides the shared SDR/HDR
+  filter definitions and a bounded source-NUT -> FFmpeg -> RGB-NUT normalization
+  helper. It validates frame count, RGB24 output, dimensions, and exact PTS time.
+- The software range sampler and exact-timestamp sampler now use that helper in
+  batches of at most 120 selected frames. The original source PTS/time base and
+  requested/actual timestamps are restored into the existing `SampledFrame`
+  contract.
+- The validation diagnostic imports the shared filter builder.
+- The D3D11VA path remains unchanged.
+- Production integration is not yet locally tested. Run focused sampler tests
+  and the full test suite on the Windows development machine before treating
+  this phase as complete.
+
 ## Starting point
 
 - `src/aeyes/video/normalization.py` currently builds a PyAV filter graph.
