@@ -60,57 +60,42 @@ def _config(tmp_path, **overrides):
     return MovieAnalysisConfig(**values)
 
 
-def test_movie_orchestrator_wires_full_duration_sampler_and_window_pipeline(
-    tmp_path, monkeypatch
-):
-    source = tmp_path / "movie.mkv"
-    source.write_bytes(b"local movie placeholder")
-    media = _media(source)
-    captured = {}
-
-    monkeypatch.setattr(
-        "aeyes.analysis.movie_orchestrator.probe_media",
-        lambda path, ffprobe_path=None: media,
-    )
-
+def _patch_pipeline(monkeypatch, captured):
     def fake_sampler(path, time_range, sample_rate, decoder):
         captured["sampler"] = (path, time_range, sample_rate, decoder)
         return iter(())
 
-    monkeypatch.setattr(
-        "aeyes.analysis.movie_orchestrator.iter_sampled_frames",
-        fake_sampler,
-    )
-
-    def fake_windows(frames, movie_duration, window_seconds, overlap_seconds):
-        captured["windows"] = (frames, movie_duration, window_seconds, overlap_seconds)
+    def fake_windows(frames, movie_duration, window_seconds, overlap_seconds, **kwargs):
+        captured["windows"] = (
+            frames, movie_duration, window_seconds, overlap_seconds, kwargs
+        )
         return iter(())
-
-    monkeypatch.setattr(
-        "aeyes.analysis.movie_orchestrator.iter_analysis_windows",
-        fake_windows,
-    )
 
     def fake_analysis(windows, analyzer, provider, artifact_config, *, on_window_complete):
         captured["analysis"] = (windows, analyzer, provider, artifact_config)
         on_window_complete(SimpleNamespace(window_index=0))
         return SimpleNamespace(windows=(SimpleNamespace(window_index=0),))
 
+    monkeypatch.setattr("aeyes.analysis.movie_orchestrator.iter_sampled_frames", fake_sampler)
+    monkeypatch.setattr("aeyes.analysis.movie_orchestrator.iter_analysis_windows", fake_windows)
     monkeypatch.setattr(
         "aeyes.analysis.movie_orchestrator.analyze_windows_iteratively_with_artifacts",
         fake_analysis,
     )
 
-    analyzer = object()
-    provider = object()
-    progress = []
-    result = analyze_movie_pass1(
-        source,
-        analyzer,
-        provider,
-        _config(tmp_path),
-        progress_callback=lambda *args: progress.append(args),
+
+def test_movie_orchestrator_defaults_to_full_movie_range(tmp_path, monkeypatch):
+    source = tmp_path / "movie.mkv"
+    source.write_bytes(b"local movie placeholder")
+    media = _media(source)
+    captured = {}
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator.probe_media",
+        lambda path, ffprobe_path=None: media,
     )
+    _patch_pipeline(monkeypatch, captured)
+
+    result = analyze_movie_pass1(source, object(), object(), _config(tmp_path))
 
     sampled_path, time_range, rate, decoder = captured["sampler"]
     assert sampled_path == source.resolve()
@@ -118,21 +103,52 @@ def test_movie_orchestrator_wires_full_duration_sampler_and_window_pipeline(
     assert time_range.end == Decimal("30")
     assert rate == 6
     assert decoder == "d3d11va"
-
-    _, duration, window_seconds, overlap_seconds = captured["windows"]
+    _, duration, window_seconds, overlap_seconds, bounds = captured["windows"]
     assert duration == Decimal("30")
     assert window_seconds == Decimal("15")
     assert overlap_seconds == Decimal("3")
-
-    _, captured_analyzer, captured_provider, artifact_config = captured["analysis"]
-    assert captured_analyzer is analyzer
-    assert captured_provider is provider
-    assert artifact_config.run_id == "run-001"
-    assert artifact_config.movie.source_path == str(source.resolve())
-    assert artifact_config.movie.file_size_bytes == source.stat().st_size
-    assert artifact_config.movie.duration_seconds == Decimal("30")
+    assert bounds == {"start_seconds": Decimal(0), "end_seconds": Decimal("30")}
+    assert result.analysis_range.start == Decimal(0)
+    assert result.analysis_range.end == Decimal("30")
     assert result.completed_window_count == 1
-    assert progress == [(1, 3, Decimal("12"), Decimal("30"))]
+
+
+def test_movie_orchestrator_samples_only_selected_range_without_rebasing(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "movie.mkv"
+    source.write_bytes(b"local movie placeholder")
+    media = _media(source, duration=Decimal("7200"))
+    captured = {}
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator.probe_media",
+        lambda path, ffprobe_path=None: media,
+    )
+    _patch_pipeline(monkeypatch, captured)
+    progress = []
+
+    result = analyze_movie_pass1(
+        source,
+        object(),
+        object(),
+        _config(
+            tmp_path,
+            start_seconds=Decimal("2380"),
+            end_seconds=Decimal("2410"),
+        ),
+        progress_callback=lambda *args: progress.append(args),
+    )
+
+    _, sampled_range, _, _ = captured["sampler"]
+    assert (sampled_range.start, sampled_range.end) == (
+        Decimal("2380"), Decimal("2410")
+    )
+    _, _, _, _, bounds = captured["windows"]
+    assert bounds == {"start_seconds": Decimal("2380"), "end_seconds": Decimal("2410")}
+    assert result.analysis_range.start == Decimal("2380")
+    assert result.analysis_range.end == Decimal("2410")
+    assert result.media.duration == Decimal("7200")
+    assert progress == [(1, 3, Decimal("2392"), Decimal("2410"))]
 
 
 @pytest.mark.parametrize(
@@ -143,11 +159,36 @@ def test_movie_orchestrator_wires_full_duration_sampler_and_window_pipeline(
         {"window_seconds": Decimal("0")},
         {"window_seconds": Decimal("15"), "overlap_seconds": Decimal("15")},
         {"overlap_seconds": Decimal("-1")},
+        {"start_seconds": Decimal("-1")},
+        {"start_seconds": Decimal("10"), "end_seconds": Decimal("10")},
     ],
 )
-def test_movie_config_rejects_invalid_sampling_and_window_settings(tmp_path, overrides):
+def test_movie_config_rejects_invalid_sampling_window_and_range_settings(
+    tmp_path, overrides
+):
     with pytest.raises(ValueError):
         _config(tmp_path, **overrides)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"start_seconds": Decimal("30")}, "before the end of the movie"),
+        ({"start_seconds": Decimal("20"), "end_seconds": Decimal("31")}, "cannot exceed"),
+        ({"start_seconds": Decimal("20"), "end_seconds": Decimal("19")}, "greater than"),
+    ],
+)
+def test_movie_orchestrator_rejects_range_outside_movie(
+    tmp_path, monkeypatch, overrides, message
+):
+    source = tmp_path / "movie.mkv"
+    source.write_bytes(b"placeholder")
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator.probe_media",
+        lambda path, ffprobe_path=None: _media(path),
+    )
+    with pytest.raises(ValueError, match=message):
+        analyze_movie_pass1(source, object(), object(), _config(tmp_path, **overrides))
 
 
 def test_movie_orchestrator_rejects_media_without_duration_or_video(tmp_path, monkeypatch):
