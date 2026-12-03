@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
@@ -76,6 +76,8 @@ def analyze_windows_iteratively_with_artifacts(
     analyzer: IterativeAnalyzer,
     frame_provider: AdditionalFrameProvider,
     config: ArtifactRunConfig,
+    *,
+    on_window_complete: Callable[[WindowAnalysisResult], None] | None = None,
 ) -> IterativePipelineResult:
     """Run the existing Pass 1 loop and persist one immutable artifact per completed window.
 
@@ -138,6 +140,8 @@ def analyze_windows_iteratively_with_artifacts(
             observations=observations,
         )
         write_window_artifact(config.output_directory, artifact)
+        if on_window_complete is not None:
+            on_window_complete(window_result)
 
     return analyze_windows_iteratively(
         windows,
