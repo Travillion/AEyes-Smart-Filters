@@ -1,8 +1,9 @@
-# Movie-wide Pass 1 orchestration
+# Pass 1 movie orchestration
 
 The movie orchestrator connects the existing sampler, overlapping-window
 iterator, iterative analyzer, and immutable window-artifact writer into one
-local movie analysis.
+local movie analysis. It can process either the complete movie or a selected
+time range without creating a separate clip.
 
 ## Run
 
@@ -12,10 +13,17 @@ running locally:
 ```powershell
 python tools/run_movie_pass1.py `
     --media "E:\Movies\Example\Example.mkv" `
+    --start 39:40 --end 40:10 `
     --model gemma4:12b `
     --sample-rate 6 `
     --decoder d3d11va
 ```
+
+The start is inclusive and the end is exclusive. Both are positions on the
+original movie timeline. They accept seconds, MM:SS, or HH:MM:SS timestamps;
+for example, `--start 2380 --end 2410` selects the same 30-second range as
+`--start 39:40 --end 40:10`. Omitting both processes the complete movie;
+omitting only `--end` processes from `--start` through the movie's end.
 
 The default configuration uses 15-second windows with 3 seconds of overlap.
 The default output is a new run directory beside the movie:
@@ -25,9 +33,9 @@ The default output is a new run directory beside the movie:
 ```
 
 Each completed window is persisted immediately as an immutable JSON artifact.
-A final `run-summary.json` is written when the entire run completes. The
-summary is not written for an interrupted run; completed window artifacts
-remain available.
+A final `run-summary.json` is written when the selected range completes. The
+summary includes both the full movie duration and the selected analysis range.
+Completed window artifacts remain available if a later window fails.
 
 Use `--output` to choose another artifact directory, `--run-id` to supply a
 stable run identifier, `--decoder software` to use the software sampler, or
@@ -36,6 +44,7 @@ stable run identifier, `--decoder software` to use the software sampler, or
 ## Python API
 
 ```python
+from decimal import Decimal
 from pathlib import Path
 
 from aeyes.analysis.artifacts import ProcessingMetadata
@@ -57,6 +66,8 @@ processing = ProcessingMetadata(
         "decoder": "d3d11va",
         "window_seconds": "15",
         "overlap_seconds": "3",
+        "start_seconds": "2380",
+        "end_seconds": "2410",
     },
     preprocessing_version="ffmpeg-normalization-v1",
     algorithm_version="pass1-movie-orchestrator-v1",
@@ -65,6 +76,8 @@ config = MovieAnalysisConfig(
     output_directory=Path("analysis/pass1/run-001"),
     run_id="run-001",
     processing=processing,
+    start_seconds=Decimal("2380"),
+    end_seconds=Decimal("2410"),
 )
 media = Path(r"E:\Movies\Example\Example.mkv")
 result = analyze_movie_pass1(
@@ -75,11 +88,14 @@ result = analyze_movie_pass1(
 )
 ```
 
-## Execution and memory behavior
+## Execution and timestamp behavior
 
-- The movie is probed before analysis to establish its duration and video stream.
-- The sampler is consumed lazily; it does not decode the entire movie into a
-  single in-memory collection.
+- The full movie is probed to validate the selected range and preserve its
+  identity and duration in every artifact.
+- The sampler decodes only the selected range, not the entire movie.
+- Sampling, window boundaries, follow-up evidence requests, and persisted
+  observations retain timestamps relative to the original movie timeline;
+  timestamps are never rebased to zero.
 - The window iterator retains only the current window and frames needed for
   the configured overlap.
 - Each window is analyzed through the existing iterative pipeline. The
@@ -91,14 +107,13 @@ result = analyze_movie_pass1(
 
 ## Current boundaries
 
-This milestone provides movie-wide execution and per-window persistence. It
-does not yet provide:
+This milestone provides full-movie or selected-range execution and per-window
+persistence. It does not yet provide:
 
 - automatic resume/recovery or a durable movie-level run manifest;
 - candidate-region consolidation across windows;
 - Pass 2 temporal refinement;
-- a guarantee that rerunning an interrupted run can reuse every prior window
-  artifact automatically.
+- named tuning profiles for different detection categories.
 
 Use a fresh run ID/output directory for a new attempt until recovery semantics
 are implemented. The immutable writer deliberately refuses to silently replace
