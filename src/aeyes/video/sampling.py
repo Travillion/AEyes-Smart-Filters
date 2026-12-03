@@ -24,6 +24,7 @@ class SamplingSchedule:
     strategy: str
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "targets", tuple(self.targets))
         if not self.strategy.strip():
             raise ValueError("Sampling schedule strategy cannot be empty.")
         if not self.targets:
