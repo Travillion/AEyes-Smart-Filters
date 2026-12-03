@@ -87,7 +87,7 @@ def select_frames(media: Path, timestamps: list[Fraction]):
                 container.seek(seek_pts, stream=stream, backward=True, any_frame=False)
             seek_seconds = time.perf_counter() - seek_started
 
-            decode_started = __import__("time").perf_counter()
+            decode_started = time.perf_counter()
             decoded_count = 0
             selected = None
             actual = None
@@ -100,7 +100,7 @@ def select_frames(media: Path, timestamps: list[Fraction]):
                 if relative >= requested:
                     selected, actual = frame, relative
                     break
-            decode_seconds = __import__("time").perf_counter() - decode_started
+            decode_seconds = time.perf_counter() - decode_started
 
             if selected is None:
                 raise RuntimeError(f"No frame found at or after {float(requested):.6f}s.")
