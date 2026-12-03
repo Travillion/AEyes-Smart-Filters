@@ -13,10 +13,11 @@ import av
 import numpy as np
 from numpy.typing import NDArray
 
-from aeyes.video.normalization import FrameNormalizer
+from aeyes.video.ffmpeg_normalization import normalize_selected_frames
 from aeyes.video.timestamps import TimeRange
 
 SUPPORTED_SAMPLE_RATES = (2, 4, 6, 12)
+NORMALIZATION_BATCH_SIZE = 120
 
 
 class MediaSamplingError(RuntimeError):
@@ -79,6 +80,30 @@ def _timeline_origin(
     return Decimal(0)
 
 
+def _normalize_sample_batch(
+    frames: list[av.VideoFrame],
+    metadata: list[tuple[Decimal, Decimal, int, Fraction]],
+    *,
+    is_hdr: bool,
+    first_index: int,
+) -> Iterator[SampledFrame]:
+    """Normalize a bounded selection batch and restore its original timing."""
+    normalized_frames = normalize_selected_frames(frames, is_hdr=is_hdr)
+    for offset, (frame, record) in enumerate(zip(normalized_frames, metadata)):
+        requested, timestamp, pts, time_base = record
+        image = frame.to_ndarray(format="rgb24")
+        yield SampledFrame(
+            index=first_index + offset,
+            requested_timestamp=requested,
+            timestamp=timestamp,
+            pts=pts,
+            time_base=time_base,
+            width=frame.width,
+            height=frame.height,
+            image=image,
+        )
+
+
 def _iter_pyav_sampled_frames(
     media_path: str | Path,
     time_range: TimeRange,
@@ -87,11 +112,8 @@ def _iter_pyav_sampled_frames(
     """
     Decode frames at regular requested intervals within a movie range.
 
-    For each requested time, select the first decoded frame whose actual
-    presentation timestamp is at or after that time.
-
-    Frames are yielded one at a time, so callers do not need to retain an
-    entire movie's sampled images in memory.
+    PyAV owns source decoding and timestamp selection. Selected source-format
+    frames are normalized in bounded batches by the standalone FFmpeg helper.
     """
     if isinstance(sample_rate, bool) or sample_rate not in SUPPORTED_SAMPLE_RATES:
         raise ValueError(
@@ -109,30 +131,25 @@ def _iter_pyav_sampled_frames(
     if video_info is None:
         raise MediaSamplingError("The media file contains no video stream.")
     is_hdr = video_info.is_hdr
-    normalizer = FrameNormalizer()
     interval = Decimal(1) / Decimal(sample_rate)
+    batch_frames: list[av.VideoFrame] = []
+    batch_metadata: list[tuple[Decimal, Decimal, int, Fraction]] = []
+    sample_index = 0
 
     with av.open(str(source), mode="r") as container:
         if not container.streams.video:
             raise MediaSamplingError("The media file contains no video stream.")
-
         stream = container.streams.video[0]
-
         if not stream.time_base:
             raise MediaSamplingError("The video stream has no usable time base.")
 
         origin = _timeline_origin(container, stream)
         stream_time_base = _fraction_to_decimal(Fraction(stream.time_base))
-
-        # Seek to the keyframe preceding the requested start.
-        # Decoding then proceeds forward to the first requested sample.
         if time_range.start > 0:
             absolute_start = time_range.start + origin
             seek_offset = int(absolute_start / stream_time_base)
-
             if stream.start_time is not None:
                 seek_offset = max(seek_offset, stream.start_time)
-
             container.seek(
                 seek_offset,
                 stream=stream,
@@ -142,56 +159,54 @@ def _iter_pyav_sampled_frames(
 
         decoded_frames = iter(container.decode(stream))
         requested_time = time_range.start
-        sample_index = 0
-
         while requested_time < time_range.end:
             selected_frame = None
             selected_timestamp = None
             selected_time_base = None
-
-            # Find the first frame at or after the requested sample time.
             for frame in decoded_frames:
                 timing = _frame_timestamp(frame, stream, origin)
-
                 if timing is None:
                     continue
-
                 actual_timestamp, frame_time_base = timing
-
-                if actual_timestamp < time_range.start:
-                    continue
-
                 if actual_timestamp < requested_time:
                     continue
-
                 if actual_timestamp >= time_range.end:
-                    return
-
+                    break
                 selected_frame = frame
                 selected_timestamp = actual_timestamp
                 selected_time_base = frame_time_base
                 break
 
             if selected_frame is None:
-                return
+                break
 
-            normalized_frame = normalizer.normalize(selected_frame, is_hdr=is_hdr)
-            image = normalized_frame.to_ndarray()
-
-            yield SampledFrame(
-                index=sample_index,
-                requested_timestamp=requested_time,
-                timestamp=selected_timestamp,
-                pts=selected_frame.pts,
-                time_base=selected_time_base,
-                width=normalized_frame.width,
-                height=normalized_frame.height,
-                image=image,
-            )
-
-            sample_index += 1
+            batch_frames.append(selected_frame)
+            batch_metadata.append((
+                requested_time,
+                selected_timestamp,
+                selected_frame.pts,
+                selected_time_base,
+            ))
             requested_time += interval
 
+            if len(batch_frames) >= NORMALIZATION_BATCH_SIZE:
+                yield from _normalize_sample_batch(
+                    batch_frames,
+                    batch_metadata,
+                    is_hdr=is_hdr,
+                    first_index=sample_index,
+                )
+                sample_index += len(batch_frames)
+                batch_frames.clear()
+                batch_metadata.clear()
+
+    if batch_frames:
+        yield from _normalize_sample_batch(
+            batch_frames,
+            batch_metadata,
+            is_hdr=is_hdr,
+            first_index=sample_index,
+        )
 
 
 def iter_frames_at_timestamps(
