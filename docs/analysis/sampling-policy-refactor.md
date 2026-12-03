@@ -1,0 +1,96 @@
+# Sampling Policy Refactor
+
+## Goal
+
+Separate **which timestamps are requested** from **how the decoder finds, transfers, and normalizes those frames**. Uniform FPS sampling must remain available (currently 2, 4, 6, and 12 fps). A selective-per-window strategy may be added as an alternative, but it must not replace the uniform strategy or become the default without explicit validation.
+
+The first implementation slice introduces a decoder-independent `SamplingPolicy` contract in `src/aeyes/video/sampling.py`:
+
+- `UniformFpsPolicy` creates the same range-anchored rational timestamp grid used by the existing sampler.
+- `ExplicitTimestampPolicy` represents an irregular, caller-supplied timestamp schedule.
+- `SamplingSchedule` is an immutable, validated sequence of exact rational timestamps, with Decimal views for the existing `SampledFrame` contract.
+- The software range sampler now consumes the uniform policy schedule. This is intended to preserve its existing timestamp requests exactly.
+
+The D3D11VA sampler still uses its existing regular-rate FFmpeg expression. Generalizing that path to consume arbitrary schedules is a subsequent step; this first slice does not claim selective GPU transfer is implemented.
+
+## Keep two policy decisions distinct
+
+There are two separate decisions in the current pipeline:
+
+1. **Sampling policy:** generates candidate timestamps from the movie range. Examples: uniform 2/4/6/12 fps or an explicit irregular timestamp list.
+2. **Window evidence-selection policy:** chooses which candidate frames are submitted to the model for a particular window. Today this is `_select_initial_frames()`, which selects up to the initial image budget from the actual timestamped frames assigned to that window.
+
+These must not be conflated. Changing the sampling cadence changes the candidate pool; changing the window selection policy changes which evidence reaches the model. The selective-transfer experiment is intended to reduce transfer work while preserving the exact model-input frames produced by the current two-stage behavior.
+
+## Important equivalence constraint
+
+`_select_initial_frames()` does not select timestamps from a nominal 15-second/6-fps formula. It sorts the actual `SampledFrame` objects assigned to each `AnalysisWindow`, then chooses evenly spaced **indices** from that actual tuple, preserving its endpoints. The tuple's length and membership are determined by actual decoded presentation timestamps and the half-open window boundaries.
+
+Therefore, simply generating 12 evenly spaced target timestamps per window is not yet proven equivalent. A target timestamp is mapped to the first decoded presentation frame at or after it; that actual timestamp can differ from the target and, near a window boundary, can affect which window contains the frame. Window length, overlap, analysis-range start, final-window length, source frame rate, and variable-frame-rate behavior can also affect candidate membership.
+
+Overlapping windows add another constraint: a candidate frame can belong to multiple windows. If per-window selections are unioned for one decoder pass, the union must be transferred only once, while each window must still receive exactly the frames its current selection policy would have chosen. Passing the union into the current `iter_analysis_windows()` and then running `_select_initial_frames()` again would change the selection and is not an acceptable shortcut.
+
+## Intended architecture
+
+```text
+Sampling policy
+    -> ordered requested candidate timestamps
+    -> decoder maps requests to actual source presentation frames
+    -> window membership / evidence selection policy
+    -> union of required source frames (deduplicated across overlap)
+    -> decode once, select on hardware surfaces, download only required frames
+    -> normalize selected frames
+    -> route each selected frame to its owning window(s)
+    -> existing iterative analysis
+```
+
+The decoder/transfer layer should not need to know whether a schedule came from uniform FPS, an explicit timestamp list, or a future policy. The window-selection layer should not need to know whether selected frames came from software or D3D11VA decoding.
+
+## Implementation sequence
+
+### Slice 1 — Policy contract and uniform compatibility (current branch)
+
+- Add `SamplingSchedule`, `SamplingPolicy`, `UniformFpsPolicy`, and `ExplicitTimestampPolicy`.
+- Route software uniform sampling through `UniformFpsPolicy` without changing requested timestamps.
+- Keep the public `sample_rate` configuration and all supported rates intact.
+- Add pure unit tests for exact rational targets, range anchoring, irregular schedules, ordering, uniqueness, and range validation.
+- Do not change movie-window selection or model input behavior.
+
+### Slice 2 — Schedule-driven D3D11VA sampling
+
+- Generalize the hardware sampler to accept a `SamplingSchedule`, while retaining `sample_rate` as a compatibility path that constructs `UniformFpsPolicy`.
+- Determine a scalable FFmpeg strategy for explicit timestamp schedules. Avoid a single unbounded filter expression for full-movie schedules; evaluate bounded segments/chunks or another exact selection mechanism.
+- Preserve source PTS/time base and requested-to-actual timestamp mapping.
+- Verify exact frame count, PTS, and RGB image hashes against the existing uniform implementation for SDR and HDR.
+
+### Slice 3 — Exact window-selection planning
+
+- Build a pure, testable planner that reproduces current window membership and `_select_initial_frames()` decisions from actual candidate frame metadata.
+- Account for overlapping windows, variable final windows, nonzero analysis-range starts, non-default window/overlap values, and actual presentation timestamps.
+- Decide whether the planner needs a metadata-only prepass or a bounded two-stage decode. Do not approximate the current selection and label it equivalent.
+- Produce one deduplicated ordered transfer schedule plus an explicit per-window routing map.
+
+### Slice 4 — Selective-transfer experiment
+
+- Run the current and selective paths against the same SDR/HDR clips.
+- Require identical per-window selected source PTS and byte-identical normalized RGB images before comparing performance.
+- Confirm overlap frames are transferred once and routed to every applicable window.
+- Measure decode, GPU-to-system-memory transfer, normalization, and total wall time separately where possible.
+- Keep uniform FPS sampling available and retain it as the default until results justify any change.
+
+## Non-goals for this refactor
+
+- No content-aware, sharpness, gamma, diversity, or scene-transition selection.
+- No changes to the 12-image initial model budget or iterative follow-up behavior.
+- No reduction of the existing uniform sample rates.
+- No changes to overlap ownership/deferral semantics.
+- No changes to SDR/HDR normalization.
+
+## Acceptance criteria
+
+- Existing uniform FPS requests (2, 4, 6, and 12) remain exactly range-anchored and drift-free.
+- Uniform policy output maps to the same requested and actual frame timestamps as the current implementation.
+- Selective transfer, when implemented, supplies the exact same initial model frames to every window as the current `_select_initial_frames()` behavior.
+- Shared overlap frames are decoded and transferred once, but remain available to each window that currently contains them.
+- The software decoder remains supported and behaviorally equivalent.
+- No policy becomes the default merely because its implementation exists; performance and evidence-equivalence gates must both pass.
