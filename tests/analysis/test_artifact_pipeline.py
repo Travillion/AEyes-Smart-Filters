@@ -142,3 +142,33 @@ def test_existing_pipeline_api_remains_available_without_artifact_configuration(
         _Provider(),
     )
     assert len(result.windows) == 1
+
+
+def test_cutsheet_failure_does_not_mark_window_complete(tmp_path, monkeypatch):
+    callback_calls = []
+
+    def fail_cutsheet(*args, **kwargs):
+        raise OSError("cutsheet image write failed")
+
+    monkeypatch.setattr(
+        "aeyes.analysis.artifact_pipeline.write_window_cutsheet",
+        fail_cutsheet,
+    )
+
+    import pytest
+
+    with pytest.raises(OSError, match="cutsheet image write failed"):
+        analyze_windows_iteratively_with_artifacts(
+            [_window()],
+            _Analyzer([{
+                "decision": "complete",
+                "frame_assessments": _assessments(12, suspicious=3),
+                "findings": [],
+            }]),
+            _Provider(),
+            _config(tmp_path),
+            on_window_complete=lambda result: callback_calls.append(result.window_index),
+        )
+
+    assert callback_calls == []
+    assert len(list(tmp_path.glob("window-*.json"))) == 1
