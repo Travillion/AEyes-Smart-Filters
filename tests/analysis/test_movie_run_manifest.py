@@ -93,3 +93,29 @@ def test_movie_manifest_records_failed_and_interrupted_terminal_states(tmp_path)
         data = json.loads(path.read_text(encoding="utf-8"))
         assert data["status"] == status
         assert data["error"] == "test"
+
+
+def test_movie_manifest_refuses_to_complete_window_without_persisted_artifact(tmp_path):
+    import pytest
+
+    path = create_movie_run_manifest(
+        tmp_path / "run-manifest.json",
+        run_id="run-missing-artifact",
+        movie=MovieIdentity(source_path="movie.mkv"),
+        processing=_processing(),
+        analysis_range=TimeRange(Decimal(0), Decimal(10)),
+        expected_windows=[(Decimal(0), Decimal(10))],
+        configuration={},
+    )
+
+    with pytest.raises(FileNotFoundError, match="artifact does not exist"):
+        mark_movie_window_completed(
+            path,
+            window_index=0,
+            artifact_path=tmp_path / "missing-window.json",
+        )
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["completed_window_count"] == 0
+    assert data["windows"][0]["status"] == "pending"
+    assert data["windows"][0]["artifact"] is None
