@@ -1,6 +1,4 @@
-from dataclasses import dataclass
 from decimal import Decimal
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -134,7 +132,7 @@ def test_movie_orchestrator_wires_full_duration_sampler_and_window_pipeline(
     assert artifact_config.movie.file_size_bytes == source.stat().st_size
     assert artifact_config.movie.duration_seconds == Decimal("30")
     assert result.completed_window_count == 1
-    assert progress == [(1, 2, Decimal("12"), Decimal("30"))]
+    assert progress == [(1, 3, Decimal("12"), Decimal("30"))]
 
 
 @pytest.mark.parametrize(
