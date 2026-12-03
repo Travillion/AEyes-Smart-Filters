@@ -9,9 +9,18 @@ from aeyes.analysis.artifact_pipeline import (
     ArtifactRunConfig,
     analyze_windows_iteratively_with_artifacts,
 )
-from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
+from aeyes.analysis.artifacts import (
+    MovieIdentity,
+    ProcessingMetadata,
+    window_artifact_filename,
+)
 from aeyes.analysis.iterative_pipeline import IterativePipelineResult
 from aeyes.analysis.iterative_protocol import AdditionalFrameProvider, IterativeAnalyzer
+from aeyes.analysis.movie_run_manifest import (
+    create_movie_run_manifest,
+    finish_movie_run_manifest,
+    mark_movie_window_completed,
+)
 from aeyes.analysis.windows import (
     DEFAULT_OVERLAP_SECONDS,
     DEFAULT_WINDOW_SECONDS,
@@ -86,16 +95,7 @@ def analyze_movie_pass1(
     *,
     progress_callback: ProgressCallback | None = None,
 ) -> MovieAnalysisResult:
-    """Run Pass 1 over a selected movie range and persist each completed window.
-
-    Range boundaries and all sampled/evidence timestamps remain relative to
-    the original movie timeline. The sampler and window iterator are consumed
-    lazily, so only the selected range and current overlap are processed.
-
-    Each completed window is committed through the immutable artifact writer.
-    Earlier artifacts remain on disk if a later window fails. Resume/recovery
-    and candidate-region consolidation remain separate movie-level work.
-    """
+    """Run Pass 1 and maintain a durable movie-level manifest as windows finish."""
     source = Path(media_path).expanduser().resolve()
     media = probe_media(source, ffprobe_path=config.ffprobe_path)
     if media.primary_video is None:
@@ -120,6 +120,35 @@ def analyze_movie_pass1(
         modified_time_ns=stat.st_mtime_ns,
         duration_seconds=media.duration,
     )
+    stride = config.window_seconds - config.overlap_seconds
+    expected_windows: list[tuple[Decimal, Decimal]] = []
+    window_start = analysis_range.start
+    while window_start < analysis_range.end:
+        window_end = min(window_start + config.window_seconds, analysis_range.end)
+        expected_windows.append((window_start, window_end))
+        window_start += stride
+
+    config_record = {
+        "sample_rate": config.sample_rate,
+        "decoder": config.decoder,
+        "window_seconds": str(config.window_seconds),
+        "overlap_seconds": str(config.overlap_seconds),
+        "start_seconds": str(analysis_range.start),
+        "end_seconds": str(analysis_range.end),
+        "cutsheet_enabled": config.cutsheet_enabled,
+        "ffprobe_path": config.ffprobe_path,
+    }
+    manifest_path = config.output_directory / "run-manifest.json"
+    create_movie_run_manifest(
+        manifest_path,
+        run_id=config.run_id,
+        movie=movie,
+        processing=config.processing,
+        analysis_range=analysis_range,
+        expected_windows=expected_windows,
+        configuration=config_record,
+    )
+
     artifact_config = ArtifactRunConfig(
         output_directory=config.output_directory,
         run_id=config.run_id,
@@ -127,7 +156,6 @@ def analyze_movie_pass1(
         processing=config.processing,
         cutsheet_enabled=config.cutsheet_enabled,
     )
-
     sampled_frames = iter_sampled_frames(
         source,
         analysis_range,
@@ -142,15 +170,25 @@ def analyze_movie_pass1(
         start_seconds=analysis_range.start,
         end_seconds=analysis_range.end,
     )
-
-    stride = config.window_seconds - config.overlap_seconds
-    total_windows = int(
-        (analysis_range.duration / stride).to_integral_value(rounding=ROUND_CEILING)
-    )
+    total_windows = len(expected_windows)
 
     def on_window_complete(window_result) -> None:
+        index = window_result.window_index
+        if index < 0 or index >= len(expected_windows):
+            raise RuntimeError(f"Unexpected completed window index: {index}.")
+        start, _ = expected_windows[index]
+        artifact_path = config.output_directory / window_artifact_filename(index, start)
+        if not artifact_path.is_file():
+            raise RuntimeError(
+                f"Window {index} completed without its expected artifact: {artifact_path}"
+            )
+        mark_movie_window_completed(
+            manifest_path,
+            window_index=index,
+            artifact_path=artifact_path,
+        )
         if progress_callback is not None:
-            completed_count = window_result.window_index + 1
+            completed_count = index + 1
             processed_until = min(
                 analysis_range.end,
                 analysis_range.start + Decimal(completed_count) * stride,
@@ -162,13 +200,29 @@ def analyze_movie_pass1(
                 analysis_range.end,
             )
 
-    pipeline = analyze_windows_iteratively_with_artifacts(
-        windows,
-        analyzer,
-        frame_provider,
-        artifact_config,
-        on_window_complete=on_window_complete,
-    )
+    try:
+        pipeline = analyze_windows_iteratively_with_artifacts(
+            windows,
+            analyzer,
+            frame_provider,
+            artifact_config,
+            on_window_complete=on_window_complete,
+        )
+        finish_movie_run_manifest(manifest_path, status="completed")
+    except Exception as exc:
+        finish_movie_run_manifest(
+            manifest_path,
+            status="failed",
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        raise
+    except BaseException as exc:
+        finish_movie_run_manifest(
+            manifest_path,
+            status="interrupted",
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        raise
 
     return MovieAnalysisResult(
         media=media,
