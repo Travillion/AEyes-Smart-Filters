@@ -266,7 +266,7 @@ def _prepare_orchestrator_test(tmp_path, monkeypatch):
 def test_movie_orchestrator_preserves_completed_windows_when_later_window_fails(
     tmp_path, monkeypatch
 ):
-    source, captured = _prepare_orchestrator_test(tmp_path, monkeypatch)
+    source, _ = _prepare_orchestrator_test(tmp_path, monkeypatch)
 
     def fail_after_first_window(windows, analyzer, provider, artifact_config, *, on_window_complete):
         artifact = artifact_config.output_directory / window_artifact_filename(0, Decimal(0))
@@ -291,7 +291,7 @@ def test_movie_orchestrator_preserves_completed_windows_when_later_window_fails(
     assert [item["status"] for item in manifest["windows"]] == [
         "completed", "pending", "pending"
     ]
-    assert ( _config(tmp_path).output_directory / manifest["windows"][0]["artifact"]).is_file()
+    assert (_config(tmp_path).output_directory / manifest["windows"][0]["artifact"]).is_file()
 
 
 def test_movie_orchestrator_records_interruption_without_losing_manifest(
