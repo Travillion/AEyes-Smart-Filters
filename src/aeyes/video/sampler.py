@@ -47,6 +47,11 @@ def _fraction_to_decimal(value: Fraction) -> Decimal:
     return Decimal(value.numerator) / Decimal(value.denominator)
 
 
+def _sampling_target(start: Decimal, sample_index: int, sample_rate: int) -> Fraction:
+    """Return an exact sample target without cumulative Decimal drift."""
+    return Fraction(start) + Fraction(sample_index, sample_rate)
+
+
 def _frame_timestamp(
     frame: av.VideoFrame,
     stream: av.video.stream.VideoStream,
@@ -158,8 +163,13 @@ def _iter_pyav_sampled_frames(
             )
 
         decoded_frames = iter(container.decode(stream))
-        requested_time = time_range.start
-        while requested_time < time_range.end:
+        while True:
+            target = _sampling_target(
+                time_range.start, sample_index + len(batch_frames), sample_rate
+            )
+            requested_time = _fraction_to_decimal(target)
+            if target >= Fraction(time_range.end):
+                break
             selected_frame = None
             selected_timestamp = None
             selected_time_base = None
@@ -168,7 +178,7 @@ def _iter_pyav_sampled_frames(
                 if timing is None:
                     continue
                 actual_timestamp, frame_time_base = timing
-                if actual_timestamp < requested_time:
+                if Fraction(actual_timestamp) < target:
                     continue
                 if actual_timestamp >= time_range.end:
                     break
@@ -187,8 +197,6 @@ def _iter_pyav_sampled_frames(
                 selected_frame.pts,
                 selected_time_base,
             ))
-            requested_time += interval
-
             if len(batch_frames) >= NORMALIZATION_BATCH_SIZE:
                 yield from _normalize_sample_batch(
                     batch_frames,
@@ -409,8 +417,6 @@ def _iter_d3d11va_sampled_frames(
         "-f", "nut",
     ]
 
-    interval = Decimal(1) / Decimal(sample_rate)
-    requested_time = time_range.start
     sample_index = 0
     ffmpeg = shutil.which(ffmpeg_path) if not Path(ffmpeg_path).is_file() else ffmpeg_path
     if not ffmpeg:
@@ -458,7 +464,9 @@ def _iter_d3d11va_sampled_frames(
                     - origin
                 )
 
-                if timestamp < requested_time:
+                target = _sampling_target(time_range.start, sample_index, sample_rate)
+                requested_time = _fraction_to_decimal(target)
+                if absolute_pts_time - Fraction(origin) < target:
                     continue
                 if timestamp >= time_range.end:
                     break
@@ -475,7 +483,6 @@ def _iter_d3d11va_sampled_frames(
                     image=image,
                 )
                 sample_index += 1
-                requested_time += interval
 
 
 def iter_sampled_frames(
