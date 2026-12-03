@@ -154,7 +154,7 @@ def build_graphs(
     current_normalized = production_filter.replace(
         prefix, prefix + "showinfo@downloaded,", 1
     ).replace(
-        marker, f",showinfo@selected,{selection},", 1
+        marker, f",{selection},showinfo@selected,", 1
     )
     # The production filter has the shape:
     # hwdownload,format=FMT,SELECT,COLOR,METADATA
