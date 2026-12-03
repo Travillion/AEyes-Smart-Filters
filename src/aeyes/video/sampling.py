@@ -83,6 +83,9 @@ class ExplicitTimestampPolicy:
 
     timestamps: Sequence[Decimal]
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "timestamps", tuple(self.timestamps))
+
     def build_schedule(self, time_range: TimeRange) -> SamplingSchedule:
         targets: list[Fraction] = []
         previous: Fraction | None = None
