@@ -114,8 +114,8 @@ def finish_movie_run_manifest(
     error: str | None = None,
 ) -> None:
     """Set the terminal state after completion or an execution failure."""
-    if status not in {"completed", "failed"}:
-        raise ValueError("Terminal movie manifest status must be completed or failed.")
+    if status not in {"completed", "failed", "interrupted"}:
+        raise ValueError("Terminal movie manifest status must be completed, failed, or interrupted.")
     target = Path(path)
     manifest = _read(target)
     if status == "completed":
