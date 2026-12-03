@@ -15,6 +15,7 @@ from aeyes.video.sampler import (
     iter_sampled_frames,
 )
 from aeyes.video.normalization import FrameNormalizer
+from aeyes.video.sampling import UniformFpsPolicy
 from aeyes.video.timestamps import TimeRange
 
 
@@ -59,6 +60,9 @@ def test_sampling_rates(sample_video, sample_rate):
     frames = list(iter_sampled_frames(sample_video, time_range, sample_rate, decoder="software"))
 
     assert len(frames) == 5 * sample_rate
+    assert [frame.requested_timestamp for frame in frames] == (
+        UniformFpsPolicy(sample_rate).build_schedule(time_range).requested_timestamps
+    )
 
     assert frames[0].requested_timestamp == Decimal(0)
     assert frames[0].timestamp == Decimal(0)
