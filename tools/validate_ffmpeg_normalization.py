@@ -18,7 +18,6 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
-import tempfile
 from typing import Any
 
 import av
@@ -96,6 +95,11 @@ def select_frames(media: Path, timestamps: list[Fraction]):
     return frames, records
 
 
+def _plane_bytes(frame: av.VideoFrame) -> tuple[bytes, ...]:
+    """Capture decoded plane bytes, including line padding, for lossless comparison."""
+    return tuple(bytes(plane) for plane in frame.planes)
+
+
 def write_source_nut(frames: list[av.VideoFrame], path: Path) -> None:
     first = frames[0]
     fmt = first.format.name
@@ -120,15 +124,10 @@ def write_source_nut(frames: list[av.VideoFrame], path: Path) -> None:
         stream.pix_fmt = fmt
         stream.time_base = Fraction(first.time_base)
 
-        # FFV1/NUT does not reliably inherit these properties from decoded
-        # frames. Put the source values on the encoder context explicitly so
-        # the NUT stream advertises the correct interpretation to FFmpeg.
-        codec_context = stream.codec_context
-        codec_context.color_range = first.color_range
-        codec_context.colorspace = first.colorspace
-        codec_context.color_primaries = first.color_primaries
-        codec_context.color_trc = first.color_trc
-
+        # NUT does not reliably preserve the source color description in
+        # this PyAV/FFV1 combination. Keep the original properties in the
+        # selection report and explicitly restore them in FFmpeg's filter
+        # inputs; do not rely on the intermediate stream's defaults.
         for frame in frames:
             for packet in stream.encode(frame):
                 output.mux(packet)
@@ -146,19 +145,46 @@ def read_nut_metadata(path: Path) -> list[dict[str, Any]]:
     return result
 
 
-def filter_chain(mode: str) -> str:
+def filter_chain(mode: str, source_frame: dict[str, Any]) -> str:
+    # FFmpeg's NUT demuxer reports unspecified/default color properties for
+    # this source-format FFV1 intermediate. Reconstruct the source description
+    # from the original decoded frame rather than trusting NUT metadata.
+    color_range = {"1": "limited", "2": "full"}.get(source_frame["color_range"])
+    colorspace = {"1": "709", "9": "2020_ncl"}.get(source_frame["colorspace"])
+    primaries = {"1": "709", "9": "2020"}.get(source_frame["color_primaries"])
+    transfer = {"1": "709", "14": "2020_10", "15": "2020_12",
+                "16": "smpte2084", "18": "arib-std-b67"}.get(source_frame["color_trc"])
+
+    if not all((color_range, colorspace, primaries, transfer)):
+        raise RuntimeError(
+            "Unsupported or unspecified source color description; refusing to "
+            "normalize using guessed metadata: "
+            f"range={source_frame['color_range']}, "
+            f"matrix={source_frame['colorspace']}, "
+            f"primaries={source_frame['color_primaries']}, "
+            f"transfer={source_frame['color_trc']}."
+        )
+
     if mode == "hdr":
         color = (
-            "zscale=transfer=linear:npl=100,"
+            f"zscale=rangein={color_range}:matrixin={colorspace}:"
+            f"primariesin={primaries}:transferin={transfer}:"
+            "transfer=linear:npl=100,"
             "format=gbrpf32le,"
             "tonemap=tonemap=hable:desat=0,"
             "zscale=primaries=bt709:transfer=bt709:matrix=gbr:range=full,"
             "format=rgb24"
         )
     else:
+        if colorspace != "709" or primaries != "709" or transfer != "709":
+            raise RuntimeError(
+                "This SDR diagnostic currently supports BT.709 source color "
+                "metadata only; refusing an implicit conversion."
+            )
+        scale_range = "tv" if color_range == "limited" else "pc"
         color = (
             "scale=in_color_matrix=bt709:out_color_matrix=bt709:"
-            "in_range=auto:out_range=pc,"
+            f"in_range={scale_range}:out_range=pc,"
             "format=rgb24"
         )
     return (
@@ -168,12 +194,15 @@ def filter_chain(mode: str) -> str:
     )
 
 
-def run_ffmpeg(ffmpeg: str, source_nut: Path, output_dir: Path, mode: str) -> str:
+def run_ffmpeg(
+    ffmpeg: str, source_nut: Path, output_dir: Path, mode: str,
+    source_frame: dict[str, Any],
+) -> str:
     pattern = output_dir / "normalized-%03d.png"
     command = [
         ffmpeg, "-hide_banner", "-loglevel", "warning", "-nostdin", "-y",
         "-i", str(source_nut), "-map", "0:v:0", "-an", "-sn", "-dn",
-        "-vf", filter_chain(mode), "-fps_mode", "passthrough",
+        "-vf", filter_chain(mode, source_frame), "-fps_mode", "passthrough",
         "-start_number", "0", str(pattern),
     ]
     result = subprocess.run(command, capture_output=True, text=True, errors="replace")
@@ -258,12 +287,9 @@ def main() -> int:
             for key in color_fields
             if before[key] != transported[key]
         }
-        if changed_color:
-            raise RuntimeError(
-                f"Frame {index}: color metadata changed during NUT transport "
-                f"even after explicitly setting FFV1 encoder metadata: "
-                f"{changed_color}. This may indicate a PyAV/FFV1/NUT limitation."
-            )
+        # The selected source color description is retained separately and
+        # supplied explicitly to the FFmpeg filters below. NUT's metadata
+        # fields are not used as an authority for interpreting these pixels.
         source_time = Fraction(before["timestamp"])
         nut_time = Fraction(transported["timestamp"])
         if source_time != nut_time:
@@ -272,7 +298,21 @@ def main() -> int:
                 f"({source_time} -> {nut_time})."
             )
 
-    ffmpeg_stderr = run_ffmpeg(ffmpeg, source_nut, output_dir, args.mode)
+    # FFV1 is lossless. Verify the actual decoded pixel planes byte-for-byte,
+    # independently of the color-description metadata that NUT did not retain.
+    with av.open(str(source_nut), mode="r", format="nut") as container:
+        transported_frames = list(container.decode(container.streams.video[0]))
+    if len(transported_frames) != len(frames):
+        raise RuntimeError("Unable to compare source and transported pixel planes.")
+    for index, (source_frame, transported_frame) in enumerate(zip(frames, transported_frames)):
+        if _plane_bytes(source_frame) != _plane_bytes(transported_frame):
+            raise RuntimeError(
+                f"Frame {index}: decoded pixel planes changed during FFV1/NUT transport."
+            )
+
+    ffmpeg_stderr = run_ffmpeg(
+        ffmpeg, source_nut, output_dir, args.mode, selections[0]["source_frame"]
+    )
     pngs = sorted(output_dir.glob("normalized-*.png"))
     if len(pngs) != len(frames):
         raise RuntimeError(
@@ -310,12 +350,18 @@ def main() -> int:
         "media": str(media),
         "mode": args.mode,
         "ffmpeg": ffmpeg,
-        "ffmpeg_filter_chain": filter_chain(args.mode),
+        "ffmpeg_filter_chain": filter_chain(args.mode, selections[0]["source_frame"]),
         "selected_frame_count": len(frames),
         "nut_frame_count": len(roundtrip),
         "normalized_png_count": len(pngs),
         "source_nut": source_nut.name,
         "ffmpeg_stderr": ffmpeg_stderr,
+        "nut_color_metadata_note": (
+            "NUT color metadata was not preserved by this PyAV/FFV1 path. "
+            "Original decoded-frame color properties were retained in the report "
+            "and explicitly supplied to the FFmpeg normalization filters."
+        ),
+        "pixel_plane_roundtrip": "byte-for-byte verified",
         "frames": report_frames,
     }
     write_report(output_dir, report)
@@ -328,7 +374,7 @@ def main() -> int:
         "normalized_images": [str(path) for path in pngs],
         "frame_count": len(frames),
         "mode": args.mode,
-        "filter_chain": filter_chain(args.mode),
+        "filter_chain": filter_chain(args.mode, selections[0]["source_frame"]),
     }, indent=2))
     print("\nDIAGNOSTIC RESULT: PASS — NUT transport and FFmpeg normalization completed.")
     return 0
