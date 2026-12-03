@@ -247,6 +247,24 @@ def test_exact_timestamp_sampling_rejects_hardware_decoder():
 
 
 
+
+def test_software_sampling_uses_shared_ffmpeg_normalization(sample_video):
+    frames = list(
+        iter_sampled_frames(
+            sample_video,
+            TimeRange(Decimal("1"), Decimal("2")),
+            sample_rate=2,
+            decoder="software",
+        )
+    )
+
+    assert len(frames) == 2
+    assert all(frame.image.shape == (360, 640, 3) for frame in frames)
+    assert all(frame.image.dtype.name == "uint8" for frame in frames)
+    assert all(frame.time_base > 0 for frame in frames)
+    assert [frame.index for frame in frames] == [0, 1]
+
+
 def test_software_frame_normalizer_converts_limited_range_sdr_to_rgb():
     frame = av.VideoFrame(32, 32, "yuv420p")
     frame.planes[0].update(bytes([16]) * frame.planes[0].buffer_size)
