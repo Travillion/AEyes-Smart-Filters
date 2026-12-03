@@ -68,18 +68,40 @@ These are potential refinements, not current tasks.
 4. **Keep the iterative sampling behavior.** Gemma's initial decision to flag the
    shower scene and request more frames was useful. A future refinement should preserve
    that behavior while addressing the subsequent reasoning error.
-5. **Evaluate visual misinterpretations separately.** The towel/hand confusion is a
+5. **Clarify the objective of follow-up-frame requests.** Follow-up frames are requested
+   to establish whether objectionable content is present and to gather better visual
+   evidence about it. They are not requested to search for contextual explanations
+   that would excuse, justify, or dismiss a suspicious observation. Context may help
+   identify and interpret what is depicted, but the model must continue to apply the
+   content criteria to the depicted material itself. In the shower example, recognizing
+   that the footage appears on a control-room monitor does not resolve whether the
+   displayed footage contains qualifying nudity.
+6. **Evaluate visual misinterpretations separately.** The towel/hand confusion is a
    useful false-positive example. Revisit whether targeted guidance can reduce this
    type of error without making the model less sensitive to brief genuine exposure.
 
-A possible future instruction to test:
+### Candidate follow-up-frame instruction
 
-> Evaluate visual content displayed within screens, monitors, televisions, photographs,
-> and other media using the same content criteria as directly depicted scenes. The fact
-> that content is being displayed or viewed indirectly does not reduce its eligibility
-> for classification. Presentation context may help identify and interpret the content,
-> but must never be used as an independent reason to dismiss otherwise qualifying or
-> suspicious content.
+A possible future instruction to test specifically when asking the model to inspect
+additional frames:
+
+> The purpose of requesting or examining follow-up frames is to determine whether
+> objectionable content is present and to improve the visual evidence available for
+> that determination. Do not search for contextual explanations that would excuse,
+> justify, or dismiss content that otherwise appears objectionable. Use temporal and
+> scene context only to help identify and interpret what is actually depicted. Apply
+> the content criteria to the depicted material itself, whether it appears directly
+> in the scene or on a screen, monitor, television, photograph, or other medium.
+> Presentation context is not an exemption. If the additional frames do not clearly
+> resolve whether the content is present, preserve the uncertainty or request further
+> evidence rather than clearing the concern based only on an explanation of the
+> setting.
+
+This is intentionally a candidate for testing, not a prompt change approved for
+immediate implementation. It should be evaluated against both the shower-on-monitor
+case and false-positive cases such as the towel/hand confusion. The goal is to correct
+the direction of follow-up reasoning without making the model indiscriminately retain
+every suspicion.
 
 ## Revisit criteria
 
@@ -91,6 +113,8 @@ When model-prompt and instruction refinement becomes an intentional roadmap acti
   anatomy from the hand holding the towel.
 - Confirm that follow-up sampling and the ability to resolve genuine ambiguity are
   preserved.
+- Test the follow-up-frame instruction separately from broader content-prompt changes,
+  so its effect can be evaluated in isolation.
 - Compare model decisions against the actual visual evidence, not just the model's
   written rationale.
 
