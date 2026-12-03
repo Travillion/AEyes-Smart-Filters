@@ -25,10 +25,10 @@ from aeyes.video.sampler import _normalization_filter, _timeline_origin
 
 
 SHOWINFO = re.compile(
-    r"\\bn:\\s*(?P<n>\\d+)\\s+pts:\\s*(?P<pts>-?\\d+|NOPTS)"
-    r"\\s+pts_time:(?P<time>\\S+).*?\\bfmt:(?P<fmt>\\S+)"
-    r".*?\\bs:(?P<size>\\d+x\\d+).*?\\biskey:(?P<key>\\d+)"
-    r"\\s+type:(?P<pict>\\S+)"
+    r"\bn:\s*(?P<n>\d+)\s+pts:\s*(?P<pts>-?\d+|NOPTS)"
+    r"\s+pts_time:(?P<time>\S+).*?\bfmt:(?P<fmt>\S+)"
+    r".*?\bs:(?P<size>\d+x\d+).*?\biskey:(?P<key>\d+)"
+    r"\s+type:(?P<pict>\S+)"
 )
 
 
