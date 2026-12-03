@@ -108,7 +108,6 @@ def make_filter_graph(
     if marker not in production_filter:
         raise RuntimeError("Could not locate select stage in production filter.")
     download, tail = production_filter.split(marker, 1)
-    interval = Decimal(1) / Decimal(sample_rate)
     selection_end = f"*lt(t\\,{absolute_end})"
     end_index = tail.find(selection_end)
     if end_index < 0:
@@ -238,7 +237,7 @@ def run_diagnostic(
     if result.returncode != 0:
         raise RuntimeError(
             f"FFmpeg D3D11VA diagnostic failed ({result.returncode}). "
-            f"See {log_path} for the complete log.\\n{stderr[-5000:]}"
+            f"See {log_path} for the complete log.\n{stderr[-5000:]}"
         )
     if not nut_path.is_file() or nut_path.stat().st_size == 0:
         raise RuntimeError("FFmpeg completed without producing the diagnostic NUT.")
@@ -398,7 +397,7 @@ def run_diagnostic(
         "ffmpeg_log": str(log_path),
         "nut": str(nut_path),
     }, indent=2))
-    print("\\nD3D11VA TIMESTAMP DIAGNOSTIC COMPLETE — inspect report.json and ffmpeg.log.")
+    print("\nD3D11VA TIMESTAMP DIAGNOSTIC COMPLETE — inspect report.json and ffmpeg.log.")
     return report
 
 
