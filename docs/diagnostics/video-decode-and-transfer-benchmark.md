@@ -221,3 +221,58 @@ Only consider changing the production D3D11VA filter order if:
 
 Otherwise, record the result and return to the Pass 1 roadmap without further
 sampling redesign work.
+
+## Executable filter-order comparison
+
+The companion script `tools/diagnose_d3d11va_filter_order.py` implements the
+focused comparison for the existing Ant-Man SDR and Jaws HDR test ranges. It
+uses the production sampler's `_normalization_filter()` and
+`_d3d11va_decoder_options()` helpers so the color pipeline, timestamp grid,
+device selection, and codec-specific options are not independently
+reimplemented.
+
+From the repository root in the active virtual environment:
+
+```powershell
+python tools/diagnose_d3d11va_filter_order.py --case ant-man --case jaws --runs 3 --warmups 1 --output-dir artifacts/d3d11va-filter-order/first-run
+```
+
+The four cases are:
+
+| Case | Filter order | Output | What it measures |
+|---|---|---|---|
+| B | download → observe | null | All decoded frames reaching the download stage |
+| C | select → download → observe | null | Selected frames reaching the download stage |
+| F | download → select → normalize | temporary NUT | Current production ordering and normalized output |
+| E | select → download → normalize | temporary NUT | Candidate ordering and normalized output |
+
+B/C deliberately stop before RGB normalization and send the downloaded
+software frames to FFmpeg's null output. E/F use the complete production
+normalization chain. E/F normalized NUT files are temporary; the script reads
+them back to calculate per-frame PTS and SHA-256 hashes of RGB pixels, then
+deletes them. Logs and JSON reports remain in the output directory.
+
+Each run records FFmpeg wall time, NUT readback time where applicable,
+`showinfo` stage counts/PTS, FFmpeg benchmark lines, and the exact filter graph.
+The default is one warmup followed by three measured runs. Graph order is
+alternated between runs to reduce systematic ordering bias. The report includes
+the per-run results and median elapsed times.
+
+The script's overall status is a correctness gate, not a performance verdict.
+It requires all measured runs to complete and E/F to agree on selected frame
+count, PTS, and exact normalized RGB hashes. If `select` cannot operate on
+D3D11 hardware frames in the installed FFmpeg build, C and/or E will report an
+error; record that as an unsupported candidate graph rather than modifying
+the graph to force it to work.
+
+The script reports the configured Intel D3D11VA device (`vendor_id=0x8086`)
+and captures `nvidia-smi` output as supplementary environment information.
+Because the production path explicitly selects the Intel adapter, NVIDIA
+utilization output does not establish which device performed this decode.
+
+This is a bounded diagnostic implementation, not a production optimization.
+It has not been run or validated against the local Ant-Man/Jaws files merely by
+being added to the repository. Review its first-run output before drawing
+conclusions. It does not measure model inference, and its wall-clock timings
+include FFmpeg startup and seeking; compare only runs from the same machine,
+source, FFmpeg build, and test range.
