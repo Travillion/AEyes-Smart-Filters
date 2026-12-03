@@ -81,8 +81,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--overlap-seconds", type=_decimal, default=Decimal("3"))
     parser.add_argument(
         "--cutsheet",
+        dest="cutsheet",
         action="store_true",
-        help="Save suspicious, qualifying, and follow-up frames in an HTML/JSON evidence cutsheet.",
+        default=True,
+        help="Save the evidence cutsheet (enabled by default).",
+    )
+    parser.add_argument(
+        "--no-cutsheet",
+        dest="cutsheet",
+        action="store_false",
+        help="Disable evidence cutsheet generation for this run.",
     )
     return parser
 
