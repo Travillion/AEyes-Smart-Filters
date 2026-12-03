@@ -21,6 +21,7 @@ def write_window_cutsheet(
     frames_dir = root / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
     entries: dict[Decimal, dict[str, Any]] = {}
+    seen_timestamps: set[Decimal] = set()
 
     for interaction in interactions:
         frames = interaction.window.frames
@@ -33,13 +34,20 @@ def write_window_cutsheet(
         for index, frame in enumerate(frames):
             assessment = by_index.get(index, {})
             status = assessment.get("assessment")
-            is_followup = interaction.context.request_round > 0
+            is_followup = frame.timestamp not in seen_timestamps
             if not (is_followup or status in {"suspicious", "qualifying"}):
                 continue
             entry = entries.setdefault(frame.timestamp, {
                 "timestamp_seconds": str(frame.timestamp),
                 "window_index": result.window_index,
                 "frame_number": frame.index,
+                "pts": frame.pts,
+                "time_base_numerator": frame.time_base.numerator,
+                "time_base_denominator": frame.time_base.denominator,
+                "requested_timestamp_seconds": str(frame.requested_timestamp),
+                "width": frame.width,
+                "height": frame.height,
+                "observation_ids": [],
                 "image": None,
                 "assessments": [],
                 "sample_reasons": [],
@@ -57,6 +65,9 @@ def write_window_cutsheet(
                 }
                 if record not in entry["assessments"]:
                     entry["assessments"].append(record)
+                observation_id = f"w{result.window_index:06d}-r{interaction.context.request_round:02d}-f{index:03d}"
+                if observation_id not in entry["observation_ids"]:
+                    entry["observation_ids"].append(observation_id)
                 if status not in entry["sample_reasons"]:
                     entry["sample_reasons"].append(status)
             if entry["image"] is None:
@@ -70,6 +81,7 @@ def write_window_cutsheet(
                 )
                 Image.fromarray(frame.image, mode="RGB").save(frames_dir / filename, format="PNG")
                 entry["image"] = f"frames/{filename}"
+        seen_timestamps.update(frame.timestamp for frame in frames)
 
     manifest_path = root / "manifest.json"
     previous = []
