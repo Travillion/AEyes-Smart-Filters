@@ -214,12 +214,10 @@ def iter_frames_at_timestamps(
     timestamps: tuple[Decimal, ...] | list[Decimal],
     decoder: str = "software",
 ) -> Iterator[SampledFrame]:
-    """Decode the first frame at or after each requested movie timestamp.
+    """Decode selected frames at exact movie timestamps using software decoding.
 
-    This exact-timestamp path currently uses PyAV's software decoder. It is
-    intended for sparse, targeted evidence requests rather than regular-rate
-    movie sampling. Requested timestamps must be strictly increasing so each
-    decoded frame is consumed at most once.
+    Source selection remains sequential for increasing requests. Normalization
+    is delegated to system FFmpeg in bounded batches, preserving source timing.
     """
     if decoder != "software":
         raise ValueError(
@@ -247,7 +245,9 @@ def iter_frames_at_timestamps(
     if video_info is None:
         raise MediaSamplingError("The media file contains no video stream.")
     is_hdr = video_info.is_hdr
-    normalizer = FrameNormalizer()
+    batch_frames: list[av.VideoFrame] = []
+    batch_metadata: list[tuple[Decimal, Decimal, int, Fraction]] = []
+    sample_index = 0
 
     with av.open(str(source), mode="r") as container:
         if not container.streams.video:
@@ -271,7 +271,7 @@ def iter_frames_at_timestamps(
             )
 
         decoded_frames = iter(container.decode(stream))
-        for index, requested_timestamp in enumerate(requested):
+        for requested_timestamp in requested:
             selected = None
             selected_timestamp = None
             selected_time_base = None
@@ -293,18 +293,31 @@ def iter_frames_at_timestamps(
                     f"{requested_timestamp} seconds."
                 )
 
-            normalized_frame = normalizer.normalize(selected, is_hdr=is_hdr)
-            image = normalized_frame.to_ndarray()
-            yield SampledFrame(
-                index=index,
-                requested_timestamp=requested_timestamp,
-                timestamp=selected_timestamp,
-                pts=selected.pts,
-                time_base=selected_time_base,
-                width=normalized_frame.width,
-                height=normalized_frame.height,
-                image=image,
-            )
+            batch_frames.append(selected)
+            batch_metadata.append((
+                requested_timestamp,
+                selected_timestamp,
+                selected.pts,
+                selected_time_base,
+            ))
+            if len(batch_frames) >= NORMALIZATION_BATCH_SIZE:
+                yield from _normalize_sample_batch(
+                    batch_frames,
+                    batch_metadata,
+                    is_hdr=is_hdr,
+                    first_index=sample_index,
+                )
+                sample_index += len(batch_frames)
+                batch_frames.clear()
+                batch_metadata.clear()
+
+    if batch_frames:
+        yield from _normalize_sample_batch(
+            batch_frames,
+            batch_metadata,
+            is_hdr=is_hdr,
+            first_index=sample_index,
+        )
 
 def _normalization_filter(
     pixel_format: str | None,
