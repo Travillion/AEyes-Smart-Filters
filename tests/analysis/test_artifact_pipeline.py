@@ -2,6 +2,7 @@ from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
+import pytest
 
 from aeyes.analysis.artifact_pipeline import (
     ArtifactRunConfig,
@@ -155,8 +156,6 @@ def test_cutsheet_failure_does_not_mark_window_complete(tmp_path, monkeypatch):
         fail_cutsheet,
     )
 
-    import pytest
-
     with pytest.raises(OSError, match="cutsheet image write failed"):
         analyze_windows_iteratively_with_artifacts(
             [_window()],
@@ -172,3 +171,32 @@ def test_cutsheet_failure_does_not_mark_window_complete(tmp_path, monkeypatch):
 
     assert callback_calls == []
     assert len(list(tmp_path.glob("window-*.json"))) == 1
+
+
+
+def test_artifact_write_failure_does_not_mark_window_complete(tmp_path, monkeypatch):
+    callback_calls = []
+
+    def fail_artifact(*args, **kwargs):
+        raise OSError("window artifact write failed")
+
+    monkeypatch.setattr(
+        "aeyes.analysis.artifact_pipeline.write_window_artifact",
+        fail_artifact,
+    )
+
+    with pytest.raises(OSError, match="window artifact write failed"):
+        analyze_windows_iteratively_with_artifacts(
+            [_window()],
+            _Analyzer([{
+                "decision": "complete",
+                "frame_assessments": _assessments(12, suspicious=3),
+                "findings": [],
+            }]),
+            _Provider(),
+            _config(tmp_path),
+            on_window_complete=lambda result: callback_calls.append(result.window_index),
+        )
+
+    assert callback_calls == []
+    assert list(tmp_path.glob("window-*.json")) == []
