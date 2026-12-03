@@ -156,7 +156,9 @@ def test_d3d11va_filter_normalizes_hdr_and_removes_metadata():
         2,
     )
 
-    assert filters.startswith("hwdownload,format=p010le,")
+    assert filters.startswith("select=gte(")
+    assert filters.index("select=") < filters.index("hwdownload,")
+    assert filters.index("hwdownload,") < filters.index("format=p010le,")
     assert "select=gte(t\\,10+selected_n*0.5)*lt(t\\,12)" in filters
     assert "tonemap=tonemap=hable:desat=0" in filters
     assert "format=rgb24" in filters
@@ -173,7 +175,9 @@ def test_d3d11va_filter_converts_sdr_without_tone_mapping():
         4,
     )
 
-    assert "format=nv12" in filters
+    assert filters.startswith("select=gte(")
+    assert filters.index("select=") < filters.index("hwdownload,")
+    assert filters.index("hwdownload,") < filters.index("format=nv12,")
     assert (
         "scale=in_color_matrix=bt709:out_color_matrix=bt709:"
         "in_range=auto:out_range=pc"
