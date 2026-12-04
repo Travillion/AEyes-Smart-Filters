@@ -18,11 +18,14 @@ from aeyes.video.sampler import SampledFrame, SampledFrameMetadata
 from aeyes.video.timestamps import TimeRange
 
 
-def metadata(index: int, timestamp: str) -> SampledFrameMetadata:
+def metadata(
+    index: int, timestamp: str, requested_timestamp: str | None = None
+) -> SampledFrameMetadata:
     value = Decimal(timestamp)
+    requested = value if requested_timestamp is None else Decimal(requested_timestamp)
     return SampledFrameMetadata(
         index=index,
-        requested_timestamp=value,
+        requested_timestamp=requested,
         timestamp=value,
         pts=index,
         time_base=Fraction(1, 1),
@@ -34,6 +37,7 @@ def metadata(index: int, timestamp: str) -> SampledFrameMetadata:
 def image(frame: PlannedFrame, index: int) -> SampledFrame:
     return SampledFrame(
         index=index,
+        # The second image pass targets the already-resolved source timestamp.
         requested_timestamp=frame.timestamp,
         timestamp=frame.timestamp,
         pts=frame.key.pts,
@@ -45,7 +49,10 @@ def image(frame: PlannedFrame, index: int) -> SampledFrame:
 
 
 def fixture():
-    shared = tuple(metadata(index, str(index)) for index in (2, 3))
+    shared = (
+        metadata(2, "2", "1.9"),
+        metadata(3, "3", "2.9"),
+    )
     first = AnalysisWindow(
         0, TimeRange(Decimal("0"), Decimal("4")),
         (metadata(0, "0"), metadata(1, "1"), *shared),
@@ -76,6 +83,10 @@ def test_routes_unique_images_to_each_window_and_shares_overlap():
     assert [frame.index for frame in routed[0].frames] == [0, 1, 2, 3]
     assert [frame.index for frame in routed[1].frames] == [0, 1, 2, 3]
     assert routed[0].frames[2].image is routed[1].frames[0].image
+    assert routed[0].frames[2].requested_timestamp == Decimal("1.9")
+    assert routed[1].frames[0].requested_timestamp == Decimal("1.9")
+    assert routed[0].frames[2].timestamp == Decimal("2")
+    assert routed[0].frames[2].timestamp_error == Decimal("0.1")
     assert len(frames) == len(plan.frames) == 6
 
 
@@ -98,6 +109,7 @@ def test_rejects_unplanned_image():
     extra = image(
         PlannedFrame(
             key=plan.frames[0].key.__class__(99, Fraction(1, 1)),
+            requested_timestamp=Decimal("99"),
             timestamp=Decimal("99"),
             width=8,
             height=6,
