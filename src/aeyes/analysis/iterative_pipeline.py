@@ -288,7 +288,11 @@ def _suspicious_assessments(raw_response, window, primary_end):
             if category_raw is None:
                 category_raw = "nudity"
         if assessment not in allowed:
-            raise AnalyzerResponseError(f"Frame {index} has an invalid assessment value.")
+            expected = ", ".join(sorted(allowed))
+            raise AnalyzerResponseError(
+                f"Frame {index} has invalid assessment value {assessment!r}; "
+                f"expected one of: {expected}."
+            )
         if not isinstance(reason, str) or not reason.strip():
             raise AnalyzerResponseError(f"Frame {index} assessment requires a non-empty reason.")
         if category_raw is not None and not isinstance(category_raw, str):
