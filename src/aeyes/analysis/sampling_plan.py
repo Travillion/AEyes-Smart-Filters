@@ -118,6 +118,11 @@ def plan_initial_frame_transfer(
 
         for selected_index in selected_indices:
             frame = ordered_frames[selected_index]
+            if not window.start <= frame.timestamp < window.end:
+                raise ValueError(
+                    f"Selected frame at {frame.timestamp}s falls outside "
+                    f"analysis window {window.index}."
+                )
             key = _frame_key(frame)
             planned = PlannedFrame(
                 key=key,
