@@ -1,11 +1,17 @@
 import json
 from decimal import Decimal
 
-from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
+from aeyes.analysis.artifacts import (
+    MovieIdentity,
+    ProcessingMetadata,
+    WindowArtifact,
+    write_window_artifact,
+)
 from aeyes.analysis.movie_run_manifest import (
     create_movie_run_manifest,
     finish_movie_run_manifest,
     mark_movie_window_completed,
+    reconcile_movie_run_manifest,
 )
 from aeyes.video.timestamps import TimeRange
 
@@ -119,3 +125,103 @@ def test_movie_manifest_refuses_to_complete_window_without_persisted_artifact(tm
     assert data["completed_window_count"] == 0
     assert data["windows"][0]["status"] == "pending"
     assert data["windows"][0]["artifact"] is None
+
+
+
+def _movie():
+    return MovieIdentity(
+        source_path="E:/Movies/Test.mkv",
+        file_size_bytes=123,
+        modified_time_ns=456,
+        duration_seconds=Decimal("60"),
+    )
+
+
+def _write_matching_artifact(output, *, run_id="reconcile-run", index=0, start="0", end="10",
+                             movie=None, processing=None):
+    artifact = WindowArtifact(
+        run_id=run_id,
+        movie=movie or _movie(),
+        window_index=index,
+        start_seconds=Decimal(start),
+        end_seconds=Decimal(end),
+        processing=processing or _processing(),
+        interactions=(),
+        observations=(),
+    )
+    return write_window_artifact(output, artifact)
+
+
+def _reconciliation_manifest(output, *, run_id="reconcile-run"):
+    return create_movie_run_manifest(
+        output / "run-manifest.json",
+        run_id=run_id,
+        movie=_movie(),
+        processing=_processing(),
+        analysis_range=TimeRange(Decimal("0"), Decimal("10")),
+        expected_windows=[(Decimal("0"), Decimal("10"))],
+        configuration={"sample_rate": 6},
+    )
+
+
+def test_reconciliation_recovers_artifact_written_before_manifest_update(tmp_path):
+    output = tmp_path / "run"
+    output.mkdir()
+    manifest = _reconciliation_manifest(output)
+    artifact = _write_matching_artifact(output)
+
+    recovered = reconcile_movie_run_manifest(manifest)
+
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    assert recovered == [0]
+    assert data["windows"][0]["status"] == "completed"
+    assert data["windows"][0]["artifact"] == artifact.name
+    assert data["completed_window_count"] == 1
+    assert data["status"] == "running"
+
+
+def test_reconciliation_leaves_pending_window_without_artifact_unchanged(tmp_path):
+    output = tmp_path / "run"
+    output.mkdir()
+    manifest = _reconciliation_manifest(output)
+
+    assert reconcile_movie_run_manifest(manifest) == []
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    assert data["windows"][0]["status"] == "pending"
+    assert data["completed_window_count"] == 0
+
+
+def test_reconciliation_rejects_corrupt_or_mismatched_orphan_artifact(tmp_path):
+    import pytest
+
+    output = tmp_path / "run"
+    output.mkdir()
+    manifest = _reconciliation_manifest(output)
+    artifact_path = output / "window-000000-00-00-00.json"
+    artifact_path.write_text("{not valid json", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="artifact is invalid"):
+        reconcile_movie_run_manifest(manifest)
+
+    artifact_path.unlink()
+    _write_matching_artifact(output, run_id="some-other-run")
+    with pytest.raises(ValueError, match="run_id does not match"):
+        reconcile_movie_run_manifest(manifest)
+
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    assert data["windows"][0]["status"] == "pending"
+    assert data["completed_window_count"] == 0
+
+
+def test_reconciliation_revalidates_manifest_entries_already_marked_completed(tmp_path):
+    import pytest
+
+    output = tmp_path / "run"
+    output.mkdir()
+    manifest = _reconciliation_manifest(output)
+    artifact = _write_matching_artifact(output)
+    mark_movie_window_completed(manifest, window_index=0, artifact_path=artifact)
+
+    artifact.write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="artifact is invalid"):
+        reconcile_movie_run_manifest(manifest)
