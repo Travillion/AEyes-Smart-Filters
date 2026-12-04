@@ -1,8 +1,9 @@
 """Plan, decode, and route bounded initial-image batches for Pass 1."""
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
+from pathlib import Path
 
 from aeyes.analysis.sampling_plan import (
     FrameKey,
@@ -10,7 +11,11 @@ from aeyes.analysis.sampling_plan import (
     plan_initial_frame_transfer,
 )
 from aeyes.analysis.windows import AnalysisWindow
-from aeyes.video.sampler import SampledFrame, iter_scheduled_frames
+from aeyes.video.sampler import (
+    SampledFrame,
+    SampledFrameMetadata,
+    iter_scheduled_frames,
+)
 
 
 def frame_key(frame: SampledFrame) -> FrameKey:
@@ -20,7 +25,7 @@ def frame_key(frame: SampledFrame) -> FrameKey:
 
 def route_planned_frames(
     plan: SelectiveTransferPlan,
-    metadata_windows: tuple[AnalysisWindow, ...],
+    metadata_windows: tuple[AnalysisWindow[SampledFrameMetadata], ...],
     frames: Iterable[SampledFrame],
 ) -> tuple[AnalysisWindow[SampledFrame], ...]:
     """Validate a selective image pass and route frames back to their windows.
@@ -77,13 +82,13 @@ DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH = 32
 
 
 def iter_selective_analysis_windows(
-    media_path,
-    metadata_windows: Iterable[AnalysisWindow],
+    media_path: str | Path,
+    metadata_windows: Iterable[AnalysisWindow[SampledFrameMetadata]],
     *,
     decoder: str,
     image_budget: int,
     max_images_per_batch: int = DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
-):
+) -> Iterator[AnalysisWindow[SampledFrame]]:
     """Yield image-bearing windows from bounded, chronological transfer batches.
 
     Metadata for the full analysis range is inexpensive to retain. Pixel data
@@ -104,9 +109,12 @@ def iter_selective_analysis_windows(
     batch = []
     batch_plan = None
 
-    def load_batch(windows, plan):
+    def load_batch(
+        windows: tuple[AnalysisWindow[SampledFrameMetadata], ...],
+        plan: SelectiveTransferPlan,
+    ) -> tuple[AnalysisWindow[SampledFrame], ...]:
         images = tuple(iter_scheduled_frames(media_path, plan.schedule, decoder=decoder))
-        return route_planned_frames(plan, tuple(windows), images)
+        return route_planned_frames(plan, windows, images)
 
     for window in metadata_windows:
         candidate = (*batch, window)
