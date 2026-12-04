@@ -118,7 +118,7 @@ def _iter_pyav_scheduled_frames(
     schedule: SamplingSchedule,
 ) -> Iterator[SampledFrame]:
     """
-    Decode frames at regular requested intervals within a movie range.
+    Decode the requested schedule in movie-timestamp order.
 
     PyAV owns source decoding and timestamp selection. Selected source-format
     frames are normalized in bounded batches by the standalone FFmpeg helper.
@@ -477,8 +477,6 @@ def _iter_d3d11va_scheduled_frames(
         origin = _timeline_origin(reference, source_stream)
 
     time_range = schedule.time_range
-    absolute_start = origin + time_range.start
-    absolute_end = origin + time_range.end
     command = [
         ffmpeg_path,
         "-hide_banner", "-loglevel", "error", "-nostdin",
