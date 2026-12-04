@@ -4,7 +4,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from aeyes.analysis.artifacts import ProcessingMetadata, window_artifact_filename
+from aeyes.analysis.artifacts import (
+    ProcessingMetadata,
+    WindowArtifact,
+    window_artifact_filename,
+    write_window_artifact,
+)
 from aeyes.analysis.movie_orchestrator import (
     MovieAnalysisConfig,
     analyze_movie_pass1,
@@ -94,9 +99,17 @@ def _patch_pipeline(monkeypatch, captured):
         index = 0
         while start < end:
             window_end = min(start + window_seconds, end)
-            artifact = artifact_config.output_directory / window_artifact_filename(index, start)
-            artifact.parent.mkdir(parents=True, exist_ok=True)
-            artifact.write_text("{}", encoding="utf-8")
+            artifact = WindowArtifact(
+                run_id=artifact_config.run_id,
+                movie=artifact_config.movie,
+                window_index=index,
+                start_seconds=start,
+                end_seconds=window_end,
+                processing=artifact_config.processing,
+                interactions=(),
+                observations=(),
+            )
+            write_window_artifact(artifact_config.output_directory, artifact)
             on_window_complete(SimpleNamespace(window_index=index))
             completed.append(SimpleNamespace(window_index=index))
             if window_end >= end:
@@ -385,9 +398,17 @@ def test_movie_orchestrator_preserves_completed_windows_when_later_window_fails(
     source, _ = _prepare_orchestrator_test(tmp_path, monkeypatch)
 
     def fail_after_first_window(windows, analyzer, provider, artifact_config, *, on_window_complete):
-        artifact = artifact_config.output_directory / window_artifact_filename(0, Decimal(0))
-        artifact.parent.mkdir(parents=True, exist_ok=True)
-        artifact.write_text("{}", encoding="utf-8")
+        artifact = WindowArtifact(
+            run_id=artifact_config.run_id,
+            movie=artifact_config.movie,
+            window_index=0,
+            start_seconds=Decimal(0),
+            end_seconds=Decimal("15"),
+            processing=artifact_config.processing,
+            interactions=(),
+            observations=(),
+        )
+        write_window_artifact(artifact_config.output_directory, artifact)
         on_window_complete(SimpleNamespace(window_index=0))
         raise RuntimeError("model failed in the second window")
 
