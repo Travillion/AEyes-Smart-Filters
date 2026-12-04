@@ -73,6 +73,11 @@ def select_evenly_spaced_indices(frame_count: int, budget: int) -> tuple[int, ..
 
 
 def _frame_key(frame: SampledFrameMetadata) -> FrameKey:
+    if (
+        not isinstance(frame.requested_timestamp, Decimal)
+        or not frame.requested_timestamp.is_finite()
+    ):
+        raise ValueError("Selected frame requested timestamps must be finite Decimals.")
     if not isinstance(frame.timestamp, Decimal) or not frame.timestamp.is_finite():
         raise ValueError("Selected frame timestamps must be finite Decimals.")
     if isinstance(frame.width, bool) or not isinstance(frame.width, int) or frame.width <= 0:
