@@ -15,24 +15,12 @@ from decimal import Decimal
 import json
 from pathlib import Path
 import platform
-import subprocess
 import time
 
 from aeyes.video.d3d11va_metadata import iter_d3d11va_scheduled_frame_metadata
 from aeyes.video.sampler import iter_scheduled_frame_metadata, iter_scheduled_frames
 from aeyes.video.sampling import UniformFpsPolicy
 from aeyes.video.timestamps import TimeRange
-
-
-def command_version(command: list[str]) -> str | None:
-    try:
-        result = subprocess.run(
-            command, capture_output=True, text=True, check=False,
-            encoding="utf-8", errors="replace",
-        )
-        return (result.stdout or result.stderr).splitlines()[0]
-    except (OSError, subprocess.SubprocessError, IndexError):
-        return None
 
 
 def signature(frame) -> tuple:
