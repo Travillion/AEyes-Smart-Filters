@@ -243,8 +243,17 @@ def test_movie_orchestrator_manifest_matches_final_window_ownership(
     assert manifest["completed_window_count"] == len(expected_ranges)
     assert result.completed_window_count == len(expected_ranges)
     assert progress == [
-        (index + 1, len(expected_ranges), end, range_end)
-        for index, (_, end) in enumerate(expected_ranges)
+        (
+            index + 1,
+            len(expected_ranges),
+            (
+                expected_ranges[index + 1][0]
+                if index + 1 < len(expected_ranges)
+                else expected_ranges[index][1]
+            ),
+            range_end,
+        )
+        for index in range(len(expected_ranges))
     ]
 
 
