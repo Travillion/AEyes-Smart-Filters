@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Generic, TypeVar
 
-from aeyes.video.sampler import SampledFrame
 from aeyes.video.timestamps import TimeRange, parse_timestamp
 
 DEFAULT_WINDOW_SECONDS = Decimal("15")
@@ -49,7 +48,7 @@ def iter_analysis_windows(
     Windows use half-open time ranges and retain their original movie
     timestamps. Optional start/end bounds select a portion of the movie
     without rebasing timestamps to zero. Frames in overlaps are shared by
-    neighboring windows; frame objects and image arrays are not copied.
+    neighboring windows; frame objects are shared without copying pixel data.
 
     The input must be ordered by actual movie timestamp. Frames are consumed
     incrementally and older frames are released once no later window needs
