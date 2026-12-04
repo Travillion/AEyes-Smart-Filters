@@ -29,8 +29,8 @@ class MediaSamplingError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class SampledFrame:
-    """A decoded video frame with its requested and actual timestamps."""
+class SampledFrameMetadata:
+    """Timing and geometry for a selected source frame, without pixel data."""
 
     index: int
     requested_timestamp: Decimal
@@ -39,12 +39,18 @@ class SampledFrame:
     time_base: Fraction
     width: int
     height: int
-    image: NDArray[np.uint8]
 
     @property
     def timestamp_error(self) -> Decimal:
         """Difference between actual and requested sampling time."""
         return self.timestamp - self.requested_timestamp
+
+
+@dataclass(frozen=True)
+class SampledFrame(SampledFrameMetadata):
+    """A decoded video frame with normalized RGB pixels."""
+
+    image: NDArray[np.uint8]
 
 
 def _fraction_to_decimal(value: Fraction) -> Decimal:
@@ -113,32 +119,15 @@ def _normalize_sample_batch(
         )
 
 
-def _iter_pyav_scheduled_frames(
+def _iter_pyav_selected_source_frames(
     media_path: str | Path,
     schedule: SamplingSchedule,
-) -> Iterator[SampledFrame]:
-    """
-    Decode the requested schedule in movie-timestamp order.
-
-    PyAV owns source decoding and timestamp selection. Selected source-format
-    frames are normalized in bounded batches by the standalone FFmpeg helper.
-    """
+) -> Iterator[tuple[int, Decimal, Decimal, av.VideoFrame, Fraction]]:
+    """Yield selected source frames and timing without normalizing their pixels."""
     time_range = schedule.time_range
     source = Path(media_path).expanduser().resolve()
     if not source.is_file():
         raise FileNotFoundError(f"Media file not found: {source}")
-
-    from aeyes.video.probe import probe_media
-
-    media_info = probe_media(source)
-    video_info = media_info.primary_video
-    if video_info is None:
-        raise MediaSamplingError("The media file contains no video stream.")
-    is_hdr = video_info.is_hdr
-    batch_frames: list[av.VideoFrame] = []
-    batch_metadata: list[tuple[Decimal, Decimal, int, Fraction]] = []
-    sample_index = 0
-    target_index = 0
 
     with av.open(str(source), mode="r") as container:
         if not container.streams.video:
@@ -162,6 +151,7 @@ def _iter_pyav_scheduled_frames(
             )
 
         decoded_frames = iter(container.decode(stream))
+        target_index = 0
         while target_index < len(schedule.targets):
             target = schedule.targets[target_index]
             requested_time = _fraction_to_decimal(target)
@@ -185,32 +175,102 @@ def _iter_pyav_scheduled_frames(
             if selected_frame is None:
                 break
 
-            batch_frames.append(selected_frame)
-            batch_metadata.append((
+            yield (
+                target_index,
                 requested_time,
                 selected_timestamp,
-                selected_frame.pts,
+                selected_frame,
                 selected_time_base,
-            ))
+            )
             target_index += 1
-            if len(batch_frames) >= NORMALIZATION_BATCH_SIZE:
-                yield from _normalize_sample_batch(
-                    batch_frames,
-                    batch_metadata,
-                    is_hdr=is_hdr,
-                    first_index=sample_index,
-                )
-                sample_index += len(batch_frames)
-                batch_frames.clear()
-                batch_metadata.clear()
+
+
+def _iter_pyav_scheduled_frame_metadata(
+    media_path: str | Path,
+    schedule: SamplingSchedule,
+) -> Iterator[SampledFrameMetadata]:
+    """Select source frames and emit metadata without image conversion or normalization."""
+    for index, requested, timestamp, frame, time_base in (
+        _iter_pyav_selected_source_frames(media_path, schedule)
+    ):
+        if frame.pts is None:
+            raise MediaSamplingError("Selected source frame has no presentation timestamp.")
+        yield SampledFrameMetadata(
+            index=index,
+            requested_timestamp=requested,
+            timestamp=timestamp,
+            pts=frame.pts,
+            time_base=time_base,
+            width=frame.width,
+            height=frame.height,
+        )
+
+
+def _iter_pyav_scheduled_frames(
+    media_path: str | Path,
+    schedule: SamplingSchedule,
+) -> Iterator[SampledFrame]:
+    """
+    Decode the requested schedule in movie-timestamp order.
+
+    PyAV owns source decoding and timestamp selection. Selected source-format
+    frames are normalized in bounded batches by the standalone FFmpeg helper.
+    """
+    from aeyes.video.probe import probe_media
+
+    media_info = probe_media(media_path)
+    video_info = media_info.primary_video
+    if video_info is None:
+        raise MediaSamplingError("The media file contains no video stream.")
+    batch_frames: list[av.VideoFrame] = []
+    batch_metadata: list[tuple[Decimal, Decimal, int, Fraction]] = []
+    sample_index = 0
+
+    for index, requested, timestamp, frame, time_base in (
+        _iter_pyav_selected_source_frames(media_path, schedule)
+    ):
+        if frame.pts is None:
+            raise MediaSamplingError("Selected source frame has no presentation timestamp.")
+        batch_frames.append(frame)
+        batch_metadata.append((requested, timestamp, frame.pts, time_base))
+        if len(batch_frames) >= NORMALIZATION_BATCH_SIZE:
+            yield from _normalize_sample_batch(
+                batch_frames,
+                batch_metadata,
+                is_hdr=video_info.is_hdr,
+                first_index=sample_index,
+            )
+            sample_index += len(batch_frames)
+            batch_frames.clear()
+            batch_metadata.clear()
 
     if batch_frames:
         yield from _normalize_sample_batch(
             batch_frames,
             batch_metadata,
-            is_hdr=is_hdr,
+            is_hdr=video_info.is_hdr,
             first_index=sample_index,
         )
+
+
+def iter_scheduled_frame_metadata(
+    media_path: str | Path,
+    schedule: SamplingSchedule,
+    decoder: str = "software",
+) -> Iterator[SampledFrameMetadata]:
+    """Select scheduled frames and return metadata only, without RGB transfer.
+
+    This initial metadata prepass uses PyAV's software decoder. It deliberately
+    performs no pixel-format conversion, image allocation, or normalization.
+    """
+    if decoder != "software":
+        raise ValueError(
+            "Metadata-only scheduled sampling currently supports only the software decoder."
+        )
+    source = Path(media_path).expanduser().resolve()
+    if not source.is_file():
+        raise FileNotFoundError(f"Media file not found: {source}")
+    yield from _iter_pyav_scheduled_frame_metadata(source, schedule)
 
 
 def _iter_pyav_sampled_frames(
