@@ -1,7 +1,6 @@
 from decimal import Decimal
 from fractions import Fraction
 
-import numpy as np
 import pytest
 
 from aeyes.analysis.sampling_plan import (
@@ -10,13 +9,13 @@ from aeyes.analysis.sampling_plan import (
     select_evenly_spaced_indices,
 )
 from aeyes.analysis.windows import AnalysisWindow, iter_analysis_windows
-from aeyes.video.sampler import SampledFrame
+from aeyes.video.sampler import SampledFrameMetadata
 from aeyes.video.timestamps import TimeRange
 
 
-def make_frame(index: int, timestamp: Decimal | str) -> SampledFrame:
+def make_frame(index: int, timestamp: Decimal | str) -> SampledFrameMetadata:
     value = timestamp if isinstance(timestamp, Decimal) else Decimal(timestamp)
-    return SampledFrame(
+    return SampledFrameMetadata(
         index=index,
         requested_timestamp=value,
         timestamp=value,
@@ -24,7 +23,6 @@ def make_frame(index: int, timestamp: Decimal | str) -> SampledFrame:
         time_base=Fraction(1, 6),
         width=640,
         height=360,
-        image=np.zeros((360, 640, 3), dtype=np.uint8),
     )
 
 
