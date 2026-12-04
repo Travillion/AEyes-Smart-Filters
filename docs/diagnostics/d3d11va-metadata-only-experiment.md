@@ -12,10 +12,10 @@ pipeline and does not change the existing software metadata prepass.
 ## Method
 
 The experiment runs the existing schedule-selection expression on D3D11VA
-hardware frames, followed by FFmpeg's showinfo filter and a null output:
+hardware frames, followed by FFmpeg's showinfo filter (with pixel checksums disabled) and a null output:
 
 ```text
-D3D11VA decode -> select -> showinfo -> null
+D3D11VA decode -> select -> showinfo=checksum=0 -> null
 ```
 
 There is deliberately no hwdownload, pixel-format conversion, RGB allocation,
@@ -34,7 +34,7 @@ Run:
 pytest tests/video/test_d3d11va_metadata.py -q
 ```
 
-The tests cover showinfo parsing, exact PTS/time-base preservation, nonzero
+The tests cover checksum-disabled command construction, showinfo parsing, exact PTS/time-base preservation, nonzero
 timeline origins, invalid/missing metadata, excess selected frames, and the
 critical command invariant that the metadata path uses showinfo without
 hwdownload and writes to the null muxer.
