@@ -1,0 +1,102 @@
+from decimal import Decimal
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+from aeyes.analysis.sampling_plan import plan_initial_frame_transfer
+from aeyes.analysis.selective_transfer import route_planned_frames
+from aeyes.analysis.windows import AnalysisWindow
+from aeyes.video.sampler import SampledFrame, SampledFrameMetadata
+from aeyes.video.timestamps import TimeRange
+
+
+def metadata(index: int, timestamp: str) -> SampledFrameMetadata:
+    value = Decimal(timestamp)
+    return SampledFrameMetadata(
+        index=index,
+        requested_timestamp=value,
+        timestamp=value,
+        pts=index,
+        time_base=Fraction(1, 1),
+        width=8,
+        height=6,
+    )
+
+
+def image(frame: SampledFrameMetadata) -> SampledFrame:
+    return SampledFrame(
+        index=frame.index,
+        requested_timestamp=frame.requested_timestamp,
+        timestamp=frame.timestamp,
+        pts=frame.pts,
+        time_base=frame.time_base,
+        width=frame.width,
+        height=frame.height,
+        image=np.zeros((frame.height, frame.width, 3), dtype=np.uint8),
+    )
+
+
+def fixture():
+    shared = tuple(metadata(index, str(index)) for index in (2, 3))
+    first = AnalysisWindow(
+        0, TimeRange(Decimal("0"), Decimal("4")),
+        (metadata(0, "0"), metadata(1, "1"), *shared),
+    )
+    second = AnalysisWindow(
+        1, TimeRange(Decimal("2"), Decimal("6")),
+        (*shared, metadata(4, "4"), metadata(5, "5")),
+    )
+    windows = (first, second)
+    plan = plan_initial_frame_transfer(windows, image_budget=12)
+    frames = tuple(image(item) for item in plan.frames)
+    return windows, plan, frames
+
+
+def test_routes_unique_images_to_each_window_and_shares_overlap():
+    windows, plan, frames = fixture()
+
+    routed = route_planned_frames(plan, windows, frames)
+
+    assert [window.index for window in routed] == [0, 1]
+    assert [
+        [frame.pts for frame in window.frames]
+        for window in routed
+    ] == [
+        [0, 1, 2, 3],
+        [2, 3, 4, 5],
+    ]
+    assert [frame.index for frame in routed[0].frames] == [0, 1, 2, 3]
+    assert [frame.index for frame in routed[1].frames] == [0, 1, 2, 3]
+    assert routed[0].frames[2].image is routed[1].frames[0].image
+    assert len(frames) == len(plan.frames) == 6
+
+
+def test_rejects_missing_planned_image():
+    windows, plan, frames = fixture()
+
+    with pytest.raises(ValueError, match="omitted"):
+        route_planned_frames(plan, windows, frames[:-1])
+
+
+def test_rejects_duplicate_image():
+    windows, plan, frames = fixture()
+
+    with pytest.raises(ValueError, match="duplicate"):
+        route_planned_frames(plan, windows, (*frames, frames[0]))
+
+
+def test_rejects_unplanned_image():
+    windows, plan, frames = fixture()
+    extra = image(metadata(99, "99"))
+
+    with pytest.raises(ValueError, match="unplanned"):
+        route_planned_frames(plan, windows, (*frames, extra))
+
+
+def test_rejects_metadata_window_mismatch():
+    windows, plan, frames = fixture()
+    wrong = (windows[1], windows[0])
+
+    with pytest.raises(ValueError, match="order"):
+        route_planned_frames(plan, wrong, frames)
