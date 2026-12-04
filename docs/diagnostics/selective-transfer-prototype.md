@@ -104,14 +104,14 @@ YUV bytes transferred by `hwdownload`.
 The 30-second SDR/HDR diagnostics:
 
 ```powershell
-python tools/benchmark_selective_transfer.py "E:\\Movies\\Ant-Man\\Marvel's Ant-Man - Lossless.mkv" --start 166.007 --duration 30 --sample-rate 6 --output artifacts/selective-transfer-benchmark/ant-man.json
-python tools/benchmark_selective_transfer.py "E:\\Movies\\Jaws\\Jaws.mkv" --start 166.007 --duration 30 --sample-rate 6 --output artifacts/selective-transfer-benchmark/jaws.json
+python tools/benchmark_selective_transfer.py "E:\Movies\\Ant-Man\\Marvel's Ant-Man - Lossless.mkv" --start 166.007 --duration 30 --sample-rate 6 --output artifacts/selective-transfer-benchmark/ant-man.json
+python tools/benchmark_selective_transfer.py "E:\Movies\\Jaws\\Jaws.mkv" --start 166.007 --duration 30 --sample-rate 6 --output artifacts/selective-transfer-benchmark/jaws.json
 ```
 
 The 120-second VC-1 diagnostic:
 
 ```powershell
-python tools/benchmark_selective_transfer.py "E:\\Movies\\Deja Vu\\Deja Vu.mkv" --start 2386.5505 --duration 120 --sample-rate 6 --window-seconds 15 --overlap-seconds 3 --image-budget 12 --output artifacts/selective-transfer-benchmark/deja-vu-vc1-120s.json
+python tools/benchmark_selective_transfer.py "E:\Movies\\Deja Vu\\Deja Vu.mkv" --start 2386.5505 --duration 120 --sample-rate 6 --window-seconds 15 --overlap-seconds 3 --image-budget 12 --output artifacts/selective-transfer-benchmark/deja-vu-vc1-120s.json
 ```
 
 Focused tests:
