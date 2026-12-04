@@ -154,7 +154,7 @@ def test_d3d11va_metadata_pass_uses_showinfo_without_hwdownload(
 
     command = captured["command"]
     filter_graph = command[command.index("-vf") + 1]
-    assert "showinfo" in filter_graph
+    assert "showinfo=checksum=0" in filter_graph
     assert "hwdownload" not in filter_graph
     assert command[-3:] == ["-f", "null", "-"]
     assert len(frames) == 1
