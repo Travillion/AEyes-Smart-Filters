@@ -8,7 +8,13 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
+from aeyes.analysis.artifacts import (
+    ArtifactValidationError,
+    MovieIdentity,
+    ProcessingMetadata,
+    read_window_artifact,
+    window_artifact_filename,
+)
 from aeyes.video.timestamps import TimeRange
 
 
@@ -109,6 +115,112 @@ def mark_movie_window_completed(
     )
     manifest["updated_at"] = _now()
     _write(target, manifest)
+
+
+
+def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
+    """Validate persisted window artifacts and recover manifest updates.
+
+    A valid canonical artifact for a pending window is treated as the durable
+    completion record. Invalid, mismatched, or missing artifacts are never
+    promoted to completed. Existing completed entries are revalidated too.
+    """
+    target = Path(path)
+    manifest = _read(target)
+    windows = manifest.get("windows")
+    if not isinstance(windows, list):
+        raise ValueError("Movie run manifest windows must be a list.")
+    if manifest.get("expected_window_count") != len(windows):
+        raise ValueError("Movie run manifest expected_window_count is inconsistent.")
+
+    recovered: list[int] = []
+    for index, window in enumerate(windows):
+        if not isinstance(window, dict) or window.get("index") != index:
+            raise ValueError("Movie manifest window indices are inconsistent.")
+        status = window.get("status")
+        if status not in {"pending", "completed"}:
+            raise ValueError(f"Unsupported movie window status for index {index}: {status!r}.")
+
+        if status == "completed":
+            artifact_value = window.get("artifact")
+            if not isinstance(artifact_value, str) or not artifact_value:
+                raise ValueError(f"Completed movie window {index} has no artifact path.")
+            artifact_path = Path(artifact_value)
+            if not artifact_path.is_absolute():
+                artifact_path = target.parent / artifact_path
+            try:
+                artifact_path.resolve().relative_to(target.parent.resolve())
+            except ValueError:
+                raise ValueError(
+                    f"Movie window {index} artifact path escapes the run directory."
+                ) from None
+        else:
+            artifact_path = target.parent / window_artifact_filename(
+                index, Decimal(window["start_seconds"])
+            )
+            if not artifact_path.is_file():
+                continue
+
+        _validate_manifest_window_artifact(manifest, window, artifact_path)
+        if status == "pending":
+            window["status"] = "completed"
+            window["artifact"] = artifact_path.resolve().relative_to(
+                target.parent.resolve()
+            ).as_posix()
+            recovered.append(index)
+
+    completed_count = sum(item["status"] == "completed" for item in windows)
+    changed = bool(recovered) or manifest.get("completed_window_count") != completed_count
+    if changed:
+        manifest["completed_window_count"] = completed_count
+        manifest["updated_at"] = _now()
+        _write(target, manifest)
+    return recovered
+
+
+def _validate_manifest_window_artifact(
+    manifest: dict[str, Any],
+    window: dict[str, Any],
+    artifact_path: Path,
+) -> None:
+    try:
+        artifact = read_window_artifact(artifact_path)
+    except (ArtifactValidationError, OSError, ValueError) as exc:
+        raise ValueError(
+            f"Movie window {window['index']} artifact is invalid: {exc}"
+        ) from exc
+
+    expected_movie = manifest["movie"]
+    expected_processing = manifest["processing"]
+    actual_movie = artifact.movie
+    actual_processing = artifact.processing
+    if artifact.run_id != manifest["run_id"]:
+        raise ValueError(f"Movie window {window['index']} artifact run_id does not match manifest.")
+    if (
+        actual_movie.source_path != expected_movie["source_path"]
+        or actual_movie.file_size_bytes != expected_movie.get("file_size_bytes")
+        or actual_movie.modified_time_ns != expected_movie.get("modified_time_ns")
+        or actual_movie.fingerprint != expected_movie.get("fingerprint")
+        or _decimal(actual_movie.duration_seconds) != expected_movie.get("duration_seconds")
+    ):
+        raise ValueError(f"Movie window {window['index']} artifact movie identity does not match manifest.")
+    if (
+        actual_processing.stage != expected_processing["stage"]
+        or actual_processing.created_at != expected_processing["created_at"]
+        or actual_processing.model_id != expected_processing["model_id"]
+        or actual_processing.prompt_version != expected_processing["prompt_version"]
+        or actual_processing.response_schema_version != expected_processing["response_schema_version"]
+        or dict(actual_processing.sampling) != expected_processing["sampling"]
+        or actual_processing.preprocessing_version != expected_processing["preprocessing_version"]
+        or actual_processing.algorithm_version != expected_processing["algorithm_version"]
+    ):
+        raise ValueError(f"Movie window {window['index']} artifact processing metadata does not match manifest.")
+    if (
+        artifact.window_index != window["index"]
+        or artifact.start_seconds != Decimal(window["start_seconds"])
+        or artifact.end_seconds != Decimal(window["end_seconds"])
+    ):
+        raise ValueError(f"Movie window {window['index']} artifact window identity does not match manifest.")
 
 
 def finish_movie_run_manifest(
