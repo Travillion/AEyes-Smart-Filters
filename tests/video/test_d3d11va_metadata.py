@@ -93,12 +93,6 @@ def test_d3d11va_metadata_pass_uses_showinfo_without_hwdownload(
     media = tmp_path / "clip.mkv"
     media.write_bytes(b"fixture")
     stream = SimpleNamespace(time_base=Fraction(1, 1000))
-    reference = SimpleNamespace(
-        streams=SimpleNamespace(video=[stream]),
-        __enter__=lambda self: self,
-        __exit__=lambda self, *args: None,
-    )
-
     class Reference:
         streams = SimpleNamespace(video=[stream])
 
@@ -109,20 +103,14 @@ def test_d3d11va_metadata_pass_uses_showinfo_without_hwdownload(
             return None
 
     monkeypatch.setattr(
-        "aeyes.video.d3d11va_metadata.probe_media",
+        "aeyes.video.probe.probe_media",
         lambda source: SimpleNamespace(
             primary_video=SimpleNamespace(index=0, codec="h264")
         ),
-        raising=False,
     )
     monkeypatch.setattr(
         "aeyes.video.d3d11va_metadata.av.open",
         lambda *args, **kwargs: Reference(),
-    )
-    monkeypatch.setattr(
-        "aeyes.video.d3d11va_metadata._unused",
-        lambda: None,
-        raising=False,
     )
     monkeypatch.setattr(
         "aeyes.video.sampler._timeline_origin",
@@ -168,6 +156,6 @@ def test_d3d11va_metadata_pass_uses_showinfo_without_hwdownload(
     filter_graph = command[command.index("-vf") + 1]
     assert "showinfo" in filter_graph
     assert "hwdownload" not in filter_graph
-    assert command[-2:] == ["-f", "null"]
+    assert command[-3:] == ["-f", "null", "-"]
     assert len(frames) == 1
     assert frames[0].pts == 1100
