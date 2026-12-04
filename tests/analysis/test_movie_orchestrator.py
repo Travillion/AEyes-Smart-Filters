@@ -7,7 +7,6 @@ import pytest
 from aeyes.analysis.artifacts import (
     ProcessingMetadata,
     WindowArtifact,
-    window_artifact_filename,
     write_window_artifact,
 )
 from aeyes.analysis.movie_orchestrator import (
