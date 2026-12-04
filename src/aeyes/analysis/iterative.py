@@ -122,7 +122,14 @@ def parse_iterative_analyzer_response(
         raise AnalyzerResponseError("Primary-region end must be finite and inside the analysis window.")
 
     if decision is AnalysisDecision.COMPLETE:
-        _require_keys(payload, {"decision", "findings"})
+        expected = {"decision", "findings"}
+        if "observations" in payload:
+            if payload["observations"] != []:
+                raise AnalyzerResponseError(
+                    "'observations' must be omitted or an empty list for a complete response."
+                )
+            expected.add("observations")
+        _require_keys(payload, expected)
         if not isinstance(payload["findings"], list):
             raise AnalyzerResponseError("'findings' must be a list.")
         findings = tuple(_parse_finding(item, i, window, primary_end) for i, item in enumerate(payload["findings"]))
