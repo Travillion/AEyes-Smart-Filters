@@ -492,7 +492,7 @@ def write_window_artifact(directory: str | Path, artifact: WindowArtifact) -> Pa
         prefix=f".{path.name}.", suffix=".tmp", dir=target_dir
     )
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\\n") as stream:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(serialized)
             stream.flush()
             os.fsync(stream.fileno())
