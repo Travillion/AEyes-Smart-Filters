@@ -68,9 +68,11 @@ frame metadata parity with software sampling:
 
 ### Selective-transfer benchmark
 
-The diagnostic compares the existing all-candidate image pass with metadata
-discovery plus a selective image pass. These results are from the Intel
-D3D11VA adapter and do not establish NVIDIA NVDEC behavior.
+The historical results below compare the existing all-candidate image pass
+with metadata discovery plus one selective image pass. They are from the Intel
+D3D11VA adapter and do not establish NVIDIA NVDEC behavior. The benchmark tool
+has since been updated to use the production 32-image batching helper; rerun
+it to measure that exact bounded-batch implementation.
 
 | Source | Range | Baseline | Metadata + selective images | Time saved | RGB payload saved |
 |---|---:|---:|---:|---:|---:|
@@ -88,9 +90,10 @@ YUV bytes transferred by `hwdownload`.
 ## Limitations and remaining validation
 
 - Hardware validation currently covers Intel D3D11VA, not NVIDIA NVDEC.
-- The local benchmarks validate the prototype's schedule sizes and parity;
-  they do not yet benchmark the production 32-image batching strategy over a
-  complete feature-length movie.
+- The historical local benchmarks validate the unbatched prototype's schedule
+  sizes and parity; they do not measure production batch overhead. The current
+  benchmark tool now exercises the production batching helper, but its updated
+  results are still pending, especially over a complete feature-length movie.
 - Cross-batch overlap can cause a small number of selected frames to be
   transferred again at batch boundaries.
 - Production runs configured with the software decoder retain the established
@@ -112,7 +115,9 @@ python tools/benchmark_selective_transfer.py "E:\Movies\\Ant-Man\\Marvel's Ant-M
 python tools/benchmark_selective_transfer.py "E:\Movies\\Jaws\\Jaws.mkv" --start 166.007 --duration 30 --sample-rate 6 --output artifacts/selective-transfer-benchmark/jaws.json
 ```
 
-The 120-second VC-1 diagnostic:
+The 120-second VC-1 diagnostic (the current tool uses the production
+32-image batch limit by default; override it with
+`--max-initial-images-per-batch` when testing a different bound):
 
 ```powershell
 python tools/benchmark_selective_transfer.py "E:\Movies\\Deja Vu\\Deja Vu.mkv" --start 2386.5505 --duration 120 --sample-rate 6 --window-seconds 15 --overlap-seconds 3 --image-budget 12 --output artifacts/selective-transfer-benchmark/deja-vu-vc1-120s.json
