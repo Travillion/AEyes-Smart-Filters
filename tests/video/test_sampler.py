@@ -13,6 +13,7 @@ from aeyes.video.sampler import (
     _normalization_filter,
     _normalization_filter_for_schedule,
     _sampling_target,
+    _schedule_selection_expression,
     iter_sampled_frames,
     iter_scheduled_frames,
 )
@@ -295,6 +296,56 @@ def test_d3d11va_filter_maps_explicit_schedule_targets_in_order():
     assert "4.75" in selection
     assert "9.253" in selection
     assert "lt(t\\,9.5)" in selection
+
+
+
+def test_explicit_schedule_ffmpeg_expression_matches_software_pts(sample_video, tmp_path):
+    schedule = ExplicitTimestampPolicy(
+        (Decimal("1.1"), Decimal("1.7"), Decimal("2.35"))
+    ).build_schedule(TimeRange(Decimal("1"), Decimal("3")))
+    selection = _schedule_selection_expression(schedule, Decimal("0"))
+    output = tmp_path / "selected_frames.nut"
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffmpeg is not None
+
+    subprocess.run(
+        [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(sample_video),
+            "-vf",
+            selection,
+            "-fps_mode",
+            "passthrough",
+            "-c:v",
+            "ffv1",
+            "-f",
+            "nut",
+            "-y",
+            str(output),
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    with av.open(str(output), mode="r", format="nut") as container:
+        stream = container.streams.video[0]
+        selected_times = [
+            Decimal(frame.pts) * Decimal(frame.time_base.numerator)
+            / Decimal(frame.time_base.denominator)
+            for frame in container.decode(stream)
+        ]
+
+    software_frames = list(
+        iter_scheduled_frames(sample_video, schedule, decoder="software")
+    )
+    software_times = [frame.timestamp for frame in software_frames]
+
+    assert len(selected_times) == len(schedule.targets)
+    assert selected_times == software_times
 
 
 def test_d3d11va_filter_bounds_large_irregular_schedules():
