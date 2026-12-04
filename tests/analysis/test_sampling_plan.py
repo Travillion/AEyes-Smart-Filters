@@ -78,6 +78,12 @@ def test_plan_matches_current_selection_for_real_window_membership():
         )
         assert planned_window.window_index == source_window.index
         assert planned_window.frame_keys == expected_keys
+        for planned_key in planned_window.frame_keys:
+            planned_frame = next(frame for frame in plan.frames if frame.key == planned_key)
+            source_frame = next(
+                frame for frame in ordered if FrameKey(frame.pts, frame.time_base) == planned_key
+            )
+            assert planned_frame.requested_timestamp == source_frame.requested_timestamp
 
     assert plan.schedule.strategy == "selective_window_initial"
     assert len(plan.schedule.targets) == len(plan.frames)
