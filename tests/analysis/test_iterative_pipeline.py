@@ -573,10 +573,44 @@ def test_timestamp_request_retries_at_a_new_offset_when_decoder_returns_duplicat
     assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
 
 
-def test_invalid_frame_assessment_reports_the_actual_value_and_allowed_values():
+def test_deferred_response_can_preserve_primary_finding_and_handoff_observation():
+    first = make_window(index=0, start="0", end="15", frame_count=30)
+    second = make_window(index=1, start="12", end="27", frame_count=12)
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "defer",
+            "findings": [{
+                "category": "gore",
+                "confidence": 0.95,
+                "description": "Graphic injury is visible in the primary region.",
+                "frame_indices": [7],
+            }],
+            "observations": [{
+                "reason": "Possible continuation of the injury in the handoff frame.",
+                "category": "gore",
+                "frame_indices": [25],
+            }],
+        },
+        {"decision": "complete", "findings": []},
+    ])
+
+    result = analyze_windows_iteratively(
+        [first, second], analyzer, MappingFrameProvider({})
+    )
+
+    first_result = result.windows[0].response
+    assert first_result.decision is AnalysisDecision.DEFER
+    assert len(first_result.findings) == 1
+    assert first_result.findings[0].evidence_frames[0].timestamp == Decimal("3.6")
+    assert len(first_result.observations) == 1
+    assert first_result.observations[0].evidence_frames[0].timestamp == Decimal("12.6")
+
+
+@pytest.mark.parametrize("invalid_assessment", ["maybe", "gore"])
+def test_invalid_assessment_value_reports_the_actual_value_and_allowed_values(invalid_assessment):
     window = make_window(frame_count=12)
     assessments = frame_assessments(12)
-    assessments[7]["assessment"] = "maybe"
+    assessments[7]["assessment"] = invalid_assessment
     analyzer = SequenceAnalyzer([{
         "decision": "complete",
         "frame_assessments": assessments,
@@ -585,7 +619,7 @@ def test_invalid_frame_assessment_reports_the_actual_value_and_allowed_values():
 
     with pytest.raises(
         AnalyzerResponseError,
-        match=r"Frame 7 has invalid assessment value 'maybe'.*qualifying.*suspicious",
+        match=rf"Frame 7 has invalid assessment value '{invalid_assessment}'.*qualifying.*suspicious",
     ):
         analyze_windows_iteratively([window], analyzer, MappingFrameProvider({}))
 
