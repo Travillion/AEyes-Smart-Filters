@@ -82,6 +82,12 @@ def main() -> int:
     software_metadata_signatures = [signature(frame) for frame in software_metadata]
     actual = [signature(frame) for frame in metadata]
     mismatches = []
+    if software_metadata_signatures != expected:
+        mismatches.append({
+            "field": "software_metadata_vs_image_sampling",
+            "software_image_count": len(expected),
+            "software_metadata_count": len(software_metadata_signatures),
+        })
     if len(expected) != len(actual):
         mismatches.append({
             "field": "frame_count",
