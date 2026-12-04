@@ -8,7 +8,10 @@ from aeyes.analysis.sampling_plan import (
     PlannedFrame,
     plan_initial_frame_transfer,
 )
-from aeyes.analysis.selective_transfer import route_planned_frames
+from aeyes.analysis.selective_transfer import (
+    iter_selective_analysis_windows,
+    route_planned_frames,
+)
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame, SampledFrameMetadata
 from aeyes.video.timestamps import TimeRange
@@ -111,3 +114,60 @@ def test_rejects_metadata_window_mismatch():
 
     with pytest.raises(ValueError, match="order"):
         route_planned_frames(plan, wrong, frames)
+
+
+
+def test_selective_window_batches_are_bounded_and_preserve_overlap(
+    tmp_path, monkeypatch
+):
+    windows = (
+        AnalysisWindow(
+            0, TimeRange(Decimal("0"), Decimal("3")),
+            tuple(metadata(i, str(i)) for i in (0, 1, 2)),
+        ),
+        AnalysisWindow(
+            1, TimeRange(Decimal("2"), Decimal("5")),
+            tuple(metadata(i, str(i)) for i in (2, 3, 4)),
+        ),
+        AnalysisWindow(
+            2, TimeRange(Decimal("4"), Decimal("7")),
+            tuple(metadata(i, str(i)) for i in (4, 5, 6)),
+        ),
+    )
+    calls = []
+
+    def fake_sampler(media_path, schedule, decoder):
+        calls.append((schedule, decoder))
+        plan = plan_initial_frame_transfer(
+            tuple(
+                window for window in windows
+                if any(
+                    Fraction(frame.timestamp) in schedule.targets
+                    for frame in window.frames
+                )
+            ),
+            image_budget=2,
+        )
+        return iter(
+            image(item, index) for index, item in enumerate(plan.frames)
+            if Fraction(item.timestamp) in schedule.targets
+        )
+
+    monkeypatch.setattr(
+        "aeyes.analysis.selective_transfer.iter_scheduled_frames",
+        fake_sampler,
+    )
+
+    routed = tuple(iter_selective_analysis_windows(
+        tmp_path / "movie.mkv",
+        windows,
+        decoder="software",
+        image_budget=2,
+        max_images_per_batch=3,
+    ))
+
+    assert [window.index for window in routed] == [0, 1, 2]
+    assert [len(schedule.targets) for schedule, _ in calls] == [3, 2]
+    assert all(decoder == "software" for _, decoder in calls)
+    assert routed[0].frames[-1].image is routed[1].frames[0].image
+    assert routed[1].frames[-1].image is routed[2].frames[0].image
