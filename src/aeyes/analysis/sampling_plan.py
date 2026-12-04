@@ -7,7 +7,7 @@ from fractions import Fraction
 
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampling import SamplingSchedule
-from aeyes.video.sampler import SampledFrame
+from aeyes.video.sampler import SampledFrameMetadata
 from aeyes.video.timestamps import TimeRange
 
 
@@ -71,7 +71,7 @@ def select_evenly_spaced_indices(frame_count: int, budget: int) -> tuple[int, ..
     )
 
 
-def _frame_key(frame: SampledFrame) -> FrameKey:
+def _frame_key(frame: SampledFrameMetadata) -> FrameKey:
     if not isinstance(frame.timestamp, Decimal) or not frame.timestamp.is_finite():
         raise ValueError("Selected frame timestamps must be finite Decimals.")
     if isinstance(frame.width, bool) or not isinstance(frame.width, int) or frame.width <= 0:
@@ -82,7 +82,7 @@ def _frame_key(frame: SampledFrame) -> FrameKey:
 
 
 def plan_initial_frame_transfer(
-    windows: Iterable[AnalysisWindow],
+    windows: Iterable[AnalysisWindow[SampledFrameMetadata]],
     *,
     image_budget: int,
 ) -> SelectiveTransferPlan:
