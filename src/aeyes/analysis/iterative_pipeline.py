@@ -26,6 +26,7 @@ from aeyes.analysis.response import AnalyzerResponseError
 from aeyes.analysis.taxonomy import normalize_category, normalize_subcategory
 from aeyes.analysis.models import EvidenceFrame
 from aeyes.analysis.windows import AnalysisWindow
+from aeyes.analysis.sampling_plan import select_evenly_spaced_indices
 from aeyes.video.sampler import SampledFrame
 
 
@@ -418,13 +419,7 @@ def _with_successor(
 
 def _select_initial_frames(frames: tuple[SampledFrame, ...]) -> tuple[SampledFrame, ...]:
     """Evenly select at most the initial 12 frames, preserving both endpoints."""
-    if len(frames) <= INITIAL_IMAGE_BUDGET:
-        return tuple(frames)
-    last_index = len(frames) - 1
-    indices = tuple(
-        index * last_index // (INITIAL_IMAGE_BUDGET - 1)
-        for index in range(INITIAL_IMAGE_BUDGET)
-    )
+    indices = select_evenly_spaced_indices(len(frames), INITIAL_IMAGE_BUDGET)
     return tuple(frames[index] for index in indices)
 
 
