@@ -258,21 +258,27 @@ def _iter_pyav_scheduled_frames(
 def iter_scheduled_frame_metadata(
     media_path: str | Path,
     schedule: SamplingSchedule,
-    decoder: str = "software",
+    decoder: str = "d3d11va",
 ) -> Iterator[SampledFrameMetadata]:
-    """Select scheduled frames and return metadata only, without RGB transfer.
+    """Select scheduled source frames and return metadata without image pixels.
 
-    This initial metadata prepass uses PyAV's software decoder. It deliberately
-    performs no pixel-format conversion, image allocation, or normalization.
+    The selected decoder performs a metadata-only pass: software decoding uses
+    PyAV without normalization; D3D11VA uses showinfo before hwdownload. Both
+    paths return the same source-frame identity contract consumed by the
+    selective initial-image planner.
     """
-    if decoder != "software":
-        raise ValueError(
-            "Metadata-only scheduled sampling currently supports only the software decoder."
-        )
     source = Path(media_path).expanduser().resolve()
     if not source.is_file():
         raise FileNotFoundError(f"Media file not found: {source}")
-    yield from _iter_pyav_scheduled_frame_metadata(source, schedule)
+    if decoder == "software":
+        yield from _iter_pyav_scheduled_frame_metadata(source, schedule)
+        return
+    if decoder == "d3d11va":
+        from aeyes.video.d3d11va_metadata import iter_d3d11va_scheduled_frame_metadata
+
+        yield from iter_d3d11va_scheduled_frame_metadata(source, schedule)
+        return
+    raise ValueError("Unsupported decoder. Choose 'd3d11va' or 'software'.")
 
 
 def _iter_pyav_sampled_frames(
