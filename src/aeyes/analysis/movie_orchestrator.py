@@ -253,9 +253,13 @@ def analyze_movie_pass1(
             )
             if progress_callback is not None:
                 completed_count = index + 1
-                # Progress follows the completed window's actual end.
-                # The final window may own a tail longer than one stride.
-                processed_until = expected_windows[index][1]
+                # A non-final window only owns its primary region up to
+                # the successor's start; the final window owns its full tail.
+                processed_until = (
+                    expected_windows[index + 1][0]
+                    if index + 1 < len(expected_windows)
+                    else expected_windows[index][1]
+                )
                 progress_callback(
                     completed_count,
                     total_windows,
