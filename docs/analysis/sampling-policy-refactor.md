@@ -56,21 +56,25 @@ The decoder/transfer layer should not need to know whether a schedule came from 
 - Add pure unit tests for exact rational targets, range anchoring, irregular schedules, ordering, uniqueness, and range validation.
 - Do not change movie-window selection or model input behavior.
 
-### Slice 2 — Schedule-driven decoder support (implemented; validation pending)
+### Slice 2 — Schedule-driven decoder support (implemented; hardware selection validation passed)
 
 - Generalize both software and D3D11VA samplers to consume `SamplingSchedule`.
 - Retain `iter_sampled_frames(..., sample_rate=...)` as the uniform-FPS compatibility API.
 - Keep the proven compact D3D11VA expression for uniform schedules; use an ordered `selected_n` lookup for irregular schedules.
 - Bound irregular D3D11VA filter expressions to 128 timestamps. A chunked strategy for larger irregular schedules remains future work.
 - Preserve source PTS/time base and requested-to-actual timestamp mapping.
-- Unit-test explicit schedule routing in software and the generated D3D11VA expression. Hardware equivalence still requires local SDR/HDR validation.
+- Unit-test explicit schedule routing in software and the generated D3D11VA expression.
+- Local D3D11VA schedule-selection validation passed for uniform 6 fps and irregular explicit schedules on Ant-Man SDR and Jaws 4K HDR using the configured Intel adapter. Source PTS/time-base selection matched the software path; RGB hash differences remain a separate normalization-path question.
 
-### Slice 3 — Exact window-selection planning
+### Slice 3 — Exact window-selection planning (partially implemented; metadata prepass pending)
 
-- Build a pure, testable planner that reproduces current window membership and `_select_initial_frames()` decisions from actual candidate frame metadata.
-- Account for overlapping windows, variable final windows, nonzero analysis-range starts, non-default window/overlap values, and actual presentation timestamps.
-- Decide whether the planner needs a metadata-only prepass or a bounded two-stage decode. Do not approximate the current selection and label it equivalent.
-- Produce one deduplicated ordered transfer schedule plus an explicit per-window routing map.
+- Centralize the existing endpoint-preserving index formula in `select_evenly_spaced_indices()`; the live iterative pipeline and planner now use the same helper.
+- Add a pure `plan_initial_frame_transfer()` planner that consumes actual `AnalysisWindow` candidate membership, selects the same per-window frames, deduplicates shared source PTS/time-base identities, and returns one ordered `SamplingSchedule` plus per-window routing keys.
+- The planner retains only frame metadata in its output and rejects ambiguous distinct frames with identical timestamps rather than silently losing evidence.
+- The current planner still receives windows containing decoded `SampledFrame` images. It is a correctness/planning foundation, **not yet a transfer optimization**.
+- Next, build a metadata-only candidate prepass that reproduces the current uniform candidate schedule and actual PTS/window membership without normalizing or downloading image pixels. Feed those metadata-only windows into the planner.
+- Account for overlapping windows, variable final windows, nonzero analysis-range starts, non-default window/overlap values, and actual presentation timestamps. Do not approximate the current selection and label it equivalent.
+- Produce one deduplicated ordered transfer schedule plus an explicit per-window routing map before changing the D3D11VA execution path.
 
 ### Slice 4 — Selective-transfer experiment
 
