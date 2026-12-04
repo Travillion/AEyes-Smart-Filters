@@ -64,7 +64,11 @@ def route_planned_frames(
         if selection.window_index != metadata_window.index:
             raise ValueError("Metadata window order does not match the transfer plan.")
         routed_frames = tuple(
-            replace(by_key[key], index=index)
+            replace(
+                by_key[key],
+                index=index,
+                requested_timestamp=expected[key].requested_timestamp,
+            )
             for index, key in enumerate(selection.frame_keys)
         )
         routed.append(
