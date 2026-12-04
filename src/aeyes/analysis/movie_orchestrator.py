@@ -4,9 +4,11 @@ import json
 import os
 import tempfile
 from collections.abc import Callable
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
+from time import perf_counter
 
 from aeyes.analysis.artifact_pipeline import (
     ArtifactRunConfig,
@@ -91,6 +93,11 @@ class MovieAnalysisResult:
     output_directory: Path
     pipeline: IterativePipelineResult
     analysis_range: TimeRange
+    run_started_at: str
+    analysis_finished_at: str
+    total_elapsed_seconds: float
+    metadata_prepass_seconds: float | None
+    window_processing_seconds: float
 
     @property
     def completed_window_count(self) -> int:
@@ -109,6 +116,8 @@ def analyze_movie_pass1(
     progress_callback: ProgressCallback | None = None,
 ) -> MovieAnalysisResult:
     """Run Pass 1 and maintain a durable movie-level manifest as windows finish."""
+    run_started_at = datetime.now(timezone.utc).isoformat()
+    run_started_clock = perf_counter()
     source = Path(media_path).expanduser().resolve()
     media = probe_media(source, ffprobe_path=config.ffprobe_path)
     if media.primary_video is None:
@@ -177,7 +186,9 @@ def analyze_movie_pass1(
             processing=config.processing,
             cutsheet_enabled=config.cutsheet_enabled,
         )
+        metadata_prepass_seconds: float | None = None
         if config.decoder == "d3d11va":
+            metadata_prepass_started = perf_counter()
             candidate_schedule = UniformFpsPolicy(config.sample_rate).build_schedule(
                 analysis_range
             )
@@ -201,6 +212,7 @@ def analyze_movie_pass1(
                 image_budget=INITIAL_IMAGE_BUDGET,
                 max_images_per_batch=DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
             )
+            metadata_prepass_seconds = perf_counter() - metadata_prepass_started
         else:
             # Keep the established one-pass software path until its separate
             # two-pass performance tradeoff has been measured.
@@ -248,6 +260,7 @@ def analyze_movie_pass1(
                     analysis_range.end,
                 )
 
+        window_processing_started = perf_counter()
         pipeline = analyze_windows_iteratively_with_artifacts(
             windows,
             analyzer,
@@ -255,12 +268,20 @@ def analyze_movie_pass1(
             artifact_config,
             on_window_complete=on_window_complete,
         )
+        window_processing_seconds = perf_counter() - window_processing_started
+        analysis_finished_at = datetime.now(timezone.utc).isoformat()
+        total_elapsed_seconds = perf_counter() - run_started_clock
         result = MovieAnalysisResult(
             media=media,
             run_id=config.run_id,
             output_directory=config.output_directory,
             pipeline=pipeline,
             analysis_range=analysis_range,
+            run_started_at=run_started_at,
+            analysis_finished_at=analysis_finished_at,
+            total_elapsed_seconds=total_elapsed_seconds,
+            metadata_prepass_seconds=metadata_prepass_seconds,
+            window_processing_seconds=window_processing_seconds,
         )
         _write_movie_run_summary(result)
         finish_movie_run_manifest(manifest_path, status="completed")
@@ -285,6 +306,26 @@ def movie_analysis_summary(result: MovieAnalysisResult) -> dict[str, object]:
             "end_seconds": str(result.analysis_range.end),
         },
         "completed_windows": result.completed_window_count,
+        "timing": {
+            "run_started_at": result.run_started_at,
+            "analysis_finished_at": result.analysis_finished_at,
+            "total_elapsed_seconds": round(result.total_elapsed_seconds, 3),
+            "metadata_prepass_seconds": (
+                round(result.metadata_prepass_seconds, 3)
+                if result.metadata_prepass_seconds is not None
+                else None
+            ),
+            "window_processing_seconds": round(result.window_processing_seconds, 3),
+            "window_processing_includes": [
+                "selective image transfer and normalization",
+                "iterative model analysis",
+                "window artifact and cutsheet persistence",
+            ],
+            "total_elapsed_scope": (
+                "orchestration entry through final window processing; "
+                "excludes final summary and manifest finalization"
+            ),
+        },
         "findings": len(result.pipeline.findings),
         "uncertain_candidates": len(result.pipeline.candidates),
         "deferred_observations": len(result.pipeline.observations),
