@@ -15,6 +15,7 @@ from aeyes.analysis.artifacts import (
     read_window_artifact,
 )
 from aeyes.analysis.iterative_pipeline import analyze_windows_iteratively
+from aeyes.analysis.response import AnalyzerResponseError
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
 from aeyes.video.timestamps import TimeRange
@@ -260,7 +261,7 @@ def test_artifact_runner_saves_raw_response_and_frame_context_on_validation_erro
     })
     analyzer = _Analyzer([raw_response])
 
-    with pytest.raises(Exception, match="Frame 7 has invalid assessment value 'maybe'"):
+    with pytest.raises(AnalyzerResponseError, match="Frame 7 has invalid assessment value 'maybe'"):
         analyze_windows_iteratively_with_artifacts(
             [window], analyzer, _Provider(), _config(tmp_path)
         )
