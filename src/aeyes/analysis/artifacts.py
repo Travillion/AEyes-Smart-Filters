@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -483,7 +485,37 @@ def write_window_artifact(directory: str | Path, artifact: WindowArtifact) -> Pa
                 f"Refusing to overwrite immutable window artifact with different content: {path}"
             )
         return path
-    path.write_text(serialized, encoding="utf-8")
+    # Write beside the destination, flush it to stable storage, then publish
+    # it atomically. A crash can leave a temporary file, but never a partial
+    # artifact at the canonical path.
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=target_dir
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\\n") as stream:
+            stream.write(serialized)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if path.exists():
+            existing = path.read_text(encoding="utf-8")
+            if existing != serialized:
+                raise FileExistsError(
+                    f"Refusing to overwrite immutable window artifact with different content: {path}"
+                )
+        else:
+            # Hard-link publication is atomic and fails rather than replacing a
+            # concurrently-created immutable artifact.
+            try:
+                os.link(temporary_name, path)
+            except FileExistsError:
+                existing = path.read_text(encoding="utf-8")
+                if existing != serialized:
+                    raise FileExistsError(
+                        f"Refusing to overwrite immutable window artifact with different content: {path}"
+                    )
+    finally:
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)
     return path
 
 
