@@ -127,7 +127,7 @@ def iter_selective_analysis_windows(
                     f"One analysis window requires more than {max_images_per_batch} "
                     "initial images; increase the batch limit."
                 )
-            routed = load_batch(batch, batch_plan)
+            routed = load_batch(tuple(batch), batch_plan)
             for routed_window in routed:
                 yield routed_window
             del routed
@@ -145,7 +145,7 @@ def iter_selective_analysis_windows(
             batch_plan = candidate_plan
 
     if batch and batch_plan is not None:
-        routed = load_batch(batch, batch_plan)
+        routed = load_batch(tuple(batch), batch_plan)
         for routed_window in routed:
             yield routed_window
         del routed
