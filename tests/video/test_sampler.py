@@ -11,11 +11,13 @@ from aeyes.video.sampler import (
     SUPPORTED_SAMPLE_RATES,
     _d3d11va_decoder_options,
     _normalization_filter,
+    _normalization_filter_for_schedule,
     _sampling_target,
     iter_sampled_frames,
+    iter_scheduled_frames,
 )
 from aeyes.video.normalization import FrameNormalizer
-from aeyes.video.sampling import UniformFpsPolicy
+from aeyes.video.sampling import ExplicitTimestampPolicy, UniformFpsPolicy
 from aeyes.video.timestamps import TimeRange
 
 
@@ -256,6 +258,54 @@ def test_exact_timestamp_sampling_rejects_hardware_decoder():
         )
 
 
+
+
+
+def test_explicit_schedule_is_consumed_by_software_sampler(sample_video):
+    schedule = ExplicitTimestampPolicy(
+        (Decimal("1.1"), Decimal("1.7"), Decimal("2.35"))
+    ).build_schedule(TimeRange(Decimal("1"), Decimal("3")))
+
+    frames = list(
+        iter_scheduled_frames(sample_video, schedule, decoder="software")
+    )
+
+    assert [frame.requested_timestamp for frame in frames] == [
+        Decimal("1.1"), Decimal("1.7"), Decimal("2.35")
+    ]
+    assert all(
+        frame.timestamp >= frame.requested_timestamp
+        for frame in frames
+    )
+    assert len({frame.pts for frame in frames}) == len(frames)
+
+
+def test_d3d11va_filter_maps_explicit_schedule_targets_in_order():
+    schedule = ExplicitTimestampPolicy(
+        (Decimal("1.1"), Decimal("4.25"), Decimal("8.753"))
+    ).build_schedule(TimeRange(Decimal("1"), Decimal("9")))
+
+    filters = _normalization_filter_for_schedule(
+        "yuv420p", False, schedule, Decimal("0.5")
+    )
+    selection = filters.split(",hwdownload", maxsplit=1)[0]
+
+    assert selection.startswith("select=lt(selected_n\\,3)*gte(t\\,if(eq(selected_n\\,0)")
+    assert "1.6" in selection
+    assert "4.75" in selection
+    assert "9.253" in selection
+    assert "lt(t\\,9.5)" in selection
+
+
+def test_d3d11va_filter_bounds_large_irregular_schedules():
+    schedule = ExplicitTimestampPolicy(
+        tuple(Decimal("0.01") * index for index in range(1, 130))
+    ).build_schedule(TimeRange(Decimal("0"), Decimal("2")))
+
+    with pytest.raises(ValueError, match="limited to 128 timestamps"):
+        _normalization_filter_for_schedule(
+            "yuv420p", False, schedule, Decimal("0")
+        )
 
 
 def test_software_sampling_uses_shared_ffmpeg_normalization(sample_video):
