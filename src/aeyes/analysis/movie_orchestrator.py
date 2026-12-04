@@ -148,6 +148,10 @@ def analyze_movie_pass1(
     while window_start < analysis_range.end:
         window_end = min(window_start + config.window_seconds, analysis_range.end)
         expected_windows.append((window_start, window_end))
+        # Match iter_analysis_windows: a window that reaches the selected
+        # range end is the final owner of that tail, so no successor follows.
+        if window_end >= analysis_range.end:
+            break
         window_start += stride
 
     config_record = {
