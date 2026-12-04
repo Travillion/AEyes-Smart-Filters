@@ -543,3 +543,42 @@ def test_metadata_prepass_feeds_exact_window_transfer_plan(sample_video):
         for window in plan.windows
         for key in window.frame_keys
     )
+
+
+
+def test_scheduled_metadata_dispatches_to_d3d11va_without_image_sampling(
+    tmp_path, monkeypatch
+):
+    from aeyes.video.sampler import SampledFrameMetadata
+
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"fixture")
+    schedule = ExplicitTimestampPolicy(
+        (Decimal("1.1"),)
+    ).build_schedule(TimeRange(Decimal("1"), Decimal("2")))
+    expected = SampledFrameMetadata(
+        index=0,
+        requested_timestamp=Decimal("1.1"),
+        timestamp=Decimal("1.1"),
+        pts=1100,
+        time_base=Fraction(1, 1000),
+        width=1920,
+        height=1080,
+    )
+    calls = []
+
+    def fake_d3d11va(path, requested_schedule):
+        calls.append((path, requested_schedule))
+        yield expected
+
+    monkeypatch.setattr(
+        "aeyes.video.d3d11va_metadata.iter_d3d11va_scheduled_frame_metadata",
+        fake_d3d11va,
+    )
+
+    actual = tuple(iter_scheduled_frame_metadata(
+        media, schedule, decoder="d3d11va"
+    ))
+
+    assert actual == (expected,)
+    assert calls == [(media.resolve(), schedule)]
