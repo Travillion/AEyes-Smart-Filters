@@ -4,7 +4,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from aeyes.analysis.iterative import AnalysisDecision
+from aeyes.analysis.iterative import AnalysisDecision, parse_iterative_analyzer_response
 from aeyes.analysis.iterative_pipeline import analyze_windows_iteratively
 from aeyes.analysis.response import AnalyzerResponseError
 from aeyes.analysis.windows import AnalysisWindow
@@ -707,3 +707,38 @@ def test_non_string_frame_assessment_is_reported_without_type_error():
         match=r"Frame 7 has invalid assessment value \['clear'\]",
     ):
         analyze_windows_iteratively([window], analyzer, MappingFrameProvider({}))
+
+
+
+def test_complete_response_accepts_empty_observations_list():
+    window = make_window(frame_count=12)
+
+    response = parse_iterative_analyzer_response(
+        {"decision": "complete", "findings": [], "observations": []},
+        window,
+        primary_region_end=Decimal("15"),
+        has_successor=False,
+    )
+
+    assert response.decision is AnalysisDecision.COMPLETE
+    assert response.findings == ()
+    assert response.observations == ()
+
+
+def test_complete_response_rejects_nonempty_observations():
+    window = make_window(frame_count=12)
+
+    with pytest.raises(
+        AnalyzerResponseError,
+        match="observations.*omitted or an empty list",
+    ):
+        parse_iterative_analyzer_response(
+            {
+                "decision": "complete",
+                "findings": [],
+                "observations": [{"reason": "Unexpected handoff", "frame_indices": [11]}],
+            },
+            window,
+            primary_region_end=Decimal("15"),
+            has_successor=False,
+        )
