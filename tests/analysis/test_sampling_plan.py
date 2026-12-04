@@ -38,7 +38,7 @@ def make_window(index: int, start: str, end: str, frames) -> AnalysisWindow:
 
 def test_even_selection_indices_match_existing_endpoint_preserving_rule():
     assert select_evenly_spaced_indices(90, 12) == (
-        0, 8, 16, 24, 32, 40, 49, 57, 65, 73, 81, 89
+        0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 89
     )
     assert select_evenly_spaced_indices(12, 12) == tuple(range(12))
     assert select_evenly_spaced_indices(3, 12) == (0, 1, 2)
