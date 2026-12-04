@@ -66,13 +66,16 @@ The decoder/transfer layer should not need to know whether a schedule came from 
 - Unit-test explicit schedule routing in software and the generated D3D11VA expression.
 - Local D3D11VA schedule-selection validation passed for uniform 6 fps and irregular explicit schedules on Ant-Man SDR and Jaws 4K HDR using the configured Intel adapter. Source PTS/time-base selection matched the software path; RGB hash differences remain a separate normalization-path question.
 
-### Slice 3 — Exact window-selection planning (partially implemented; metadata prepass pending)
+### Slice 3 — Exact window-selection planning (metadata prepass implemented; validation pending)
 
-- Centralize the existing endpoint-preserving index formula in `select_evenly_spaced_indices()`; the live iterative pipeline and planner now use the same helper.
-- Add a pure `plan_initial_frame_transfer()` planner that consumes actual `AnalysisWindow` candidate membership, selects the same per-window frames, deduplicates shared source PTS/time-base identities, and returns one ordered `SamplingSchedule` plus per-window routing keys.
-- The planner retains only frame metadata in its output and rejects ambiguous distinct frames with identical timestamps rather than silently losing evidence.
-- The current planner still receives windows containing decoded `SampledFrame` images. It is a correctness/planning foundation, **not yet a transfer optimization**.
-- Next, build a metadata-only candidate prepass that reproduces the current uniform candidate schedule and actual PTS/window membership without normalizing or downloading image pixels. Feed those metadata-only windows into the planner.
+- Centralize the existing endpoint-preserving index formula in `select_evenly_spaced_indices()`; the live iterative pipeline and planner use the same helper.
+- Add `SampledFrameMetadata` as the image-free timing/geometry record; `SampledFrame` extends it with normalized RGB pixels.
+- Add `iter_scheduled_frame_metadata()` for a software-decoder prepass. It uses the same sequential PyAV source-frame selection routine as the software image sampler but does not normalize pixels, allocate RGB arrays, or call the normalization helper.
+- Generalize `AnalysisWindow` and `iter_analysis_windows()` to group either full sampled frames or metadata-only frames using their shared timestamp contract.
+- Add a pure `plan_initial_frame_transfer()` planner that consumes metadata-only window membership, selects the same per-window frames, deduplicates shared source PTS/time-base identities, and returns one ordered `SamplingSchedule` plus per-window routing keys.
+- The planner rejects ambiguous distinct frames with identical timestamps rather than silently losing evidence.
+- This is a correctness/planning foundation, **not yet a demonstrated performance optimization**. The current metadata prepass uses software decoding, so when the production image pass uses D3D11VA it introduces a separate CPU decode pass before the hardware decode/transfer pass. It avoids candidate RGB normalization and transfer during prepass, but does not avoid codec decoding and may erase some or all of the transfer savings.
+- Next, validate metadata parity against the full software sampler, then investigate a D3D11VA metadata-only prepass or another way to obtain exact candidate PTS/window membership without an extra full software decode.
 - Account for overlapping windows, variable final windows, nonzero analysis-range starts, non-default window/overlap values, and actual presentation timestamps. Do not approximate the current selection and label it equivalent.
 - Produce one deduplicated ordered transfer schedule plus an explicit per-window routing map before changing the D3D11VA execution path.
 
