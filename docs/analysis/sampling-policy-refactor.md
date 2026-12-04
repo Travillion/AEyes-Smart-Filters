@@ -11,7 +11,7 @@ The first implementation slice introduces a decoder-independent `SamplingPolicy`
 - `SamplingSchedule` is an immutable, validated sequence of exact rational timestamps, with Decimal views for the existing `SampledFrame` contract.
 - The software range sampler now consumes the uniform policy schedule. This is intended to preserve its existing timestamp requests exactly.
 
-The D3D11VA sampler still uses its existing regular-rate FFmpeg expression. Generalizing that path to consume arbitrary schedules is a subsequent step; this first slice does not claim selective GPU transfer is implemented.
+The software and D3D11VA decoders now consume the same `SamplingSchedule` contract. The existing `iter_sampled_frames(..., sample_rate=...)` API remains as a compatibility wrapper that constructs `UniformFpsPolicy`; its supported rates and compact D3D11VA filter expression are unchanged. `iter_scheduled_frames()` exposes the schedule-driven path for either decoder. D3D11VA uses a compact arithmetic expression for range-anchored uniform schedules and a bounded `selected_n` lookup expression for irregular schedules. Irregular D3D11VA schedules are currently capped at 128 timestamps per filter invocation so a full-movie schedule cannot create an unbounded expression. Large irregular schedules still need a chunked execution strategy; this slice does not claim selective per-window GPU transfer is implemented.
 
 ## Keep two policy decisions distinct
 
@@ -56,12 +56,14 @@ The decoder/transfer layer should not need to know whether a schedule came from 
 - Add pure unit tests for exact rational targets, range anchoring, irregular schedules, ordering, uniqueness, and range validation.
 - Do not change movie-window selection or model input behavior.
 
-### Slice 2 — Schedule-driven D3D11VA sampling
+### Slice 2 — Schedule-driven decoder support (implemented; validation pending)
 
-- Generalize the hardware sampler to accept a `SamplingSchedule`, while retaining `sample_rate` as a compatibility path that constructs `UniformFpsPolicy`.
-- Determine a scalable FFmpeg strategy for explicit timestamp schedules. Avoid a single unbounded filter expression for full-movie schedules; evaluate bounded segments/chunks or another exact selection mechanism.
+- Generalize both software and D3D11VA samplers to consume `SamplingSchedule`.
+- Retain `iter_sampled_frames(..., sample_rate=...)` as the uniform-FPS compatibility API.
+- Keep the proven compact D3D11VA expression for uniform schedules; use an ordered `selected_n` lookup for irregular schedules.
+- Bound irregular D3D11VA filter expressions to 128 timestamps. A chunked strategy for larger irregular schedules remains future work.
 - Preserve source PTS/time base and requested-to-actual timestamp mapping.
-- Verify exact frame count, PTS, and RGB image hashes against the existing uniform implementation for SDR and HDR.
+- Unit-test explicit schedule routing in software and the generated D3D11VA expression. Hardware equivalence still requires local SDR/HDR validation.
 
 ### Slice 3 — Exact window-selection planning
 
