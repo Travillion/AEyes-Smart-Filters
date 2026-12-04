@@ -7,6 +7,8 @@ import av
 
 import pytest
 
+from aeyes.analysis.sampling_plan import plan_initial_frame_transfer
+from aeyes.analysis.windows import iter_analysis_windows
 from aeyes.video.sampler import (
     SUPPORTED_SAMPLE_RATES,
     _d3d11va_decoder_options,
@@ -474,3 +476,36 @@ def test_metadata_prepass_matches_software_sampling_without_normalization(
         )
         for frame in reference
     ]
+
+
+
+def test_metadata_prepass_feeds_exact_window_transfer_plan(sample_video):
+    time_range = TimeRange(Decimal("0"), Decimal("5"))
+    schedule = UniformFpsPolicy(6).build_schedule(time_range)
+    metadata = tuple(
+        iter_scheduled_frame_metadata(
+            sample_video, schedule, decoder="software"
+        )
+    )
+    windows = tuple(
+        iter_analysis_windows(
+            metadata,
+            movie_duration=Decimal("5"),
+            window_seconds=Decimal("3"),
+            overlap_seconds=Decimal("1"),
+        )
+    )
+
+    plan = plan_initial_frame_transfer(windows, image_budget=12)
+
+    assert len(metadata) == 30
+    assert [len(window.frames) for window in windows] == [18, 18, 6]
+    assert [len(window.frame_keys) for window in plan.windows] == [12, 12, 6]
+    assert len(plan.frames) == len(plan.schedule.targets)
+    assert len(plan.frames) < len(metadata)
+    assert all(not hasattr(frame, "image") for frame in metadata)
+    assert all(
+        key in {frame.key for frame in plan.frames}
+        for window in plan.windows
+        for key in window.frame_keys
+    )
