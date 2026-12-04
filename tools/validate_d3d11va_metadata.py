@@ -1,0 +1,130 @@
+#!/usr/bin/env python
+"""Compare D3D11VA metadata-only selection with software frame selection.
+
+Run from the repository root:
+    python tools/validate_d3d11va_metadata.py "E:\\Movies\\Jaws\\Jaws.mkv"
+
+The experiment uses D3D11VA select+showinfo with a null output. It does not
+download frames, normalize pixels, or allocate RGB images. It validates the
+configured Intel D3D11VA adapter (vendor_id=0x8086), not NVIDIA NVDEC.
+"""
+from __future__ import annotations
+
+import argparse
+from decimal import Decimal
+import json
+from pathlib import Path
+import platform
+import subprocess
+import time
+
+from aeyes.video.d3d11va_metadata import iter_d3d11va_scheduled_frame_metadata
+from aeyes.video.sampler import iter_scheduled_frames
+from aeyes.video.sampling import UniformFpsPolicy
+from aeyes.video.timestamps import TimeRange
+
+
+def command_version(command: list[str]) -> str | None:
+    try:
+        result = subprocess.run(
+            command, capture_output=True, text=True, check=False,
+            encoding="utf-8", errors="replace",
+        )
+        return (result.stdout or result.stderr).splitlines()[0]
+    except (OSError, subprocess.SubprocessError, IndexError):
+        return None
+
+
+def signature(frame) -> tuple:
+    return (
+        frame.requested_timestamp,
+        frame.pts,
+        frame.time_base,
+        frame.width,
+        frame.height,
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("media", type=Path, help="Local SDR or HDR test clip")
+    parser.add_argument("--start", type=Decimal, default=Decimal("166.007"))
+    parser.add_argument("--duration", type=Decimal, default=Decimal("15"))
+    parser.add_argument("--sample-rate", type=int, choices=(2, 4, 6, 12), default=6)
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("artifacts/d3d11va-metadata-validation/report.json"),
+    )
+    args = parser.parse_args()
+
+    media = args.media.expanduser().resolve()
+    if not media.is_file():
+        parser.error(f"Media file does not exist: {media}")
+    time_range = TimeRange(args.start, args.start + args.duration)
+    schedule = UniformFpsPolicy(args.sample_rate).build_schedule(time_range)
+
+    started = time.perf_counter()
+    software = list(iter_scheduled_frames(media, schedule, decoder="software"))
+    software_seconds = time.perf_counter() - started
+
+    started = time.perf_counter()
+    metadata = list(iter_d3d11va_scheduled_frame_metadata(media, schedule))
+    metadata_seconds = time.perf_counter() - started
+
+    expected = [signature(frame) for frame in software]
+    actual = [signature(frame) for frame in metadata]
+    mismatches = []
+    if len(expected) != len(actual):
+        mismatches.append({
+            "field": "frame_count",
+            "software": len(expected),
+            "d3d11va_metadata": len(actual),
+        })
+    for index, (left, right) in enumerate(zip(expected, actual)):
+        if left != right:
+            mismatches.append({
+                "index": index,
+                "software": [str(value) for value in left],
+                "d3d11va_metadata": [str(value) for value in right],
+            })
+
+    report = {
+        "status": "PASS" if not mismatches else "MISMATCH",
+        "media": str(media),
+        "environment": {
+            "platform": platform.platform(),
+            "d3d11va_adapter": "Intel D3D11VA (vendor_id=0x8086)",
+        },
+        "schedule": {
+            "start": str(time_range.start),
+            "end_exclusive": str(time_range.end),
+            "sample_rate": args.sample_rate,
+            "target_count": len(schedule.targets),
+        },
+        "software": {
+            "frame_count": len(software),
+            "elapsed_seconds": software_seconds,
+        },
+        "d3d11va_metadata": {
+            "frame_count": len(metadata),
+            "elapsed_seconds": metadata_seconds,
+            "rgb_downloads": 0,
+            "normalization": False,
+        },
+        "source_frame_selection_matches": not mismatches,
+        "mismatches": mismatches[:40],
+    }
+
+    output = args.output.expanduser().resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(f"Software frames: {len(software)} ({software_seconds:.3f}s)")
+    print(f"D3D11VA metadata frames: {len(metadata)} ({metadata_seconds:.3f}s)")
+    print(f"Exact source-frame metadata parity: {'PASS' if not mismatches else 'FAIL'}")
+    print(f"Report: {output}")
+    return 0 if not mismatches else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
