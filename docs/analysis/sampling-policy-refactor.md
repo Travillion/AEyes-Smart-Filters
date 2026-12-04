@@ -82,7 +82,7 @@ The decoder/transfer layer should not need to know whether a schedule came from 
 ### Slice 4 — Selective-transfer experiment
 
 - Run the current and selective paths against the same SDR/HDR clips.
-- Require identical per-window selected source PTS and byte-identical normalized RGB images before comparing performance.
+- Require identical per-window selected source PTS. Before comparing model-input pixels, route both paths through the same normalization implementation or separately characterize and approve the measured pixel differences; byte-identical RGB hashes are not currently a valid cross-decoder gate because the existing software and D3D11VA normalizers differ.
 - Confirm overlap frames are transferred once and routed to every applicable window.
 - Measure decode, GPU-to-system-memory transfer, normalization, and total wall time separately where possible.
 - Keep uniform FPS sampling available and retain it as the default until results justify any change.
