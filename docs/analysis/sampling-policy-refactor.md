@@ -9,7 +9,7 @@ The first implementation slice introduces a decoder-independent `SamplingPolicy`
 - `UniformFpsPolicy` creates the same range-anchored rational timestamp grid used by the existing sampler.
 - `ExplicitTimestampPolicy` represents an irregular, caller-supplied timestamp schedule.
 - `SamplingSchedule` is an immutable, validated sequence of exact rational timestamps, with Decimal views for the existing `SampledFrame` contract.
-- The software range sampler now consumes the uniform policy schedule. This is intended to preserve its existing timestamp requests exactly.
+- Both decoders consume `SamplingSchedule`; the uniform compatibility API constructs its schedule through `UniformFpsPolicy`, preserving the existing requested timestamp grid.
 
 The software and D3D11VA decoders now consume the same `SamplingSchedule` contract. The existing `iter_sampled_frames(..., sample_rate=...)` API remains as a compatibility wrapper that constructs `UniformFpsPolicy`; its supported rates and compact D3D11VA filter expression are unchanged. `iter_scheduled_frames()` exposes the schedule-driven path for either decoder. D3D11VA uses a compact arithmetic expression for range-anchored uniform schedules and a bounded `selected_n` lookup expression for irregular schedules. Irregular D3D11VA schedules are currently capped at 128 timestamps per filter invocation so a full-movie schedule cannot create an unbounded expression. Large irregular schedules still need a chunked execution strategy; this slice does not claim selective per-window GPU transfer is implemented.
 
@@ -48,7 +48,7 @@ The decoder/transfer layer should not need to know whether a schedule came from 
 
 ## Implementation sequence
 
-### Slice 1 — Policy contract and uniform compatibility (current branch)
+### Slice 1 — Policy contract and uniform compatibility (implemented)
 
 - Add `SamplingSchedule`, `SamplingPolicy`, `UniformFpsPolicy`, and `ExplicitTimestampPolicy`.
 - Route software uniform sampling through `UniformFpsPolicy` without changing requested timestamps.
