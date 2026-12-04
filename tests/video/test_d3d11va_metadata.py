@@ -80,3 +80,94 @@ def test_parse_showinfo_metadata_rejects_more_frames_than_schedule():
 """
     with pytest.raises(RuntimeError, match="more frames"):
         parse_showinfo_metadata(stderr, _schedule(), Decimal("0"))
+
+
+def test_d3d11va_metadata_pass_uses_showinfo_without_hwdownload(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+    import subprocess
+
+    from aeyes.video.d3d11va_metadata import iter_d3d11va_scheduled_frame_metadata
+
+    media = tmp_path / "clip.mkv"
+    media.write_bytes(b"fixture")
+    stream = SimpleNamespace(time_base=Fraction(1, 1000))
+    reference = SimpleNamespace(
+        streams=SimpleNamespace(video=[stream]),
+        __enter__=lambda self: self,
+        __exit__=lambda self, *args: None,
+    )
+
+    class Reference:
+        streams = SimpleNamespace(video=[stream])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+    monkeypatch.setattr(
+        "aeyes.video.d3d11va_metadata.probe_media",
+        lambda source: SimpleNamespace(
+            primary_video=SimpleNamespace(index=0, codec="h264")
+        ),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        "aeyes.video.d3d11va_metadata.av.open",
+        lambda *args, **kwargs: Reference(),
+    )
+    monkeypatch.setattr(
+        "aeyes.video.d3d11va_metadata._unused",
+        lambda: None,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        "aeyes.video.sampler._timeline_origin",
+        lambda *args: Decimal("0"),
+    )
+    monkeypatch.setattr(
+        "aeyes.video.sampler._schedule_selection_expression",
+        lambda *args: r"select=gte(t\\,1.1)",
+    )
+    monkeypatch.setattr(
+        "aeyes.video.sampler._d3d11va_decoder_options",
+        lambda codec: [],
+    )
+    monkeypatch.setattr(
+        "aeyes.video.d3d11va_metadata.shutil.which",
+        lambda executable: "ffmpeg.exe",
+    )
+    captured = {}
+
+    def fake_run(command, **kwargs):
+        captured["command"] = command
+        stderr = (
+            "[Parsed_showinfo_1] config in time_base: 1/1000, frame_rate: 24/1\\n"
+            "[Parsed_showinfo_1] n: 0 pts: 1100 pts_time:1.1 fmt:d3d11 s:640x360\\n"
+        )
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr=stderr)
+
+    monkeypatch.setattr(
+        "aeyes.video.d3d11va_metadata.subprocess.run",
+        fake_run,
+    )
+
+    frames = list(
+        iter_d3d11va_scheduled_frame_metadata(
+            media,
+            ExplicitTimestampPolicy((Decimal("1.1"),)).build_schedule(
+                TimeRange(Decimal("1"), Decimal("2"))
+            ),
+        )
+    )
+
+    command = captured["command"]
+    filter_graph = command[command.index("-vf") + 1]
+    assert "showinfo" in filter_graph
+    assert "hwdownload" not in filter_graph
+    assert command[-2:] == ["-f", "null"]
+    assert len(frames) == 1
+    assert frames[0].pts == 1100
