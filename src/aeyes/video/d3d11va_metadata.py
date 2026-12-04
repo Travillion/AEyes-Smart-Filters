@@ -22,7 +22,7 @@ from aeyes.video.sampling import SamplingSchedule
 _SHOWINFO_TIME_BASE = re.compile(r"config in time_base:\s*(\d+)\s*/\s*(\d+)")
 _SHOWINFO_FRAME = re.compile(
     r"showinfo.*?n:\s*\d+\s+pts:\s*(-?\d+).*?"
-    r"fmt:\s*\S+\s+s:\s*(\d+)x(\d+)"
+    r".*?\bs:\s*(\d+)x(\d+)"
 )
 
 
