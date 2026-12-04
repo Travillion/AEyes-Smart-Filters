@@ -351,7 +351,7 @@ def test_explicit_schedule_ffmpeg_expression_matches_software_pts(sample_video, 
     assert selected_times == software_times
 
 
-def test_large_explicit_schedule_expression_parses_in_ffmpeg(sample_video, tmp_path):
+def test_large_explicit_schedule_expression_parses_in_ffmpeg(sample_video):
     timestamps = tuple(
         Decimal("1") + Decimal(index) / Decimal("100")
         for index in range(103)
@@ -360,7 +360,6 @@ def test_large_explicit_schedule_expression_parses_in_ffmpeg(sample_video, tmp_p
         TimeRange(Decimal("1"), Decimal("3"))
     )
     selection = _schedule_selection_expression(schedule, Decimal("0"))
-    output = tmp_path / "large_explicit_schedule.nut"
     ffmpeg = shutil.which("ffmpeg")
     assert ffmpeg is not None
 
