@@ -30,9 +30,11 @@ without image normalization; D3D11VA uses
 
 The planner applies the same `select_evenly_spaced_indices()` helper used by
 the live iterative pipeline. It derives window membership from actual decoded
-timestamps and keys source images by PTS plus time base. Frames selected by
-multiple windows within the same batch are transferred once and shared by
-those windows.
+timestamps and keys source images by PTS plus time base. The router restores
+each candidate's original requested timestamp after the image pass, which
+targets the resolved source timestamp; this preserves both requested and
+actual timestamps in model-interaction artifacts. Frames selected by multiple
+windows within the same batch are transferred once and shared by those windows.
 
 ## Bounded execution
 
@@ -91,8 +93,10 @@ YUV bytes transferred by `hwdownload`.
   complete feature-length movie.
 - Cross-batch overlap can cause a small number of selected frames to be
   transferred again at batch boundaries.
-- The software path also performs a metadata decode followed by a selected
-  image decode. Its end-to-end benefit must be measured separately.
+- Production runs configured with the software decoder retain the established
+  one-pass all-candidate sampling path. The metadata/selective software path
+  remains available for validation but is not enabled until its separate
+  end-to-end performance tradeoff is measured.
 - The current software and D3D11VA normalization paths can produce different
   RGB values. This optimization preserves selected source-frame identity; it
   does not claim cross-decoder pixel-hash parity.
