@@ -294,7 +294,7 @@ def test_d3d11va_filter_maps_explicit_schedule_targets_in_order():
     )
     selection = filters.split(",hwdownload", maxsplit=1)[0]
 
-    assert selection.startswith("select=lt(selected_n\\,3)*gte(t\\,if(eq(selected_n\\,0)")
+    assert selection.startswith("select=lt(selected_n\\,3)*gte(t\\,if(lt(selected_n\\,1)")
     assert "1.6" in selection
     assert "4.75" in selection
     assert "9.253" in selection
@@ -349,6 +349,41 @@ def test_explicit_schedule_ffmpeg_expression_matches_software_pts(sample_video, 
 
     assert len(selected_times) == len(schedule.targets)
     assert selected_times == software_times
+
+
+def test_large_explicit_schedule_expression_parses_in_ffmpeg(sample_video, tmp_path):
+    timestamps = tuple(
+        Decimal("1") + Decimal(index) / Decimal("100")
+        for index in range(103)
+    )
+    schedule = ExplicitTimestampPolicy(timestamps).build_schedule(
+        TimeRange(Decimal("1"), Decimal("3"))
+    )
+    selection = _schedule_selection_expression(schedule, Decimal("0"))
+    output = tmp_path / "large_explicit_schedule.nut"
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffmpeg is not None
+
+    subprocess.run(
+        [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(sample_video),
+            "-vf",
+            selection,
+            "-fps_mode",
+            "passthrough",
+            "-f",
+            "null",
+            "-y",
+            "NUL",
+        ],
+        check=True,
+        capture_output=True,
+    )
 
 
 def test_d3d11va_filter_bounds_large_irregular_schedules():
