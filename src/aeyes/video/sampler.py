@@ -446,16 +446,22 @@ def _schedule_selection_expression(
             "Large irregular schedules require bounded chunking."
         )
 
-    # selected_n advances only when a frame is selected. The nested lookup
-    # therefore asks for the first decoded frame at/after each requested time,
-    # matching the sequential software sampler without a full-movie expression.
-    target_expression = _fraction_to_decimal(targets[-1])
-    for index in range(len(targets) - 2, -1, -1):
-        target_expression = (
-            f"if(eq(selected_n\\,{index})\\,"
-            f"{_fraction_to_decimal(targets[index])}\\,"
-            f"{target_expression})"
+    # selected_n advances only when a frame is selected. Use a balanced
+    # binary lookup rather than a linear chain of nested if() calls: FFmpeg's
+    # expression parser has a practical recursion limit well below the
+    # configured 128-target schedule limit.
+    def build_lookup(first: int, stop: int) -> str:
+        if stop - first == 1:
+            return _fraction_to_decimal(targets[first])
+        midpoint = (first + stop) // 2
+        left = build_lookup(first, midpoint)
+        right = build_lookup(midpoint, stop)
+        return (
+            f"if(lt(selected_n\\,{midpoint})\\,"
+            f"{left}\\,{right})"
         )
+
+    target_expression = build_lookup(0, len(targets))
     return (
         f"select=lt(selected_n\\,{len(targets)})"
         f"*gte(t\\,{target_expression})"
