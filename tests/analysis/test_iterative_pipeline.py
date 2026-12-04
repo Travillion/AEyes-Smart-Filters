@@ -135,6 +135,66 @@ def frame_assessments(count, suspicious_index=None):
     ]
 
 
+@pytest.mark.parametrize("assessment", ["clear", "context_only"])
+def test_complete_missing_findings_normalizes_only_when_all_frames_are_nonqualifying(assessment):
+    window = make_window(frame_count=12)
+    assessments = frame_assessments(12)
+    assessments[4]["assessment"] = assessment
+    analyzer = SequenceAnalyzer([{
+        "decision": "complete",
+        "frame_assessments": assessments,
+    }])
+
+    result = analyze_windows_iteratively([window], analyzer, MappingFrameProvider({}))
+
+    assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
+    assert result.findings == ()
+    assert result.candidates == ()
+
+
+def test_complete_missing_findings_does_not_hide_a_qualifying_assessment():
+    window = make_window(frame_count=12)
+    assessments = frame_assessments(12)
+    assessments[4] = {
+        "frame_index": 4,
+        "assessment": "qualifying",
+        "category": "gore",
+        "reason": "Graphic blood and tissue damage are visible.",
+    }
+    analyzer = SequenceAnalyzer([{
+        "decision": "complete",
+        "frame_assessments": assessments,
+    }])
+
+    with pytest.raises(AnalyzerResponseError, match="missing fields: findings"):
+        analyze_windows_iteratively([window], analyzer, MappingFrameProvider({}))
+
+
+def test_complete_missing_findings_still_triggers_follow_up_for_suspicious_frames():
+    window = make_window(frame_count=12)
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "complete",
+            "frame_assessments": frame_assessments(12, suspicious_index=3),
+        },
+        {
+            "decision": "complete",
+            "frame_assessments": frame_assessments(13),
+            "findings": [],
+        },
+    ])
+    provider = MappingFrameProvider({
+        Decimal("1.35"): [make_frame(100, "1.4")],
+    })
+
+    result = analyze_windows_iteratively([window], analyzer, provider)
+
+    assert analyzer.frame_counts == [12, 13]
+    assert [request.timestamp for request in provider.calls] == [Decimal("1.35")]
+    assert result.windows[0].response.decision is AnalysisDecision.UNCERTAIN
+    assert len(result.candidates) == 1
+
+
 def test_suspicious_assessment_forces_sampling_even_when_model_says_complete():
     window = make_window(frame_count=12)
     analyzer = SequenceAnalyzer([
