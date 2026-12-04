@@ -60,7 +60,7 @@ def test_sampling_rates(sample_video, sample_rate):
     frames = list(iter_sampled_frames(sample_video, time_range, sample_rate, decoder="software"))
 
     assert len(frames) == 5 * sample_rate
-    assert [frame.requested_timestamp for frame in frames] == (
+    assert [frame.requested_timestamp for frame in frames] == list(
         UniformFpsPolicy(sample_rate).build_schedule(time_range).requested_timestamps
     )
 
