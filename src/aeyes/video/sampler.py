@@ -174,6 +174,8 @@ def _iter_pyav_selected_source_frames(
 
             if selected_frame is None:
                 break
+            assert selected_timestamp is not None
+            assert selected_time_base is not None
 
             yield (
                 target_index,
