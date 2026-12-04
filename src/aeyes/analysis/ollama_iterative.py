@@ -71,6 +71,20 @@ input order. Each entry must contain frame_index (zero-based position),
 assessment (exactly one of qualifying, suspicious, context_only, clear),
 category (an allowed category when relevant, otherwise null), and reason
 (a concise explanation of what is or is not visible in this frame).
+
+ASSESSMENT AND CATEGORY ARE DIFFERENT FIELDS (CRITICAL)
+The assessment describes certainty/status; the category describes the type of
+content. Never put a category name in assessment. The only valid assessment
+values are qualifying, suspicious, context_only, and clear. The only valid
+category values are nudity, sexual_activity, violence, and gore.
+Examples:
+- Confirmed graphic blood/injury: assessment="qualifying", category="gore".
+- Possible but inconclusive graphic blood/injury: assessment="suspicious", category="gore".
+- No relevant content: assessment="clear", category=null.
+- A frame that only helps interpret another frame, with no plausible indication
+  of qualifying content itself: assessment="context_only", category=null.
+"gore", "nudity", "violence", and "sexual_activity" are NEVER valid assessment
+values. Do not copy the category into the assessment field.
 Use qualifying only when qualifying content is actually visible in that frame.
 Use suspicious when the frame merits closer inspection but is inconclusive.
 Use context_only when the frame helps interpret another frame but contains no
@@ -158,8 +172,16 @@ Prefer exact timestamp requests for nearby follow-up frames; avoid broad ranges
 that overlap supplied evidence or exceed the remaining budget.
 10. Apply ownership to individual frames. Confirmed findings and uncertain
 candidates may cite only frames before primary_region_end. Frames at or after
-that boundary belong to the successor and must be returned as defer
-observations. The final window has no handoff region and cannot defer.
+that boundary belong to the successor and must be returned as deferred
+observations. Never combine primary-region and handoff frame indices in one
+finding or candidate. If a response contains both confirmed primary-region
+content and possible content in the handoff region, use decision="defer" and
+return BOTH:
+- findings: the confirmed primary-region findings, citing only primary frames;
+- observations: the handoff-region observations, citing only handoff frames.
+A defer response may therefore contain both findings and observations. Do not
+discard a valid primary finding just because a later handoff frame also needs
+deferral. The final window has no handoff region and cannot defer.
 11. Do not infer qualifying content that the sequence does not support. Be
 careful about what is actually visible, but do not overlook brief exposures.
 
@@ -178,8 +200,12 @@ Return exactly one JSON object:
 - Uncertain: {"decision":"uncertain","frame_assessments":[...],"candidates":[{"category":"nudity",
   "subcategory":"female_breast","reason":"Suggestive but inconclusive image",
   "frame_indices":[2]}]}
-- Defer: {"decision":"defer","frame_assessments":[...],"observations":[{"reason":"Possible content in handoff frame",
-  "category":"nudity","subcategory":"female_breast","frame_indices":[10]}]}
+- Defer: {"decision":"defer","frame_assessments":[...],"findings":[{"category":"gore",
+  "confidence":0.95,"description":"Confirmed content in primary region",
+  "frame_indices":[7]}],"observations":[{"reason":"Possible continuation in handoff frame",
+  "category":"gore","frame_indices":[10]}]}
+  The findings field is optional for defer and may contain only primary-region
+  evidence. The observations field is required and may contain only handoff evidence.
 
 Use exactly the fields shown for each shape. No start/end or duration fields are allowed
 in findings, candidates, or observations. frame_indices must be non-empty and refer
