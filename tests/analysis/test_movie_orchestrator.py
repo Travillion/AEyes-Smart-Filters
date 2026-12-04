@@ -62,6 +62,10 @@ def _config(tmp_path, **overrides):
 
 
 def _patch_pipeline(monkeypatch, captured):
+    def fake_sampler(path, time_range, sample_rate, decoder):
+        captured["sampler"] = (path, time_range, sample_rate, decoder)
+        return iter(())
+
     def fake_metadata_sampler(path, schedule, decoder):
         captured["metadata_sampler"] = (path, schedule, decoder)
         return iter(())
@@ -100,6 +104,10 @@ def _patch_pipeline(monkeypatch, captured):
             windows=tuple(completed), findings=(), candidates=(), observations=()
         )
 
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator.iter_sampled_frames",
+        fake_sampler,
+    )
     monkeypatch.setattr(
         "aeyes.analysis.movie_orchestrator.iter_scheduled_frame_metadata",
         fake_metadata_sampler,
@@ -419,3 +427,30 @@ def test_movie_orchestrator_preserves_original_error_if_manifest_update_fails(
         "manifest storage unavailable" in note
         for note in captured.value.__notes__
     )
+
+
+
+def test_software_decoder_keeps_the_existing_single_pass_sampling_path(
+    tmp_path, monkeypatch
+):
+    source, captured = _prepare_orchestrator_test(tmp_path, monkeypatch)
+
+    result = analyze_movie_pass1(
+        source,
+        object(),
+        object(),
+        _config(tmp_path, decoder="software"),
+    )
+
+    sampled_path, time_range, sample_rate, decoder = captured["sampler"]
+    assert sampled_path == source.resolve()
+    assert (time_range.start, time_range.end) == (Decimal(0), Decimal("30"))
+    assert sample_rate == 6
+    assert decoder == "software"
+    assert "metadata_sampler" not in captured
+    assert "selective_windows" not in captured
+    manifest = json.loads(
+        (result.output_directory / "run-manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["configuration"]["initial_image_transfer"] == "all_candidates"
+    assert manifest["configuration"]["max_initial_images_per_batch"] is None
