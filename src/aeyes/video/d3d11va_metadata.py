@@ -112,7 +112,7 @@ def iter_d3d11va_scheduled_frame_metadata(
         "-copyts", "-i", str(source),
         "-map", f"0:{info.index}",
         "-an", "-sn", "-dn",
-        "-vf", f"{selection},showinfo",
+        "-vf", f"{selection},showinfo=checksum=0",
         "-fps_mode", "passthrough",
         "-f", "null", "-",
     ]
