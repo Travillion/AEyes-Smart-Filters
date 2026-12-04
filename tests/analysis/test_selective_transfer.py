@@ -170,4 +170,7 @@ def test_selective_window_batches_are_bounded_and_preserve_overlap(
     assert [len(schedule.targets) for schedule, _ in calls] == [3, 2]
     assert all(decoder == "software" for _, decoder in calls)
     assert routed[0].frames[-1].image is routed[1].frames[0].image
-    assert routed[1].frames[-1].image is routed[2].frames[0].image
+    # A shared source frame at a batch boundary is deliberately decoded again
+    # rather than retained in a movie-long image cache.
+    assert routed[1].frames[-1].pts == routed[2].frames[0].pts
+    assert routed[1].frames[-1].image is not routed[2].frames[0].image
