@@ -1,9 +1,8 @@
-"""Metadata-only frame selection using D3D11VA hardware surfaces.
+"""Metadata-only scheduled frame selection using D3D11VA hardware surfaces.
 
-This is an isolated feasibility experiment. It places showinfo after the
-schedule's select filter and before any hwdownload. The production sampler is
-not switched to this path unless local validation proves exact parity and a
-useful end-to-end benefit.
+The Pass 1 prepass places showinfo after the schedule's select filter and
+before any hwdownload. It reports source-frame identity and geometry without
+transferring or normalizing image pixels.
 """
 from __future__ import annotations
 
