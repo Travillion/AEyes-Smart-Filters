@@ -37,6 +37,7 @@ from aeyes.analysis.windows import (
 from aeyes.video.probe import MediaInfo, probe_media
 from aeyes.video.sampler import (
     SUPPORTED_SAMPLE_RATES,
+    iter_sampled_frames,
     iter_scheduled_frame_metadata,
 )
 from aeyes.video.sampling import UniformFpsPolicy
@@ -149,8 +150,13 @@ def analyze_movie_pass1(
         "end_seconds": str(analysis_range.end),
         "cutsheet_enabled": config.cutsheet_enabled,
         "ffprobe_path": config.ffprobe_path,
+        "initial_image_transfer": (
+            "selective_batched" if config.decoder == "d3d11va" else "all_candidates"
+        ),
         "initial_image_budget": INITIAL_IMAGE_BUDGET,
-        "max_initial_images_per_batch": DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
+        "max_initial_images_per_batch": (
+            DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH if config.decoder == "d3d11va" else None
+        ),
     }
     manifest_path = config.output_directory / "run-manifest.json"
     create_movie_run_manifest(
@@ -171,29 +177,47 @@ def analyze_movie_pass1(
             processing=config.processing,
             cutsheet_enabled=config.cutsheet_enabled,
         )
-        candidate_schedule = UniformFpsPolicy(config.sample_rate).build_schedule(
-            analysis_range
-        )
-        metadata_frames = tuple(iter_scheduled_frame_metadata(
-            source,
-            candidate_schedule,
-            decoder=config.decoder,
-        ))
-        metadata_windows = tuple(iter_analysis_windows(
-            metadata_frames,
-            movie_duration=media.duration,
-            window_seconds=config.window_seconds,
-            overlap_seconds=config.overlap_seconds,
-            start_seconds=analysis_range.start,
-            end_seconds=analysis_range.end,
-        ))
-        windows = iter_selective_analysis_windows(
-            source,
-            metadata_windows,
-            decoder=config.decoder,
-            image_budget=INITIAL_IMAGE_BUDGET,
-            max_images_per_batch=DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
-        )
+        if config.decoder == "d3d11va":
+            candidate_schedule = UniformFpsPolicy(config.sample_rate).build_schedule(
+                analysis_range
+            )
+            metadata_frames = tuple(iter_scheduled_frame_metadata(
+                source,
+                candidate_schedule,
+                decoder=config.decoder,
+            ))
+            metadata_windows = tuple(iter_analysis_windows(
+                metadata_frames,
+                movie_duration=media.duration,
+                window_seconds=config.window_seconds,
+                overlap_seconds=config.overlap_seconds,
+                start_seconds=analysis_range.start,
+                end_seconds=analysis_range.end,
+            ))
+            windows = iter_selective_analysis_windows(
+                source,
+                metadata_windows,
+                decoder=config.decoder,
+                image_budget=INITIAL_IMAGE_BUDGET,
+                max_images_per_batch=DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
+            )
+        else:
+            # Keep the established one-pass software path until its separate
+            # two-pass performance tradeoff has been measured.
+            sampled_frames = iter_sampled_frames(
+                source,
+                analysis_range,
+                sample_rate=config.sample_rate,
+                decoder=config.decoder,
+            )
+            windows = iter_analysis_windows(
+                sampled_frames,
+                movie_duration=media.duration,
+                window_seconds=config.window_seconds,
+                overlap_seconds=config.overlap_seconds,
+                start_seconds=analysis_range.start,
+                end_seconds=analysis_range.end,
+            )
         total_windows = len(expected_windows)
 
         def on_window_complete(window_result) -> None:
