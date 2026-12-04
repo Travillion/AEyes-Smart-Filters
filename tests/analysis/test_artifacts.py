@@ -251,3 +251,19 @@ def test_non_finite_decimal_is_rejected():
             request_round=0,
             model_id="test-model",
         )
+
+
+
+def test_window_artifact_write_failure_never_publishes_partial_final_file(tmp_path, monkeypatch):
+    import aeyes.analysis.artifacts as artifacts_module
+
+    def fail_link(source, destination):
+        raise OSError("simulated publication failure")
+
+    monkeypatch.setattr(artifacts_module.os, "link", fail_link)
+    with pytest.raises(OSError, match="publication failure"):
+        write_window_artifact(tmp_path, make_artifact())
+
+    assert not (tmp_path / "window-000003-00-00-36.json").exists()
+    assert list(tmp_path.glob("*.tmp")) == []
+    assert list(tmp_path.glob(".*.tmp")) == []
