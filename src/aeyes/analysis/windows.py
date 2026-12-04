@@ -79,7 +79,7 @@ def iter_analysis_windows(
     next_frame = next(source, None)
     previous_timestamp: Decimal | None = None
 
-    def validate_order(frame: SampledFrame) -> None:
+    def validate_order(frame: FrameT) -> None:
         nonlocal previous_timestamp
         timestamp = frame.timestamp
         if not timestamp.is_finite() or timestamp < 0:
