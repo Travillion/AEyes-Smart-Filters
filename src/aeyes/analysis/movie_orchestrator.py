@@ -253,10 +253,9 @@ def analyze_movie_pass1(
             )
             if progress_callback is not None:
                 completed_count = index + 1
-                processed_until = min(
-                    analysis_range.end,
-                    analysis_range.start + Decimal(completed_count) * stride,
-                )
+                # Progress follows the completed window's actual end.
+                # The final window may own a tail longer than one stride.
+                processed_until = expected_windows[index][1]
                 progress_callback(
                     completed_count,
                     total_windows,
