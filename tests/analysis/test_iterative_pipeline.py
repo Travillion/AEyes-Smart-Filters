@@ -574,7 +574,15 @@ def test_timestamp_request_retries_at_a_new_offset_when_decoder_returns_duplicat
 
 
 def test_deferred_response_can_preserve_primary_finding_and_handoff_observation():
-    first = make_window(index=0, start="0", end="15", frame_count=30)
+    timestamps = (
+        "0.1", "1.1", "2.1", "3.6", "5.1", "6.1",
+        "7.1", "8.1", "9.1", "10.1", "12.6", "14.6",
+    )
+    first = AnalysisWindow(
+        index=0,
+        time_range=TimeRange(Decimal("0"), Decimal("15")),
+        frames=tuple(make_frame(i, timestamp) for i, timestamp in enumerate(timestamps)),
+    )
     second = make_window(index=1, start="12", end="27", frame_count=12)
     analyzer = SequenceAnalyzer([
         {
@@ -583,12 +591,12 @@ def test_deferred_response_can_preserve_primary_finding_and_handoff_observation(
                 "category": "gore",
                 "confidence": 0.95,
                 "description": "Graphic injury is visible in the primary region.",
-                "frame_indices": [7],
+                "frame_indices": [3],
             }],
             "observations": [{
                 "reason": "Possible continuation of the injury in the handoff frame.",
                 "category": "gore",
-                "frame_indices": [25],
+                "frame_indices": [10],
             }],
         },
         {"decision": "complete", "findings": []},
