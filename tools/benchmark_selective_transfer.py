@@ -1,12 +1,13 @@
 #!/usr/bin/env python
-"""Benchmark the isolated metadata + selective-image transfer prototype.
+"""Benchmark baseline sampling against production bounded selective transfer.
 
 Example:
     python tools/benchmark_selective_transfer.py "E:\\Movies\\Jaws\\Jaws.mkv"
 
 The diagnostic compares the current all-candidate D3D11VA image pass with:
 D3D11VA metadata-only pass -> exact per-window plan -> selective D3D11VA image
-pass -> per-window routing. It does not connect this path to production.
+pass -> bounded chronological image batches -> per-window routing. The selective
+path uses the same batch helper as the production D3D11VA Pass 1 orchestrator.
 """
 from __future__ import annotations
 
@@ -108,6 +109,7 @@ def main() -> int:
             "image_budget": args.image_budget,
             "candidate_count": len(candidate_schedule.targets),
             "max_selective_schedule_targets": MAX_EXPLICIT_D3D11VA_TARGETS,
+            "max_initial_images_per_batch": args.max_initial_images_per_batch,
         },
     }
 
@@ -133,7 +135,8 @@ def main() -> int:
             baseline_selected.append(tuple(ordered[index] for index in indices))
         baseline_keys = tuple(keys(frames) for frames in baseline_selected)
 
-        # Candidate: metadata-only discovery, exact plan, then images only once.
+        # Candidate: metadata-only discovery, exact per-window plan, then bounded
+        # chronological image batches using the production helper.
         started = time.perf_counter()
         metadata = tuple(iter_d3d11va_scheduled_frame_metadata(
             media, candidate_schedule
