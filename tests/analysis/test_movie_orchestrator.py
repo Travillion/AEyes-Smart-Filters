@@ -93,11 +93,14 @@ def _patch_pipeline(monkeypatch, captured):
         completed = []
         index = 0
         while start < end:
+            window_end = min(start + window_seconds, end)
             artifact = artifact_config.output_directory / window_artifact_filename(index, start)
             artifact.parent.mkdir(parents=True, exist_ok=True)
             artifact.write_text("{}", encoding="utf-8")
             on_window_complete(SimpleNamespace(window_index=index))
             completed.append(SimpleNamespace(window_index=index))
+            if window_end >= end:
+                break
             index += 1
             start += stride
         return SimpleNamespace(
@@ -183,6 +186,60 @@ def test_movie_orchestrator_defaults_to_full_movie_range(tmp_path, monkeypatch):
         "iterative model analysis",
         "window artifact and cutsheet persistence",
     ]
+
+
+@pytest.mark.parametrize(
+    ("range_end", "expected_ranges"),
+    [
+        (
+            Decimal("87"),
+            [(Decimal("60"), Decimal("75")), (Decimal("72"), Decimal("87"))],
+        ),
+        (
+            Decimal("88"),
+            [
+                (Decimal("60"), Decimal("75")),
+                (Decimal("72"), Decimal("87")),
+                (Decimal("84"), Decimal("88")),
+            ],
+        ),
+    ],
+)
+def test_movie_orchestrator_manifest_matches_final_window_ownership(
+    tmp_path, monkeypatch, range_end, expected_ranges
+):
+    source = tmp_path / "movie.mkv"
+    source.write_bytes(b"local movie placeholder")
+    media = _media(source, duration=Decimal("100"))
+    captured = {}
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator.probe_media",
+        lambda path, ffprobe_path=None: media,
+    )
+    _patch_pipeline(monkeypatch, captured)
+
+    result = analyze_movie_pass1(
+        source,
+        object(),
+        object(),
+        _config(
+            tmp_path,
+            start_seconds=Decimal("60"),
+            end_seconds=range_end,
+        ),
+    )
+
+    manifest = json.loads(
+        (result.output_directory / "run-manifest.json").read_text(encoding="utf-8")
+    )
+    manifest_ranges = [
+        (Decimal(item["start_seconds"]), Decimal(item["end_seconds"]))
+        for item in manifest["windows"]
+    ]
+    assert manifest_ranges == expected_ranges
+    assert manifest["expected_window_count"] == len(expected_ranges)
+    assert manifest["completed_window_count"] == len(expected_ranges)
+    assert result.completed_window_count == len(expected_ranges)
 
 
 def test_movie_orchestrator_samples_only_selected_range_without_rebasing(
