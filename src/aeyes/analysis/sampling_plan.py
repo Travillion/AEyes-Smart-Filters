@@ -86,11 +86,12 @@ def plan_initial_frame_transfer(
     *,
     image_budget: int,
 ) -> SelectiveTransferPlan:
-    """Plan the union of current per-window initial selections without image data.
+    """Plan the union of current per-window initial selections from frame metadata.
 
-    This function deliberately consumes the actual timestamped candidate frames
-    already assigned to each window. It does not approximate window membership
-    from nominal FPS or generate evenly spaced timestamps from window bounds.
+    The current input type carries image arrays, but this planner never reads or
+    retains them. It consumes actual timestamped candidate membership already
+    assigned to each window; it does not approximate membership from nominal
+    FPS or generate evenly spaced timestamps from window bounds.
     """
     if isinstance(image_budget, bool) or not isinstance(image_budget, int) or image_budget < 2:
         raise ValueError("Initial image budget must be an integer of at least two.")
