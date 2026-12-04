@@ -258,7 +258,7 @@ def _iter_pyav_scheduled_frames(
 def iter_scheduled_frame_metadata(
     media_path: str | Path,
     schedule: SamplingSchedule,
-    decoder: str = "d3d11va",
+    decoder: str = "software",
 ) -> Iterator[SampledFrameMetadata]:
     """Select scheduled source frames and return metadata without image pixels.
 
