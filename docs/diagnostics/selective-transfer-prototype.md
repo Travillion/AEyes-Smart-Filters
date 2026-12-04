@@ -1,136 +1,121 @@
-# Selective Image Transfer Prototype
+# Pass 1 Selective Initial-Image Transfer
 
 ## Purpose
 
-Benchmark whether AEyes can reduce image normalization and transfer work while
-preserving the exact initial evidence frames selected by the current per-window
-pipeline.
+Reduce image download, normalization, and RGB memory work while preserving the
+exact initial evidence frames selected by the existing per-window pipeline.
 
-This is an isolated prototype. It is not connected to the movie-analysis
-orchestrator, does not change model prompts or sampling policy, and does not
-change the production decoder default.
+This path is now integrated into the Pass 1 movie orchestrator. It does not
+change candidate sample rate, analysis window duration, overlap, the
+endpoint-preserving selector, the 12-image initial budget, iterative follow-up
+sampling, model prompts, or artifact formats.
 
-## Two-pass method
-
-The benchmark compares:
-
-**Current baseline**
+## Production flow
 
 ```text
-D3D11VA decode -> candidate timestamp selection -> hwdownload
--> SDR/HDR normalization -> RGB images -> per-window 12-frame selection
+Uniform FPS candidate schedule
+    -> metadata-only decode of candidate frames
+    -> actual overlapping-window membership
+    -> existing per-window endpoint-preserving selection
+    -> deduplicated source-frame plan
+    -> bounded chronological image batch
+    -> scheduled decode / hwdownload / normalization
+    -> route images to their original windows
+    -> existing iterative analysis and per-window artifact persistence
 ```
 
-**Selective prototype**
+The metadata prepass uses the configured decoder. Software decoding uses PyAV
+without image normalization; D3D11VA uses
+`select,showinfo=checksum=0,null`, with no `hwdownload` or pixel allocation.
 
-```text
-D3D11VA decode -> candidate timestamp selection -> showinfo -> null output
--> actual window membership -> existing per-window selection rule
--> deduplicated source-frame schedule
--> D3D11VA decode -> selected-frame hwdownload
--> SDR/HDR normalization -> RGB images -> per-window routing
-```
+The planner applies the same `select_evenly_spaced_indices()` helper used by
+the live iterative pipeline. It derives window membership from actual decoded
+timestamps and keys source images by PTS plus time base. Frames selected by
+multiple windows within the same batch are transferred once and shared by
+those windows.
 
-The metadata pass uses no `hwdownload`, pixel conversion, RGB allocation, or
-normalization. The image pass uses the existing D3D11VA scheduled sampler and
-its existing SDR/HDR normalization filters. A source frame selected by more
-than one overlapping window is transferred once and the resulting image is
-shared by those windows.
+## Bounded execution
 
-Routing is keyed by source PTS plus time base. The router rejects missing,
-duplicate, unexpected, or dimension/timestamp-mismatched images rather than
-silently producing incomplete evidence. Per-window frame indices are reset to
-match the existing iterative-pipeline input convention.
+A full movie can require thousands of initial images, while an irregular
+D3D11VA filter expression is limited to 128 targets. Pass 1 therefore groups
+chronological windows into batches with at most 32 unique initial images by
+default. Each batch is planned, decoded, routed, analyzed, and released before
+the next batch is loaded. The lower limit also bounds the temporary normalized
+NUT output and resident RGB working set.
 
-## Scope and constraints
+A source frame selected by windows on opposite sides of a batch boundary may
+be decoded again in the next batch. This is a deliberate bounded-memory tradeoff;
+the planner still deduplicates all overlap within each batch. The iterative
+pipeline's one-window lookahead remains intact across batch boundaries.
 
-- The production analysis pipeline is unchanged.
-- The existing candidate sample rate, window duration, overlap, endpoint-
-  preserving selector, and per-window image budget are unchanged.
-- Window membership is derived from actual metadata timestamps, not nominal
-  frame rate or guessed window boundaries.
-- The D3D11VA implementation currently uses the Intel adapter
-  (`vendor_id=0x8086`). This is not NVIDIA NVDEC validation.
-- Irregular D3D11VA schedules are currently limited to 128 targets per filter
-  invocation. This prototype intentionally does not add chunking. Keep the
-  benchmark range short enough that its deduplicated initial-image schedule
-  stays within that limit; a whole-movie implementation needs a separate,
-  bounded chunking design.
-- The reported RGB payload byte counts measure normalized RGB image memory,
-  not the exact raw YUV bytes transferred by `hwdownload`.
+The metadata windows are retained for the selected analysis range, but contain
+only timestamps, source PTS/time base, and dimensions—not RGB image arrays.
+Captured model interactions are released after their window artifact, cutsheet,
+and completion callback succeed, preventing the artifact recorder from
+retaining every window's image buffers for the duration of a movie run.
 
-## Tests
+## Validation
 
-Run the routing tests and existing sampler/planner tests:
+### D3D11VA metadata-only parity
 
-```powershell
-pytest tests/analysis/test_selective_transfer.py tests/analysis/test_sampling_plan.py tests/video/test_d3d11va_metadata.py tests/video/test_sampler.py -q
-```
+Local validation on the configured Intel D3D11VA adapter showed exact source
+frame metadata parity with software sampling:
 
-The routing tests cover overlap reuse, per-window ordering/index reset, and
-rejection of missing, duplicate, unplanned, or incorrectly ordered inputs.
+- Ant-Man SDR: 90 frames; metadata prepass 1.125s vs software metadata 1.165s
+- Jaws 4K HDR: 90 frames; metadata prepass 1.865s vs software metadata 18.126s
 
-## Local end-to-end benchmark
+### Selective-transfer benchmark
 
-Use the same SDR and 4K HDR sources used for the metadata-only validation.
-A 30-second range exercises multiple overlapping windows (15-second windows,
-3-second overlap) while keeping the selective schedule comfortably below the
-current 128-target limit:
+The diagnostic compares the existing all-candidate image pass with metadata
+discovery plus a selective image pass. These results are from the Intel
+D3D11VA adapter and do not establish NVIDIA NVDEC behavior.
+
+| Source | Range | Baseline | Metadata + selective images | Time saved | RGB payload saved |
+|---|---:|---:|---:|---:|---:|
+| Ant-Man SDR | 30s | 6.51s | 4.04s | 37.84% | 81.67% |
+| Jaws 4K HDR | 30s | 20.42s | 8.68s | 57.52% | 81.67% |
+| Deja Vu VC-1 SDR | 120s | 20.86s | 8.60s | 58.78% | 85.69% |
+
+All three diagnostics reported exact per-window source PTS/time-base parity.
+The Deja Vu run selected 103 unique images across ten windows from 720
+candidate timestamps.
+
+The RGB payload figures describe normalized RGB image memory, not exact raw
+YUV bytes transferred by `hwdownload`.
+
+## Limitations and remaining validation
+
+- Hardware validation currently covers Intel D3D11VA, not NVIDIA NVDEC.
+- The local benchmarks validate the prototype's schedule sizes and parity;
+  they do not yet benchmark the production 32-image batching strategy over a
+  complete feature-length movie.
+- Cross-batch overlap can cause a small number of selected frames to be
+  transferred again at batch boundaries.
+- The software path also performs a metadata decode followed by a selected
+  image decode. Its end-to-end benefit must be measured separately.
+- The current software and D3D11VA normalization paths can produce different
+  RGB values. This optimization preserves selected source-frame identity; it
+  does not claim cross-decoder pixel-hash parity.
+- No sampling-rate reduction or content-aware frame-selection policy is part
+  of this change.
+
+## Reproduction commands
+
+The 30-second SDR/HDR diagnostics:
 
 ```powershell
 python tools/benchmark_selective_transfer.py "E:\\Movies\\Ant-Man\\Marvel's Ant-Man - Lossless.mkv" --start 166.007 --duration 30 --sample-rate 6 --output artifacts/selective-transfer-benchmark/ant-man.json
 python tools/benchmark_selective_transfer.py "E:\\Movies\\Jaws\\Jaws.mkv" --start 166.007 --duration 30 --sample-rate 6 --output artifacts/selective-transfer-benchmark/jaws.json
 ```
 
-The diagnostic performs the baseline and selective runs sequentially. It
-requires exact per-window source-frame identity parity (PTS and time base) and
-reports:
-
-- Baseline full candidate image-pass time and number of candidate images
-- Metadata-pass time and selective image-pass time separately
-- Total two-pass time versus the baseline
-- Per-window selected image counts
-- Normalized RGB payload bytes for both approaches
-- Exact per-window PTS/time-base routing comparison
-
-A parity pass is the correctness gate. A faster end-to-end result is a separate
-performance gate: if the metadata pass plus second decode is not faster than
-the baseline, the optimization should not be promoted merely because it
-transfers fewer RGB images.
-
-
-### Longer VC-1 validation
-
-The Deja Vu source provides the additional VC-1 codec coverage missing from
-the Ant-Man and Jaws benchmarks. Use a two-minute range beginning at the
-previously exercised Deja Vu timestamp. At 6 FPS this produces 720 candidate
-timestamps and ten overlapping 15-second analysis windows (3-second overlap).
-The selected, deduplicated image schedule should remain below the current
-128-target D3D11VA limit; the benchmark now records both the planned target
-count and the configured limit, and fails with a clear message if the limit
-would be exceeded.
-
-Before interpreting the result, confirm the report identifies the primary
-video codec as `vc1`. The report also records resolution, pixel format,
-frame rate, color metadata, HDR status, and source duration.
+The 120-second VC-1 diagnostic:
 
 ```powershell
 python tools/benchmark_selective_transfer.py "E:\\Movies\\Deja Vu\\Deja Vu.mkv" --start 2386.5505 --duration 120 --sample-rate 6 --window-seconds 15 --overlap-seconds 3 --image-budget 12 --output artifacts/selective-transfer-benchmark/deja-vu-vc1-120s.json
 ```
 
-This remains a diagnostic of the Intel D3D11VA path. VC-1-specific decoder
-surface configuration is already shared by the metadata and image passes.
-The test does not establish NVIDIA behavior or whole-movie schedule
-scalability.
+Focused tests:
 
-## Interpretation
-
-The prior metadata-only experiment showed exact source-frame metadata parity
-on the tested Ant-Man SDR and Jaws 4K HDR clips. It did not establish that the
-two-pass method is faster. This benchmark supplies that missing end-to-end
-measurement.
-
-A successful result on these two clips validates only the tested Intel D3D11VA
-path, codecs, ranges, and machine. It does not prove NVIDIA behavior, whole-movie
-scalability, or production readiness. Production integration remains a
-separate decision after reviewing correctness and timing results.
+```powershell
+pytest tests/analysis/test_selective_transfer.py tests/analysis/test_sampling_plan.py tests/analysis/test_movie_orchestrator.py tests/analysis/test_artifact_pipeline.py tests/video/test_d3d11va_metadata.py tests/video/test_sampler.py -q
+```
