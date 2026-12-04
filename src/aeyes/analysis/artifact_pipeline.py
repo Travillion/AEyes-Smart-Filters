@@ -146,6 +146,14 @@ def analyze_windows_iteratively_with_artifacts(
             write_window_cutsheet(config.output_directory, captured, window_result)
         if on_window_complete is not None:
             on_window_complete(window_result)
+        # Captured interactions retain the submitted SampledFrame objects,
+        # including their RGB arrays. Once this window's durable artifacts and
+        # completion callback succeed, release those references before the next
+        # bounded image batch is loaded.
+        recording.interactions[:] = [
+            item for item in recording.interactions
+            if item.window.index != window_result.window_index
+        ]
 
     return analyze_windows_iteratively(
         windows,
