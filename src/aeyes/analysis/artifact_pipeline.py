@@ -232,12 +232,12 @@ def _write_response_error_diagnostic(
     )
     serialized = json.dumps(
         diagnostic, indent=2, ensure_ascii=False, allow_nan=False
-    ) + "\\n"
+    ) + "\n"
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{target.name}.", suffix=".tmp", dir=directory
     )
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\\n") as stream:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(serialized)
             stream.flush()
             os.fsync(stream.fileno())
@@ -256,7 +256,7 @@ def _observations_for_window(
     observations: list[FrameObservation] = []
     seen: set[tuple[int, int]] = set()
     for interaction in interactions:
-        assessments = interaction.payload.get("frame_assessments", [])
+        assessments = (interaction.payload or {}).get("frame_assessments", [])
         if not isinstance(assessments, list):
             continue
         frames = interaction.window.frames
