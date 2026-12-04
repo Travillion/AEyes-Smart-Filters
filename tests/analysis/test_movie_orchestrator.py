@@ -62,13 +62,21 @@ def _config(tmp_path, **overrides):
 
 
 def _patch_pipeline(monkeypatch, captured):
-    def fake_sampler(path, time_range, sample_rate, decoder):
-        captured["sampler"] = (path, time_range, sample_rate, decoder)
+    def fake_metadata_sampler(path, schedule, decoder):
+        captured["metadata_sampler"] = (path, schedule, decoder)
         return iter(())
 
     def fake_windows(frames, movie_duration, window_seconds, overlap_seconds, **kwargs):
         captured["windows"] = (
             frames, movie_duration, window_seconds, overlap_seconds, kwargs
+        )
+        return iter(())
+
+    def fake_selective_windows(
+        path, metadata_windows, *, decoder, image_budget, max_images_per_batch
+    ):
+        captured["selective_windows"] = (
+            path, metadata_windows, decoder, image_budget, max_images_per_batch
         )
         return iter(())
 
@@ -92,8 +100,15 @@ def _patch_pipeline(monkeypatch, captured):
             windows=tuple(completed), findings=(), candidates=(), observations=()
         )
 
-    monkeypatch.setattr("aeyes.analysis.movie_orchestrator.iter_sampled_frames", fake_sampler)
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator.iter_scheduled_frame_metadata",
+        fake_metadata_sampler,
+    )
     monkeypatch.setattr("aeyes.analysis.movie_orchestrator.iter_analysis_windows", fake_windows)
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator.iter_selective_analysis_windows",
+        fake_selective_windows,
+    )
     monkeypatch.setattr(
         "aeyes.analysis.movie_orchestrator.analyze_windows_iteratively_with_artifacts",
         fake_analysis,
@@ -113,12 +128,20 @@ def test_movie_orchestrator_defaults_to_full_movie_range(tmp_path, monkeypatch):
 
     result = analyze_movie_pass1(source, object(), object(), _config(tmp_path))
 
-    sampled_path, time_range, rate, decoder = captured["sampler"]
+    sampled_path, schedule, decoder = captured["metadata_sampler"]
     assert sampled_path == source.resolve()
-    assert time_range.start == Decimal(0)
-    assert time_range.end == Decimal("30")
-    assert rate == 6
+    assert schedule.time_range.start == Decimal(0)
+    assert schedule.time_range.end == Decimal("30")
+    assert len(schedule.targets) == 180
     assert decoder == "d3d11va"
+    selective_path, metadata_windows, selective_decoder, image_budget, batch_limit = (
+        captured["selective_windows"]
+    )
+    assert selective_path == source.resolve()
+    assert metadata_windows == ()
+    assert selective_decoder == "d3d11va"
+    assert image_budget == 12
+    assert batch_limit == 32
     _, duration, window_seconds, overlap_seconds, bounds = captured["windows"]
     assert duration == Decimal("30")
     assert window_seconds == Decimal("15")
@@ -169,8 +192,8 @@ def test_movie_orchestrator_samples_only_selected_range_without_rebasing(
         progress_callback=lambda *args: progress.append(args),
     )
 
-    _, sampled_range, _, _ = captured["sampler"]
-    assert (sampled_range.start, sampled_range.end) == (
+    _, sampled_schedule, _ = captured["metadata_sampler"]
+    assert (sampled_schedule.time_range.start, sampled_schedule.time_range.end) == (
         Decimal("2380"), Decimal("2410")
     )
     _, _, _, _, bounds = captured["windows"]
