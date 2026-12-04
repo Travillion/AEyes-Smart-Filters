@@ -4,13 +4,10 @@ This module deliberately does not alter the production movie-analysis path.
 """
 from __future__ import annotations
 
-from dataclasses import replace
 from collections.abc import Iterable
+from dataclasses import replace
 
-from aeyes.analysis.sampling_plan import (
-    FrameKey,
-    SelectiveTransferPlan,
-)
+from aeyes.analysis.sampling_plan import FrameKey, SelectiveTransferPlan
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
 
@@ -22,6 +19,7 @@ def frame_key(frame: SampledFrame) -> FrameKey:
 
 def route_planned_frames(
     plan: SelectiveTransferPlan,
+    metadata_windows: tuple[AnalysisWindow, ...],
     frames: Iterable[SampledFrame],
 ) -> tuple[AnalysisWindow[SampledFrame], ...]:
     """Validate a selective image pass and route frames back to their windows.
@@ -31,6 +29,8 @@ def route_planned_frames(
     that source frame. Per-window indices are reset to match the existing
     iterative-pipeline input convention.
     """
+    if len(metadata_windows) != len(plan.windows):
+        raise ValueError("Metadata windows do not match the transfer plan.")
     expected = {item.key: item for item in plan.frames}
     by_key: dict[FrameKey, SampledFrame] = {}
 
@@ -54,7 +54,9 @@ def route_planned_frames(
         )
 
     routed = []
-    for selection, metadata_window in zip(plan.windows, plan._window_metadata):
+    for selection, metadata_window in zip(plan.windows, metadata_windows):
+        if selection.window_index != metadata_window.index:
+            raise ValueError("Metadata window order does not match the transfer plan.")
         routed_frames = tuple(
             replace(by_key[key], index=index)
             for index, key in enumerate(selection.frame_keys)
