@@ -1,4 +1,5 @@
 from decimal import Decimal
+import json
 from fractions import Fraction
 
 import numpy as np
@@ -245,3 +246,39 @@ def test_artifact_runner_releases_captured_rgb_frames_after_each_window(
     assert recordings
     assert all(not recording.interactions for recording in recordings)
     assert len(list(tmp_path.glob("window-*.json"))) == 2
+
+
+
+def test_artifact_runner_saves_raw_response_and_frame_context_on_validation_error(tmp_path):
+    window = _window()
+    assessments = _assessments(12)
+    assessments[7]["assessment"] = "maybe"
+    raw_response = json.dumps({
+        "decision": "complete",
+        "frame_assessments": assessments,
+        "findings": [],
+    })
+    analyzer = _Analyzer([raw_response])
+
+    with pytest.raises(Exception, match="Frame 7 has invalid assessment value 'maybe'"):
+        analyze_windows_iteratively_with_artifacts(
+            [window], analyzer, _Provider(), _config(tmp_path)
+        )
+
+    diagnostic_path = (
+        tmp_path / "diagnostics" /
+        "window-000000-round-00-response-error.json"
+    )
+    diagnostic = json.loads(diagnostic_path.read_text(encoding="utf-8"))
+    assert diagnostic["run_id"] == "test-run"
+    assert diagnostic["model_id"] == "gemma4:12b"
+    assert diagnostic["window"]["index"] == 0
+    assert diagnostic["window"]["request_round"] == 0
+    assert diagnostic["error"]["type"] == "AnalyzerResponseError"
+    assert "Frame 7 has invalid assessment value 'maybe'" in diagnostic["error"]["message"]
+    assert diagnostic["raw_model_response"] == raw_response
+    assert diagnostic["submitted_frames"][7]["frame_index"] == 7
+    assert diagnostic["submitted_frames"][7]["actual_timestamp"] == str(
+        window.frames[7].timestamp
+    )
+    assert not list(tmp_path.glob("window-*.json"))
