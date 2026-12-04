@@ -217,6 +217,7 @@ def test_movie_orchestrator_manifest_matches_final_window_ownership(
         lambda path, ffprobe_path=None: media,
     )
     _patch_pipeline(monkeypatch, captured)
+    progress = []
 
     result = analyze_movie_pass1(
         source,
@@ -227,6 +228,7 @@ def test_movie_orchestrator_manifest_matches_final_window_ownership(
             start_seconds=Decimal("60"),
             end_seconds=range_end,
         ),
+        progress_callback=lambda *args: progress.append(args),
     )
 
     manifest = json.loads(
@@ -240,6 +242,10 @@ def test_movie_orchestrator_manifest_matches_final_window_ownership(
     assert manifest["expected_window_count"] == len(expected_ranges)
     assert manifest["completed_window_count"] == len(expected_ranges)
     assert result.completed_window_count == len(expected_ranges)
+    assert progress == [
+        (index + 1, len(expected_ranges), end, range_end)
+        for index, (_, end) in enumerate(expected_ranges)
+    ]
 
 
 def test_movie_orchestrator_samples_only_selected_range_without_rebasing(
