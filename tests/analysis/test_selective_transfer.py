@@ -4,6 +4,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
+from aeyes.analysis.iterative_pipeline import analyze_windows_iteratively
 from aeyes.analysis.sampling_plan import (
     PlannedFrame,
     plan_initial_frame_transfer,
@@ -174,3 +175,65 @@ def test_selective_window_batches_are_bounded_and_preserve_overlap(
     # rather than retained in a movie-long image cache.
     assert routed[1].frames[-1].pts == routed[2].frames[0].pts
     assert routed[1].frames[-1].image is not routed[2].frames[0].image
+
+
+
+def test_iterative_lookahead_is_preserved_across_image_batch_boundaries(
+    tmp_path, monkeypatch
+):
+    windows = (
+        AnalysisWindow(
+            0, TimeRange(Decimal("0"), Decimal("3")),
+            tuple(metadata(i, str(i)) for i in (0, 1, 2)),
+        ),
+        AnalysisWindow(
+            1, TimeRange(Decimal("2"), Decimal("5")),
+            tuple(metadata(i, str(i)) for i in (2, 3, 4)),
+        ),
+        AnalysisWindow(
+            2, TimeRange(Decimal("4"), Decimal("7")),
+            tuple(metadata(i, str(i)) for i in (4, 5, 6)),
+        ),
+    )
+
+    def fake_sampler(media_path, schedule, decoder):
+        plan = plan_initial_frame_transfer(
+            windows, image_budget=2
+        )
+        return iter(
+            image(item, index) for index, item in enumerate(plan.frames)
+            if Fraction(item.timestamp) in schedule.targets
+        )
+
+    monkeypatch.setattr(
+        "aeyes.analysis.selective_transfer.iter_scheduled_frames",
+        fake_sampler,
+    )
+
+    class Analyzer:
+        def __init__(self):
+            self.contexts = []
+
+        def analyze(self, window, context):
+            self.contexts.append((window.index, context))
+            return {"decision": "complete", "findings": []}
+
+    class Provider:
+        def extract(self, window, request):
+            raise AssertionError("No follow-up extraction is expected.")
+
+    analyzer = Analyzer()
+    image_windows = iter_selective_analysis_windows(
+        tmp_path / "movie.mkv",
+        windows,
+        decoder="software",
+        image_budget=2,
+        max_images_per_batch=3,
+    )
+    result = analyze_windows_iteratively(image_windows, analyzer, Provider())
+
+    assert len(result.windows) == 3
+    assert [(index, context.has_successor) for index, context in analyzer.contexts] == [
+        (0, True), (1, True), (2, False)
+    ]
+    assert analyzer.contexts[1][1].primary_region_end == Decimal("4")
