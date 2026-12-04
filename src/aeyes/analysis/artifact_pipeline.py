@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
@@ -18,6 +20,7 @@ from aeyes.analysis.artifacts import (
     write_window_artifact,
 )
 from aeyes.analysis.iterative_pipeline import IterativePipelineResult, WindowAnalysisResult, analyze_windows_iteratively
+from aeyes.analysis.response import AnalyzerResponseError
 from aeyes.analysis.cutsheet import write_window_cutsheet
 from aeyes.analysis.iterative_protocol import AdditionalFrameProvider, IterativeAnalysisContext, IterativeAnalyzer
 from aeyes.analysis.windows import AnalysisWindow
@@ -45,7 +48,7 @@ class _CapturedInteraction:
     window: AnalysisWindow
     context: IterativeAnalysisContext
     raw_response: str
-    payload: Mapping[str, Any]
+    payload: Mapping[str, Any] | None
 
 
 class _RecordingAnalyzer:
@@ -61,14 +64,18 @@ class _RecordingAnalyzer:
         response = self._analyzer.analyze(window, context)
         if isinstance(response, str):
             raw_response = response
-            payload = json.loads(response)
+            try:
+                payload = json.loads(response)
+            except json.JSONDecodeError:
+                # Keep malformed model output available for the failure diagnostic.
+                payload = None
         elif isinstance(response, Mapping):
             payload = dict(response)
             raw_response = json.dumps(payload, ensure_ascii=False, allow_nan=False, sort_keys=True)
         else:
             raise TypeError("Iterative analyzer must return a JSON string or mapping.")
         if not isinstance(payload, Mapping):
-            raise ValueError("Iterative analyzer response must be a JSON object.")
+            payload = None
         self.interactions.append(_CapturedInteraction(window, context, raw_response, payload))
         return response
 
@@ -121,7 +128,7 @@ def analyze_windows_iteratively_with_artifacts(
                     ],
                 },
                 raw_response=item.raw_response,
-                parsed_response=dict(item.payload),
+                parsed_response=dict(item.payload or {}),
                 remaining_image_budget=item.context.remaining_image_budget,
             )
             for item in captured
@@ -155,12 +162,91 @@ def analyze_windows_iteratively_with_artifacts(
             if item.window.index != window_result.window_index
         ]
 
-    return analyze_windows_iteratively(
-        windows,
-        recording,
-        frame_provider,
-        on_window_complete=persist_completed_window,
+    try:
+        return analyze_windows_iteratively(
+            windows,
+            recording,
+            frame_provider,
+            on_window_complete=persist_completed_window,
+        )
+    except AnalyzerResponseError as exc:
+        if recording.interactions:
+            try:
+                _write_response_error_diagnostic(
+                    config, recording.interactions[-1], exc
+                )
+            except Exception as diagnostic_error:
+                exc.add_note(
+                    "The raw model response diagnostic could not be saved: "
+                    f"{type(diagnostic_error).__name__}: {diagnostic_error}"
+                )
+        raise
+
+
+def _write_response_error_diagnostic(
+    config: ArtifactRunConfig,
+    interaction: _CapturedInteraction,
+    error: AnalyzerResponseError,
+) -> Path:
+    """Persist the exact model turn and submitted-frame metadata when validation fails."""
+    window = interaction.window
+    context = interaction.context
+    diagnostic = {
+        "schema_version": "1.0.0",
+        "run_id": config.run_id,
+        "model_id": config.processing.model_id,
+        "window": {
+            "index": window.index,
+            "start_seconds": str(window.start),
+            "end_seconds": str(window.end),
+            "request_round": context.request_round,
+        },
+        "request_context": {
+            "primary_region_end": str(context.primary_region_end),
+            "has_successor": context.has_successor,
+            "remaining_image_budget": context.remaining_image_budget,
+        },
+        "submitted_frames": [
+            {
+                "frame_index": index,
+                "requested_timestamp": str(frame.requested_timestamp),
+                "actual_timestamp": str(frame.timestamp),
+                "pts": frame.pts,
+                "time_base_numerator": Fraction(frame.time_base).numerator,
+                "time_base_denominator": Fraction(frame.time_base).denominator,
+                "width": frame.width,
+                "height": frame.height,
+            }
+            for index, frame in enumerate(window.frames)
+        ],
+        "error": {
+            "type": type(error).__name__,
+            "message": str(error),
+        },
+        "raw_model_response": interaction.raw_response,
+    }
+    directory = config.output_directory / "diagnostics"
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / (
+        f"window-{window.index:06d}-round-{context.request_round:02d}-response-error.json"
     )
+    serialized = json.dumps(
+        diagnostic, indent=2, ensure_ascii=False, allow_nan=False
+    ) + "\\n"
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".tmp", dir=directory
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\\n") as stream:
+            stream.write(serialized)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_name, target)
+    finally:
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)
+    return target
+
 
 def _observations_for_window(
     interactions: list[_CapturedInteraction],
