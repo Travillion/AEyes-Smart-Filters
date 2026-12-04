@@ -4,14 +4,20 @@ from collections import deque
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Generic, TypeVar
+from typing import Generic, Protocol, TypeVar
 
 from aeyes.video.timestamps import TimeRange, parse_timestamp
 
 DEFAULT_WINDOW_SECONDS = Decimal("15")
 DEFAULT_OVERLAP_SECONDS = Decimal("3")
 
-FrameT = TypeVar("FrameT")
+class TimestampedFrame(Protocol):
+    """Minimal frame contract required for window grouping."""
+
+    timestamp: Decimal
+
+
+FrameT = TypeVar("FrameT", bound=TimestampedFrame)
 
 
 @dataclass(frozen=True)
