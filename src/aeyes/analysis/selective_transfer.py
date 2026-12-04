@@ -1,15 +1,16 @@
-"""Routing helpers for the isolated selective-transfer prototype.
-
-This module deliberately does not alter the production movie-analysis path.
-"""
+"""Plan, decode, and route bounded initial-image batches for Pass 1."""
 from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import replace
 
-from aeyes.analysis.sampling_plan import FrameKey, SelectiveTransferPlan
+from aeyes.analysis.sampling_plan import (
+    FrameKey,
+    SelectiveTransferPlan,
+    plan_initial_frame_transfer,
+)
 from aeyes.analysis.windows import AnalysisWindow
-from aeyes.video.sampler import SampledFrame
+from aeyes.video.sampler import SampledFrame, iter_scheduled_frames
 
 
 def frame_key(frame: SampledFrame) -> FrameKey:
@@ -69,3 +70,74 @@ def route_planned_frames(
             )
         )
     return tuple(routed)
+
+
+
+DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH = 32
+
+
+def iter_selective_analysis_windows(
+    media_path,
+    metadata_windows: Iterable[AnalysisWindow],
+    *,
+    decoder: str,
+    image_budget: int,
+    max_images_per_batch: int = DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
+):
+    """Yield image-bearing windows from bounded, chronological transfer batches.
+
+    Metadata for the full analysis range is inexpensive to retain. Pixel data
+    is not: each batch plans the exact existing per-window initial selections,
+    transfers their deduplicated source frames once, routes them back to their
+    windows, and releases the batch before loading the next one.
+
+    The limit is intentionally lower than the D3D11VA expression limit. It
+    bounds temporary NUT output and resident RGB image memory for long movies.
+    """
+    if (
+        isinstance(max_images_per_batch, bool)
+        or not isinstance(max_images_per_batch, int)
+        or max_images_per_batch < 1
+    ):
+        raise ValueError("Maximum initial images per batch must be a positive integer.")
+
+    batch = []
+    batch_plan = None
+
+    def load_batch(windows, plan):
+        images = tuple(iter_scheduled_frames(media_path, plan.schedule, decoder=decoder))
+        return route_planned_frames(plan, tuple(windows), images)
+
+    for window in metadata_windows:
+        candidate = (*batch, window)
+        candidate_plan = plan_initial_frame_transfer(
+            candidate, image_budget=image_budget
+        )
+        if len(candidate_plan.frames) > max_images_per_batch:
+            if not batch or batch_plan is None:
+                raise ValueError(
+                    f"One analysis window requires more than {max_images_per_batch} "
+                    "initial images; increase the batch limit."
+                )
+            routed = load_batch(batch, batch_plan)
+            for routed_window in routed:
+                yield routed_window
+            del routed
+            batch = [window]
+            batch_plan = plan_initial_frame_transfer(
+                batch, image_budget=image_budget
+            )
+            if len(batch_plan.frames) > max_images_per_batch:
+                raise ValueError(
+                    f"One analysis window requires {len(batch_plan.frames)} initial "
+                    f"images, exceeding the batch limit of {max_images_per_batch}."
+                )
+        else:
+            batch.append(window)
+            batch_plan = candidate_plan
+
+    if batch and batch_plan is not None:
+        routed = load_batch(batch, batch_plan)
+        for routed_window in routed:
+            yield routed_window
+        del routed
