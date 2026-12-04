@@ -32,6 +32,7 @@ class PlannedFrame:
     """Metadata for one unique source frame required by at least one window."""
 
     key: FrameKey
+    requested_timestamp: Decimal
     timestamp: Decimal
     width: int
     height: int
@@ -127,6 +128,7 @@ def plan_initial_frame_transfer(
             key = _frame_key(frame)
             planned = PlannedFrame(
                 key=key,
+                requested_timestamp=frame.requested_timestamp,
                 timestamp=frame.timestamp,
                 width=frame.width,
                 height=frame.height,
