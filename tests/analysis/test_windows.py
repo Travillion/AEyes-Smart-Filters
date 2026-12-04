@@ -45,6 +45,39 @@ def test_windows_cover_movie_with_configured_overlap():
     ]
 
 
+@pytest.mark.parametrize(
+    ("range_end", "expected"),
+    [
+        (
+            "87",
+            [(Decimal("60"), Decimal("75")), (Decimal("72"), Decimal("87"))],
+        ),
+        (
+            "86",
+            [
+                (Decimal("60"), Decimal("75")),
+                (Decimal("72"), Decimal("86")),
+            ],
+        ),
+    ],
+)
+def test_window_reaching_range_end_is_final_without_redundant_successor(
+    range_end, expected
+):
+    windows = list(
+        iter_analysis_windows(
+            [],
+            movie_duration=100,
+            window_seconds=15,
+            overlap_seconds=3,
+            start_seconds=60,
+            end_seconds=range_end,
+        )
+    )
+
+    assert [(window.start, window.end) for window in windows] == expected
+
+
 def test_selected_range_windows_keep_original_movie_timestamps():
     frames = [make_frame(index, str(index * 3)) for index in range(800, 810)]
 
