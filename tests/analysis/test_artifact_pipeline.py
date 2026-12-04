@@ -200,3 +200,48 @@ def test_artifact_write_failure_does_not_mark_window_complete(tmp_path, monkeypa
 
     assert callback_calls == []
     assert list(tmp_path.glob("window-*.json")) == []
+
+
+
+def test_artifact_runner_releases_captured_rgb_frames_after_each_window(
+    tmp_path, monkeypatch
+):
+    from aeyes.analysis.artifact_pipeline import _RecordingAnalyzer
+
+    first = _window()
+    second_frames = tuple(
+        _frame(index + 12, str(Decimal("12.1") + Decimal(index) / 2))
+        for index in range(12)
+    )
+    second = AnalysisWindow(
+        1, TimeRange(Decimal("12"), Decimal("27")), second_frames
+    )
+    recordings = []
+    original_analyze = _RecordingAnalyzer.analyze
+
+    def capture_recording(self, window, context):
+        recordings.append(self)
+        return original_analyze(self, window, context)
+
+    monkeypatch.setattr(_RecordingAnalyzer, "analyze", capture_recording)
+    responses = [
+        {
+            "decision": "complete",
+            "frame_assessments": _assessments(12),
+            "findings": [],
+        },
+        {
+            "decision": "complete",
+            "frame_assessments": _assessments(12),
+            "findings": [],
+        },
+    ]
+
+    result = analyze_windows_iteratively_with_artifacts(
+        (first, second), _Analyzer(responses), _Provider(), _config(tmp_path)
+    )
+
+    assert len(result.windows) == 2
+    assert recordings
+    assert all(not recording.interactions for recording in recordings)
+    assert len(list(tmp_path.glob("window-*.json"))) == 2
