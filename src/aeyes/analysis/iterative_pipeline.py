@@ -121,9 +121,30 @@ def analyze_windows_iteratively(
                 key = (item[1], item[2], item[4].timestamp)
                 if all((old[1], old[2], old[4].timestamp) != key for old in unresolved_suspicious):
                     unresolved_suspicious.append(item)
+
+            # Some vision-model responses omit the required empty findings list
+            # even after explicitly assessing every supplied frame. Normalize
+            # only an unambiguous clean completion: full frame-assessment
+            # validation has already run above, and every assessment must be
+            # clear/context_only (never qualifying or suspicious).
+            payload = json.loads(raw_response) if isinstance(raw_response, str) else raw_response
+            if (
+                isinstance(payload, Mapping)
+                and payload.get("decision") == AnalysisDecision.COMPLETE.value
+                and "findings" not in payload
+                and not suspicious
+                and isinstance(payload.get("frame_assessments"), list)
+                and all(
+                    isinstance(item, Mapping)
+                    and item.get("assessment") in {"clear", "context_only"}
+                    for item in payload["frame_assessments"]
+                )
+            ):
+                payload = {**payload, "findings": []}
+
             try:
                 parsed = parse_iterative_analyzer_response(
-                    raw_response,
+                    payload,
                     submitted_window,
                     primary_region_end=primary_end,
                     has_successor=has_successor,
