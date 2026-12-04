@@ -27,7 +27,10 @@ from aeyes.analysis.selective_transfer import route_planned_frames
 from aeyes.analysis.windows import iter_analysis_windows
 from aeyes.video.d3d11va_metadata import iter_d3d11va_scheduled_frame_metadata
 from aeyes.video.probe import probe_media
-from aeyes.video.sampler import iter_scheduled_frames
+from aeyes.video.sampler import (
+    MAX_EXPLICIT_D3D11VA_TARGETS,
+    iter_scheduled_frames,
+)
 from aeyes.video.sampling import UniformFpsPolicy
 from aeyes.video.timestamps import TimeRange
 
@@ -64,8 +67,25 @@ def main() -> int:
     time_range = TimeRange(args.start, end)
     candidate_schedule = UniformFpsPolicy(args.sample_rate).build_schedule(time_range)
 
+    video_info = info.primary_video
     report = {
         "media": str(media),
+        "source": {
+            "duration_seconds": str(info.duration),
+            "primary_video": None if video_info is None else {
+                "stream_index": video_info.index,
+                "codec": video_info.codec,
+                "width": video_info.width,
+                "height": video_info.height,
+                "frame_rate": str(video_info.frame_rate) if video_info.frame_rate else None,
+                "pixel_format": video_info.pixel_format,
+                "color_transfer": video_info.color_transfer,
+                "color_primaries": video_info.color_primaries,
+                "color_space": video_info.color_space,
+                "bits_per_raw_sample": video_info.bits_per_raw_sample,
+                "is_hdr": video_info.is_hdr,
+            },
+        },
         "environment": {
             "platform": platform.platform(),
             "d3d11va_adapter": "Intel D3D11VA (vendor_id=0x8086)",
@@ -79,6 +99,7 @@ def main() -> int:
             "overlap_seconds": str(args.overlap_seconds),
             "image_budget": args.image_budget,
             "candidate_count": len(candidate_schedule.targets),
+            "max_selective_schedule_targets": MAX_EXPLICIT_D3D11VA_TARGETS,
         },
     }
 
@@ -121,6 +142,17 @@ def main() -> int:
         plan = plan_initial_frame_transfer(
             metadata_windows, image_budget=args.image_budget
         )
+        report["configuration"]["analysis_window_count"] = len(metadata_windows)
+        report["configuration"]["selective_schedule_target_count"] = len(
+            plan.schedule.targets
+        )
+        if len(plan.schedule.targets) > MAX_EXPLICIT_D3D11VA_TARGETS:
+            raise ValueError(
+                "The selective image schedule contains "
+                f"{len(plan.schedule.targets)} targets, exceeding the current "
+                f"D3D11VA limit of {MAX_EXPLICIT_D3D11VA_TARGETS}. "
+                "Use a shorter range or implement bounded schedule chunking."
+            )
 
         started = time.perf_counter()
         selected_images = tuple(iter_scheduled_frames(
