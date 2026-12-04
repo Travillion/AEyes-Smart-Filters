@@ -15,6 +15,7 @@ from aeyes.video.sampler import (
     _sampling_target,
     _schedule_selection_expression,
     iter_sampled_frames,
+    iter_scheduled_frame_metadata,
     iter_scheduled_frames,
 )
 from aeyes.video.normalization import FrameNormalizer
@@ -422,3 +423,54 @@ def test_vc1_d3d11va_requests_extra_hardware_frames(codec):
 @pytest.mark.parametrize("codec", ["h264", "hevc", "mpeg2video", None, ""])
 def test_other_codecs_keep_default_d3d11va_frame_allocation(codec):
     assert _d3d11va_decoder_options(codec) == []
+
+
+
+def test_metadata_prepass_matches_software_sampling_without_normalization(
+    sample_video, monkeypatch
+):
+    schedule = UniformFpsPolicy(6).build_schedule(
+        TimeRange(Decimal("0.25"), Decimal("4.25"))
+    )
+    reference = list(
+        iter_scheduled_frames(sample_video, schedule, decoder="software")
+    )
+
+    def fail_if_normalized(*args, **kwargs):
+        raise AssertionError("Metadata-only prepass must not normalize pixels.")
+
+    monkeypatch.setattr(
+        "aeyes.video.sampler.normalize_selected_frames",
+        fail_if_normalized,
+    )
+    metadata = list(
+        iter_scheduled_frame_metadata(
+            sample_video, schedule, decoder="software"
+        )
+    )
+
+    assert len(metadata) == len(reference)
+    assert all(not hasattr(frame, "image") for frame in metadata)
+    assert [
+        (
+            frame.index,
+            frame.requested_timestamp,
+            frame.timestamp,
+            frame.pts,
+            frame.time_base,
+            frame.width,
+            frame.height,
+        )
+        for frame in metadata
+    ] == [
+        (
+            frame.index,
+            frame.requested_timestamp,
+            frame.timestamp,
+            frame.pts,
+            frame.time_base,
+            frame.width,
+            frame.height,
+        )
+        for frame in reference
+    ]
