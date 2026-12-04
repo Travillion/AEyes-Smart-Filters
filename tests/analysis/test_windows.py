@@ -53,10 +53,11 @@ def test_windows_cover_movie_with_configured_overlap():
             [(Decimal("60"), Decimal("75")), (Decimal("72"), Decimal("87"))],
         ),
         (
-            "86",
+            "88",
             [
                 (Decimal("60"), Decimal("75")),
-                (Decimal("72"), Decimal("86")),
+                (Decimal("72"), Decimal("87")),
+                (Decimal("84"), Decimal("88")),
             ],
         ),
     ],
