@@ -19,7 +19,7 @@ import subprocess
 import time
 
 from aeyes.video.d3d11va_metadata import iter_d3d11va_scheduled_frame_metadata
-from aeyes.video.sampler import iter_scheduled_frames
+from aeyes.video.sampler import iter_scheduled_frame_metadata, iter_scheduled_frames
 from aeyes.video.sampling import UniformFpsPolicy
 from aeyes.video.timestamps import TimeRange
 
@@ -69,10 +69,17 @@ def main() -> int:
     software_seconds = time.perf_counter() - started
 
     started = time.perf_counter()
+    software_metadata = list(iter_scheduled_frame_metadata(
+        media, schedule, decoder="software"
+    ))
+    software_metadata_seconds = time.perf_counter() - started
+
+    started = time.perf_counter()
     metadata = list(iter_d3d11va_scheduled_frame_metadata(media, schedule))
     metadata_seconds = time.perf_counter() - started
 
     expected = [signature(frame) for frame in software]
+    software_metadata_signatures = [signature(frame) for frame in software_metadata]
     actual = [signature(frame) for frame in metadata]
     mismatches = []
     if len(expected) != len(actual):
@@ -106,6 +113,12 @@ def main() -> int:
             "frame_count": len(software),
             "elapsed_seconds": software_seconds,
         },
+        "software_metadata_prepass": {
+            "frame_count": len(software_metadata),
+            "elapsed_seconds": software_metadata_seconds,
+            "rgb_downloads": 0,
+            "normalization": False,
+        },
         "d3d11va_metadata": {
             "frame_count": len(metadata),
             "elapsed_seconds": metadata_seconds,
@@ -119,8 +132,12 @@ def main() -> int:
     output = args.output.expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print(f"Software frames: {len(software)} ({software_seconds:.3f}s)")
-    print(f"D3D11VA metadata frames: {len(metadata)} ({metadata_seconds:.3f}s)")
+    print(f"Software image sampling: {len(software)} ({software_seconds:.3f}s)")
+    print(
+        f"Software metadata prepass: {len(software_metadata)} "
+        f"({software_metadata_seconds:.3f}s)"
+    )
+    print(f"D3D11VA metadata prepass: {len(metadata)} ({metadata_seconds:.3f}s)")
     print(f"Exact source-frame metadata parity: {'PASS' if not mismatches else 'FAIL'}")
     print(f"Report: {output}")
     return 0 if not mismatches else 1
