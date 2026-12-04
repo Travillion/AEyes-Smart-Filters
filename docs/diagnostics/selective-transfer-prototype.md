@@ -69,10 +69,8 @@ frame metadata parity with software sampling:
 ### Selective-transfer benchmark
 
 The historical results below compare the existing all-candidate image pass
-with metadata discovery plus one selective image pass. They are from the Intel
-D3D11VA adapter and do not establish NVIDIA NVDEC behavior. The benchmark tool
-has since been updated to use the production 32-image batching helper; rerun
-it to measure that exact bounded-batch implementation.
+with metadata discovery plus one unbatched selective image pass. They are from
+the Intel D3D11VA adapter and do not establish NVIDIA NVDEC behavior.
 
 | Source | Range | Baseline | Metadata + selective images | Time saved | RGB payload saved |
 |---|---:|---:|---:|---:|---:|
@@ -80,20 +78,33 @@ it to measure that exact bounded-batch implementation.
 | Jaws 4K HDR | 30s | 20.42s | 8.68s | 57.52% | 81.67% |
 | Deja Vu VC-1 SDR | 120s | 20.86s | 8.60s | 58.78% | 85.69% |
 
-All three diagnostics reported exact per-window source PTS/time-base parity.
-The Deja Vu run selected 103 unique images across ten windows from 720
-candidate timestamps.
+The production bounded-batch implementation was then benchmarked on the same
+120-second Deja Vu VC-1 range:
 
-The RGB payload figures describe normalized RGB image memory, not exact raw
-YUV bytes transferred by `hwdownload`.
+| Path | Elapsed time | Normalized RGB payload |
+|---|---:|---:|
+| Existing all-candidate path | 20.983s | 4.48 GB |
+| Production selective batches (32-image limit) | 10.367s | 672 MB |
+| Improvement | **50.59% faster** | **85.00% less** |
+
+The production run processed 720 metadata candidates, planned 103 unique
+initial images across ten windows, and actually transferred 108 images. The
+five additional transfers are batch-boundary duplicates. All ten windows
+selected the exact same source PTS/time-base identities as the baseline, with
+12 initial images per window. Metadata discovery took 3.372s and the batched
+image pass took 6.995s.
+
+All diagnostics reported exact per-window source PTS/time-base parity. The
+RGB payload figures describe normalized RGB image memory, not exact raw YUV
+bytes transferred by `hwdownload`.
 
 ## Limitations and remaining validation
 
 - Hardware validation currently covers Intel D3D11VA, not NVIDIA NVDEC.
-- The historical local benchmarks validate the unbatched prototype's schedule
-  sizes and parity; they do not measure production batch overhead. The current
-  benchmark tool now exercises the production batching helper, but its updated
-  results are still pending, especially over a complete feature-length movie.
+- The production 32-image batching strategy has now been benchmarked over a
+  120-second VC-1 range with exact per-window source-frame parity and a 50.59%
+  end-to-end time reduction. A complete feature-length movie run remains
+  necessary to measure cumulative metadata-pass and batch-startup costs.
 - Cross-batch overlap can cause a small number of selected frames to be
   transferred again at batch boundaries.
 - Production runs configured with the software decoder retain the established
