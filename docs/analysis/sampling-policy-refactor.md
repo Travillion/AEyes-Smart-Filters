@@ -77,13 +77,13 @@ The decoder/transfer layer should not need to know whether a schedule came from 
 
 ### Slice 4 — Selective transfer and bounded Pass 1 integration (implemented; production validation pending)
 
-- Add a router that verifies every planned source-frame identity, timestamp, and dimension before routing images to their original windows. Shared images are reused by overlapping windows within a batch.
+- Add a router that verifies every planned source-frame identity, timestamp, and dimension before routing images to their original windows. It restores the original candidate requested timestamp after the image pass, preserving requested-to-actual timestamp provenance. Shared images are reused by overlapping windows within a batch.
 - Integrate metadata discovery and selective image transfer into `analyze_movie_pass1()`. The existing candidate rate, window membership, 12-image selector, iterative follow-up behavior, model inputs, and artifact formats remain unchanged.
 - Bound image batches to 32 unique selected frames. The metadata-only window plan is retained for the analysis range; image batches are loaded and analyzed chronologically, with the iterative pipeline's one-window lookahead preserved across batch boundaries.
 - Release the artifact recorder's captured RGB-frame references after each window's artifact, cutsheet, and completion callback succeed.
 - Local end-to-end diagnostics reported exact per-window source PTS/time-base parity and 37.84% to 58.78% faster execution on the tested Intel D3D11VA clips. These benchmark runs did not yet exercise the production 32-image batching strategy over a complete feature-length movie.
 - Cross-batch overlap may cause a small number of shared source frames to be transferred again at a batch boundary. This is an intentional bounded-memory tradeoff.
-- The software path is supported through the same metadata/planning/routing contract but requires its own end-to-end performance validation.
+- Production runs configured for the software decoder retain the established one-pass all-candidate path. The software metadata/planning/routing APIs remain available, but are not enabled in production until their end-to-end performance tradeoff is validated.
 - The software and D3D11VA normalization paths can differ in RGB values; this change guarantees source-frame identity parity, not cross-decoder RGB hash parity.
 
 ## Non-goals for this refactor
