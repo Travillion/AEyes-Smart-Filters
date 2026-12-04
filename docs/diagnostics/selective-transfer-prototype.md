@@ -98,6 +98,31 @@ performance gate: if the metadata pass plus second decode is not faster than
 the baseline, the optimization should not be promoted merely because it
 transfers fewer RGB images.
 
+
+### Longer VC-1 validation
+
+The Deja Vu source provides the additional VC-1 codec coverage missing from
+the Ant-Man and Jaws benchmarks. Use a two-minute range beginning at the
+previously exercised Deja Vu timestamp. At 6 FPS this produces 720 candidate
+timestamps and ten overlapping 15-second analysis windows (3-second overlap).
+The selected, deduplicated image schedule should remain below the current
+128-target D3D11VA limit; the benchmark now records both the planned target
+count and the configured limit, and fails with a clear message if the limit
+would be exceeded.
+
+Before interpreting the result, confirm the report identifies the primary
+video codec as `vc1`. The report also records resolution, pixel format,
+frame rate, color metadata, HDR status, and source duration.
+
+```powershell
+python tools/benchmark_selective_transfer.py "E:\\Movies\\Deja Vu\\Deja Vu.mkv" --start 2386.5505 --duration 120 --sample-rate 6 --window-seconds 15 --overlap-seconds 3 --image-budget 12 --output artifacts/selective-transfer-benchmark/deja-vu-vc1-120s.json
+```
+
+This remains a diagnostic of the Intel D3D11VA path. VC-1-specific decoder
+surface configuration is already shared by the metadata and image passes.
+The test does not establish NVIDIA behavior or whole-movie schedule
+scalability.
+
 ## Interpretation
 
 The prior metadata-only experiment showed exact source-frame metadata parity
