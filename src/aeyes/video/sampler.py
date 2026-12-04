@@ -14,7 +14,11 @@ import numpy as np
 from numpy.typing import NDArray
 
 from aeyes.video.ffmpeg_normalization import normalize_selected_frames
-from aeyes.video.sampling import SUPPORTED_SAMPLE_RATES, UniformFpsPolicy
+from aeyes.video.sampling import (
+    SUPPORTED_SAMPLE_RATES,
+    SamplingSchedule,
+    UniformFpsPolicy,
+)
 from aeyes.video.timestamps import TimeRange
 
 NORMALIZATION_BATCH_SIZE = 120
@@ -109,10 +113,9 @@ def _normalize_sample_batch(
         )
 
 
-def _iter_pyav_sampled_frames(
+def _iter_pyav_scheduled_frames(
     media_path: str | Path,
-    time_range: TimeRange,
-    sample_rate: int,
+    schedule: SamplingSchedule,
 ) -> Iterator[SampledFrame]:
     """
     Decode frames at regular requested intervals within a movie range.
@@ -120,11 +123,7 @@ def _iter_pyav_sampled_frames(
     PyAV owns source decoding and timestamp selection. Selected source-format
     frames are normalized in bounded batches by the standalone FFmpeg helper.
     """
-    if isinstance(sample_rate, bool) or sample_rate not in SUPPORTED_SAMPLE_RATES:
-        raise ValueError(
-            f"Unsupported sample rate: {sample_rate}. Choose one of {SUPPORTED_SAMPLE_RATES}."
-        )
-
+    time_range = schedule.time_range
     source = Path(media_path).expanduser().resolve()
     if not source.is_file():
         raise FileNotFoundError(f"Media file not found: {source}")
@@ -139,7 +138,6 @@ def _iter_pyav_sampled_frames(
     batch_frames: list[av.VideoFrame] = []
     batch_metadata: list[tuple[Decimal, Decimal, int, Fraction]] = []
     sample_index = 0
-    schedule = UniformFpsPolicy(sample_rate).build_schedule(time_range)
     target_index = 0
 
     with av.open(str(source), mode="r") as container:
@@ -213,6 +211,16 @@ def _iter_pyav_sampled_frames(
             is_hdr=is_hdr,
             first_index=sample_index,
         )
+
+
+def _iter_pyav_sampled_frames(
+    media_path: str | Path,
+    time_range: TimeRange,
+    sample_rate: int,
+) -> Iterator[SampledFrame]:
+    """Compatibility wrapper for the existing uniform-FPS software sampler."""
+    schedule = UniformFpsPolicy(sample_rate).build_schedule(time_range)
+    yield from _iter_pyav_scheduled_frames(media_path, schedule)
 
 
 def iter_frames_at_timestamps(
@@ -335,23 +343,76 @@ def _d3d11va_decoder_options(codec: str | None) -> list[str]:
     return []
 
 
-def _normalization_filter(
+MAX_EXPLICIT_D3D11VA_TARGETS = 128
+
+
+def _schedule_selection_expression(
+    schedule: SamplingSchedule,
+    timeline_origin: Decimal,
+) -> str:
+    """Build a bounded FFmpeg select expression for an ordered schedule."""
+    targets = tuple(
+        Fraction(target) + Fraction(timeline_origin)
+        for target in schedule.targets
+    )
+    start = Fraction(schedule.time_range.start) + Fraction(timeline_origin)
+    end = Fraction(schedule.time_range.end) + Fraction(timeline_origin)
+
+    # Keep the existing compact arithmetic expression for a range-anchored
+    # uniform grid. This preserves the proven production filter for 2/4/6/12 fps.
+    if targets[0] == start:
+        interval = (
+            targets[1] - targets[0]
+            if len(targets) > 1
+            else end - start
+        )
+        if all(
+            target == start + index * interval
+            for index, target in enumerate(targets)
+        ):
+            interval_decimal = _fraction_to_decimal(interval)
+            return (
+                f"select=gte(t\\,{_fraction_to_decimal(start)}"
+                f"+selected_n*{interval_decimal})"
+                f"*lt(t\\,{_fraction_to_decimal(end)})"
+            )
+
+    if len(targets) > MAX_EXPLICIT_D3D11VA_TARGETS:
+        raise ValueError(
+            "D3D11VA explicit schedules are currently limited to "
+            f"{MAX_EXPLICIT_D3D11VA_TARGETS} timestamps per filter. "
+            "Large irregular schedules require bounded chunking."
+        )
+
+    # selected_n advances only when a frame is selected. The nested lookup
+    # therefore asks for the first decoded frame at/after each requested time,
+    # matching the sequential software sampler without a full-movie expression.
+    target_expression = _fraction_to_decimal(targets[-1])
+    for index in range(len(targets) - 2, -1, -1):
+        target_expression = (
+            f"if(eq(selected_n\\,{index})\\,"
+            f"{_fraction_to_decimal(targets[index])}\\,"
+            f"{target_expression})"
+        )
+    return (
+        f"select=lt(selected_n\\,{len(targets)})"
+        f"*gte(t\\,{target_expression})"
+        f"*lt(t\\,{_fraction_to_decimal(end)})"
+    )
+
+
+def _normalization_filter_for_schedule(
     pixel_format: str | None,
     is_hdr: bool,
-    start: Decimal,
-    end: Decimal,
-    sample_rate: int,
+    schedule: SamplingSchedule,
+    timeline_origin: Decimal,
 ) -> str:
-    """Build the validated D3D11VA download, sampling, and SDR filter chain."""
+    """Build the D3D11VA download, schedule selection, and normalization chain."""
     source_format = (pixel_format or "").lower()
     download_format = (
         "p010le" if "10" in source_format or "12" in source_format else "nv12"
     )
-    interval = Decimal(1) / Decimal(sample_rate)
-    selection = (
-        f"select=gte(t\\,{start}+selected_n*{interval})"
-        f"*lt(t\\,{end})"
-    )
+    selection = _schedule_selection_expression(schedule, timeline_origin)
     if is_hdr:
         color = (
             "zscale=transfer=linear:npl=100,"
@@ -380,10 +441,23 @@ def _normalization_filter(
     )
 
 
-def _iter_d3d11va_sampled_frames(
-    source: Path,
-    time_range: TimeRange,
+def _normalization_filter(
+    pixel_format: str | None,
+    is_hdr: bool,
+    start: Decimal,
+    end: Decimal,
     sample_rate: int,
+) -> str:
+    """Compatibility helper for the established uniform-FPS filter."""
+    schedule = UniformFpsPolicy(sample_rate).build_schedule(TimeRange(start, end))
+    return _normalization_filter_for_schedule(
+        pixel_format, is_hdr, schedule, Decimal(0)
+    )
+
+
+def _iter_d3d11va_scheduled_frames(
+    source: Path,
+    schedule: SamplingSchedule,
     ffmpeg_path: str,
 ) -> Iterator[SampledFrame]:
     """Stream D3D11VA-decoded, normalized samples from FFmpeg through NUT."""
@@ -402,6 +476,7 @@ def _iter_d3d11va_sampled_frames(
         source_time_base = Fraction(source_stream.time_base)
         origin = _timeline_origin(reference, source_stream)
 
+    time_range = schedule.time_range
     absolute_start = origin + time_range.start
     absolute_end = origin + time_range.end
     command = [
@@ -417,8 +492,8 @@ def _iter_d3d11va_sampled_frames(
         "-copyts", "-i", str(source),
         "-map", f"0:{info.index}",
         "-an", "-sn", "-dn",
-        "-vf", _normalization_filter(
-            info.pixel_format, info.is_hdr, absolute_start, absolute_end, sample_rate
+        "-vf", _normalization_filter_for_schedule(
+            info.pixel_format, info.is_hdr, schedule, origin
         ),
         "-fps_mode", "passthrough",
         "-enc_time_base:v", "demux",
@@ -473,7 +548,11 @@ def _iter_d3d11va_sampled_frames(
                     - origin
                 )
 
-                target = _sampling_target(time_range.start, sample_index, sample_rate)
+                if sample_index >= len(schedule.targets):
+                    raise MediaSamplingError(
+                        "D3D11VA produced more frames than the sampling schedule requested."
+                    )
+                target = schedule.targets[sample_index]
                 requested_time = _fraction_to_decimal(target)
                 if absolute_pts_time - Fraction(origin) < target:
                     continue
@@ -494,6 +573,26 @@ def _iter_d3d11va_sampled_frames(
                 sample_index += 1
 
 
+def iter_scheduled_frames(
+    media_path: str | Path,
+    schedule: SamplingSchedule,
+    decoder: str = "d3d11va",
+) -> Iterator[SampledFrame]:
+    """Decode and normalize frames requested by a decoder-independent schedule."""
+    if decoder not in {"d3d11va", "software"}:
+        raise ValueError("Unsupported decoder. Choose 'd3d11va' or 'software'.")
+
+    source = Path(media_path).expanduser().resolve()
+    if not source.is_file():
+        raise FileNotFoundError(f"Media file not found: {source}")
+
+    if decoder == "software":
+        yield from _iter_pyav_scheduled_frames(source, schedule)
+        return
+
+    yield from _iter_d3d11va_scheduled_frames(source, schedule, "ffmpeg")
+
+
 def iter_sampled_frames(
     media_path: str | Path,
     time_range: TimeRange,
@@ -501,28 +600,10 @@ def iter_sampled_frames(
     decoder: str = "d3d11va",
 ) -> Iterator[SampledFrame]:
     """
-    Yield timestamp-accurate, normalized RGB samples.
+    Compatibility API for uniform-FPS sampling.
 
-    Both decoders normalize selected frames to full-range BT.709 RGB. The
-    software path keeps PyAV responsible for decode and timestamp selection;
-    normalization is applied only after each source frame has been selected.
+    Both decoders receive the same explicit schedule internally; the public
+    sample_rate argument and its supported values remain unchanged.
     """
-    if decoder == "software":
-        yield from _iter_pyav_sampled_frames(media_path, time_range, sample_rate)
-        return
-    if decoder != "d3d11va":
-        raise ValueError("Unsupported decoder. Choose 'd3d11va' or 'software'.")
-
-    if isinstance(sample_rate, bool) or sample_rate not in SUPPORTED_SAMPLE_RATES:
-        raise ValueError(
-            f"Unsupported sample rate: {sample_rate}. Choose one of {SUPPORTED_SAMPLE_RATES}."
-        )
-    if time_range.start < 0 or time_range.end <= time_range.start:
-        raise ValueError("Time range must be non-negative and end after start.")
-
-    source = Path(media_path).expanduser().resolve()
-    if not source.is_file():
-        raise FileNotFoundError(f"Media file not found: {source}")
-    yield from _iter_d3d11va_sampled_frames(
-        source, time_range, sample_rate, "ffmpeg"
-    )
+    schedule = UniformFpsPolicy(sample_rate).build_schedule(time_range)
+    yield from iter_scheduled_frames(media_path, schedule, decoder)
