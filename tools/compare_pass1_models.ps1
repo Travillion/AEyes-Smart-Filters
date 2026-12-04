@@ -77,8 +77,19 @@ foreach ($model in $models) {
     Write-Host "Starting $model ..." -ForegroundColor Cyan
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
 
-    & $Python @arguments 2>&1 | Tee-Object -FilePath $logPath
-    $exitCode = $LASTEXITCODE
+    # Python writes tracebacks to stderr on failure. With Stop as the global
+    # preference, PowerShell can abort on that stderr record before this script
+    # captures LASTEXITCODE or proceeds to the next model. Continue only for
+    # this native-process pipeline; retain Stop for the rest of the script.
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        & $Python @arguments 2>&1 | Tee-Object -FilePath $logPath
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
 
     $clock.Stop()
     $summaryPath = Join-Path $outputDirectory "run-summary.json"
@@ -100,7 +111,7 @@ foreach ($model in $models) {
     }
 
     if ($exitCode -ne 0) {
-        Write-Warning "$model exited with code $exitCode. Continuing so the other model can still be tested."
+        Write-Warning "$model exited with code $exitCode. Full output was saved to: $logPath"
     }
 }
 
