@@ -51,8 +51,9 @@ def test_movie_manifest_tracks_expected_and_completed_windows(tmp_path):
         configuration={"sample_rate": 6, "cutsheet_enabled": True},
     )
 
-    artifact = output / "window-000000-00-00-10.json"
-    artifact.write_text("{}", encoding="utf-8")
+    artifact = _write_matching_artifact(
+        output, run_id="run-001", index=0, start="10", end="25"
+    )
     mark_movie_window_completed(
         manifest_path, window_index=0, artifact_path=artifact
     )
