@@ -4,7 +4,10 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from aeyes.analysis.sampling_plan import plan_initial_frame_transfer
+from aeyes.analysis.sampling_plan import (
+    PlannedFrame,
+    plan_initial_frame_transfer,
+)
 from aeyes.analysis.selective_transfer import route_planned_frames
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame, SampledFrameMetadata
@@ -24,13 +27,13 @@ def metadata(index: int, timestamp: str) -> SampledFrameMetadata:
     )
 
 
-def image(frame: SampledFrameMetadata) -> SampledFrame:
+def image(frame: PlannedFrame, index: int) -> SampledFrame:
     return SampledFrame(
-        index=frame.index,
-        requested_timestamp=frame.requested_timestamp,
+        index=index,
+        requested_timestamp=frame.timestamp,
         timestamp=frame.timestamp,
-        pts=frame.pts,
-        time_base=frame.time_base,
+        pts=frame.key.pts,
+        time_base=frame.key.time_base,
         width=frame.width,
         height=frame.height,
         image=np.zeros((frame.height, frame.width, 3), dtype=np.uint8),
@@ -49,7 +52,7 @@ def fixture():
     )
     windows = (first, second)
     plan = plan_initial_frame_transfer(windows, image_budget=12)
-    frames = tuple(image(item) for item in plan.frames)
+    frames = tuple(image(item, index) for index, item in enumerate(plan.frames))
     return windows, plan, frames
 
 
@@ -88,7 +91,15 @@ def test_rejects_duplicate_image():
 
 def test_rejects_unplanned_image():
     windows, plan, frames = fixture()
-    extra = image(metadata(99, "99"))
+    extra = image(
+        PlannedFrame(
+            key=plan.frames[0].key.__class__(99, Fraction(1, 1)),
+            timestamp=Decimal("99"),
+            width=8,
+            height=6,
+        ),
+        len(frames),
+    )
 
     with pytest.raises(ValueError, match="unplanned"):
         route_planned_frames(plan, windows, (*frames, extra))
