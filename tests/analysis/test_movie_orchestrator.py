@@ -172,6 +172,17 @@ def test_movie_orchestrator_defaults_to_full_movie_range(tmp_path, monkeypatch):
     assert manifest["status"] == "completed"
     assert summary["completed_windows"] == manifest["completed_window_count"] == 3
     assert summary["run_id"] == manifest["run_id"]
+    assert summary["timing"]["run_started_at"]
+    assert summary["timing"]["analysis_finished_at"]
+    assert summary["timing"]["total_elapsed_seconds"] >= 0
+    assert summary["timing"]["metadata_prepass_seconds"] >= 0
+    assert summary["timing"]["window_processing_seconds"] >= 0
+    assert summary["timing"]["total_elapsed_scope"].startswith("orchestration entry")
+    assert summary["timing"]["window_processing_includes"] == [
+        "selective image transfer and normalization",
+        "iterative model analysis",
+        "window artifact and cutsheet persistence",
+    ]
 
 
 def test_movie_orchestrator_samples_only_selected_range_without_rebasing(
