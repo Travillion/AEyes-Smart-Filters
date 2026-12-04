@@ -4,6 +4,7 @@ from collections import deque
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Generic, TypeVar
 
 from aeyes.video.sampler import SampledFrame
 from aeyes.video.timestamps import TimeRange, parse_timestamp
@@ -11,14 +12,16 @@ from aeyes.video.timestamps import TimeRange, parse_timestamp
 DEFAULT_WINDOW_SECONDS = Decimal("15")
 DEFAULT_OVERLAP_SECONDS = Decimal("3")
 
+FrameT = TypeVar("FrameT")
+
 
 @dataclass(frozen=True)
-class AnalysisWindow:
+class AnalysisWindow(Generic[FrameT]):
     """A time-bounded group of sampled frames for one analysis request."""
 
     index: int
     time_range: TimeRange
-    frames: tuple[SampledFrame, ...]
+    frames: tuple[FrameT, ...]
 
     @property
     def start(self) -> Decimal:
@@ -32,14 +35,14 @@ class AnalysisWindow:
 
 
 def iter_analysis_windows(
-    frames: Iterable[SampledFrame],
+    frames: Iterable[FrameT],
     movie_duration: str | float | Decimal,
     window_seconds: str | float | Decimal = DEFAULT_WINDOW_SECONDS,
     overlap_seconds: str | float | Decimal = DEFAULT_OVERLAP_SECONDS,
     *,
     start_seconds: str | float | Decimal = Decimal(0),
     end_seconds: str | float | Decimal | None = None,
-) -> Iterator[AnalysisWindow]:
+) -> Iterator[AnalysisWindow[FrameT]]:
     """
     Group timestamped samples into fixed-duration, overlapping windows.
 
@@ -73,7 +76,7 @@ def iter_analysis_windows(
 
     stride = window_size - overlap
     source = iter(frames)
-    pending: deque[SampledFrame] = deque()
+    pending: deque[FrameT] = deque()
     next_frame = next(source, None)
     previous_timestamp: Decimal | None = None
 
