@@ -571,3 +571,20 @@ def test_timestamp_request_retries_at_a_new_offset_when_decoder_returns_duplicat
     ]
     assert analyzer.frame_counts == [12, 13]
     assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
+
+
+def test_invalid_frame_assessment_reports_the_actual_value_and_allowed_values():
+    window = make_window(frame_count=12)
+    assessments = frame_assessments(12)
+    assessments[7]["assessment"] = "maybe"
+    analyzer = SequenceAnalyzer([{
+        "decision": "complete",
+        "frame_assessments": assessments,
+        "findings": [],
+    }])
+
+    with pytest.raises(
+        AnalyzerResponseError,
+        match=r"Frame 7 has invalid assessment value 'maybe'.*qualifying.*suspicious",
+    ):
+        analyze_windows_iteratively([window], analyzer, MappingFrameProvider({}))
