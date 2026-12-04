@@ -107,7 +107,8 @@ def mark_movie_window_completed(
     try:
         relative_artifact = artifact.resolve().relative_to(target.parent.resolve())
     except ValueError:
-        relative_artifact = artifact.resolve()
+        raise ValueError("Movie window artifacts must be stored inside the run directory.") from None
+    _validate_manifest_window_artifact(manifest, window, artifact)
     window["status"] = "completed"
     window["artifact"] = str(relative_artifact).replace("\\", "/")
     manifest["completed_window_count"] = sum(
