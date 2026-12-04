@@ -114,6 +114,12 @@ def iter_analysis_windows(
             frames=tuple(pending),
         )
 
+        # The current window already owns the tail when it reaches the
+        # selected range end. Do not create a successor solely because the
+        # stride is shorter than the window duration.
+        if end >= range_end:
+            break
+
         index += 1
         start += stride
 
