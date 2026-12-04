@@ -17,9 +17,9 @@ def _schedule():
 def test_parse_showinfo_metadata_preserves_pts_and_schedule_targets():
     stderr = """
 [Parsed_showinfo_1] config in time_base: 1/24000, frame_rate: 24000/1001
-[Parsed_showinfo_1] n: 0 pts: 26400 pts_time:1.1 fmt:d3d11 s:1920x1080
-[Parsed_showinfo_1] n: 1 pts: 40800 pts_time:1.7 fmt:d3d11 s:1920x1080
-[Parsed_showinfo_1] n: 2 pts: 56400 pts_time:2.35 fmt:d3d11 s:1920x1080
+[Parsed_showinfo_1] n: 0 pts: 26400 pts_time:1.1 fmt:d3d11 sar:1/1 s:1920x1080
+[Parsed_showinfo_1] n: 1 pts: 40800 pts_time:1.7 fmt:d3d11 sar:1/1 s:1920x1080
+[Parsed_showinfo_1] n: 2 pts: 56400 pts_time:2.35 fmt:d3d11 sar:1/1 s:1920x1080
 """
     frames = parse_showinfo_metadata(stderr, _schedule(), Decimal("0"))
 
@@ -39,7 +39,7 @@ def test_parse_showinfo_metadata_preserves_pts_and_schedule_targets():
 def test_parse_showinfo_metadata_applies_nonzero_timeline_origin():
     stderr = """
 [Parsed_showinfo_1] config in time_base: 1/1000, frame_rate: 24/1
-[Parsed_showinfo_1] n: 0 pts: 6100 pts_time:6.1 fmt:d3d11 s:3840x2160
+[Parsed_showinfo_1] n: 0 pts: 6100 pts_time:6.1 fmt:d3d11 sar:1/1 s:3840x2160
 """
     frames = parse_showinfo_metadata(
         stderr,
@@ -60,7 +60,7 @@ def test_parse_showinfo_metadata_applies_nonzero_timeline_origin():
         ("", "time base"),
         (
             "[Parsed_showinfo_1] config in time_base: 0/1000\n"
-            "[Parsed_showinfo_1] n: 0 pts: 1 pts_time:0.001 fmt:d3d11 s:1x1",
+            "[Parsed_showinfo_1] n: 0 pts: 1 pts_time:0.001 fmt:d3d11 sar:1/1 s:1x1",
             "invalid time base",
         ),
     ],
@@ -73,10 +73,10 @@ def test_parse_showinfo_metadata_rejects_missing_or_invalid_time_base(stderr, me
 def test_parse_showinfo_metadata_rejects_more_frames_than_schedule():
     stderr = """
 [Parsed_showinfo_1] config in time_base: 1/1000, frame_rate: 24/1
-[Parsed_showinfo_1] n: 0 pts: 1100 pts_time:1.1 fmt:d3d11 s:10x10
-[Parsed_showinfo_1] n: 1 pts: 1700 pts_time:1.7 fmt:d3d11 s:10x10
-[Parsed_showinfo_1] n: 2 pts: 2350 pts_time:2.35 fmt:d3d11 s:10x10
-[Parsed_showinfo_1] n: 3 pts: 2400 pts_time:2.4 fmt:d3d11 s:10x10
+[Parsed_showinfo_1] n: 0 pts: 1100 pts_time:1.1 fmt:d3d11 sar:1/1 s:10x10
+[Parsed_showinfo_1] n: 1 pts: 1700 pts_time:1.7 fmt:d3d11 sar:1/1 s:10x10
+[Parsed_showinfo_1] n: 2 pts: 2350 pts_time:2.35 fmt:d3d11 sar:1/1 s:10x10
+[Parsed_showinfo_1] n: 3 pts: 2400 pts_time:2.4 fmt:d3d11 sar:1/1 s:10x10
 """
     with pytest.raises(RuntimeError, match="more frames"):
         parse_showinfo_metadata(stderr, _schedule(), Decimal("0"))
@@ -134,7 +134,7 @@ def test_d3d11va_metadata_pass_uses_showinfo_without_hwdownload(
         captured["command"] = command
         stderr = (
             "[Parsed_showinfo_1] config in time_base: 1/1000, frame_rate: 24/1\\n"
-            "[Parsed_showinfo_1] n: 0 pts: 1100 pts_time:1.1 fmt:d3d11 s:640x360\\n"
+            "[Parsed_showinfo_1] n: 0 pts: 1100 pts_time:1.1 fmt:d3d11 sar:1/1 s:640x360\\n"
         )
         return subprocess.CompletedProcess(command, 0, stdout="", stderr=stderr)
 
