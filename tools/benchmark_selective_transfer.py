@@ -23,7 +23,10 @@ from aeyes.analysis.sampling_plan import (
     plan_initial_frame_transfer,
     select_evenly_spaced_indices,
 )
-from aeyes.analysis.selective_transfer import route_planned_frames
+from aeyes.analysis.selective_transfer import (
+    DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
+    iter_selective_analysis_windows,
+)
 from aeyes.analysis.windows import iter_analysis_windows
 from aeyes.video.d3d11va_metadata import iter_d3d11va_scheduled_frame_metadata
 from aeyes.video.probe import probe_media
@@ -48,6 +51,11 @@ def main() -> int:
     parser.add_argument("--window-seconds", type=Decimal, default=Decimal("15"))
     parser.add_argument("--overlap-seconds", type=Decimal, default=Decimal("3"))
     parser.add_argument("--image-budget", type=int, default=12)
+    parser.add_argument(
+        "--max-initial-images-per-batch",
+        type=int,
+        default=DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
+    )
     parser.add_argument(
         "--output",
         type=Path,
@@ -146,25 +154,31 @@ def main() -> int:
         report["configuration"]["selective_schedule_target_count"] = len(
             plan.schedule.targets
         )
-        if len(plan.schedule.targets) > MAX_EXPLICIT_D3D11VA_TARGETS:
-            raise ValueError(
-                "The selective image schedule contains "
-                f"{len(plan.schedule.targets)} targets, exceeding the current "
-                f"D3D11VA limit of {MAX_EXPLICIT_D3D11VA_TARGETS}. "
-                "Use a shorter range or implement bounded schedule chunking."
-            )
 
         started = time.perf_counter()
-        selected_images = tuple(iter_scheduled_frames(
-            media, plan.schedule, decoder="d3d11va"
+        routed_windows = tuple(iter_selective_analysis_windows(
+            media,
+            metadata_windows,
+            decoder="d3d11va",
+            image_budget=args.image_budget,
+            max_images_per_batch=args.max_initial_images_per_batch,
         ))
         selective_image_seconds = time.perf_counter() - started
-        routed_windows = route_planned_frames(plan, metadata_windows, selected_images)
         routed_keys = tuple(keys(window.frames) for window in routed_windows)
 
         parity = baseline_keys == routed_keys
         baseline_rgb_bytes = sum(frame.image.nbytes for frame in baseline_frames)
-        selective_rgb_bytes = sum(frame.image.nbytes for frame in selected_images)
+        # The same image object is shared by windows within one batch. A source
+        # frame re-read at a batch boundary has a distinct image object and is
+        # therefore counted as another actual image transfer.
+        transferred_images = {
+            id(frame.image): frame
+            for window in routed_windows
+            for frame in window.frames
+        }
+        selective_rgb_bytes = sum(
+            frame.image.nbytes for frame in transferred_images.values()
+        )
         baseline_unique_selected = {
             key for window_keys in baseline_keys for key in window_keys
         }
@@ -188,6 +202,8 @@ def main() -> int:
                 ),
                 "metadata_frames": len(metadata),
                 "unique_initial_images": len(candidate_unique_selected),
+                "transferred_image_count": len(transferred_images),
+                "max_initial_images_per_batch": args.max_initial_images_per_batch,
                 "per_window_selected_counts": [
                     len(window.frames) for window in routed_windows
                 ],
