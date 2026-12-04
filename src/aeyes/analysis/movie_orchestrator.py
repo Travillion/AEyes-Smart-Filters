@@ -17,6 +17,7 @@ from aeyes.analysis.artifacts import (
     ProcessingMetadata,
     window_artifact_filename,
 )
+from aeyes.analysis.iterative import INITIAL_IMAGE_BUDGET
 from aeyes.analysis.iterative_pipeline import IterativePipelineResult
 from aeyes.analysis.iterative_protocol import AdditionalFrameProvider, IterativeAnalyzer
 from aeyes.analysis.movie_run_manifest import (
@@ -24,13 +25,21 @@ from aeyes.analysis.movie_run_manifest import (
     finish_movie_run_manifest,
     mark_movie_window_completed,
 )
+from aeyes.analysis.selective_transfer import (
+    DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
+    iter_selective_analysis_windows,
+)
 from aeyes.analysis.windows import (
     DEFAULT_OVERLAP_SECONDS,
     DEFAULT_WINDOW_SECONDS,
     iter_analysis_windows,
 )
 from aeyes.video.probe import MediaInfo, probe_media
-from aeyes.video.sampler import SUPPORTED_SAMPLE_RATES, iter_sampled_frames
+from aeyes.video.sampler import (
+    SUPPORTED_SAMPLE_RATES,
+    iter_scheduled_frame_metadata,
+)
+from aeyes.video.sampling import UniformFpsPolicy
 from aeyes.video.timestamps import TimeRange, parse_timestamp
 
 
@@ -140,6 +149,8 @@ def analyze_movie_pass1(
         "end_seconds": str(analysis_range.end),
         "cutsheet_enabled": config.cutsheet_enabled,
         "ffprobe_path": config.ffprobe_path,
+        "initial_image_budget": INITIAL_IMAGE_BUDGET,
+        "max_initial_images_per_batch": DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
     }
     manifest_path = config.output_directory / "run-manifest.json"
     create_movie_run_manifest(
@@ -160,19 +171,28 @@ def analyze_movie_pass1(
             processing=config.processing,
             cutsheet_enabled=config.cutsheet_enabled,
         )
-        sampled_frames = iter_sampled_frames(
-            source,
-            analysis_range,
-            sample_rate=config.sample_rate,
-            decoder=config.decoder,
+        candidate_schedule = UniformFpsPolicy(config.sample_rate).build_schedule(
+            analysis_range
         )
-        windows = iter_analysis_windows(
-            sampled_frames,
+        metadata_frames = tuple(iter_scheduled_frame_metadata(
+            source,
+            candidate_schedule,
+            decoder=config.decoder,
+        ))
+        metadata_windows = tuple(iter_analysis_windows(
+            metadata_frames,
             movie_duration=media.duration,
             window_seconds=config.window_seconds,
             overlap_seconds=config.overlap_seconds,
             start_seconds=analysis_range.start,
             end_seconds=analysis_range.end,
+        ))
+        windows = iter_selective_analysis_windows(
+            source,
+            metadata_windows,
+            decoder=config.decoder,
+            image_budget=INITIAL_IMAGE_BUDGET,
+            max_images_per_batch=DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
         )
         total_windows = len(expected_windows)
 
