@@ -603,5 +603,11 @@ def iter_sampled_frames(
     Both decoders receive the same explicit schedule internally; the public
     sample_rate argument and its supported values remain unchanged.
     """
+    if decoder not in {"d3d11va", "software"}:
+        raise ValueError("Unsupported decoder. Choose 'd3d11va' or 'software'.")
+    if isinstance(sample_rate, bool) or sample_rate not in SUPPORTED_SAMPLE_RATES:
+        raise ValueError(
+            f"Unsupported sample rate: {sample_rate}. Choose one of {SUPPORTED_SAMPLE_RATES}."
+        )
     schedule = UniformFpsPolicy(sample_rate).build_schedule(time_range)
     yield from iter_scheduled_frames(media_path, schedule, decoder)
