@@ -13,8 +13,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from aeyes.analysis.review import (
-    ReviewDataError, ReviewOutcome, clear_review_decision,
-    load_review_decisions, load_review_session, save_review_decision,
+    ReviewDataError,
+    ReviewOutcome,
+    clear_review_decision,
+    load_review_decisions,
+    load_review_session,
+    save_review_decision,
 )
 from aeyes.analysis.taxonomy import normalize_category
 
@@ -34,33 +38,46 @@ def _payload(session, decisions):
     for item in session.items:
         obs = item.observation
         decision = decisions.get(item.observation_id)
-        items.append({
-            "id": item.observation_id,
-            "timestamp": format(item.timestamp, "f"),
-            "status": obs.status.value,
-            "category": obs.category,
-            "subcategory": obs.subcategory,
-            "reason": obs.reason,
-            "confidence": format(obs.confidence, "f") if obs.confidence is not None else None,
-            "model_id": obs.model_id,
-            "window_index": obs.source_window_index,
-            "frame_index": obs.source_frame_index,
-            "request_round": obs.request_round,
-            "window_start": format(item.window_start, "f"),
-            "window_end": format(item.window_end, "f"),
-            "artifact_path": item.artifact_path,
-            "has_evidence": bool(item.evidence_path and item.evidence_path.is_file()),
-            "decision": ({
-                "outcome": decision.outcome.value, "note": decision.note,
-                "corrected_category": decision.corrected_category,
-                "updated_at": decision.updated_at,
-            } if decision else None),
-        })
+        items.append(
+            {
+                "id": item.observation_id,
+                "timestamp": format(item.timestamp, "f"),
+                "status": obs.status.value,
+                "category": obs.category,
+                "subcategory": obs.subcategory,
+                "reason": obs.reason,
+                "confidence": format(obs.confidence, "f")
+                if obs.confidence is not None
+                else None,
+                "model_id": obs.model_id,
+                "window_index": obs.source_window_index,
+                "frame_index": obs.source_frame_index,
+                "request_round": obs.request_round,
+                "window_start": format(item.window_start, "f"),
+                "window_end": format(item.window_end, "f"),
+                "artifact_path": item.artifact_path,
+                "has_evidence": bool(item.evidence_path and item.evidence_path.is_file()),
+                "decision": (
+                    {
+                        "outcome": decision.outcome.value,
+                        "note": decision.note,
+                        "corrected_category": decision.corrected_category,
+                        "updated_at": decision.updated_at,
+                    }
+                    if decision
+                    else None
+                ),
+            }
+        )
     return {
-        "run_id": session.run_id, "run_status": session.run_status,
+        "run_id": session.run_id,
+        "run_status": session.run_status,
         "movie_path": session.movie_path,
-        "movie_duration": format(session.movie_duration, "f") if session.movie_duration is not None else None,
-        "item_count": len(items), "items": items,
+        "movie_duration": format(session.movie_duration, "f")
+        if session.movie_duration is not None
+        else None,
+        "item_count": len(items),
+        "items": items,
     }
 
 
@@ -136,12 +153,19 @@ def create_review_server(session, *, token=None):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+            )
             self.end_headers()
             self.wfile.write(body)
 
         def send_json(self, status, payload):
-            self.send_bytes(status, json.dumps(payload, ensure_ascii=False, default=_default).encode(), "application/json; charset=utf-8")
+            self.send_bytes(
+                status,
+                json.dumps(payload, ensure_ascii=False, default=_default).encode(),
+                "application/json; charset=utf-8",
+            )
 
         def authorized(self, query=False):
             supplied = self.headers.get("X-AEyes-Token", "")
@@ -206,14 +230,23 @@ def create_review_server(session, *, token=None):
                 if category is not None:
                     category = normalize_category(category).value
                 decision = save_review_decision(
-                    session, observation_id, ReviewOutcome(body.get("outcome")),
-                    note=body.get("note", ""), corrected_category=category,
+                    session,
+                    observation_id,
+                    ReviewOutcome(body.get("outcome")),
+                    note=body.get("note", ""),
+                    corrected_category=category,
                 )
-                self.send_json(200, {"decision": {
-                    "outcome": decision.outcome.value, "note": decision.note,
-                    "corrected_category": decision.corrected_category,
-                    "updated_at": decision.updated_at,
-                }})
+                self.send_json(
+                    200,
+                    {
+                        "decision": {
+                            "outcome": decision.outcome.value,
+                            "note": decision.note,
+                            "corrected_category": decision.corrected_category,
+                            "updated_at": decision.updated_at,
+                        }
+                    },
+                )
             except (ValueError, TypeError, ReviewDataError) as exc:
                 self.send_json(400, {"error": str(exc)})
             except OSError as exc:
@@ -269,8 +302,12 @@ def serve_review_session(run_directory, *, open_browser=True):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Open the local browser interface for a Pass 1 run.")
-    parser.add_argument("run_directory", type=Path, help="Run directory containing run-manifest.json")
+    parser = argparse.ArgumentParser(
+        description="Open the local browser interface for a Pass 1 run."
+    )
+    parser.add_argument(
+        "run_directory", type=Path, help="Run directory containing run-manifest.json"
+    )
     args = parser.parse_args()
     try:
         serve_review_session(args.run_directory)
