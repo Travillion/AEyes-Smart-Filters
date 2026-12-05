@@ -252,7 +252,7 @@ def test_manifest_serialization_failure_does_not_create_manifest_or_temp_file(tm
     import pytest
     output = tmp_path / "run"
     path = output / "run-manifest.json"
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         create_movie_run_manifest(
             path,
             run_id="invalid-json",
