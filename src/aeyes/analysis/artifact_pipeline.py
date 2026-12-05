@@ -175,6 +175,7 @@ def analyze_windows_iteratively_with_artifacts(
             item for item in recording.interactions
             if item.window.index != window_result.window_index
         ]
+        recording.active_window_index = None
 
     try:
         return analyze_windows_iteratively(
