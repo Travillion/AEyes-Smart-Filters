@@ -26,6 +26,8 @@ from aeyes.analysis.movie_run_manifest import (
     create_movie_run_manifest,
     finish_movie_run_manifest,
     mark_movie_window_completed,
+    start_movie_window_attempt,
+    fail_movie_window_attempt,
 )
 from aeyes.analysis.selective_transfer import (
     DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
@@ -268,12 +270,25 @@ def analyze_movie_pass1(
                 )
 
         window_processing_started = perf_counter()
+        def on_attempt_start(index: int) -> None:
+            start_movie_window_attempt(manifest_path, window_index=index)
+
+        def on_attempt_failure(index: int, error: BaseException) -> None:
+            fail_movie_window_attempt(
+                manifest_path,
+                window_index=index,
+                error=f"{type(error).__name__}: {error}",
+                status="interrupted" if not isinstance(error, Exception) else "failed",
+            )
+
         pipeline = analyze_windows_iteratively_with_artifacts(
             windows,
             analyzer,
             frame_provider,
             artifact_config,
             on_window_complete=on_window_complete,
+            on_attempt_start=on_attempt_start,
+            on_attempt_failure=on_attempt_failure,
         )
         window_processing_seconds = perf_counter() - window_processing_started
         analysis_finished_at = datetime.now(timezone.utc).isoformat()
