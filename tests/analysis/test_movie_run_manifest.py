@@ -186,6 +186,41 @@ def test_reconciliation_leaves_pending_window_without_artifact_unchanged(tmp_pat
     assert data["completed_window_count"] == 0
 
 
+def test_reconciliation_closes_running_attempt_when_artifact_is_missing(tmp_path):
+    output = tmp_path / "interrupted-attempt"
+    output.mkdir()
+    manifest = _reconciliation_manifest(output)
+    start_movie_window_attempt(manifest, window_index=0)
+
+    assert reconcile_movie_run_manifest(manifest) == []
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    attempt = data["windows"][0]["attempts"][0]
+    assert data["windows"][0]["status"] == "pending"
+    assert attempt["status"] == "interrupted"
+    assert attempt["started_at"]
+    assert attempt["ended_at"]
+    assert "Process ended before the window artifact was published" in attempt["error"]
+
+
+def test_reconciliation_closes_missing_artifact_attempt_before_revision_supersedes_window(tmp_path):
+    output = tmp_path / "interrupted-before-revision"
+    output.mkdir()
+    manifest = _reconciliation_manifest(output)
+    start_movie_window_attempt(manifest, window_index=0)
+
+    # The same reconciliation used to derive a resume boundary must close
+    # the stale attempt before the old pending window is superseded.
+    from aeyes.analysis.movie_run_manifest import movie_run_resume_boundary
+
+    # A single-window manifest is fully unfinished, so the resume boundary is
+    # still the original start and the attempt history is nevertheless closed.
+    assert movie_run_resume_boundary(manifest) == Decimal("0")
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    attempt = data["windows"][0]["attempts"][0]
+    assert attempt["status"] == "interrupted"
+    assert attempt["ended_at"]
+
+
 def test_reconciliation_rejects_corrupt_or_mismatched_orphan_artifact(tmp_path):
     import pytest
     output = tmp_path / "run"

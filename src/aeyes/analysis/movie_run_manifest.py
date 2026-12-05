@@ -429,6 +429,7 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
         raise ValueError("Movie run manifest expected_window_count is inconsistent.")
 
     recovered: list[int] = []
+    recovery_history_changed = False
     for index, window in enumerate(windows):
         if not isinstance(window, dict) or window.get("index") != index:
             raise ValueError("Movie manifest window indices are inconsistent.")
@@ -470,6 +471,17 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
                 index, Decimal(window["start_seconds"])
             )
             if not artifact_path.is_file():
+                # A hard process termination can leave the durable attempt
+                # marked running even though no artifact was published. Close
+                # that attempt before a later resume supersedes this window.
+                if attempts and attempts[-1].get("status") == "running":
+                    attempts[-1]["status"] = "interrupted"
+                    attempts[-1]["ended_at"] = _now()
+                    attempts[-1]["error"] = (
+                        "Process ended before the window artifact was published; "
+                        "attempt closed during manifest reconciliation."
+                    )
+                    recovery_history_changed = True
                 continue
 
         _validate_manifest_window_artifact(manifest, window, artifact_path)
@@ -507,7 +519,11 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
             )
 
     completed_count = sum(item["status"] == "completed" for item in active_windows)
-    changed = bool(recovered) or manifest.get("completed_window_count") != completed_count
+    changed = (
+        bool(recovered)
+        or recovery_history_changed
+        or manifest.get("completed_window_count") != completed_count
+    )
     if changed:
         manifest["completed_window_count"] = completed_count
         manifest["updated_at"] = _now()
