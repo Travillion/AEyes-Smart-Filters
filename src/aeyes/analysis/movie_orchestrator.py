@@ -175,6 +175,12 @@ def analyze_movie_pass1(
     else:
         range_start = requested_start
         range_end = requested_end
+        if range_start < 0 or range_start >= media.duration:
+            raise ValueError("Analysis start must be before the end of the movie.")
+        if range_end > media.duration:
+            raise ValueError("Analysis end cannot exceed movie duration.")
+        if range_end <= range_start:
+            raise ValueError("Analysis end must be greater than analysis start.")
         analysis_range = TimeRange(range_start, range_end)
         generation_range = analysis_range
 
