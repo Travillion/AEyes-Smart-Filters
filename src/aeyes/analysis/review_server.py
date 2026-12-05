@@ -46,9 +46,7 @@ def _payload(session, decisions):
                 "category": obs.category,
                 "subcategory": obs.subcategory,
                 "reason": obs.reason,
-                "confidence": format(obs.confidence, "f")
-                if obs.confidence is not None
-                else None,
+                "confidence": format(obs.confidence, "f") if obs.confidence is not None else None,
                 "model_id": obs.model_id,
                 "window_index": obs.source_window_index,
                 "frame_index": obs.source_frame_index,
