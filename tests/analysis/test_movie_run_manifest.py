@@ -92,6 +92,13 @@ def test_movie_manifest_tracks_expected_and_completed_windows(tmp_path):
     artifact = _write_matching_artifact(
         output, run_id="run-001", index=0, start="10", end="25"
     )
+    cutsheet = output / "cutsheet"
+    cutsheet.mkdir()
+    (cutsheet / "index.html").write_text("<html></html>", encoding="utf-8")
+    (cutsheet / "manifest.json").write_text(
+        json.dumps({"schema_version": "1.0", "windows": [0], "frames": []}),
+        encoding="utf-8",
+    )
     mark_movie_window_completed(manifest_path, window_index=0, artifact_path=artifact)
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert data["status"] == "running"
