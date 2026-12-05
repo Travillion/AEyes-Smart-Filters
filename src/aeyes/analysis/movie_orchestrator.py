@@ -102,10 +102,11 @@ class MovieAnalysisResult:
     total_elapsed_seconds: float
     metadata_prepass_seconds: float | None
     window_processing_seconds: float
+    previously_completed_window_count: int = 0
 
     @property
     def completed_window_count(self) -> int:
-        return len(self.pipeline.windows)
+        return self.previously_completed_window_count + len(self.pipeline.windows)
 
 
 ProgressCallback = Callable[[int, int, Decimal, Decimal], None]
@@ -324,6 +325,7 @@ def analyze_movie_pass1(
             total_elapsed_seconds=total_elapsed_seconds,
             metadata_prepass_seconds=metadata_prepass_seconds,
             window_processing_seconds=window_processing_seconds,
+            previously_completed_window_count=len(completed_indexes),
         )
         _write_movie_run_summary(result)
         finish_movie_run_manifest(manifest_path, status="completed")
@@ -348,6 +350,12 @@ def movie_analysis_summary(result: MovieAnalysisResult) -> dict[str, object]:
             "end_seconds": str(result.analysis_range.end),
         },
         "completed_windows": result.completed_window_count,
+        "windows_completed_this_invocation": len(result.pipeline.windows),
+        "previously_completed_windows": result.previously_completed_window_count,
+        "finding_counts_scope": (
+            "findings, candidates, and deferred observations below cover only windows "
+            "processed during this invocation; prior window outcomes remain in their artifacts"
+        ),
         "timing": {
             "run_started_at": result.run_started_at,
             "analysis_finished_at": result.analysis_finished_at,
