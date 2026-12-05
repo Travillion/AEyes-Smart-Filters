@@ -12,9 +12,9 @@ The review interface does not run inference, change Pass 1 artifacts, consolidat
 2. Review the eligible observations in movie-timestamp order.
 3. Inspect the observation's evidence image, model assessment, category, explanation, source window, and model provenance.
 4. Record one review outcome:
-   - `keep`: retain the observation for Pass 2.
-   - `false_positive`: reject the observation from Pass 2.
-   - `uncertain`: retain it for Pass 2 to investigate.
+   - `keep`: a human has verified the finding. Pass 2 must preserve it and may refine its boundaries, but must not disqualify it.
+   - `reject`: a human has disqualified the finding. Exclude it from Pass 2.
+   - no decision: the observation remains unreviewed and follows normal model-driven Pass 2 analysis; Pass 2 may confirm or disqualify it.
 5. Optionally add a reviewer note and correct the category when the model's category is wrong.
 6. Reopen the run later; saved review decisions and progress are restored.
 
@@ -48,7 +48,7 @@ Human decisions are stored separately under:
     decisions.json
 ```
 
-The decision file is versioned and identifies the Pass 1 run. Decisions are keyed by stable observation ID and include outcome, reviewed/updated timestamp, optional reviewer note, and optional corrected category.
+The decision file is versioned and identifies the Pass 1 run. Explicit decisions are keyed by stable observation ID and include either `keep` or `reject`, a reviewed/updated timestamp, optional reviewer note, and optional corrected category. An observation without an entry is unreviewed; do not persist `pending` or `uncertain` as decision values.
 
 Writes must be atomic (temporary file, flush, replace). Updating a decision must never rewrite a window artifact, cutsheet, run manifest, or model response. The reader must reject decisions for unknown observation IDs and mismatched run IDs rather than silently applying them to another run.
 
@@ -74,7 +74,7 @@ Context clips are not generated automatically. A later on-demand clip feature ma
 ## Implementation sequence
 
 1. Add a validated review-domain reader that loads completed artifacts and joins them to optional cutsheet evidence.
-2. Add a versioned, atomic review-decision store with tests for identity, unknown IDs, updates, and interrupted writes.
+2. Add a versioned, atomic binary review-decision store with tests for identity, unknown IDs, updates, and interrupted writes.
 3. Add the loopback-only review server and browser UI with timestamp ordering, filters, evidence display, and the three review outcomes.
 4. Add a CLI entry point and document how to launch/reopen a review session.
 5. Test against synthetic runs and an existing short local Pass 1 run before relying on the interface for a feature-length movie.
