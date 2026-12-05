@@ -439,3 +439,23 @@ def test_reconciliation_requires_configured_cutsheet_before_recovering_orphan_ar
         encoding="utf-8",
     )
     assert reconcile_movie_run_manifest(manifest) == [0]
+
+
+
+def test_reconciliation_recovers_artifact_after_manifest_callback_failure(tmp_path):
+    output = tmp_path / "callback-recovery"
+    output.mkdir()
+    manifest = _reconciliation_manifest(output)
+    start_movie_window_attempt(manifest, window_index=0)
+    fail_movie_window_attempt(
+        manifest,
+        window_index=0,
+        error="OSError: manifest update failed after artifact publication",
+    )
+    _write_matching_artifact(output)
+    assert reconcile_movie_run_manifest(manifest) == [0]
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    attempt = data["windows"][0]["attempts"][0]
+    assert attempt["status"] == "completed"
+    assert attempt["error"] is None
+    assert attempt["ended_at"]
