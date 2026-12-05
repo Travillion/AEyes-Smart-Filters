@@ -53,7 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Artifact directory (default: <movie directory>/aeyes-pass1/<run-id>).",
     )
     parser.add_argument("--run-id", help="Explicit run identifier (generated when omitted).")
-    parser.add_argument("--resume", action="store_true", help="Resume an existing interrupted run; requires --output.")
+    parser.add_argument("--resume", action="store_true", help="Resume an existing incomplete run from its first unfinished window; requires --output. Processing settings may be overridden.")
     parser.add_argument("--model", default=None, help=f"Ollama model (default: {DEFAULT_MODEL}).")
     parser.add_argument("--ollama-url", default=DEFAULT_OLLAMA_URL)
     parser.add_argument("--timeout", type=float, default=900)
