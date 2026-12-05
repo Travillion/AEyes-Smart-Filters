@@ -168,6 +168,9 @@ def analyze_movie_pass1(
             raise ValueError(f"Cannot resume movie run with status {existing.get('status')!r}.")
         analysis_range = TimeRange(range_start, range_end)
         resume_boundary = movie_run_resume_boundary(manifest_path)
+        # Boundary calculation reconciles durable orphan artifacts; refresh the
+        # manifest so summary counts include any completions recovered there.
+        existing = read_movie_run_manifest(manifest_path)
         generation_range = TimeRange(resume_boundary, range_end)
     else:
         range_start = requested_start
