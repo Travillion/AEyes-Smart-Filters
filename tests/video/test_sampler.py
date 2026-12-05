@@ -633,7 +633,11 @@ def test_d3d11va_metadata_preserves_origin_and_validates_selected_timestamps():
 def test_d3d11va_metadata_rejects_invalid_timestamp_sequence(pts_values, message):
     from aeyes.video.d3d11va_metadata import parse_showinfo_metadata
 
-    targets = (Decimal("1.1"), Decimal("1.2")) if message == "not strictly increasing" else (Decimal("1.1"), Decimal("1.7"))
+    targets = (
+        (Decimal("1.1"), Decimal("1.2"))
+        if message == "not strictly increasing"
+        else (Decimal("1.1"), Decimal("1.7"))
+    )
     schedule = ExplicitTimestampPolicy(targets).build_schedule(
         TimeRange(Decimal("1"), Decimal("2"))
     )
@@ -645,4 +649,15 @@ def test_d3d11va_metadata_rejects_invalid_timestamp_sequence(pts_values, message
 
     with pytest.raises(RuntimeError, match=message):
         parse_showinfo_metadata(stderr, schedule, Decimal("0.5"))
+\n
+
+def test_software_sampler_rejects_schedule_past_end_of_media(sample_video):
+    from aeyes.video.sampler import MediaSamplingError
+
+    schedule = UniformFpsPolicy(2).build_schedule(
+        TimeRange(Decimal("4"), Decimal("6"))
+    )
+
+    with pytest.raises(MediaSamplingError, match="incomplete sampling schedule: selected 2 of 4"):
+        list(iter_scheduled_frames(sample_video, schedule, decoder="software"))
 \n
