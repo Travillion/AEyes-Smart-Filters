@@ -370,6 +370,24 @@ def save_review_decision(
     _persist_decisions(path, session.run_id, decisions)
     return decision
 
+ 
+
+def clear_review_decision(session: ReviewSession, observation_id: str) -> bool:
+    """Remove an explicit decision, returning the observation to unreviewed state."""
+    known_ids = {item.observation_id for item in session.items}
+    if observation_id not in known_ids:
+        raise ReviewDataError(f"Unknown review observation ID: {observation_id!r}.")
+
+    path = review_decisions_path(session.run_directory)
+    decisions = _load_decision_file(path, session.run_id)
+    unknown_ids = set(decisions) - known_ids
+    if unknown_ids:
+        raise ReviewDataError(
+            "Review decisions reference observations absent from this run: "
+            + ", ".join(sorted(unknown_ids))
+        )
+    if observation_id not in decisions:
+        return False
 
     del decisions[observation_id]
     _persist_decisions(path, session.run_id, decisions)
