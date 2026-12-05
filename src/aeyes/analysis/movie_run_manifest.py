@@ -282,7 +282,6 @@ def resume_movie_run_manifest(
 ) -> list[int]:
     """Reconcile and reopen a compatible interrupted run; return completed indexes."""
     target = Path(path)
-    recovered = reconcile_movie_run_manifest(target)
     manifest = _read(target)
     if manifest.get("run_id") != run_id:
         raise ValueError("Resume run_id does not match the existing manifest.")
@@ -340,6 +339,11 @@ def resume_movie_run_manifest(
     if actual_windows != expected_windows_identity:
         raise ValueError("Cannot resume: expected window layout differs from the original run.")
 
+    # Only reconcile after confirming that this invocation targets the same
+    # immutable movie/configuration identity. A rejected resume must not mutate
+    # an unrelated run's manifest.
+    reconcile_movie_run_manifest(target)
+    manifest = _read(target)
     manifest["status"] = "running"
     manifest["updated_at"] = _now()
     manifest["completed_at"] = None
