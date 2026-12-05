@@ -303,8 +303,8 @@ def start_movie_window_attempt(path: str | Path, *, window_index: int) -> int:
     target = Path(path)
     manifest = _read(target)
     window = _window_for_index(manifest, window_index)
-    if window["status"] == "completed":
-        raise ValueError(f"Movie window {window_index} is already completed.")
+    if window["status"] in {"completed", "superseded"}:
+        raise ValueError(f"Movie window {window_index} is {window['status']} and cannot be attempted.")
     attempts = window.setdefault("attempts", [])
     if not isinstance(attempts, list):
         raise ValueError(f"Movie window {window_index} attempts must be a list.")
@@ -373,8 +373,8 @@ def mark_movie_window_completed(
     if window_index < 0 or window_index >= len(windows):
         raise ValueError(f"Unknown movie window index: {window_index}.")
     window = _window_for_index(manifest, window_index)
-    if window["status"] == "completed":
-        raise ValueError(f"Movie window {window_index} is already completed.")
+    if window["status"] in {"completed", "superseded"}:
+        raise ValueError(f"Movie window {window_index} is {window['status']} and cannot be completed.")
     attempts = window.setdefault("attempts", [])
     if attempts and attempts[-1].get("status") == "running":
         attempts[-1]["status"] = "completed"
