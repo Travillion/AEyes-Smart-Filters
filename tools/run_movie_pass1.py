@@ -166,7 +166,7 @@ def main() -> int:
         model = args.model or DEFAULT_MODEL
         sample_rate = args.sample_rate or 6
         decoder = args.decoder or "d3d11va"
-        window_seconds = args.window_seconds or Decimal("15")
+        window_seconds = args.window_seconds if args.window_seconds is not None else Decimal("15")
         overlap_seconds = args.overlap_seconds if args.overlap_seconds is not None else Decimal("3")
         start_seconds = args.start if args.start is not None else Decimal(0)
         end_seconds = args.end
