@@ -138,6 +138,10 @@ def build_target_comparison(
                 chosen is not None and hw is not None
                 and chosen["movie_seconds"] == hw["movie_seconds"]
             ),
+            "selected_matches_software_first_at_or_after": (
+                chosen is not None and sw is not None
+                and chosen["movie_seconds"] == sw["movie_seconds"]
+            ),
         })
         target += interval
         index += 1
@@ -186,20 +190,19 @@ def main() -> int:
     production_filter = _normalization_filter(
         info.pixel_format, info.is_hdr, origin + args.start, origin + end, args.sample_rate
     )
-    if not production_filter.startswith("hwdownload,"):
-        raise RuntimeError("Unexpected production filter chain.")
-    remainder = production_filter[len("hwdownload,"):]
+    download_marker = ",hwdownload,"
+    download_index = production_filter.find(download_marker)
+    if download_index < 0:
+        raise RuntimeError("Could not locate hwdownload in the production filter chain.")
+    select_expr = production_filter[:download_index]
+    remainder = production_filter[download_index + len(download_marker):]
     comma = remainder.find(",")
-    download_format, remainder = remainder[:comma], remainder[comma + 1:]
-    select_end = remainder.find("*lt(t\\,")
-    close = remainder.find(")", select_end)
-    if select_end < 0 or close < 0:
-        raise RuntimeError("Could not isolate production select expression.")
-    select_expr = remainder[:close + 1]
-    tail = remainder[close + 1:].lstrip(",")
+    if comma < 0:
+        raise RuntimeError("Could not identify the hardware download pixel format.")
+    download_format, tail = remainder[:comma], remainder[comma + 1:]
     observed = (
-        f"hwdownload,{download_format},showinfo@downloaded,{select_expr},"
-        f"showinfo@selected" + (f",{tail}" if tail else "")
+        f"{select_expr},showinfo@selected,hwdownload,{download_format},"
+        f"showinfo@downloaded" + (f",{tail}" if tail else "")
     )
 
     output = args.output_dir.expanduser().resolve() if args.output_dir else (
@@ -293,11 +296,15 @@ def main() -> int:
                 row["selected_matches_hardware_first_at_or_after"] for row in targets
                 if row["hardware_selected"] is not None
             ),
+            "selected_matches_software_first_at_or_after_each_target": all(
+                row["selected_matches_software_first_at_or_after"] for row in targets
+            ),
         },
         "interpretation_guide": [
             "If hardware-selected frames are almost all keyframes while software-selected frames are not, investigate GOP/keyframe handling.",
-            "If hardware downloaded timestamps already have irregular gaps matching the selected timestamps, the issue precedes the select filter.",
-            "If hardware downloaded timestamps are regular but selected timestamps are not, investigate select expression state/threshold behavior.",
+            "The production filter selects on D3D11VA surfaces before hwdownload; downloaded and selected frame counts should therefore match.",
+            "Compare hardware-selected timestamps with the software first-frame-at-or-after timestamps to validate source-frame identity at each target.",
+            "If selected timestamps are correct but NUT timestamps differ, investigate encoder/mux timestamp handling.",
             "If selected timestamps are correct but NUT timestamps differ, investigate encoder/mux timestamp handling.",
             "Picture types I/P/B and key_frame flags are recorded separately; an I picture is not automatically equivalent to every random-access point.",
         ],
