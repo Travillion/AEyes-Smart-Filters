@@ -31,8 +31,7 @@ class ReviewDataError(ValueError):
 
 class ReviewOutcome(StrEnum):
     KEEP = "keep"
-    FALSE_POSITIVE = "false_positive"
-    UNCERTAIN = "uncertain"
+    REJECT = "reject"
 
 
 @dataclass(frozen=True)
@@ -171,7 +170,7 @@ def load_review_session(run_directory: str | Path) -> ReviewSession:
         )
         try:
             artifact = read_window_artifact(artifact_path)
-        except (OSError, ArtifactValidationError) as exc:
+        except (OSError, ArtifactValidationError, ValueError) as exc:
             raise ReviewDataError(
                 f"Unable to validate completed window artifact {artifact_relative!r}: {exc}"
             ) from exc
@@ -180,8 +179,8 @@ def load_review_session(run_directory: str | Path) -> ReviewSession:
         if (
             artifact.run_id != run_id
             or artifact.window_index != expected_index
-            or str(artifact.start_seconds) != str(window_record.get("start_seconds"))
-            or str(artifact.end_seconds) != str(window_record.get("end_seconds"))
+            or artifact.start_seconds != Decimal(str(window_record.get("start_seconds")))
+            or artifact.end_seconds != Decimal(str(window_record.get("end_seconds")))
             or artifact.movie.source_path != movie["source_path"]
         ):
             raise ReviewDataError(
