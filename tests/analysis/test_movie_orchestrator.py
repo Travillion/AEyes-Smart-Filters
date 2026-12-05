@@ -635,9 +635,8 @@ def test_movie_orchestrator_resume_skips_completed_windows(tmp_path, monkeypatch
         analyze_movie_pass1(source, object(), object(), config)
 
     generated_windows = [
-        SimpleNamespace(index=0, start=Decimal("12"), end=Decimal("20"), frames=()),
-        SimpleNamespace(index=1, start=Decimal("18"), end=Decimal("26"), frames=()),
-        SimpleNamespace(index=2, start=Decimal("24"), end=Decimal("30"), frames=()),
+        SimpleNamespace(index=0, start=Decimal("12"), end=Decimal("22"), frames=()),
+        SimpleNamespace(index=1, start=Decimal("20"), end=Decimal("30"), frames=()),
     ]
     monkeypatch.setattr(
         "aeyes.analysis.movie_orchestrator.iter_analysis_windows",
@@ -680,7 +679,7 @@ def test_movie_orchestrator_resume_skips_completed_windows(tmp_path, monkeypatch
         source, object(), object(), _config(
             tmp_path,
             resume=True,
-            sample_rate=3,
+            sample_rate=4,
             decoder="software",
             window_seconds=Decimal("10"),
             overlap_seconds=Decimal("2"),
@@ -688,25 +687,25 @@ def test_movie_orchestrator_resume_skips_completed_windows(tmp_path, monkeypatch
         )
     )
 
-    assert captured["indexes"] == [3, 4, 5]
+    assert captured["indexes"] == [3, 4]
     sampled_path, sampled_range, sampled_rate, sampled_decoder = initial_capture["sampler"]
     assert sampled_path == source.resolve()
     assert (sampled_range.start, sampled_range.end) == (Decimal("12"), Decimal("30"))
-    assert sampled_rate == 3
+    assert sampled_rate == 4
     assert sampled_decoder == "software"
-    assert resumed.completed_window_count == 4
+    assert resumed.completed_window_count == 3
     manifest = json.loads(
         (config.output_directory / "run-manifest.json").read_text(encoding="utf-8")
     )
     assert manifest["status"] == "completed"
-    assert manifest["completed_window_count"] == 3
+    assert manifest["completed_window_count"] == 2
     active_revision = manifest["configuration_revisions"][-1]
     assert active_revision["resume_boundary_seconds"] == "12"
     assert active_revision["processing"]["model_id"] == "qwen3-vl:8b-instruct"
-    assert active_revision["configuration"]["sample_rate"] == 3
+    assert active_revision["configuration"]["sample_rate"] == 4
     assert active_revision["configuration"]["decoder"] == "software"
     assert [window["status"] for window in manifest["windows"]] == [
-        "completed", "superseded", "superseded", "completed", "completed", "completed"
+        "completed", "superseded", "superseded", "completed", "completed"
     ]
     assert [attempt["status"] for attempt in manifest["windows"][1]["attempts"]] == [
         "failed"
