@@ -121,36 +121,62 @@ def main() -> int:
         run_id = manifest["run_id"]
         if args.run_id is not None and args.run_id != run_id:
             raise SystemExit("--run-id does not match the existing run manifest.")
-        processing_data = manifest["processing"]
-        configuration = manifest["configuration"]
-        model = processing_data["model_id"]
-        sample_rate = int(configuration["sample_rate"])
-        decoder = configuration["decoder"]
-        window_seconds = Decimal(configuration["window_seconds"])
-        overlap_seconds = Decimal(configuration["overlap_seconds"])
-        start_seconds = Decimal(configuration["start_seconds"])
-        end_seconds = Decimal(configuration["end_seconds"])
-        cutsheet = bool(configuration["cutsheet_enabled"])
-        supplied = (
-            ("--model", args.model, model),
-            ("--sample-rate", args.sample_rate, sample_rate),
-            ("--decoder", args.decoder, decoder),
-            ("--window-seconds", args.window_seconds, window_seconds),
-            ("--overlap-seconds", args.overlap_seconds, overlap_seconds),
-            ("--start", args.start, start_seconds),
-            ("--end", args.end, end_seconds),
-            ("--cutsheet/--no-cutsheet", args.cutsheet, cutsheet),
+        revisions = manifest.get("configuration_revisions") or []
+        active_revision = manifest.get("active_configuration_revision", 1)
+        revision_record = next(
+            (item for item in revisions if item.get("revision") == active_revision),
+            None,
         )
-        for option, supplied_value, stored_value in supplied:
-            if supplied_value is not None and supplied_value != stored_value:
-                raise SystemExit(f"{option} differs from the original run; resume uses saved settings.")
+        processing_data = (
+            revision_record["processing"] if revision_record else manifest["processing"]
+        )
+        configuration = (
+            revision_record["configuration"] if revision_record else manifest["configuration"]
+        )
+        model = args.model or processing_data["model_id"]
+        sample_rate = args.sample_rate if args.sample_rate is not None else int(configuration["sample_rate"])
+        decoder = args.decoder or configuration["decoder"]
+        window_seconds = (
+            args.window_seconds
+            if args.window_seconds is not None
+            else Decimal(configuration["window_seconds"])
+        )
+        overlap_seconds = (
+            args.overlap_seconds
+            if args.overlap_seconds is not None
+            else Decimal(configuration["overlap_seconds"])
+        )
+        start_seconds = Decimal(manifest["analysis_range"]["start_seconds"])
+        end_seconds = Decimal(manifest["analysis_range"]["end_seconds"])
+        if args.start is not None and args.start != start_seconds:
+            raise SystemExit("--start cannot change the original analysis range when resuming.")
+        if args.end is not None and args.end != end_seconds:
+            raise SystemExit("--end cannot change the original analysis range when resuming.")
+        cutsheet = (
+            args.cutsheet
+            if args.cutsheet is not None
+            else bool(configuration.get("cutsheet_enabled", True))
+        )
+        if window_seconds <= 0:
+            raise SystemExit("--window-seconds must be positive.")
+        if overlap_seconds < 0 or overlap_seconds >= window_seconds:
+            raise SystemExit("--overlap-seconds must be non-negative and less than window duration.")
+        sampling_metadata = dict(processing_data.get("sampling", {}))
+        sampling_metadata.update({
+            "sample_rate": sample_rate,
+            "decoder": decoder,
+            "window_seconds": str(window_seconds),
+            "overlap_seconds": str(overlap_seconds),
+            "start_seconds": str(start_seconds),
+            "end_seconds": str(end_seconds),
+        })
         processing = ProcessingMetadata(
             stage=processing_data["stage"],
-            created_at=processing_data["created_at"],
-            model_id=processing_data["model_id"],
+            created_at=datetime.now(timezone.utc).isoformat(),
+            model_id=model,
             prompt_version=processing_data["prompt_version"],
             response_schema_version=processing_data["response_schema_version"],
-            sampling=processing_data["sampling"],
+            sampling=sampling_metadata,
             preprocessing_version=processing_data["preprocessing_version"],
             algorithm_version=processing_data["algorithm_version"],
         )
