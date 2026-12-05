@@ -1,0 +1,80 @@
+# Pass 1 review interface
+
+## Purpose
+
+Provide a local, movie-wide human review workflow for completed Pass 1 runs. The reviewer triages model-generated frame observations before those observations are handed to Pass 2.
+
+The review interface does not run inference, change Pass 1 artifacts, consolidate scenes, refine temporal boundaries, or generate EDL files.
+
+## User workflow
+
+1. Open a completed or partially completed Pass 1 run by selecting its run directory.
+2. Review the eligible observations in movie-timestamp order.
+3. Inspect the observation's evidence image, model assessment, category, explanation, source window, and model provenance.
+4. Record one review outcome:
+   - `keep`: retain the observation for Pass 2.
+   - `false_positive`: reject the observation from Pass 2.
+   - `uncertain`: retain it for Pass 2 to investigate.
+5. Optionally add a reviewer note and correct the category when the model's category is wrong.
+6. Reopen the run later; saved review decisions and progress are restored.
+
+## Review unit and scope
+
+The first version reviews individual frame-level observations, not scenes. A frame observation is the stable unit already represented by `FrameObservation.observation_id` in the immutable window artifact.
+
+Only `qualifying` and `suspicious` observations enter the initial review queue. `clear` and `context_only` assessments remain available in the source artifacts but are not review tasks.
+
+This is intentionally a triage queue, not temporal scene consolidation. Several observations from the same scene may appear separately. Grouping them into candidate regions belongs to a later refinement milestone and must not be guessed from proximity in this interface.
+
+## Existing data sources
+
+The run directory is the source of truth:
+
+- `run-manifest.json`: run identity, movie identity, run status, expected windows, and completed-window artifact paths.
+- Immutable `window-*.json` artifacts: canonical frame observations, exact decimal timestamps, model reasoning, category, source PTS/time base, and complete model interactions.
+- `cutsheet/manifest.json` and `cutsheet/frames/`: optional cached evidence images and per-frame assessment details.
+
+The review reader must trust only completed windows recorded in the run manifest. It must validate artifact identity and window bounds using the existing artifact reader. Missing cutsheet images must not make an otherwise valid observation disappear; show the observation and its metadata with an explicit evidence-unavailable state.
+
+The cutsheet is an evidence cache, not a review database. The existing cutsheet HTML is a read-only artifact and will not be extended to own review state.
+
+## Review decision persistence
+
+Human decisions are stored separately under:
+
+```text
+<run-directory>/
+  review/
+    decisions.json
+```
+
+The decision file is versioned and identifies the Pass 1 run. Decisions are keyed by stable observation ID and include outcome, reviewed/updated timestamp, optional reviewer note, and optional corrected category.
+
+Writes must be atomic (temporary file, flush, replace). Updating a decision must never rewrite a window artifact, cutsheet, run manifest, or model response. The reader must reject decisions for unknown observation IDs and mismatched run IDs rather than silently applying them to another run.
+
+The decision file is append/update state for the review workflow, not a new analysis artifact. Re-reviewing an item replaces only that item's human decision record and preserves its original model evidence.
+
+## Interface approach
+
+Use a small local browser interface served by Python's standard library; do not add a heavyweight web framework or external service. Bind only to loopback by default. The interface is generated from the selected run directory and reads evidence images from that run.
+
+The movie-wide queue is sorted by exact movie timestamp and supports practical filtering by review outcome and category. Each item shows its timestamp, assessment, category, explanation, evidence thumbnail when retained, and enough provenance to trace it to its source window and artifact. Review actions and notes are saved to the separate decision file.
+
+Context clips are not generated automatically. A later on-demand clip feature may use the original local movie and the recorded timestamps; browser playback of the source MKV/HEVC is not assumed.
+
+## Non-goals
+
+- No EDL generation or export.
+- No Pass 2 analysis or temporal refinement.
+- No automatic merging of nearby observations into scenes.
+- No automatic creation of contextual video clips.
+- No mutation or deletion of immutable Pass 1 artifacts.
+- No cloud upload or remote review service.
+
+## Implementation sequence
+
+1. Add a validated review-domain reader that loads completed artifacts and joins them to optional cutsheet evidence.
+2. Add a versioned, atomic review-decision store with tests for identity, unknown IDs, updates, and interrupted writes.
+3. Add the loopback-only review server and browser UI with timestamp ordering, filters, evidence display, and the three review outcomes.
+4. Add a CLI entry point and document how to launch/reopen a review session.
+5. Test against synthetic runs and an existing short local Pass 1 run before relying on the interface for a feature-length movie.
