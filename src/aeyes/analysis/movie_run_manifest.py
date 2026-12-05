@@ -184,11 +184,11 @@ def append_movie_run_configuration_revision(
         if (
             not start_value.is_finite()
             or not end_value.is_finite()
-            or start_value != previous_end
-            or end_value <= start_value
+            or start_value > previous_end
+            or end_value <= previous_end
             or end_value > original_end
         ):
-            raise ValueError("New revision windows must continuously cover the remaining analysis range.")
+            raise ValueError("New revision windows must continuously cover the remaining analysis range without gaps.")
         previous_end = end_value
     if previous_end != original_end:
         raise ValueError("New revision windows must end at the immutable analysis-range end.")
