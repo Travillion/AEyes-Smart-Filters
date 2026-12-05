@@ -297,7 +297,8 @@ def analyze_movie_pass1(
                 decoder=config.decoder,
             )
             windows = (
-                window for window in iter_analysis_windows(
+                replace(window, index=local_to_global[window.index])
+                for window in iter_analysis_windows(
                     sampled_frames,
                     movie_duration=media.duration,
                     window_seconds=config.window_seconds,
