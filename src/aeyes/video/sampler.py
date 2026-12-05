@@ -186,6 +186,13 @@ def _iter_pyav_selected_source_frames(
             )
             target_index += 1
 
+        if target_index != len(schedule.targets):
+            raise MediaSamplingError(
+                "Software decoding produced an incomplete sampling schedule: "
+                f"selected {target_index} of {len(schedule.targets)} requested frames "
+                f"within [{time_range.start}, {time_range.end})."
+            )
+
 
 def _iter_pyav_scheduled_frame_metadata(
     media_path: str | Path,
@@ -643,6 +650,13 @@ def _iter_d3d11va_scheduled_frames(
                     image=image,
                 )
                 sample_index += 1
+
+    if sample_index != len(schedule.targets):
+        raise MediaSamplingError(
+            "D3D11VA decoding produced an incomplete sampling schedule: "
+            f"selected {sample_index} of {len(schedule.targets)} requested frames "
+            f"within [{time_range.start}, {time_range.end})."
+        )
 
 
 def iter_scheduled_frames(
