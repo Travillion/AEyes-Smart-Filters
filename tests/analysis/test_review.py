@@ -68,7 +68,7 @@ def _make_run(tmp_path, observations=None, *, cutsheet=False):
         file_size_bytes=123,
         modified_time_ns=456,
         fingerprint="sha256:test",
-        duration_seconds=Decimal("60"),
+        duration_seconds=Decimal(60),
     )
     processing = _processing()
     manifest_path = create_movie_run_manifest(
@@ -76,16 +76,16 @@ def _make_run(tmp_path, observations=None, *, cutsheet=False):
         run_id="review-test-run",
         movie=movie,
         processing=processing,
-        analysis_range=TimeRange(Decimal("0"), Decimal("10")),
-        expected_windows=[(Decimal("0"), Decimal("10"))],
+        analysis_range=TimeRange(Decimal(0), Decimal(10)),
+        expected_windows=[(Decimal(0), Decimal(10))],
         configuration={"cutsheet_enabled": cutsheet},
     )
     artifact = WindowArtifact(
         run_id="review-test-run",
         movie=movie,
         window_index=0,
-        start_seconds=Decimal("0"),
-        end_seconds=Decimal("10"),
+        start_seconds=Decimal(0),
+        end_seconds=Decimal(10),
         processing=processing,
         interactions=(),
         observations=tuple(observations or (
