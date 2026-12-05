@@ -73,6 +73,7 @@ def create_movie_run_manifest(
                 "end_seconds": _decimal(end),
                 "status": "pending",
                 "artifact": None,
+                "attempts": [],
             }
             for index, (start, end) in enumerate(expected_windows)
         ],
@@ -80,6 +81,66 @@ def create_movie_run_manifest(
     }
     _write(target, manifest, exclusive=True)
     return target
+
+
+def start_movie_window_attempt(path: str | Path, *, window_index: int) -> int:
+    """Durably begin the next attempt for a pending movie window."""
+    target = Path(path)
+    manifest = _read(target)
+    window = _window_for_index(manifest, window_index)
+    if window["status"] == "completed":
+        raise ValueError(f"Movie window {window_index} is already completed.")
+    attempts = window.setdefault("attempts", [])
+    if not isinstance(attempts, list):
+        raise ValueError(f"Movie window {window_index} attempts must be a list.")
+    if attempts and attempts[-1].get("status") == "running":
+        raise ValueError(f"Movie window {window_index} already has a running attempt.")
+    attempt_number = len(attempts) + 1
+    attempts.append({
+        "attempt": attempt_number,
+        "status": "running",
+        "started_at": _now(),
+        "ended_at": None,
+        "error": None,
+    })
+    manifest["updated_at"] = _now()
+    _write(target, manifest)
+    return attempt_number
+
+
+def fail_movie_window_attempt(
+    path: str | Path,
+    *,
+    window_index: int,
+    error: str,
+    status: str = "failed",
+) -> None:
+    """Close the active attempt without changing a previously completed artifact."""
+    if status not in {"failed", "interrupted"}:
+        raise ValueError("Attempt terminal status must be failed or interrupted.")
+    target = Path(path)
+    manifest = _read(target)
+    window = _window_for_index(manifest, window_index)
+    attempts = window.setdefault("attempts", [])
+    if not attempts or attempts[-1].get("status") != "running":
+        raise ValueError(f"Movie window {window_index} has no running attempt.")
+    attempts[-1]["status"] = status
+    attempts[-1]["ended_at"] = _now()
+    attempts[-1]["error"] = error
+    manifest["updated_at"] = _now()
+    _write(target, manifest)
+
+
+def _window_for_index(manifest: dict[str, Any], window_index: int) -> dict[str, Any]:
+    windows = manifest.get("windows")
+    if not isinstance(window_index, int) or isinstance(window_index, bool):
+        raise ValueError("window_index must be an integer.")
+    if not isinstance(windows, list) or window_index < 0 or window_index >= len(windows):
+        raise ValueError(f"Unknown movie window index: {window_index}.")
+    window = windows[window_index]
+    if not isinstance(window, dict) or window.get("index") != window_index:
+        raise ValueError("Movie manifest window indices are inconsistent.")
+    return window
 
 
 def mark_movie_window_completed(
@@ -96,9 +157,14 @@ def mark_movie_window_completed(
         raise ValueError("window_index must be an integer.")
     if window_index < 0 or window_index >= len(windows):
         raise ValueError(f"Unknown movie window index: {window_index}.")
-    window = windows[window_index]
-    if window["index"] != window_index:
-        raise ValueError("Movie manifest window indices are inconsistent.")
+    window = _window_for_index(manifest, window_index)
+    if window["status"] == "completed":
+        raise ValueError(f"Movie window {window_index} is already completed.")
+    attempts = window.setdefault("attempts", [])
+    if attempts and attempts[-1].get("status") == "running":
+        attempts[-1]["status"] = "completed"
+        attempts[-1]["ended_at"] = _now()
+        attempts[-1]["error"] = None
     artifact = Path(artifact_path)
     if not artifact.is_file():
         raise FileNotFoundError(
@@ -141,6 +207,19 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
         status = window.get("status")
         if status not in {"pending", "completed"}:
             raise ValueError(f"Unsupported movie window status for index {index}: {status!r}.")
+        attempts = window.setdefault("attempts", [])
+        if not isinstance(attempts, list):
+            raise ValueError(f"Movie window {index} attempts must be a list.")
+        for attempt_number, attempt in enumerate(attempts, start=1):
+            if (
+                not isinstance(attempt, dict)
+                or attempt.get("attempt") != attempt_number
+                or attempt.get("status") not in {"running", "completed", "failed", "interrupted"}
+                or not isinstance(attempt.get("started_at"), str)
+            ):
+                raise ValueError(f"Movie window {index} has invalid attempt history.")
+            if attempt.get("status") == "running" and attempt_number != len(attempts):
+                raise ValueError(f"Movie window {index} has a non-final running attempt.")
 
         if status == "completed":
             artifact_value = window.get("artifact")
@@ -168,6 +247,10 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
             window["artifact"] = artifact_path.resolve().relative_to(
                 target.parent.resolve()
             ).as_posix()
+            if attempts and attempts[-1].get("status") == "running":
+                attempts[-1]["status"] = "completed"
+                attempts[-1]["ended_at"] = _now()
+                attempts[-1]["error"] = None
             recovered.append(index)
 
     completed_count = sum(item["status"] == "completed" for item in windows)
