@@ -638,7 +638,23 @@ def _validate_cutsheet_window(
     window_index: int,
 ) -> None:
     """Require all configured cutsheet outputs before accepting completion."""
-    if manifest.get("configuration", {}).get("cutsheet_enabled") is not True:
+    window = _window_for_index(manifest, window_index)
+    revision_number = window.get("configuration_revision")
+    revisions = manifest.get("configuration_revisions")
+    revision_record = (
+        next(
+            (item for item in revisions if item.get("revision") == revision_number),
+            None,
+        )
+        if isinstance(revisions, list) and revision_number is not None
+        else None
+    )
+    configuration = (
+        revision_record["configuration"]
+        if revision_record is not None
+        else manifest.get("configuration", {})
+    )
+    if configuration.get("cutsheet_enabled") is not True:
         return
     root = run_directory / "cutsheet"
     cutsheet_manifest = root / "manifest.json"
