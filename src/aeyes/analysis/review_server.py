@@ -109,9 +109,10 @@ let cw=document.createElement('div'),cl=document.createElement('label'),cat=docu
 let actions=document.createElement('div');actions.className='actions';for(let [outcome,label] of [['keep','Keep finding'],['reject','Reject finding']]){let b=document.createElement('button');b.className=outcome;b.textContent=label;b.onclick=()=>save(outcome);actions.append(b)}
 if(x.decision){let b=document.createElement('button');b.className='clear';b.textContent='Clear decision';b.onclick=clearDecision;actions.append(b)}
 let status=document.createElement('span');status.id='status';status.textContent=x.decision?'Saved '+new Date(x.decision.updated_at).toLocaleString():'Not yet reviewed';actions.append(status);box.append(actions);root.append(box);host.replaceChildren(root)}
-async function save(outcome){let x=current();try{let r=await api('/api/decisions/'+encodeURIComponent(x.id),{method:'PUT',body:JSON.stringify({outcome,note:$('note').value,corrected_category:$('corrected').value||null})});x.decision=r.decision;list();detail()}catch(e){alert('Could not save decision: '+e.message)}}
-async function clearDecision(){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'DELETE'});x.decision=null;list();detail()}catch(e){alert('Could not clear decision: '+e.message)}}
-function init(){let kept=data.items.filter(x=>x.decision?.outcome==='keep').length,rejected=data.items.filter(x=>x.decision?.outcome==='reject').length;$('total').textContent=data.item_count+' observations';$('progress').textContent=(kept+rejected)+' reviewed · '+(data.item_count-kept-rejected)+' remaining';$('movie').textContent=data.movie_path+' · '+data.run_status;for(let c of [...new Set(data.items.map(x=>x.category).filter(Boolean))]){let o=document.createElement('option');o.value=c;o.textContent=c;$('category').append(o)}selected=data.items[0]?.id||null;list();detail();for(let id of ['filter','category','statusfilter'])$(id).onchange=()=>{if(!filtered().some(x=>x.id===selected))selected=filtered()[0]?.id||null;list();detail()}}
+async function save(outcome){let x=current();try{let r=await api('/api/decisions/'+encodeURIComponent(x.id),{method:'PUT',body:JSON.stringify({outcome,note:$('note').value,corrected_category:$('corrected').value||null})});x.decision=r.decision;updateSummary();list();detail()}catch(e){alert('Could not save decision: '+e.message)}}
+async function clearDecision(){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'DELETE'});x.decision=null;updateSummary();list();detail()}catch(e){alert('Could not clear decision: '+e.message)}}
+function updateSummary(){let kept=data.items.filter(x=>x.decision?.outcome==='keep').length,rejected=data.items.filter(x=>x.decision?.outcome==='reject').length;$('total').textContent=data.item_count+' observations';$('progress').textContent=(kept+rejected)+' reviewed · '+(data.item_count-kept-rejected)+' remaining'}
+function init(){updateSummary();$('movie').textContent=data.movie_path+' · '+data.run_status;for(let c of [...new Set(data.items.map(x=>x.category).filter(Boolean))]){let o=document.createElement('option');o.value=c;o.textContent=c;$('category').append(o)}selected=data.items[0]?.id||null;list();detail();for(let id of ['filter','category','statusfilter'])$(id).onchange=()=>{if(!filtered().some(x=>x.id===selected))selected=filtered()[0]?.id||null;list();detail()}}
 async function start(){try{data=await api('/api/session');init()}catch(e){$('detail').textContent='Unable to load review session: '+e.message}}start();
 </script></body></html>"""
     return page.replace("__TOKEN__", token_json).encode("utf-8")
@@ -134,6 +135,8 @@ def create_review_server(session, *, token=None):
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(body)
 
