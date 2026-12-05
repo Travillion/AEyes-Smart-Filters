@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+import os
+import tempfile
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
@@ -18,6 +20,8 @@ from aeyes.analysis.artifacts import (
     write_window_artifact,
 )
 from aeyes.analysis.iterative_pipeline import IterativePipelineResult, WindowAnalysisResult, analyze_windows_iteratively
+from aeyes.analysis.response import AnalyzerResponseError
+from aeyes.analysis.cutsheet import write_window_cutsheet
 from aeyes.analysis.iterative_protocol import AdditionalFrameProvider, IterativeAnalysisContext, IterativeAnalyzer
 from aeyes.analysis.windows import AnalysisWindow
 
@@ -30,6 +34,7 @@ class ArtifactRunConfig:
     run_id: str
     movie: MovieIdentity
     processing: ProcessingMetadata
+    cutsheet_enabled: bool = True
 
     def __post_init__(self) -> None:
         if not self.run_id.strip():
@@ -43,12 +48,19 @@ class _CapturedInteraction:
     window: AnalysisWindow
     context: IterativeAnalysisContext
     raw_response: str
-    payload: Mapping[str, Any]
+    payload: Mapping[str, Any] | None
 
 
 class _RecordingAnalyzer:
-    def __init__(self, analyzer: IterativeAnalyzer) -> None:
+    def __init__(
+        self,
+        analyzer: IterativeAnalyzer,
+        on_attempt_start: Callable[[int], None] | None = None,
+    ) -> None:
         self._analyzer = analyzer
+        self._on_attempt_start = on_attempt_start
+        self._started_windows: set[int] = set()
+        self.active_window_index: int | None = None
         self.interactions: list[_CapturedInteraction] = []
 
     def analyze(
@@ -56,17 +68,26 @@ class _RecordingAnalyzer:
         window: AnalysisWindow,
         context: IterativeAnalysisContext,
     ) -> str | Mapping[str, Any]:
+        if window.index not in self._started_windows:
+            if self._on_attempt_start is not None:
+                self._on_attempt_start(window.index)
+            self._started_windows.add(window.index)
+        self.active_window_index = window.index
         response = self._analyzer.analyze(window, context)
         if isinstance(response, str):
             raw_response = response
-            payload = json.loads(response)
+            try:
+                payload = json.loads(response)
+            except json.JSONDecodeError:
+                # Keep malformed model output available for the failure diagnostic.
+                payload = None
         elif isinstance(response, Mapping):
             payload = dict(response)
             raw_response = json.dumps(payload, ensure_ascii=False, allow_nan=False, sort_keys=True)
         else:
             raise TypeError("Iterative analyzer must return a JSON string or mapping.")
         if not isinstance(payload, Mapping):
-            raise ValueError("Iterative analyzer response must be a JSON object.")
+            payload = None
         self.interactions.append(_CapturedInteraction(window, context, raw_response, payload))
         return response
 
@@ -76,6 +97,10 @@ def analyze_windows_iteratively_with_artifacts(
     analyzer: IterativeAnalyzer,
     frame_provider: AdditionalFrameProvider,
     config: ArtifactRunConfig,
+    *,
+    on_window_complete: Callable[[WindowAnalysisResult], None] | None = None,
+    on_attempt_start: Callable[[int], None] | None = None,
+    on_attempt_failure: Callable[[int, BaseException], None] | None = None,
 ) -> IterativePipelineResult:
     """Run the existing Pass 1 loop and persist one immutable artifact per completed window.
 
@@ -83,7 +108,7 @@ def analyze_windows_iteratively_with_artifacts(
     model response. The underlying iterative pipeline remains the authority for
     validation, follow-up extraction, and final decisions.
     """
-    recording = _RecordingAnalyzer(analyzer)
+    recording = _RecordingAnalyzer(analyzer, on_attempt_start)
 
     def persist_completed_window(window_result: WindowAnalysisResult) -> None:
         captured = [
@@ -117,7 +142,7 @@ def analyze_windows_iteratively_with_artifacts(
                     ],
                 },
                 raw_response=item.raw_response,
-                parsed_response=dict(item.payload),
+                parsed_response=dict(item.payload or {}),
                 remaining_image_budget=item.context.remaining_image_budget,
             )
             for item in captured
@@ -137,14 +162,117 @@ def analyze_windows_iteratively_with_artifacts(
             interactions=model_interactions,
             observations=observations,
         )
+        # The immutable artifact is the commit marker for a completed window.
+        # Persist the optional-but-required-for-this-run cutsheet first, so a
+        # recoverable orphan artifact always has all configured outputs.
+        if config.cutsheet_enabled:
+            write_window_cutsheet(config.output_directory, captured, window_result)
         write_window_artifact(config.output_directory, artifact)
+        if on_window_complete is not None:
+            on_window_complete(window_result)
+        # Captured interactions retain the submitted SampledFrame objects,
+        # including their RGB arrays. Once this window's durable artifacts and
+        # completion callback succeed, release those references before the next
+        # bounded image batch is loaded.
+        recording.interactions[:] = [
+            item for item in recording.interactions
+            if item.window.index != window_result.window_index
+        ]
+        recording.active_window_index = None
 
-    return analyze_windows_iteratively(
-        windows,
-        recording,
-        frame_provider,
-        on_window_complete=persist_completed_window,
+    try:
+        return analyze_windows_iteratively(
+            windows,
+            recording,
+            frame_provider,
+            on_window_complete=persist_completed_window,
+        )
+    except BaseException as exc:
+        if isinstance(exc, AnalyzerResponseError) and recording.interactions:
+            try:
+                _write_response_error_diagnostic(
+                    config, recording.interactions[-1], exc
+                )
+            except Exception as diagnostic_error:
+                exc.add_note(
+                    "The raw model response diagnostic could not be saved: "
+                    f"{type(diagnostic_error).__name__}: {diagnostic_error}"
+                )
+        if recording.active_window_index is not None and on_attempt_failure is not None:
+            try:
+                on_attempt_failure(recording.active_window_index, exc)
+            except Exception as history_error:
+                exc.add_note(
+                    "The failed window attempt could not be recorded: "
+                    f"{type(history_error).__name__}: {history_error}"
+                )
+        raise
+
+
+def _write_response_error_diagnostic(
+    config: ArtifactRunConfig,
+    interaction: _CapturedInteraction,
+    error: AnalyzerResponseError,
+) -> Path:
+    """Persist the exact model turn and submitted-frame metadata when validation fails."""
+    window = interaction.window
+    context = interaction.context
+    diagnostic = {
+        "schema_version": "1.0.0",
+        "run_id": config.run_id,
+        "model_id": config.processing.model_id,
+        "window": {
+            "index": window.index,
+            "start_seconds": str(window.start),
+            "end_seconds": str(window.end),
+            "request_round": context.request_round,
+        },
+        "request_context": {
+            "primary_region_end": str(context.primary_region_end),
+            "has_successor": context.has_successor,
+            "remaining_image_budget": context.remaining_image_budget,
+        },
+        "submitted_frames": [
+            {
+                "frame_index": index,
+                "requested_timestamp": str(frame.requested_timestamp),
+                "actual_timestamp": str(frame.timestamp),
+                "pts": frame.pts,
+                "time_base_numerator": Fraction(frame.time_base).numerator,
+                "time_base_denominator": Fraction(frame.time_base).denominator,
+                "width": frame.width,
+                "height": frame.height,
+            }
+            for index, frame in enumerate(window.frames)
+        ],
+        "error": {
+            "type": type(error).__name__,
+            "message": str(error),
+        },
+        "raw_model_response": interaction.raw_response,
+    }
+    directory = config.output_directory / "diagnostics"
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / (
+        f"window-{window.index:06d}-round-{context.request_round:02d}-response-error.json"
     )
+    serialized = json.dumps(
+        diagnostic, indent=2, ensure_ascii=False, allow_nan=False
+    ) + "\n"
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".tmp", dir=directory
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(serialized)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_name, target)
+    finally:
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)
+    return target
+
 
 def _observations_for_window(
     interactions: list[_CapturedInteraction],
@@ -154,7 +282,7 @@ def _observations_for_window(
     observations: list[FrameObservation] = []
     seen: set[tuple[int, int]] = set()
     for interaction in interactions:
-        assessments = interaction.payload.get("frame_assessments", [])
+        assessments = (interaction.payload or {}).get("frame_assessments", [])
         if not isinstance(assessments, list):
             continue
         frames = interaction.window.frames

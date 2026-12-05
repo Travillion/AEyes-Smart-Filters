@@ -4,21 +4,29 @@ from collections import deque
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Generic, Protocol, TypeVar
 
-from aeyes.video.sampler import SampledFrame
 from aeyes.video.timestamps import TimeRange, parse_timestamp
 
 DEFAULT_WINDOW_SECONDS = Decimal("15")
 DEFAULT_OVERLAP_SECONDS = Decimal("3")
 
+class TimestampedFrame(Protocol):
+    """Minimal frame contract required for window grouping."""
+
+    timestamp: Decimal
+
+
+FrameT = TypeVar("FrameT", bound=TimestampedFrame)
+
 
 @dataclass(frozen=True)
-class AnalysisWindow:
+class AnalysisWindow(Generic[FrameT]):
     """A time-bounded group of sampled frames for one analysis request."""
 
     index: int
     time_range: TimeRange
-    frames: tuple[SampledFrame, ...]
+    frames: tuple[FrameT, ...]
 
     @property
     def start(self) -> Decimal:
@@ -32,17 +40,21 @@ class AnalysisWindow:
 
 
 def iter_analysis_windows(
-    frames: Iterable[SampledFrame],
+    frames: Iterable[FrameT],
     movie_duration: str | float | Decimal,
     window_seconds: str | float | Decimal = DEFAULT_WINDOW_SECONDS,
     overlap_seconds: str | float | Decimal = DEFAULT_OVERLAP_SECONDS,
-) -> Iterator[AnalysisWindow]:
+    *,
+    start_seconds: str | float | Decimal = Decimal(0),
+    end_seconds: str | float | Decimal | None = None,
+) -> Iterator[AnalysisWindow[FrameT]]:
     """
     Group timestamped samples into fixed-duration, overlapping windows.
 
-    Windows use half-open time ranges. A frame is included in every window
-    whose range contains its timestamp; frames in an overlap are shared by
-    both neighboring windows. Frame objects and image arrays are not copied.
+    Windows use half-open time ranges and retain their original movie
+    timestamps. Optional start/end bounds select a portion of the movie
+    without rebasing timestamps to zero. Frames in overlaps are shared by
+    neighboring windows; frame objects are shared without copying pixel data.
 
     The input must be ordered by actual movie timestamp. Frames are consumed
     incrementally and older frames are released once no later window needs
@@ -51,21 +63,29 @@ def iter_analysis_windows(
     duration = parse_timestamp(movie_duration)
     window_size = parse_timestamp(window_seconds)
     overlap = parse_timestamp(overlap_seconds)
+    range_start = parse_timestamp(start_seconds)
+    range_end = duration if end_seconds is None else parse_timestamp(end_seconds)
 
     if duration <= 0:
         raise ValueError("Movie duration must be positive.")
     if window_size <= 0:
         raise ValueError("Window duration must be positive.")
-    if overlap >= window_size:
-        raise ValueError("Window overlap must be less than the window duration.")
+    if overlap < 0 or overlap >= window_size:
+        raise ValueError("Window overlap must be non-negative and less than the window duration.")
+    if range_start >= duration:
+        raise ValueError("Range start must be before the end of the movie.")
+    if range_end > duration:
+        raise ValueError("Range end cannot exceed movie duration.")
+    if range_end <= range_start:
+        raise ValueError("Range end must be greater than range start.")
 
     stride = window_size - overlap
     source = iter(frames)
-    pending: deque[SampledFrame] = deque()
+    pending: deque[FrameT] = deque()
     next_frame = next(source, None)
     previous_timestamp: Decimal | None = None
 
-    def validate_order(frame: SampledFrame) -> None:
+    def validate_order(frame: FrameT) -> None:
         nonlocal previous_timestamp
         timestamp = frame.timestamp
         if not timestamp.is_finite() or timestamp < 0:
@@ -75,10 +95,10 @@ def iter_analysis_windows(
         previous_timestamp = timestamp
 
     index = 0
-    start = Decimal(0)
+    start = range_start
 
-    while start < duration:
-        end = min(start + window_size, duration)
+    while start < range_end:
+        end = min(start + window_size, range_end)
 
         while next_frame is not None:
             validate_order(next_frame)
@@ -94,11 +114,16 @@ def iter_analysis_windows(
             frames=tuple(pending),
         )
 
+        # The current window already owns the tail when it reaches the
+        # selected range end. Do not create a successor solely because the
+        # stride is shorter than the window duration.
+        if end >= range_end:
+            break
+
         index += 1
         start += stride
 
         while pending and pending[0].timestamp < start:
             pending.popleft()
 
-    # Consume no more input than necessary: frames at or beyond movie_duration
-    # are outside every analysis window and are intentionally ignored.
+    # Frames at or beyond range_end are outside every selected window.

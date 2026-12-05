@@ -1,7 +1,9 @@
+import json
 from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
+import pytest
 
 from aeyes.analysis.artifact_pipeline import (
     ArtifactRunConfig,
@@ -13,6 +15,7 @@ from aeyes.analysis.artifacts import (
     read_window_artifact,
 )
 from aeyes.analysis.iterative_pipeline import analyze_windows_iteratively
+from aeyes.analysis.response import AnalyzerResponseError
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
 from aeyes.video.timestamps import TimeRange
@@ -142,3 +145,141 @@ def test_existing_pipeline_api_remains_available_without_artifact_configuration(
         _Provider(),
     )
     assert len(result.windows) == 1
+
+
+def test_cutsheet_failure_does_not_mark_window_complete(tmp_path, monkeypatch):
+    callback_calls = []
+
+    def fail_cutsheet(*args, **kwargs):
+        raise OSError("cutsheet image write failed")
+
+    monkeypatch.setattr(
+        "aeyes.analysis.artifact_pipeline.write_window_cutsheet",
+        fail_cutsheet,
+    )
+
+    with pytest.raises(OSError, match="cutsheet image write failed"):
+        analyze_windows_iteratively_with_artifacts(
+            [_window()],
+            _Analyzer([{
+                "decision": "complete",
+                "frame_assessments": _assessments(12),
+                "findings": [],
+            }]),
+            _Provider(),
+            _config(tmp_path),
+            on_window_complete=lambda result: callback_calls.append(result.window_index),
+        )
+
+    assert callback_calls == []
+    assert list(tmp_path.glob("window-*.json")) == []
+
+
+
+def test_artifact_write_failure_does_not_mark_window_complete(tmp_path, monkeypatch):
+    callback_calls = []
+
+    def fail_artifact(*args, **kwargs):
+        raise OSError("window artifact write failed")
+
+    monkeypatch.setattr(
+        "aeyes.analysis.artifact_pipeline.write_window_artifact",
+        fail_artifact,
+    )
+
+    with pytest.raises(OSError, match="window artifact write failed"):
+        analyze_windows_iteratively_with_artifacts(
+            [_window()],
+            _Analyzer([{
+                "decision": "complete",
+                "frame_assessments": _assessments(12),
+                "findings": [],
+            }]),
+            _Provider(),
+            _config(tmp_path),
+            on_window_complete=lambda result: callback_calls.append(result.window_index),
+        )
+
+    assert callback_calls == []
+    assert list(tmp_path.glob("window-*.json")) == []
+
+
+
+def test_artifact_runner_releases_captured_rgb_frames_after_each_window(
+    tmp_path, monkeypatch
+):
+    from aeyes.analysis.artifact_pipeline import _RecordingAnalyzer
+
+    first = _window()
+    second_frames = tuple(
+        _frame(index + 12, str(Decimal("12.1") + Decimal(index) / 2))
+        for index in range(12)
+    )
+    second = AnalysisWindow(
+        1, TimeRange(Decimal("12"), Decimal("27")), second_frames
+    )
+    recordings = []
+    original_analyze = _RecordingAnalyzer.analyze
+
+    def capture_recording(self, window, context):
+        recordings.append(self)
+        return original_analyze(self, window, context)
+
+    monkeypatch.setattr(_RecordingAnalyzer, "analyze", capture_recording)
+    responses = [
+        {
+            "decision": "complete",
+            "frame_assessments": _assessments(12),
+            "findings": [],
+        },
+        {
+            "decision": "complete",
+            "frame_assessments": _assessments(12),
+            "findings": [],
+        },
+    ]
+
+    result = analyze_windows_iteratively_with_artifacts(
+        (first, second), _Analyzer(responses), _Provider(), _config(tmp_path)
+    )
+
+    assert len(result.windows) == 2
+    assert recordings
+    assert all(not recording.interactions for recording in recordings)
+    assert len(list(tmp_path.glob("window-*.json"))) == 2
+
+
+
+def test_artifact_runner_saves_raw_response_and_frame_context_on_validation_error(tmp_path):
+    window = _window()
+    assessments = _assessments(12)
+    assessments[7]["assessment"] = "maybe"
+    raw_response = json.dumps({
+        "decision": "complete",
+        "frame_assessments": assessments,
+        "findings": [],
+    })
+    analyzer = _Analyzer([raw_response])
+
+    with pytest.raises(AnalyzerResponseError, match="Frame 7 has invalid assessment value 'maybe'"):
+        analyze_windows_iteratively_with_artifacts(
+            [window], analyzer, _Provider(), _config(tmp_path)
+        )
+
+    diagnostic_path = (
+        tmp_path / "diagnostics" /
+        "window-000000-round-00-response-error.json"
+    )
+    diagnostic = json.loads(diagnostic_path.read_text(encoding="utf-8"))
+    assert diagnostic["run_id"] == "test-run"
+    assert diagnostic["model_id"] == "gemma4:12b"
+    assert diagnostic["window"]["index"] == 0
+    assert diagnostic["window"]["request_round"] == 0
+    assert diagnostic["error"]["type"] == "AnalyzerResponseError"
+    assert "Frame 7 has invalid assessment value 'maybe'" in diagnostic["error"]["message"]
+    assert diagnostic["raw_model_response"] == raw_response
+    assert diagnostic["submitted_frames"][7]["frame_index"] == 7
+    assert diagnostic["submitted_frames"][7]["actual_timestamp"] == str(
+        window.frames[7].timestamp
+    )
+    assert not list(tmp_path.glob("window-*.json"))

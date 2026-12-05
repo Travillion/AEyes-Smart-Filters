@@ -122,7 +122,14 @@ def parse_iterative_analyzer_response(
         raise AnalyzerResponseError("Primary-region end must be finite and inside the analysis window.")
 
     if decision is AnalysisDecision.COMPLETE:
-        _require_keys(payload, {"decision", "findings"})
+        expected = {"decision", "findings"}
+        if "observations" in payload:
+            if payload["observations"] != []:
+                raise AnalyzerResponseError(
+                    "'observations' must be omitted or an empty list for a complete response."
+                )
+            expected.add("observations")
+        _require_keys(payload, expected)
         if not isinstance(payload["findings"], list):
             raise AnalyzerResponseError("'findings' must be a list.")
         findings = tuple(_parse_finding(item, i, window, primary_end) for i, item in enumerate(payload["findings"]))
@@ -150,14 +157,23 @@ def parse_iterative_analyzer_response(
         candidates = tuple(_parse_candidate(x, i, window, primary_end) for i, x in enumerate(payload["candidates"]))
         return IterativeAnalysisResponse(decision=decision, candidates=candidates)
 
-    _require_keys(payload, {"decision", "observations"})
+    expected = {"decision", "observations"}
+    if "findings" in payload:
+        expected.add("findings")
+    _require_keys(payload, expected)
     if not has_successor:
         raise AnalyzerResponseError("The final movie window cannot defer observations.")
     raw = payload["observations"]
     if not isinstance(raw, list) or not raw:
         raise AnalyzerResponseError("'observations' must be a non-empty list.")
     observations = tuple(_parse_observation(x, i, window, primary_end) for i, x in enumerate(raw))
-    return IterativeAnalysisResponse(decision=decision, observations=observations)
+    raw_findings = payload.get("findings", [])
+    if not isinstance(raw_findings, list):
+        raise AnalyzerResponseError("'findings' must be a list when supplied with deferred observations.")
+    findings = tuple(_parse_finding(x, i, window, primary_end) for i, x in enumerate(raw_findings))
+    return IterativeAnalysisResponse(
+        decision=decision, findings=findings, observations=observations
+    )
 
 
 def _load_payload(response: str | Mapping[str, Any]) -> Any:

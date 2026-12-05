@@ -40,11 +40,17 @@ def frame_kind(value: Any) -> str:
     return getattr(value, "name", str(value))
 
 
-def parse_hardware_frames(stderr: str, origin: Decimal) -> tuple[list[dict], list[dict]]:
+def parse_hardware_frames(
+    stderr: str, origin: Decimal
+) -> tuple[list[dict], list[dict], list[dict]]:
+    decoded: list[dict] = []
     downloaded: list[dict] = []
     selected: list[dict] = []
     for line in stderr.splitlines():
-        if "showinfo@downloaded" not in line and "showinfo@selected" not in line:
+        if not any(
+            marker in line
+            for marker in ("showinfo@decoded", "showinfo@downloaded", "showinfo@selected")
+        ):
             continue
         match = SHOWINFO.search(line)
         if not match:
@@ -65,11 +71,13 @@ def parse_hardware_frames(stderr: str, origin: Decimal) -> tuple[list[dict], lis
             "key_frame": match.group("key") == "1",
             "picture_type": match.group("pict"),
         }
-        if "showinfo@downloaded" in line:
+        if "showinfo@decoded" in line:
+            decoded.append(item)
+        elif "showinfo@downloaded" in line:
             downloaded.append(item)
-        else:
+        elif "showinfo@selected" in line:
             selected.append(item)
-    return downloaded, selected
+    return decoded, downloaded, selected
 
 
 def software_frames(media: Path, start: Decimal, end: Decimal) -> tuple[list[dict], Decimal, str]:
@@ -104,10 +112,20 @@ def software_frames(media: Path, start: Decimal, end: Decimal) -> tuple[list[dic
     return records, origin, stream_time_base
 
 
-def first_at_or_after(records: list[dict], target: Decimal) -> dict | None:
+# FFmpeg evaluates the select expression using double-precision arithmetic.
+# Schedule targets are exact Fractions/Decimals and can carry tiny representation
+# tails (for example 173.507000...0015). Treat timestamps within 1 microsecond
+# of the target as equal so the diagnostic compares the same practical boundary.
+TIMESTAMP_TOLERANCE_SECONDS = Decimal("0.000001")
+
+
+def first_at_or_after(
+    records: list[dict], target: Decimal,
+    tolerance: Decimal = TIMESTAMP_TOLERANCE_SECONDS,
+) -> dict | None:
     for record in records:
         value = record.get("movie_seconds")
-        if value is not None and Decimal(value) >= target:
+        if value is not None and Decimal(value) >= target - tolerance:
             return record
     return None
 
@@ -117,7 +135,7 @@ def build_target_comparison(
     end: Decimal,
     rate: int,
     software: list[dict],
-    downloaded: list[dict],
+    decoded: list[dict],
     selected: list[dict],
 ) -> list[dict]:
     interval = Decimal(1) / Decimal(rate)
@@ -126,17 +144,21 @@ def build_target_comparison(
     index = 0
     while target < end:
         sw = first_at_or_after(software, target)
-        hw = first_at_or_after(downloaded, target)
+        hw = first_at_or_after(decoded, target)
         chosen = selected[index] if index < len(selected) else None
         rows.append({
             "sample_index": index,
             "target_movie_seconds": dec(target),
             "software_first_at_or_after": sw,
-            "hardware_first_at_or_after": hw,
+            "hardware_decoded_first_at_or_after": hw,
             "hardware_selected": chosen,
-            "selected_matches_hardware_first_at_or_after": (
+            "selected_matches_decoded_hardware_first_at_or_after": (
                 chosen is not None and hw is not None
                 and chosen["movie_seconds"] == hw["movie_seconds"]
+            ),
+            "selected_matches_software_first_at_or_after": (
+                chosen is not None and sw is not None
+                and chosen["movie_seconds"] == sw["movie_seconds"]
             ),
         })
         target += interval
@@ -186,20 +208,23 @@ def main() -> int:
     production_filter = _normalization_filter(
         info.pixel_format, info.is_hdr, origin + args.start, origin + end, args.sample_rate
     )
-    if not production_filter.startswith("hwdownload,"):
-        raise RuntimeError("Unexpected production filter chain.")
-    remainder = production_filter[len("hwdownload,"):]
+    download_marker = ",hwdownload,"
+    download_index = production_filter.find(download_marker)
+    if download_index < 0:
+        raise RuntimeError("Could not locate hwdownload in the production filter chain.")
+    select_expr = production_filter[:download_index]
+    remainder = production_filter[download_index + len(download_marker):]
     comma = remainder.find(",")
-    download_format, remainder = remainder[:comma], remainder[comma + 1:]
-    select_end = remainder.find("*lt(t\\,")
-    close = remainder.find(")", select_end)
-    if select_end < 0 or close < 0:
-        raise RuntimeError("Could not isolate production select expression.")
-    select_expr = remainder[:close + 1]
-    tail = remainder[close + 1:].lstrip(",")
+    if comma < 0:
+        raise RuntimeError("Could not identify the hardware download pixel format.")
+    download_format, tail = remainder[:comma], remainder[comma + 1:]
+    # Observe the complete hardware-decoded sequence before selection, then
+    # the selected hardware surfaces, then the frames actually downloaded.
+    # This keeps the GOP reference independent of the selection under test.
     observed = (
-        f"hwdownload,{download_format},showinfo@downloaded,{select_expr},"
-        f"showinfo@selected" + (f",{tail}" if tail else "")
+        f"showinfo@decoded,{select_expr},showinfo@selected,"
+        f"hwdownload,{download_format},showinfo@downloaded"
+        + (f",{tail}" if tail else "")
     )
 
     output = args.output_dir.expanduser().resolve() if args.output_dir else (
@@ -235,7 +260,7 @@ def main() -> int:
     log_path.write_text(stderr, encoding="utf-8")
     if result.returncode:
         raise RuntimeError(f"FFmpeg failed ({result.returncode}); inspect {log_path}")
-    downloaded, selected = parse_hardware_frames(stderr, origin)
+    decoded, downloaded, selected = parse_hardware_frames(stderr, origin)
     software, software_origin, software_tb = software_frames(media, args.start, end)
     if software_origin != origin:
         raise RuntimeError("Software and hardware timeline origins disagree.")
@@ -252,7 +277,7 @@ def main() -> int:
             })
 
     targets = build_target_comparison(
-        args.start, end, args.sample_rate, software, downloaded, selected
+        args.start, end, args.sample_rate, software, decoded, selected
     )
     report = {
         "status": "DIAGNOSTIC_COMPLETE",
@@ -274,14 +299,17 @@ def main() -> int:
         },
         "counts": {
             "software_decoded_frames": len(software),
+            "hardware_decoded_frames_before_selection": len(decoded),
             "hardware_frames_after_hwdownload": len(downloaded),
             "hardware_selected_frames": len(selected),
             "hardware_nut_frames": len(nut_frames),
+            "hardware_keyframes_decoded": sum(x["key_frame"] for x in decoded),
             "hardware_keyframes_downloaded": sum(x["key_frame"] for x in downloaded),
             "hardware_keyframes_selected": sum(x["key_frame"] for x in selected),
             "software_keyframes": sum(x["key_frame"] for x in software),
         },
         "software_frames": software,
+        "hardware_decoded_frames": decoded,
         "hardware_downloaded_frames": downloaded,
         "hardware_selected_frames": selected,
         "hardware_nut_frames": nut_frames,
@@ -289,15 +317,21 @@ def main() -> int:
         "checks": {
             "selected_count_matches_expected": len(selected) == len(targets),
             "nut_count_matches_selected": len(nut_frames) == len(selected),
-            "selected_matches_first_hardware_frame_at_or_after_each_target": all(
-                row["selected_matches_hardware_first_at_or_after"] for row in targets
+            "selected_matches_first_decoded_hardware_frame_at_or_after_each_target": all(
+                row["selected_matches_decoded_hardware_first_at_or_after"] for row in targets
                 if row["hardware_selected"] is not None
+            ),
+            "selected_matches_software_first_at_or_after_each_target": all(
+                row["selected_matches_software_first_at_or_after"] for row in targets
             ),
         },
         "interpretation_guide": [
             "If hardware-selected frames are almost all keyframes while software-selected frames are not, investigate GOP/keyframe handling.",
-            "If hardware downloaded timestamps already have irregular gaps matching the selected timestamps, the issue precedes the select filter.",
-            "If hardware downloaded timestamps are regular but selected timestamps are not, investigate select expression state/threshold behavior.",
+            "The decoded hardware reference is captured before the select filter; it is independent of the selected-frame sequence.",
+            "The production filter selects on D3D11VA surfaces before hwdownload; selected and downloaded frame counts should therefore match.",
+            "Target matching allows a 1-microsecond tolerance to account for FFmpeg double-precision evaluation of exact schedule boundaries.",
+            "Compare hardware-selected timestamps with the software first-frame-at-or-after timestamps to validate source-frame identity at each target.",
+            "If selected timestamps are correct but NUT timestamps differ, investigate encoder/mux timestamp handling.",
             "If selected timestamps are correct but NUT timestamps differ, investigate encoder/mux timestamp handling.",
             "Picture types I/P/B and key_frame flags are recorded separately; an I picture is not automatically equivalent to every random-access point.",
         ],

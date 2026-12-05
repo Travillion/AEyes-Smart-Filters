@@ -45,6 +45,66 @@ def test_windows_cover_movie_with_configured_overlap():
     ]
 
 
+@pytest.mark.parametrize(
+    ("range_end", "expected"),
+    [
+        (
+            "87",
+            [(Decimal("60"), Decimal("75")), (Decimal("72"), Decimal("87"))],
+        ),
+        (
+            "88",
+            [
+                (Decimal("60"), Decimal("75")),
+                (Decimal("72"), Decimal("87")),
+                (Decimal("84"), Decimal("88")),
+            ],
+        ),
+    ],
+)
+def test_window_reaching_range_end_is_final_without_redundant_successor(
+    range_end, expected
+):
+    windows = list(
+        iter_analysis_windows(
+            [],
+            movie_duration=100,
+            window_seconds=15,
+            overlap_seconds=3,
+            start_seconds=60,
+            end_seconds=range_end,
+        )
+    )
+
+    assert [(window.start, window.end) for window in windows] == expected
+
+
+def test_selected_range_windows_keep_original_movie_timestamps():
+    frames = [make_frame(index, str(index * 3)) for index in range(800, 810)]
+
+    windows = list(
+        iter_analysis_windows(
+            frames,
+            movie_duration=7200,
+            window_seconds=15,
+            overlap_seconds=3,
+            start_seconds=2400,
+            end_seconds=2430,
+        )
+    )
+
+    assert [(window.start, window.end) for window in windows] == [
+        (Decimal("2400"), Decimal("2415")),
+        (Decimal("2412"), Decimal("2427")),
+        (Decimal("2424"), Decimal("2430")),
+    ]
+    assert [[frame.timestamp for frame in window.frames] for window in windows] == [
+        [Decimal("2400"), Decimal("2403"), Decimal("2406"), Decimal("2409"), Decimal("2412")],
+        [Decimal("2412"), Decimal("2415"), Decimal("2418"), Decimal("2421"), Decimal("2424")],
+        [Decimal("2424"), Decimal("2427")],
+    ]
+
+
 def test_frames_in_overlap_are_reused_not_copied():
     frames = [make_frame(index, str(index * 3)) for index in range(7)]
 
@@ -108,8 +168,8 @@ def test_frames_at_window_end_are_excluded_from_that_window():
     [
         (0, 15, 3, "Movie duration must be positive"),
         (30, 0, 0, "Window duration must be positive"),
-        (30, 15, 15, "Window overlap must be less"),
-        (30, 15, 16, "Window overlap must be less"),
+        (30, 15, 15, "Window overlap must be non-negative"),
+        (30, 15, 16, "Window overlap must be non-negative"),
     ],
 )
 def test_invalid_window_configuration_is_rejected(duration, window, overlap, message):
@@ -122,6 +182,13 @@ def test_invalid_window_configuration_is_rejected(duration, window, overlap, mes
                 overlap_seconds=overlap,
             )
         )
+
+
+def test_invalid_selected_range_is_rejected():
+    with pytest.raises(ValueError, match="Range end cannot exceed"):
+        list(iter_analysis_windows([], movie_duration=30, start_seconds=10, end_seconds=31))
+    with pytest.raises(ValueError, match="Range end must be greater"):
+        list(iter_analysis_windows([], movie_duration=30, start_seconds=10, end_seconds=10))
 
 
 def test_out_of_order_frames_are_rejected():

@@ -26,6 +26,7 @@ from aeyes.analysis.response import AnalyzerResponseError
 from aeyes.analysis.taxonomy import normalize_category, normalize_subcategory
 from aeyes.analysis.models import EvidenceFrame
 from aeyes.analysis.windows import AnalysisWindow
+from aeyes.analysis.sampling_plan import select_evenly_spaced_indices
 from aeyes.video.sampler import SampledFrame
 
 
@@ -120,9 +121,30 @@ def analyze_windows_iteratively(
                 key = (item[1], item[2], item[4].timestamp)
                 if all((old[1], old[2], old[4].timestamp) != key for old in unresolved_suspicious):
                     unresolved_suspicious.append(item)
+
+            # Some vision-model responses omit the required empty findings list
+            # even after explicitly assessing every supplied frame. Normalize
+            # only an unambiguous clean completion: full frame-assessment
+            # validation has already run above, and every assessment must be
+            # clear/context_only (never qualifying or suspicious).
+            payload = json.loads(raw_response) if isinstance(raw_response, str) else raw_response
+            if (
+                isinstance(payload, Mapping)
+                and payload.get("decision") == AnalysisDecision.COMPLETE.value
+                and "findings" not in payload
+                and not suspicious
+                and isinstance(payload.get("frame_assessments"), list)
+                and all(
+                    isinstance(item, Mapping)
+                    and item.get("assessment") in {"clear", "context_only"}
+                    for item in payload["frame_assessments"]
+                )
+            ):
+                payload = {**payload, "findings": []}
+
             try:
                 parsed = parse_iterative_analyzer_response(
-                    raw_response,
+                    payload,
                     submitted_window,
                     primary_region_end=primary_end,
                     has_successor=has_successor,
@@ -286,8 +308,12 @@ def _suspicious_assessments(raw_response, window, primary_end):
             assessment = "suspicious"
             if category_raw is None:
                 category_raw = "nudity"
-        if assessment not in allowed:
-            raise AnalyzerResponseError(f"Frame {index} has an invalid assessment value.")
+        if not isinstance(assessment, str) or assessment not in allowed:
+            expected = ", ".join(sorted(allowed))
+            raise AnalyzerResponseError(
+                f"Frame {index} has invalid assessment value {assessment!r}; "
+                f"expected one of: {expected}."
+            )
         if not isinstance(reason, str) or not reason.strip():
             raise AnalyzerResponseError(f"Frame {index} assessment requires a non-empty reason.")
         if category_raw is not None and not isinstance(category_raw, str):
@@ -418,13 +444,7 @@ def _with_successor(
 
 def _select_initial_frames(frames: tuple[SampledFrame, ...]) -> tuple[SampledFrame, ...]:
     """Evenly select at most the initial 12 frames, preserving both endpoints."""
-    if len(frames) <= INITIAL_IMAGE_BUDGET:
-        return tuple(frames)
-    last_index = len(frames) - 1
-    indices = tuple(
-        index * last_index // (INITIAL_IMAGE_BUDGET - 1)
-        for index in range(INITIAL_IMAGE_BUDGET)
-    )
+    indices = select_evenly_spaced_indices(len(frames), INITIAL_IMAGE_BUDGET)
     return tuple(frames[index] for index in indices)
 
 

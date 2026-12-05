@@ -4,7 +4,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from aeyes.analysis.iterative import AnalysisDecision
+from aeyes.analysis.iterative import AnalysisDecision, parse_iterative_analyzer_response
 from aeyes.analysis.iterative_pipeline import analyze_windows_iteratively
 from aeyes.analysis.response import AnalyzerResponseError
 from aeyes.analysis.windows import AnalysisWindow
@@ -133,6 +133,66 @@ def frame_assessments(count, suspicious_index=None):
         }
         for index in range(count)
     ]
+
+
+@pytest.mark.parametrize("assessment", ["clear", "context_only"])
+def test_complete_missing_findings_normalizes_only_when_all_frames_are_nonqualifying(assessment):
+    window = make_window(frame_count=12)
+    assessments = frame_assessments(12)
+    assessments[4]["assessment"] = assessment
+    analyzer = SequenceAnalyzer([{
+        "decision": "complete",
+        "frame_assessments": assessments,
+    }])
+
+    result = analyze_windows_iteratively([window], analyzer, MappingFrameProvider({}))
+
+    assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
+    assert result.findings == ()
+    assert result.candidates == ()
+
+
+def test_complete_missing_findings_does_not_hide_a_qualifying_assessment():
+    window = make_window(frame_count=12)
+    assessments = frame_assessments(12)
+    assessments[4] = {
+        "frame_index": 4,
+        "assessment": "qualifying",
+        "category": "gore",
+        "reason": "Graphic blood and tissue damage are visible.",
+    }
+    analyzer = SequenceAnalyzer([{
+        "decision": "complete",
+        "frame_assessments": assessments,
+    }])
+
+    with pytest.raises(AnalyzerResponseError, match="missing fields: findings"):
+        analyze_windows_iteratively([window], analyzer, MappingFrameProvider({}))
+
+
+def test_complete_missing_findings_still_triggers_follow_up_for_suspicious_frames():
+    window = make_window(frame_count=12)
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "complete",
+            "frame_assessments": frame_assessments(12, suspicious_index=3),
+        },
+        {
+            "decision": "complete",
+            "frame_assessments": frame_assessments(13),
+            "findings": [],
+        },
+    ])
+    provider = MappingFrameProvider({
+        Decimal("1.35"): [make_frame(100, "1.4")],
+    })
+
+    result = analyze_windows_iteratively([window], analyzer, provider)
+
+    assert analyzer.frame_counts == [12, 13]
+    assert [request.timestamp for request in provider.calls] == [Decimal("1.35")]
+    assert result.windows[0].response.decision is AnalysisDecision.UNCERTAIN
+    assert len(result.candidates) == 1
 
 
 def test_suspicious_assessment_forces_sampling_even_when_model_says_complete():
@@ -571,3 +631,114 @@ def test_timestamp_request_retries_at_a_new_offset_when_decoder_returns_duplicat
     ]
     assert analyzer.frame_counts == [12, 13]
     assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
+
+
+def test_deferred_response_can_preserve_primary_finding_and_handoff_observation():
+    timestamps = (
+        "0.1", "1.1", "2.1", "3.6", "5.1", "6.1",
+        "7.1", "8.1", "9.1", "10.1", "12.6", "14.6",
+    )
+    first = AnalysisWindow(
+        index=0,
+        time_range=TimeRange(Decimal("0"), Decimal("15")),
+        frames=tuple(make_frame(i, timestamp) for i, timestamp in enumerate(timestamps)),
+    )
+    second = make_window(index=1, start="12", end="27", frame_count=12)
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "defer",
+            "findings": [{
+                "category": "gore",
+                "confidence": 0.95,
+                "description": "Graphic injury is visible in the primary region.",
+                "frame_indices": [3],
+            }],
+            "observations": [{
+                "reason": "Possible continuation of the injury in the handoff frame.",
+                "category": "gore",
+                "frame_indices": [10],
+            }],
+        },
+        {"decision": "complete", "findings": []},
+    ])
+
+    result = analyze_windows_iteratively(
+        [first, second], analyzer, MappingFrameProvider({})
+    )
+
+    first_result = result.windows[0].response
+    assert first_result.decision is AnalysisDecision.DEFER
+    assert len(first_result.findings) == 1
+    assert first_result.findings[0].evidence_frames[0].timestamp == Decimal("3.6")
+    assert len(first_result.observations) == 1
+    assert first_result.observations[0].evidence_frames[0].timestamp == Decimal("12.6")
+
+
+@pytest.mark.parametrize("invalid_assessment", ["maybe", "gore"])
+def test_invalid_assessment_value_reports_the_actual_value_and_allowed_values(invalid_assessment):
+    window = make_window(frame_count=12)
+    assessments = frame_assessments(12)
+    assessments[7]["assessment"] = invalid_assessment
+    analyzer = SequenceAnalyzer([{
+        "decision": "complete",
+        "frame_assessments": assessments,
+        "findings": [],
+    }])
+
+    with pytest.raises(
+        AnalyzerResponseError,
+        match=rf"Frame 7 has invalid assessment value '{invalid_assessment}'.*qualifying.*suspicious",
+    ):
+        analyze_windows_iteratively([window], analyzer, MappingFrameProvider({}))
+
+
+def test_non_string_frame_assessment_is_reported_without_type_error():
+    window = make_window(frame_count=12)
+    assessments = frame_assessments(12)
+    assessments[7]["assessment"] = ["clear"]
+    analyzer = SequenceAnalyzer([{
+        "decision": "complete",
+        "frame_assessments": assessments,
+        "findings": [],
+    }])
+
+    with pytest.raises(
+        AnalyzerResponseError,
+        match=r"Frame 7 has invalid assessment value \['clear'\]",
+    ):
+        analyze_windows_iteratively([window], analyzer, MappingFrameProvider({}))
+
+
+
+def test_complete_response_accepts_empty_observations_list():
+    window = make_window(frame_count=12)
+
+    response = parse_iterative_analyzer_response(
+        {"decision": "complete", "findings": [], "observations": []},
+        window,
+        primary_region_end=Decimal("15"),
+        has_successor=False,
+    )
+
+    assert response.decision is AnalysisDecision.COMPLETE
+    assert response.findings == ()
+    assert response.observations == ()
+
+
+def test_complete_response_rejects_nonempty_observations():
+    window = make_window(frame_count=12)
+
+    with pytest.raises(
+        AnalyzerResponseError,
+        match="observations.*omitted or an empty list",
+    ):
+        parse_iterative_analyzer_response(
+            {
+                "decision": "complete",
+                "findings": [],
+                "observations": [{"reason": "Unexpected handoff", "frame_indices": [11]}],
+            },
+            window,
+            primary_region_end=Decimal("15"),
+            has_successor=False,
+        )

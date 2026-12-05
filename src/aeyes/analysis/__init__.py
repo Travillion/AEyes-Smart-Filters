@@ -14,6 +14,11 @@ from aeyes.analysis.iterative import (
 from aeyes.analysis.models import EvidenceFrame, Finding
 from aeyes.analysis.ollama import LocalOllamaAnalyzer, LocalOllamaError
 from aeyes.analysis.ollama_iterative import LocalOllamaIterativeAnalyzer
+from aeyes.analysis.movie_orchestrator import (
+    MovieAnalysisConfig,
+    MovieAnalysisResult,
+    analyze_movie_pass1,
+)
 from aeyes.analysis.iterative_pipeline import (
     IterativePipelineResult,
     WindowAnalysisResult,
@@ -56,6 +61,8 @@ __all__ = [
     "IterativeAnalyzer",
     "IterativePipelineResult",
     "MAX_ADDITIONAL_ROUNDS",
+    "MovieAnalysisConfig",
+    "MovieAnalysisResult",
     "DeferredObservation",
     "UncertainCandidate",
     "WindowAnalysisResult",
@@ -66,6 +73,7 @@ __all__ = [
     "FindingSubcategory",
     "TAXONOMY_ID",
     "TAXONOMY_VERSION",
+    "analyze_movie_pass1",
     "analyze_windows",
     "analyze_windows_iteratively",
     "iter_analysis_windows",
