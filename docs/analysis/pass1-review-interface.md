@@ -54,6 +54,18 @@ Writes must be atomic (temporary file, flush, replace). Updating a decision must
 
 The decision file is append/update state for the review workflow, not a new analysis artifact. Re-reviewing an item replaces only that item's human decision record and preserves its original model evidence.
 
+## Pass 2 decision contract
+
+Human review is optional. Pass 2 must also support runs with no review decision file and partially reviewed runs.
+
+For each Pass 1 observation:
+
+- `keep` means a human verified that the finding exists. Pass 2 must preserve the finding and its human-accepted category (including an explicit corrected category, if supplied). Pass 2 may refine the temporal boundaries and consolidate it with related observations, but may not silently disqualify it.
+- `reject` means a human disqualified the finding. Pass 2 must exclude that observation from analysis.
+- No decision record means the observation is unreviewed. Pass 2 applies its normal model-driven verification and may confirm or disqualify it.
+
+The absence of a decision is not approval, rejection, or a persisted third outcome. This contract allows fully automated, partially reviewed, and fully reviewed runs to use the same Pass 2 pipeline.
+
 ## Interface approach
 
 Use a small local browser interface served by Python's standard library; do not add a heavyweight web framework or external service. Bind only to loopback by default. The interface is generated from the selected run directory and reads evidence images from that run.
