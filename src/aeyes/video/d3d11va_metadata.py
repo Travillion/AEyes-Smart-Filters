@@ -41,7 +41,13 @@ def parse_showinfo_metadata(
         raise RuntimeError("FFmpeg showinfo reported an invalid time base.")
 
     records = list(_SHOWINFO_FRAME.finditer(stderr))
-    if len(records) != len(schedule.targets):
+    if len(records) > len(schedule.targets):
+        raise RuntimeError(
+            "D3D11VA metadata pass produced more frames than the sampling schedule: "
+            f"selected {len(records)} for {len(schedule.targets)} requested frames "
+            f"within [{schedule.time_range.start}, {schedule.time_range.end})."
+        )
+    if len(records) < len(schedule.targets):
         raise RuntimeError(
             "D3D11VA metadata pass produced an incomplete sampling schedule: "
             f"selected {len(records)} of {len(schedule.targets)} requested frames "
