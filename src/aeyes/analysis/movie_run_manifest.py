@@ -416,7 +416,14 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
     windows = manifest.get("windows")
     if not isinstance(windows, list):
         raise ValueError("Movie run manifest windows must be a list.")
-    if manifest.get("expected_window_count") != len(windows):
+    active_revision = manifest.get("active_configuration_revision", 1)
+    active_windows = [
+        window for window in windows
+        if isinstance(window, dict)
+        and window.get("configuration_revision", 1) == active_revision
+        and window.get("status") != "superseded"
+    ]
+    if manifest.get("expected_window_count") != len(active_windows):
         raise ValueError("Movie run manifest expected_window_count is inconsistent.")
 
     recovered: list[int] = []
@@ -743,7 +750,14 @@ def finish_movie_run_manifest(
     target = Path(path)
     manifest = _read(target)
     if status == "completed":
-        if manifest["completed_window_count"] != manifest["expected_window_count"]:
+        active_revision = manifest.get("active_configuration_revision", 1)
+        active_windows = [
+            window for window in manifest["windows"]
+            if window.get("configuration_revision", 1) == active_revision
+            and window.get("status") != "superseded"
+        ]
+        completed_count = sum(window.get("status") == "completed" for window in active_windows)
+        if completed_count != manifest["expected_window_count"]:
             raise ValueError("Cannot complete a movie run while expected windows remain incomplete.")
     manifest["status"] = status
     manifest["updated_at"] = _now()
