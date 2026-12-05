@@ -262,6 +262,92 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
     return recovered
 
 
+
+def read_movie_run_manifest(path: str | Path) -> dict[str, Any]:
+    """Read a run manifest without modifying it."""
+    return _read(Path(path))
+
+
+def resume_movie_run_manifest(
+    path: str | Path,
+    *,
+    run_id: str,
+    movie: MovieIdentity,
+    processing: ProcessingMetadata,
+    analysis_range: TimeRange,
+    expected_windows: list[tuple[Decimal, Decimal]],
+    configuration: dict[str, Any],
+) -> list[int]:
+    """Reconcile and reopen a compatible interrupted run; return completed indexes."""
+    target = Path(path)
+    recovered = reconcile_movie_run_manifest(target)
+    manifest = _read(target)
+    if manifest.get("run_id") != run_id:
+        raise ValueError("Resume run_id does not match the existing manifest.")
+    if manifest.get("status") == "completed":
+        raise ValueError("Cannot resume a movie run that is already completed.")
+
+    expected_movie = {
+        "source_path": movie.source_path,
+        "file_size_bytes": movie.file_size_bytes,
+        "modified_time_ns": movie.modified_time_ns,
+        "fingerprint": movie.fingerprint,
+        "duration_seconds": _decimal(movie.duration_seconds),
+    }
+    expected_processing = {
+        "stage": processing.stage,
+        "created_at": processing.created_at,
+        "model_id": processing.model_id,
+        "prompt_version": processing.prompt_version,
+        "response_schema_version": processing.response_schema_version,
+        "sampling": dict(processing.sampling),
+        "preprocessing_version": processing.preprocessing_version,
+        "algorithm_version": processing.algorithm_version,
+    }
+    expected_range = {
+        "start_seconds": _decimal(analysis_range.start),
+        "end_seconds": _decimal(analysis_range.end),
+    }
+    expected_window_records = [
+        {
+            "index": index,
+            "start_seconds": _decimal(start),
+            "end_seconds": _decimal(end),
+            "status": "pending",
+            "artifact": None,
+            "attempts": [],
+        }
+        for index, (start, end) in enumerate(expected_windows)
+    ]
+    actual_windows = [
+        {key: window.get(key) for key in ("index", "start_seconds", "end_seconds")}
+        for window in manifest.get("windows", [])
+    ]
+    expected_windows_identity = [
+        {key: window[key] for key in ("index", "start_seconds", "end_seconds")}
+        for window in expected_window_records
+    ]
+    if manifest.get("movie") != expected_movie:
+        raise ValueError("Cannot resume: movie identity differs from the original run.")
+    if manifest.get("processing") != expected_processing:
+        raise ValueError("Cannot resume: processing metadata differs from the original run.")
+    if manifest.get("analysis_range") != expected_range:
+        raise ValueError("Cannot resume: analysis range differs from the original run.")
+    if manifest.get("configuration") != configuration:
+        raise ValueError("Cannot resume: analysis configuration differs from the original run.")
+    if actual_windows != expected_windows_identity:
+        raise ValueError("Cannot resume: expected window layout differs from the original run.")
+
+    manifest["status"] = "running"
+    manifest["updated_at"] = _now()
+    manifest["completed_at"] = None
+    manifest["error"] = None
+    _write(target, manifest)
+    return sorted(
+        index for index, window in enumerate(manifest["windows"])
+        if window["status"] == "completed"
+    )
+
 def _validate_manifest_window_artifact(
     manifest: dict[str, Any],
     window: dict[str, Any],
