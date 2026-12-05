@@ -700,6 +700,11 @@ def test_movie_orchestrator_resume_skips_completed_windows(tmp_path, monkeypatch
     )
     assert manifest["status"] == "completed"
     assert manifest["completed_window_count"] == 3
+    active_revision = manifest["configuration_revisions"][-1]
+    assert active_revision["resume_boundary_seconds"] == "12"
+    assert active_revision["processing"]["model_id"] == "qwen3-vl:8b-instruct"
+    assert active_revision["configuration"]["sample_rate"] == 3
+    assert active_revision["configuration"]["decoder"] == "software"
     assert [window["status"] for window in manifest["windows"]] == [
         "completed", "superseded", "superseded", "completed", "completed", "completed"
     ]
