@@ -4,11 +4,12 @@ import json
 import os
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from aeyes.analysis.artifacts import (
     ArtifactValidationError,
@@ -79,7 +80,7 @@ class ReviewDecision:
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _safe_child(root: Path, relative: str, *, description: str) -> Path:
