@@ -285,8 +285,10 @@ def resume_movie_run_manifest(
     manifest = _read(target)
     if manifest.get("run_id") != run_id:
         raise ValueError("Resume run_id does not match the existing manifest.")
-    if manifest.get("status") == "completed":
-        raise ValueError("Cannot resume a movie run that is already completed.")
+    if manifest.get("status") not in {"running", "failed", "interrupted"}:
+        raise ValueError(
+            f"Cannot resume movie run with status {manifest.get('status')!r}."
+        )
 
     expected_movie = {
         "source_path": movie.source_path,
