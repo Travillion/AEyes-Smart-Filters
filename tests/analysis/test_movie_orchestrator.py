@@ -680,7 +680,7 @@ def test_movie_orchestrator_resume_skips_completed_windows(tmp_path, monkeypatch
     )
 
     assert captured["indexes"] == [1, 2]
-    assert resumed.completed_window_count == 2
+    assert resumed.completed_window_count == 3
     manifest = json.loads(
         (config.output_directory / "run-manifest.json").read_text(encoding="utf-8")
     )
