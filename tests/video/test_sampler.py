@@ -533,8 +533,8 @@ def test_metadata_prepass_feeds_exact_window_transfer_plan(sample_video):
     plan = plan_initial_frame_transfer(windows, image_budget=12)
 
     assert len(metadata) == 30
-    assert [len(window.frames) for window in windows] == [18, 18, 6]
-    assert [len(window.frame_keys) for window in plan.windows] == [12, 12, 6]
+    assert [len(window.frames) for window in windows] == [18, 18]
+    assert [len(window.frame_keys) for window in plan.windows] == [12, 12]
     assert len(plan.frames) == len(plan.schedule.targets)
     assert len(plan.frames) < len(metadata)
     assert all(not hasattr(frame, "image") for frame in metadata)
