@@ -626,16 +626,17 @@ def test_d3d11va_metadata_preserves_origin_and_validates_selected_timestamps():
     ("pts_values", "message"),
     (
         ((1599, 2200), "before its requested timestamp"),
-        ((2100, 2200), "outside the requested time range"),
-        ((1700, 1600), "not strictly increasing"),
+        ((1600, 2500), "outside the requested time range"),
+        ((2000, 1900), "not strictly increasing"),
     ),
 )
 def test_d3d11va_metadata_rejects_invalid_timestamp_sequence(pts_values, message):
     from aeyes.video.d3d11va_metadata import parse_showinfo_metadata
 
-    schedule = ExplicitTimestampPolicy(
-        (Decimal("1.1"), Decimal("1.7"))
-    ).build_schedule(TimeRange(Decimal("1"), Decimal("2")))
+    targets = (Decimal("1.1"), Decimal("1.2")) if message == "not strictly increasing" else (Decimal("1.1"), Decimal("1.7"))
+    schedule = ExplicitTimestampPolicy(targets).build_schedule(
+        TimeRange(Decimal("1"), Decimal("2"))
+    )
     stderr = (
         "config in time_base: 1/1000, frame_rate: 24/1\\n"
         f"showinfo n: 0 pts: {pts_values[0]} pts_time:1.6 s: 640x360\\n"
