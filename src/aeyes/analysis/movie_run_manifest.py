@@ -195,6 +195,7 @@ def append_movie_run_configuration_revision(
     invoking it. Existing window records and artifacts are never rewritten.
     """
     target = Path(path)
+    migrate_movie_run_manifest_revisions(target)
     manifest = _read(target)
     if manifest.get("status") not in {"running", "failed", "interrupted"}:
         raise ValueError("Cannot revise a movie run that is not resumable.")
