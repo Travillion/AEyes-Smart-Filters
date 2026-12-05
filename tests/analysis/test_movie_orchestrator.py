@@ -88,7 +88,7 @@ def _patch_pipeline(monkeypatch, captured):
         )
         return iter(())
 
-    def fake_analysis(windows, analyzer, provider, artifact_config, *, on_window_complete):
+    def fake_analysis(windows, analyzer, provider, artifact_config, *, on_window_complete, on_attempt_start=None, on_attempt_failure=None):
         captured["analysis"] = (windows, analyzer, provider, artifact_config)
         _, _, window_seconds, overlap_seconds, bounds = captured["windows"]
         stride = window_seconds - overlap_seconds
@@ -98,6 +98,8 @@ def _patch_pipeline(monkeypatch, captured):
         index = 0
         while start < end:
             window_end = min(start + window_seconds, end)
+            if on_attempt_start is not None:
+                on_attempt_start(index)
             artifact = WindowArtifact(
                 run_id=artifact_config.run_id,
                 movie=artifact_config.movie,
@@ -396,7 +398,9 @@ def test_movie_orchestrator_preserves_completed_windows_when_later_window_fails(
 ):
     source, _ = _prepare_orchestrator_test(tmp_path, monkeypatch)
 
-    def fail_after_first_window(windows, analyzer, provider, artifact_config, *, on_window_complete):
+    def fail_after_first_window(windows, analyzer, provider, artifact_config, *, on_window_complete, on_attempt_start=None, on_attempt_failure=None):
+        if on_attempt_start is not None:
+            on_attempt_start(0)
         artifact = WindowArtifact(
             run_id=artifact_config.run_id,
             movie=artifact_config.movie,
@@ -409,7 +413,12 @@ def test_movie_orchestrator_preserves_completed_windows_when_later_window_fails(
         )
         write_window_artifact(artifact_config.output_directory, artifact)
         on_window_complete(SimpleNamespace(window_index=0))
-        raise RuntimeError("model failed in the second window")
+        error = RuntimeError("model failed in the second window")
+        if on_attempt_start is not None:
+            on_attempt_start(1)
+        if on_attempt_failure is not None:
+            on_attempt_failure(1, error)
+        raise error
 
     monkeypatch.setattr(
         "aeyes.analysis.movie_orchestrator.analyze_windows_iteratively_with_artifacts",
@@ -435,8 +444,13 @@ def test_movie_orchestrator_records_interruption_without_losing_manifest(
 ):
     source, _ = _prepare_orchestrator_test(tmp_path, monkeypatch)
 
-    def interrupt(windows, analyzer, provider, artifact_config, *, on_window_complete):
-        raise KeyboardInterrupt()
+    def interrupt(windows, analyzer, provider, artifact_config, *, on_window_complete, on_attempt_start=None, on_attempt_failure=None):
+        error = KeyboardInterrupt()
+        if on_attempt_start is not None:
+            on_attempt_start(0)
+        if on_attempt_failure is not None:
+            on_attempt_failure(0, error)
+        raise error
 
     monkeypatch.setattr(
         "aeyes.analysis.movie_orchestrator.analyze_windows_iteratively_with_artifacts",
@@ -483,8 +497,13 @@ def test_movie_orchestrator_marks_artifact_persistence_failure_as_failed(
 ):
     source, _ = _prepare_orchestrator_test(tmp_path, monkeypatch)
 
-    def fail_artifact_write(windows, analyzer, provider, artifact_config, *, on_window_complete):
-        raise OSError("window artifact write failed")
+    def fail_artifact_write(windows, analyzer, provider, artifact_config, *, on_window_complete, on_attempt_start=None, on_attempt_failure=None):
+        error = OSError("window artifact write failed")
+        if on_attempt_start is not None:
+            on_attempt_start(0)
+        if on_attempt_failure is not None:
+            on_attempt_failure(0, error)
+        raise error
 
     monkeypatch.setattr(
         "aeyes.analysis.movie_orchestrator.analyze_windows_iteratively_with_artifacts",
@@ -508,8 +527,13 @@ def test_movie_orchestrator_preserves_original_error_if_manifest_update_fails(
 ):
     source, _ = _prepare_orchestrator_test(tmp_path, monkeypatch)
 
-    def fail_analysis(windows, analyzer, provider, artifact_config, *, on_window_complete):
-        raise RuntimeError("original model failure")
+    def fail_analysis(windows, analyzer, provider, artifact_config, *, on_window_complete, on_attempt_start=None, on_attempt_failure=None):
+        error = RuntimeError("original model failure")
+        if on_attempt_start is not None:
+            on_attempt_start(0)
+        if on_attempt_failure is not None:
+            on_attempt_failure(0, error)
+        raise error
 
     def fail_manifest_update(*args, **kwargs):
         raise OSError("manifest storage unavailable")
