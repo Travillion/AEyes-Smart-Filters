@@ -162,9 +162,12 @@ def analyze_windows_iteratively_with_artifacts(
             interactions=model_interactions,
             observations=observations,
         )
-        write_window_artifact(config.output_directory, artifact)
+        # The immutable artifact is the commit marker for a completed window.
+        # Persist the optional-but-required-for-this-run cutsheet first, so a
+        # recoverable orphan artifact always has all configured outputs.
         if config.cutsheet_enabled:
             write_window_cutsheet(config.output_directory, captured, window_result)
+        write_window_artifact(config.output_directory, artifact)
         if on_window_complete is not None:
             on_window_complete(window_result)
         # Captured interactions retain the submitted SampledFrame objects,
