@@ -1,4 +1,5 @@
 from decimal import Decimal
+from dataclasses import replace
 import json
 from types import SimpleNamespace
 
@@ -600,7 +601,7 @@ def test_software_decoder_keeps_the_existing_single_pass_sampling_path(
 
 
 def test_movie_orchestrator_resume_skips_completed_windows(tmp_path, monkeypatch):
-    source, _ = _prepare_orchestrator_test(tmp_path, monkeypatch)
+    source, initial_capture = _prepare_orchestrator_test(tmp_path, monkeypatch)
     config = _config(tmp_path)
 
     def fail_after_first_window(windows, analyzer, provider, artifact_config, *, on_window_complete, on_attempt_start=None, on_attempt_failure=None):
@@ -634,8 +635,9 @@ def test_movie_orchestrator_resume_skips_completed_windows(tmp_path, monkeypatch
         analyze_movie_pass1(source, object(), object(), config)
 
     generated_windows = [
-        SimpleNamespace(index=0, start=Decimal("12"), end=Decimal("27"), frames=()),
-        SimpleNamespace(index=1, start=Decimal("24"), end=Decimal("30"), frames=()),
+        SimpleNamespace(index=0, start=Decimal("12"), end=Decimal("20"), frames=()),
+        SimpleNamespace(index=1, start=Decimal("18"), end=Decimal("26"), frames=()),
+        SimpleNamespace(index=2, start=Decimal("24"), end=Decimal("30"), frames=()),
     ]
     monkeypatch.setattr(
         "aeyes.analysis.movie_orchestrator.iter_analysis_windows",
@@ -675,18 +677,31 @@ def test_movie_orchestrator_resume_skips_completed_windows(tmp_path, monkeypatch
         resume_analysis,
     )
     resumed = analyze_movie_pass1(
-        source, object(), object(), _config(tmp_path, resume=True)
+        source, object(), object(), _config(
+            tmp_path,
+            resume=True,
+            sample_rate=3,
+            decoder="software",
+            window_seconds=Decimal("10"),
+            overlap_seconds=Decimal("2"),
+            processing=replace(_processing(), model_id="qwen3-vl:8b-instruct"),
+        )
     )
 
-    assert captured["indexes"] == [3, 4]
-    assert resumed.completed_window_count == 3
+    assert captured["indexes"] == [3, 4, 5]
+    sampled_path, sampled_range, sampled_rate, sampled_decoder = initial_capture["sampler"]
+    assert sampled_path == source.resolve()
+    assert (sampled_range.start, sampled_range.end) == (Decimal("12"), Decimal("30"))
+    assert sampled_rate == 3
+    assert sampled_decoder == "software"
+    assert resumed.completed_window_count == 4
     manifest = json.loads(
         (config.output_directory / "run-manifest.json").read_text(encoding="utf-8")
     )
     assert manifest["status"] == "completed"
-    assert manifest["completed_window_count"] == 2
+    assert manifest["completed_window_count"] == 3
     assert [window["status"] for window in manifest["windows"]] == [
-        "completed", "superseded", "superseded", "completed", "completed"
+        "completed", "superseded", "superseded", "completed", "completed", "completed"
     ]
     assert [attempt["status"] for attempt in manifest["windows"][1]["attempts"]] == [
         "failed"
