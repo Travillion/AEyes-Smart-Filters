@@ -650,6 +650,7 @@ def test_d3d11va_metadata_rejects_invalid_timestamp_sequence(pts_values, message
     with pytest.raises(RuntimeError, match=message):
         parse_showinfo_metadata(stderr, schedule, Decimal("0.5"))
 
+
 def test_software_sampler_rejects_schedule_past_end_of_media(sample_video):
     from aeyes.video.sampler import MediaSamplingError
 
@@ -657,5 +658,8 @@ def test_software_sampler_rejects_schedule_past_end_of_media(sample_video):
         TimeRange(Decimal("4"), Decimal("6"))
     )
 
-    with pytest.raises(MediaSamplingError, match="incomplete sampling schedule: selected 2 of 4"):
+    with pytest.raises(
+        MediaSamplingError,
+        match="incomplete sampling schedule: selected 2 of 4",
+    ):
         list(iter_scheduled_frames(sample_video, schedule, decoder="software"))
