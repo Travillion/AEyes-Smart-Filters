@@ -264,3 +264,35 @@ def test_manifest_serialization_failure_does_not_create_manifest_or_temp_file(tm
         )
     assert not path.exists()
     assert not output.exists()
+
+
+def test_manifest_update_publication_failure_preserves_previous_valid_manifest(
+    tmp_path, monkeypatch
+):
+    import pytest
+    import aeyes.analysis.movie_run_manifest as manifest_module
+
+    path = create_movie_run_manifest(
+        tmp_path / "run" / "run-manifest.json",
+        run_id="update-atomicity",
+        movie=MovieIdentity(source_path="movie.mkv"),
+        processing=_processing(),
+        analysis_range=TimeRange(Decimal(0), Decimal(10)),
+        expected_windows=[(Decimal(0), Decimal(10))],
+        configuration={},
+    )
+    original = path.read_bytes()
+
+    def fail_replace(source, destination):
+        raise OSError("simulated manifest replacement failure")
+
+    monkeypatch.setattr(manifest_module.os, "replace", fail_replace)
+    with pytest.raises(OSError, match="simulated manifest replacement failure"):
+        finish_movie_run_manifest(path, status="failed", error="simulated")
+
+    assert path.read_bytes() == original
+    assert sorted(item.name for item in path.parent.iterdir()) == ["run-manifest.json"]
+    # The old manifest remains readable and retains its pre-update state.
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["status"] == "running"
+    assert data["error"] is None
