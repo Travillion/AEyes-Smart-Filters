@@ -19,6 +19,7 @@ from aeyes.analysis.movie_run_manifest import (
 from aeyes.analysis.review import (
     ReviewDataError,
     ReviewOutcome,
+    clear_review_decision,
     load_review_decisions,
     load_review_session,
     review_decisions_path,
@@ -217,3 +218,13 @@ def test_cutsheet_evidence_is_joined_by_observation_id(tmp_path):
 
     assert by_id["obs-early"].evidence_path == image_path
     assert by_id["obs-late"].evidence_path is None
+
+
+
+def test_clearing_a_decision_returns_observation_to_unreviewed(tmp_path):
+    session = load_review_session(_make_run(tmp_path))
+    save_review_decision(session, "obs-early", "keep")
+
+    assert clear_review_decision(session, "obs-early") is True
+    assert clear_review_decision(session, "obs-early") is False
+    assert load_review_decisions(session) == {}
