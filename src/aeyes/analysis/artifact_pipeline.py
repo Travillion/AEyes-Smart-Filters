@@ -52,8 +52,15 @@ class _CapturedInteraction:
 
 
 class _RecordingAnalyzer:
-    def __init__(self, analyzer: IterativeAnalyzer) -> None:
+    def __init__(
+        self,
+        analyzer: IterativeAnalyzer,
+        on_attempt_start: Callable[[int], None] | None = None,
+    ) -> None:
         self._analyzer = analyzer
+        self._on_attempt_start = on_attempt_start
+        self._started_windows: set[int] = set()
+        self.active_window_index: int | None = None
         self.interactions: list[_CapturedInteraction] = []
 
     def analyze(
@@ -61,6 +68,11 @@ class _RecordingAnalyzer:
         window: AnalysisWindow,
         context: IterativeAnalysisContext,
     ) -> str | Mapping[str, Any]:
+        if window.index not in self._started_windows:
+            if self._on_attempt_start is not None:
+                self._on_attempt_start(window.index)
+            self._started_windows.add(window.index)
+        self.active_window_index = window.index
         response = self._analyzer.analyze(window, context)
         if isinstance(response, str):
             raw_response = response
@@ -87,6 +99,8 @@ def analyze_windows_iteratively_with_artifacts(
     config: ArtifactRunConfig,
     *,
     on_window_complete: Callable[[WindowAnalysisResult], None] | None = None,
+    on_attempt_start: Callable[[int], None] | None = None,
+    on_attempt_failure: Callable[[int, BaseException], None] | None = None,
 ) -> IterativePipelineResult:
     """Run the existing Pass 1 loop and persist one immutable artifact per completed window.
 
@@ -94,7 +108,7 @@ def analyze_windows_iteratively_with_artifacts(
     model response. The underlying iterative pipeline remains the authority for
     validation, follow-up extraction, and final decisions.
     """
-    recording = _RecordingAnalyzer(analyzer)
+    recording = _RecordingAnalyzer(analyzer, on_attempt_start)
 
     def persist_completed_window(window_result: WindowAnalysisResult) -> None:
         captured = [
@@ -169,8 +183,8 @@ def analyze_windows_iteratively_with_artifacts(
             frame_provider,
             on_window_complete=persist_completed_window,
         )
-    except AnalyzerResponseError as exc:
-        if recording.interactions:
+    except BaseException as exc:
+        if isinstance(exc, AnalyzerResponseError) and recording.interactions:
             try:
                 _write_response_error_diagnostic(
                     config, recording.interactions[-1], exc
@@ -179,6 +193,14 @@ def analyze_windows_iteratively_with_artifacts(
                 exc.add_note(
                     "The raw model response diagnostic could not be saved: "
                     f"{type(diagnostic_error).__name__}: {diagnostic_error}"
+                )
+        if recording.active_window_index is not None and on_attempt_failure is not None:
+            try:
+                on_attempt_failure(recording.active_window_index, exc)
+            except Exception as history_error:
+                exc.add_note(
+                    "The failed window attempt could not be recorded: "
+                    f"{type(history_error).__name__}: {history_error}"
                 )
         raise
 
