@@ -375,7 +375,6 @@ def save_review_decision(
     return decision
 
 
-
 def clear_review_decision(session: ReviewSession, observation_id: str) -> bool:
     """Remove an explicit decision, returning the observation to unreviewed state."""
     known_ids = {item.observation_id for item in session.items}
