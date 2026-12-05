@@ -4,13 +4,26 @@
 
 Allow an interrupted Pass 1 movie run to continue with a new sampling/window configuration while preserving every completed window artifact as immutable evidence. A resumed run may use different sampling rates, window durations, overlap, decoder, model, prompts, and inference settings. Every window must retain an explicit record of the configuration that produced it.
 
-## Resume boundary
+## Resume boundary and overlap obligations
 
-The resume boundary is the greatest `end_seconds` among the contiguous, validated completed windows. This is the end of the time range that was actually analyzed, not the start of the next old window. The distinction matters because old windows overlap: using the next old window's start as the boundary would analyze some timestamps twice.
+A completed window certifies only that the analysis assigned to that window finished. It does **not** certify that every timestamp inside its time range is fully covered by the run, because the overlap is intentionally assigned to both neighboring windows. The preceding window may investigate suspicious frames into the overlap, but it must not defer analysis of the overlap to its successor.
 
-The new window sequence begins at this boundary and runs to the original analysis-range end. The new window duration and overlap determine the new sequence. The decoder may read earlier frames solely to establish codec/timestamp state or other required context, but those frames must not be assigned to new analysis windows.
+After reconciling and validating persisted artifacts, find the first unfinished window in the prior active layout. The resume boundary is the **start of that first unfinished window**. This deliberately reanalyzes the overlap with the preceding completed window.
 
-If no windows completed, the resume boundary is the original analysis-range start. If all windows completed, the run is already complete and cannot be resumed.
+Example with 15-second windows and 3 seconds of overlap:
+
+| Window | Time range | Status |
+|---|---:|---|
+| 0 | 0–15s | Complete |
+| 1 | 12–27s | Failed |
+
+Resume begins at 12 seconds, not 15 seconds. The 12–15-second interval is analyzed again because completion of window 0 does not discharge window 1's analysis obligation for that overlap.
+
+The new window sequence begins at this conservative boundary and runs to the immutable original analysis-range end. The new window duration and overlap determine the new sequence. Context/lookback frames may also be supplied from before the boundary when required by decoding or model context, but context-only frames must be distinguished from frames assigned to new analysis windows.
+
+If no windows completed, the resume boundary is the original analysis-range start. If all windows completed, the run is already complete and cannot be resumed. Never calculate the boundary as the greatest completed `end_seconds` or infer that an overlap is covered by only one completed window.
+
+Reanalysis of an overlap is intentional. Previously completed artifacts remain immutable; any duplicate or revised observations must be reconciled at the reporting/deduplication layer rather than by modifying old artifacts.
 
 ## Immutable and revisable data
 
@@ -54,7 +67,9 @@ Each artifact must include the configuration revision and effective window setti
 - Reject a movie-identity or original-range mismatch before mutating the manifest.
 - Do not mutate completed artifacts.
 - Supersede only unfinished windows from the prior active layout; retain their attempts and history.
-- Require new windows to cover the remaining range continuously, without gaps or overlap with already analyzed coverage.
+- Require new windows to cover the remaining range continuously from the first unfinished window's start. Intentional overlap with previously completed windows is required at the resume boundary; do not treat that overlap as already discharged.
+- Preserve the prior window layout and completion history so the resume boundary can be derived from the first unfinished window, not from the end of a completed window.
+- Treat duplicate observations in the reanalyzed overlap as separate immutable provenance until report aggregation can safely deduplicate them; never rewrite prior artifacts.
 - Preserve the original run range; a different requested range requires a separate run.
 - A crash during revision creation must leave either the old active layout or a fully persisted new revision, never a half-applied layout.
 - Concurrent resume processes remain unsupported until a run-level lock is implemented.
@@ -66,7 +81,7 @@ Fast seeking is a separate optimization after flexible windowing is correct. It 
 ## Implementation sequence
 
 1. Manifest/configuration revisions, append-only window history, unique window identity, per-window provenance, and flexible CLI overrides.
-2. Resume window regeneration from the validated completed-coverage boundary; tests for changed sample rate, duration, and overlap.
+2. Resume window regeneration from the first unfinished prior window's start (thereby reanalyzing its overlap with the preceding completed window); tests for failed successors, changed sample rate, duration, and overlap.
 3. Fast decoder seeking with timestamp/context regression tests.
 4. Movie-level summary/report aggregation across configuration revisions.
 
