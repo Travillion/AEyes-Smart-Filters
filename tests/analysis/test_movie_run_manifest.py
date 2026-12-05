@@ -233,7 +233,6 @@ def test_initial_manifest_publication_failure_never_leaves_partial_manifest(tmp_
 def test_initial_manifest_creation_refuses_existing_manifest_without_replacing_it(tmp_path):
     import pytest
     path = tmp_path / "run-manifest.json"
-    path.parent.mkdir()
     original = '{"existing": true}\\n'
     path.write_text(original, encoding="utf-8")
     with pytest.raises(FileExistsError, match="already exists"):
