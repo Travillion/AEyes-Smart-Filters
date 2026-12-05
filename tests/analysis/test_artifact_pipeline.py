@@ -172,7 +172,7 @@ def test_cutsheet_failure_does_not_mark_window_complete(tmp_path, monkeypatch):
         )
 
     assert callback_calls == []
-    assert len(list(tmp_path.glob("window-*.json"))) == 1
+    assert list(tmp_path.glob("window-*.json")) == []
 
 
 
