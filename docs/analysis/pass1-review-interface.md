@@ -74,6 +74,18 @@ The movie-wide queue is sorted by exact movie timestamp and supports practical f
 
 Context clips are not generated automatically. A later on-demand clip feature may use the original local movie and the recorded timestamps; browser playback of the source MKV/HEVC is not assumed.
 
+## Launching the interface
+
+After installing the project in its virtual environment, launch a review session from PowerShell with:
+
+```powershell
+aeyes-review "E:\Movies\Example\aeyes-pass1\pass1-YYYYMMDDTHHMMSSZ"
+```
+
+Pass the path to the run directory itself (the directory containing `run-manifest.json`). The command starts a temporary HTTP server bound to `127.0.0.1`, opens the browser, and prints the local URL. Keep the terminal open while reviewing; press Ctrl+C there to stop the server. Decisions are saved under the run's `review\decisions.json` and are restored when the same command is run again.
+
+The server uses only the Python standard library, listens on an ephemeral local port, and requires a random per-session token for page and API access. It does not expose a network-facing service. The interface does not attempt to play the source MKV; it displays cached evidence images when present.
+
 ## Non-goals
 
 - No EDL generation or export.
@@ -87,6 +99,6 @@ Context clips are not generated automatically. A later on-demand clip feature ma
 
 1. Add a validated review-domain reader that loads completed artifacts and joins them to optional cutsheet evidence.
 2. Add a versioned, atomic binary review-decision store with tests for identity, unknown IDs, updates, and interrupted writes.
-3. Add the loopback-only review server and browser UI with timestamp ordering, filters, evidence display, and the three review outcomes.
-4. Add a CLI entry point and document how to launch/reopen a review session.
+3. Add the loopback-only review server and browser UI with timestamp ordering, filters, evidence display, and the two explicit review outcomes (`keep` and `reject`), with unreviewed represented by no decision record.
+4. Add the `aeyes-review` CLI entry point and document how to launch/reopen a review session.
 5. Test against synthetic runs and an existing short local Pass 1 run before relying on the interface for a feature-length movie.
