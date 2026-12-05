@@ -280,6 +280,25 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
 
 
 
+def movie_run_resume_boundary(path: str | Path) -> Decimal:
+    """Return the first unfinished window's start after validating prior artifacts.
+
+    A completed window does not discharge the overlap obligation shared with
+    its unfinished successor. Therefore the resume boundary is the start of
+    the first pending window, not the greatest end of a completed window.
+    """
+    target = Path(path)
+    reconcile_movie_run_manifest(target)
+    manifest = _read(target)
+    windows = manifest.get("windows")
+    if not isinstance(windows, list):
+        raise ValueError("Movie run manifest windows must be a list.")
+    for window in windows:
+        if window.get("status") != "completed":
+            return Decimal(window["start_seconds"])
+    raise ValueError("Cannot resume movie run: all windows are already completed.")
+
+
 def read_movie_run_manifest(path: str | Path) -> dict[str, Any]:
     """Read a run manifest without modifying it."""
     return _read(Path(path))
