@@ -255,11 +255,9 @@ def _read(path: Path) -> dict[str, Any]:
 def _write(path: Path, data: dict[str, Any], *, exclusive: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     serialized = json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-    if exclusive:
-        # Exclusive creation prevents accidentally reusing a prior run directory.
-        with path.open("x", encoding="utf-8", newline="\n") as stream:
-            stream.write(serialized)
-        return
+    # Stage every manifest update in the same directory, flush the complete
+    # document, then publish it atomically. Initial creation uses a hard link
+    # so it remains exclusive (never replacing an existing run manifest).
     fd, temporary_name = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
     )
@@ -268,7 +266,15 @@ def _write(path: Path, data: dict[str, Any], *, exclusive: bool = False) -> None
             stream.write(serialized)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary_name, path)
+        if exclusive:
+            try:
+                os.link(temporary_name, path)
+            except FileExistsError:
+                raise FileExistsError(
+                    f"Movie run manifest already exists: {path}"
+                ) from None
+        else:
+            os.replace(temporary_name, path)
     finally:
         if os.path.exists(temporary_name):
             os.unlink(temporary_name)
