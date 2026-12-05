@@ -16,7 +16,7 @@ The review interface does not run inference, change Pass 1 artifacts, consolidat
    - `reject`: a human has disqualified the finding. Exclude it from Pass 2.
    - no decision: the observation remains unreviewed and follows normal model-driven Pass 2 analysis; Pass 2 may confirm or disqualify it.
 5. Optionally add a reviewer note and correct the category when the model's category is wrong.
-6. Reopen the run later; saved review decisions and progress are restored.
+6. Reopen the run later; saved review decisions and progress are restored. A saved decision can be cleared to return an observation to the unreviewed state.
 
 ## Review unit and scope
 
@@ -70,7 +70,7 @@ The absence of a decision is not approval, rejection, or a persisted third outco
 
 Use a small local browser interface served by Python's standard library; do not add a heavyweight web framework or external service. Bind only to loopback by default. The interface is generated from the selected run directory and reads evidence images from that run.
 
-The movie-wide queue is sorted by exact movie timestamp and supports practical filtering by review outcome and category. Each item shows its timestamp, assessment, category, explanation, evidence thumbnail when retained, and enough provenance to trace it to its source window and artifact. Review actions and notes are saved to the separate decision file.
+The movie-wide queue is sorted by exact movie timestamp and supports practical filtering by review outcome and category. Each item shows its timestamp, assessment, category, explanation, evidence thumbnail when retained, and enough provenance to trace it to its source window and artifact. Review actions and notes are saved to the separate decision file. The reviewer can also clear a decision, removing its record so the observation returns to normal model-driven Pass 2 handling.
 
 Context clips are not generated automatically. A later on-demand clip feature may use the original local movie and the recorded timestamps; browser playback of the source MKV/HEVC is not assumed.
 
