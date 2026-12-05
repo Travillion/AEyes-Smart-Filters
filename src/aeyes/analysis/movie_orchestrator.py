@@ -28,6 +28,7 @@ from aeyes.analysis.movie_run_manifest import (
     mark_movie_window_completed,
     start_movie_window_attempt,
     fail_movie_window_attempt,
+    resume_movie_run_manifest,
 )
 from aeyes.analysis.selective_transfer import (
     DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
@@ -63,6 +64,7 @@ class MovieAnalysisConfig:
     end_seconds: Decimal | None = None
     ffprobe_path: str | None = None
     cutsheet_enabled: bool = True
+    resume: bool = False
 
     def __post_init__(self) -> None:
         if not self.run_id.strip():
@@ -174,15 +176,27 @@ def analyze_movie_pass1(
         ),
     }
     manifest_path = config.output_directory / "run-manifest.json"
-    create_movie_run_manifest(
-        manifest_path,
-        run_id=config.run_id,
-        movie=movie,
-        processing=config.processing,
-        analysis_range=analysis_range,
-        expected_windows=expected_windows,
-        configuration=config_record,
-    )
+    if config.resume:
+        completed_indexes = set(resume_movie_run_manifest(
+            manifest_path,
+            run_id=config.run_id,
+            movie=movie,
+            processing=config.processing,
+            analysis_range=analysis_range,
+            expected_windows=expected_windows,
+            configuration=config_record,
+        ))
+    else:
+        create_movie_run_manifest(
+            manifest_path,
+            run_id=config.run_id,
+            movie=movie,
+            processing=config.processing,
+            analysis_range=analysis_range,
+            expected_windows=expected_windows,
+            configuration=config_record,
+        )
+        completed_indexes = set()
 
     try:
         artifact_config = ArtifactRunConfig(
@@ -203,14 +217,17 @@ def analyze_movie_pass1(
                 candidate_schedule,
                 decoder=config.decoder,
             ))
-            metadata_windows = tuple(iter_analysis_windows(
-                metadata_frames,
-                movie_duration=media.duration,
-                window_seconds=config.window_seconds,
-                overlap_seconds=config.overlap_seconds,
-                start_seconds=analysis_range.start,
-                end_seconds=analysis_range.end,
-            ))
+            metadata_windows = tuple(
+                window for window in iter_analysis_windows(
+                    metadata_frames,
+                    movie_duration=media.duration,
+                    window_seconds=config.window_seconds,
+                    overlap_seconds=config.overlap_seconds,
+                    start_seconds=analysis_range.start,
+                    end_seconds=analysis_range.end,
+                )
+                if window.index not in completed_indexes
+            )
             windows = iter_selective_analysis_windows(
                 source,
                 metadata_windows,
@@ -228,13 +245,16 @@ def analyze_movie_pass1(
                 sample_rate=config.sample_rate,
                 decoder=config.decoder,
             )
-            windows = iter_analysis_windows(
-                sampled_frames,
-                movie_duration=media.duration,
-                window_seconds=config.window_seconds,
-                overlap_seconds=config.overlap_seconds,
-                start_seconds=analysis_range.start,
-                end_seconds=analysis_range.end,
+            windows = (
+                window for window in iter_analysis_windows(
+                    sampled_frames,
+                    movie_duration=media.duration,
+                    window_seconds=config.window_seconds,
+                    overlap_seconds=config.overlap_seconds,
+                    start_seconds=analysis_range.start,
+                    end_seconds=analysis_range.end,
+                )
+                if window.index not in completed_indexes
             )
         total_windows = len(expected_windows)
 
