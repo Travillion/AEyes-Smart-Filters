@@ -64,11 +64,36 @@ def create_movie_run_manifest(
             "algorithm_version": processing.algorithm_version,
         },
         "configuration": configuration,
+        "configuration_revisions": [
+            {
+                "revision": 1,
+                "created_at": _now(),
+                "parent_revision": None,
+                "resume_boundary_seconds": _decimal(analysis_range.start),
+                "reason": "initial",
+                "overrides": {},
+                "processing": {
+                    "stage": processing.stage,
+                    "created_at": processing.created_at,
+                    "model_id": processing.model_id,
+                    "prompt_version": processing.prompt_version,
+                    "response_schema_version": processing.response_schema_version,
+                    "sampling": dict(processing.sampling),
+                    "preprocessing_version": processing.preprocessing_version,
+                    "algorithm_version": processing.algorithm_version,
+                },
+                "configuration": configuration,
+            }
+        ],
+        "active_configuration_revision": 1,
+        "next_window_index": len(expected_windows),
         "expected_window_count": len(expected_windows),
         "completed_window_count": 0,
         "windows": [
             {
                 "index": index,
+                "window_id": _window_id(1, start, end),
+                "configuration_revision": 1,
                 "start_seconds": _decimal(start),
                 "end_seconds": _decimal(end),
                 "status": "pending",
@@ -81,6 +106,102 @@ def create_movie_run_manifest(
     }
     _write(target, manifest, exclusive=True)
     return target
+
+
+def _window_id(revision: int, start: Decimal, end: Decimal) -> str:
+    """Stable identity independent of the globally unique numeric artifact index."""
+    return f"r{revision}:{_decimal(start)}:{_decimal(end)}"
+
+
+def append_movie_run_configuration_revision(
+    path: str | Path,
+    *,
+    processing: ProcessingMetadata,
+    configuration: dict[str, Any],
+    resume_boundary: Decimal,
+    new_windows: list[tuple[Decimal, Decimal]],
+    reason: str,
+    overrides: dict[str, Any] | None = None,
+) -> list[int]:
+    """Append a configuration revision and allocate never-reused window indexes.
+
+    This is a persistence primitive only: callers remain responsible for
+    validating movie identity/range and deriving a safe resume boundary before
+    invoking it. Existing window records and artifacts are never rewritten.
+    """
+    target = Path(path)
+    manifest = _read(target)
+    if manifest.get("status") not in {"running", "failed", "interrupted"}:
+        raise ValueError("Cannot revise a movie run that is not resumable.")
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("Configuration revision reason must be non-empty.")
+    boundary = Decimal(str(resume_boundary))
+    original_end = Decimal(manifest["analysis_range"]["end_seconds"])
+    if not boundary.is_finite() or boundary < Decimal(manifest["analysis_range"]["start_seconds"]) or boundary >= original_end:
+        raise ValueError("Resume boundary must fall inside the immutable analysis range.")
+    if not isinstance(configuration, dict) or not isinstance(overrides or {}, dict):
+        raise ValueError("Configuration and overrides must be JSON objects.")
+    try:
+        import json
+        json.dumps(configuration, allow_nan=False)
+        json.dumps(overrides or {}, allow_nan=False)
+    except (TypeError, ValueError):
+        raise ValueError("Configuration revision values must be JSON-compatible.") from None
+
+    revisions = manifest.setdefault("configuration_revisions", [])
+    if not isinstance(revisions, list) or not revisions:
+        raise ValueError("Movie run has no valid configuration revision history.")
+    revision = max(item["revision"] for item in revisions) + 1
+    parent_revision = manifest.get("active_configuration_revision", revisions[-1]["revision"])
+    revision_record = {
+        "revision": revision,
+        "created_at": _now(),
+        "parent_revision": parent_revision,
+        "resume_boundary_seconds": _decimal(boundary),
+        "reason": reason,
+        "overrides": overrides or {},
+        "processing": {
+            "stage": processing.stage,
+            "created_at": processing.created_at,
+            "model_id": processing.model_id,
+            "prompt_version": processing.prompt_version,
+            "response_schema_version": processing.response_schema_version,
+            "sampling": dict(processing.sampling),
+            "preprocessing_version": processing.preprocessing_version,
+            "algorithm_version": processing.algorithm_version,
+        },
+        "configuration": configuration,
+    }
+    first_index = manifest.get("next_window_index", len(manifest["windows"]))
+    if isinstance(first_index, bool) or not isinstance(first_index, int) or first_index < len(manifest["windows"]):
+        raise ValueError("Movie run next_window_index is invalid.")
+    allocated = []
+    for offset, (start, end) in enumerate(new_windows):
+        start_value, end_value = Decimal(str(start)), Decimal(str(end))
+        if not start_value.is_finite() or not end_value.is_finite() or start_value < boundary or end_value <= start_value or end_value > original_end:
+            raise ValueError("New revision window falls outside the remaining analysis range.")
+        index = first_index + offset
+        manifest["windows"].append({
+            "index": index,
+            "window_id": _window_id(revision, start_value, end_value),
+            "configuration_revision": revision,
+            "start_seconds": _decimal(start_value),
+            "end_seconds": _decimal(end_value),
+            "status": "pending",
+            "artifact": None,
+            "attempts": [],
+            "supersedes": None,
+        })
+        allocated.append(index)
+    if len({item["window_id"] for item in manifest["windows"]}) != len(manifest["windows"]):
+        raise ValueError("Configuration revision would create duplicate window identities.")
+    revisions.append(revision_record)
+    manifest["active_configuration_revision"] = revision
+    manifest["next_window_index"] = first_index + len(allocated)
+    manifest["expected_window_count"] = len(manifest["windows"])
+    manifest["updated_at"] = _now()
+    _write(target, manifest)
+    return allocated
 
 
 def start_movie_window_attempt(path: str | Path, *, window_index: int) -> int:
