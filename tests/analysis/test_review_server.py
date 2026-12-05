@@ -17,7 +17,7 @@ from aeyes.analysis.movie_run_manifest import (
     finish_movie_run_manifest,
     mark_movie_window_completed,
 )
-from aeyes.analysis.review import load_review_session, load_review_decisions
+from aeyes.analysis.review import load_review_decisions, load_review_session
 from aeyes.analysis.review_server import create_review_server
 from aeyes.video.timestamps import TimeRange
 
