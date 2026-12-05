@@ -113,6 +113,71 @@ def _window_id(revision: int, start: Decimal, end: Decimal) -> str:
     return f"r{revision}:{_decimal(start)}:{_decimal(end)}"
 
 
+def migrate_movie_run_manifest_revisions(path: str | Path) -> bool:
+    """Add revision-1 provenance to a legacy schema-1.0 manifest in place.
+
+    The migration is additive: existing window indexes, statuses, attempts,
+    artifact paths, and immutable artifact files are preserved byte-for-byte.
+    Returns False when the manifest already has revision history.
+    """
+    target = Path(path)
+    manifest = _read(target)
+    if manifest.get("configuration_revisions") is not None:
+        return False
+    processing = manifest.get("processing")
+    configuration = manifest.get("configuration")
+    windows = manifest.get("windows")
+    if not isinstance(processing, dict) or not isinstance(configuration, dict):
+        raise ValueError("Cannot migrate legacy manifest: processing/configuration provenance is missing.")
+    if not isinstance(windows, list) or not windows:
+        raise ValueError("Cannot migrate legacy manifest: window history is missing.")
+    try:
+        for index, window in enumerate(windows):
+            if not isinstance(window, dict) or window.get("index") != index:
+                raise ValueError("Legacy manifest window indexes are inconsistent.")
+            start = Decimal(window["start_seconds"])
+            end = Decimal(window["end_seconds"])
+            if not start.is_finite() or not end.is_finite() or end <= start:
+                raise ValueError("Legacy manifest contains invalid window bounds.")
+        json.dumps(processing, allow_nan=False)
+        json.dumps(configuration, allow_nan=False)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"Cannot migrate legacy manifest safely: {exc}") from exc
+
+    range_start = Decimal(manifest["analysis_range"]["start_seconds"])
+    revisions = [{
+        "revision": 1,
+        "created_at": manifest.get("created_at") or _now(),
+        "parent_revision": None,
+        "resume_boundary_seconds": _decimal(range_start),
+        "reason": "legacy-schema-1.0-migration",
+        "overrides": {},
+        "processing": processing,
+        "configuration": configuration,
+    }]
+    migrated_windows = []
+    for window in windows:
+        window.setdefault("window_id", _window_id(
+            1, Decimal(window["start_seconds"]), Decimal(window["end_seconds"])
+        ))
+        window.setdefault("configuration_revision", 1)
+        migrated_windows.append(window)
+    manifest["configuration_revisions"] = revisions
+    manifest["active_configuration_revision"] = 1
+    manifest["next_window_index"] = max(
+        window["index"] for window in migrated_windows
+    ) + 1
+    manifest["expected_window_count"] = sum(
+        window.get("status") != "superseded" for window in migrated_windows
+    )
+    manifest["completed_window_count"] = sum(
+        window.get("status") == "completed" for window in migrated_windows
+    )
+    manifest["updated_at"] = _now()
+    _write(target, manifest)
+    return True
+
+
 def append_movie_run_configuration_revision(
     path: str | Path,
     *,
