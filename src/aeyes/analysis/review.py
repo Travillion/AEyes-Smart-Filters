@@ -20,10 +20,12 @@ from aeyes.analysis.artifacts import (
 from aeyes.analysis.movie_run_manifest import read_movie_run_manifest
 
 REVIEW_DECISIONS_SCHEMA_VERSION = "1.0.0"
-REVIEWABLE_STATUSES = frozenset({
-    ObservationStatus.QUALIFYING,
-    ObservationStatus.SUSPICIOUS,
-})
+REVIEWABLE_STATUSES = frozenset(
+    {
+        ObservationStatus.QUALIFYING,
+        ObservationStatus.SUSPICIOUS,
+    }
+)
 
 
 class ReviewDataError(ValueError):
@@ -118,9 +120,7 @@ def _load_cutsheet_evidence(run_directory: Path) -> dict[str, Path]:
         image_relative = frame.get("image")
         if not isinstance(observation_ids, list) or not isinstance(image_relative, str):
             continue
-        image_path = _safe_child(
-            cutsheet_root, image_relative, description="Cutsheet image path"
-        )
+        image_path = _safe_child(cutsheet_root, image_relative, description="Cutsheet image path")
         if not image_path.is_file():
             continue
         for observation_id in observation_ids:
@@ -166,9 +166,7 @@ def load_review_session(run_directory: str | Path) -> ReviewSession:
         if window_record.get("status") != "completed":
             continue
         artifact_relative = window_record.get("artifact")
-        artifact_path = _safe_child(
-            root, artifact_relative, description="Window artifact path"
-        )
+        artifact_path = _safe_child(root, artifact_relative, description="Window artifact path")
         try:
             artifact = read_window_artifact(artifact_path)
         except (OSError, ArtifactValidationError, ValueError) as exc:
@@ -197,18 +195,26 @@ def load_review_session(run_directory: str | Path) -> ReviewSession:
                     f"{observation.observation_id!r}."
                 )
             seen_ids.add(observation.observation_id)
-            items.append(ReviewItem(
-                observation=observation,
-                run_id=run_id,
-                movie_path=movie["source_path"],
-                window_start=artifact.start_seconds,
-                window_end=artifact.end_seconds,
-                artifact_path=artifact_relative.replace("\\", "/"),
-                evidence_path=evidence_by_id.get(observation.observation_id),
-            ))
+            items.append(
+                ReviewItem(
+                    observation=observation,
+                    run_id=run_id,
+                    movie_path=movie["source_path"],
+                    window_start=artifact.start_seconds,
+                    window_end=artifact.end_seconds,
+                    artifact_path=artifact_relative.replace("\\", "/"),
+                    evidence_path=evidence_by_id.get(observation.observation_id),
+                )
+            )
 
-    items.sort(key=lambda item: (item.timestamp, item.observation.source_window_index,
-                                 item.observation.source_frame_index, item.observation_id))
+    items.sort(
+        key=lambda item: (
+            item.timestamp,
+            item.observation.source_window_index,
+            item.observation.source_frame_index,
+            item.observation_id,
+        )
+    )
     duration_raw = movie.get("duration_seconds")
     duration = Decimal(str(duration_raw)) if duration_raw is not None else None
     return ReviewSession(
@@ -253,8 +259,14 @@ def _load_decision_file(path: Path, run_id: str) -> dict[str, ReviewDecision]:
 
     result: dict[str, ReviewDecision] = {}
     for observation_id, raw in raw_decisions.items():
-        if not isinstance(observation_id, str) or not observation_id or not isinstance(raw, Mapping):
-            raise ReviewDataError("Review decision entries must be objects keyed by observation ID.")
+        if (
+            not isinstance(observation_id, str)
+            or not observation_id
+            or not isinstance(raw, Mapping)
+        ):
+            raise ReviewDataError(
+                "Review decision entries must be objects keyed by observation ID."
+            )
         try:
             outcome = ReviewOutcome(raw["outcome"])
         except (KeyError, ValueError, TypeError):
@@ -286,9 +298,7 @@ def _load_decision_file(path: Path, run_id: str) -> dict[str, ReviewDecision]:
 
 def load_review_decisions(session: ReviewSession) -> dict[str, ReviewDecision]:
     """Load saved decisions and ensure every decision still targets a review item."""
-    decisions = _load_decision_file(
-        review_decisions_path(session.run_directory), session.run_id
-    )
+    decisions = _load_decision_file(review_decisions_path(session.run_directory), session.run_id)
     known_ids = {item.observation_id for item in session.items}
     unknown_ids = set(decisions) - known_ids
     if unknown_ids:
@@ -299,21 +309,14 @@ def load_review_decisions(session: ReviewSession) -> dict[str, ReviewDecision]:
     return decisions
 
 
-def _persist_decisions(
-    path: Path, run_id: str, decisions: Mapping[str, ReviewDecision]
-) -> None:
+def _persist_decisions(path: Path, run_id: str, decisions: Mapping[str, ReviewDecision]) -> None:
     payload = {
         "schema_version": REVIEW_DECISIONS_SCHEMA_VERSION,
         "run_id": run_id,
         "updated_at": _now(),
-        "decisions": {
-            key: _decision_to_dict(value)
-            for key, value in sorted(decisions.items())
-        },
+        "decisions": {key: _decision_to_dict(value) for key, value in sorted(decisions.items())},
     }
-    serialized = json.dumps(
-        payload, indent=2, ensure_ascii=False, allow_nan=False
-    ) + "\n"
+    serialized = json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
@@ -371,7 +374,7 @@ def save_review_decision(
     _persist_decisions(path, session.run_id, decisions)
     return decision
 
- 
+
 
 def clear_review_decision(session: ReviewSession, observation_id: str) -> bool:
     """Remove an explicit decision, returning the observation to unreviewed state."""
