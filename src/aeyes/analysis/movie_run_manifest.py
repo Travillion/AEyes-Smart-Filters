@@ -175,6 +175,7 @@ def mark_movie_window_completed(
     except ValueError:
         raise ValueError("Movie window artifacts must be stored inside the run directory.") from None
     _validate_manifest_window_artifact(manifest, window, artifact)
+    _validate_cutsheet_window(manifest, target.parent, window_index)
     window["status"] = "completed"
     window["artifact"] = str(relative_artifact).replace("\\", "/")
     manifest["completed_window_count"] = sum(
@@ -242,6 +243,7 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
                 continue
 
         _validate_manifest_window_artifact(manifest, window, artifact_path)
+        _validate_cutsheet_window(manifest, target.parent, index)
         if status == "pending":
             window["status"] = "completed"
             window["artifact"] = artifact_path.resolve().relative_to(
@@ -347,6 +349,55 @@ def resume_movie_run_manifest(
         index for index, window in enumerate(manifest["windows"])
         if window["status"] == "completed"
     )
+
+
+def _validate_cutsheet_window(
+    manifest: dict[str, Any],
+    run_directory: Path,
+    window_index: int,
+) -> None:
+    """Require all configured cutsheet outputs before accepting completion."""
+    if manifest.get("configuration", {}).get("cutsheet_enabled") is not True:
+        return
+    root = run_directory / "cutsheet"
+    cutsheet_manifest = root / "manifest.json"
+    index_page = root / "index.html"
+    if not cutsheet_manifest.is_file() or not index_page.is_file():
+        raise ValueError(
+            f"Movie window {window_index} is missing its required cutsheet outputs."
+        )
+    try:
+        data = json.loads(cutsheet_manifest.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(
+            f"Movie window {window_index} cutsheet manifest is invalid: {exc}"
+        ) from exc
+    completed_windows = data.get("windows")
+    if not isinstance(completed_windows, list) or window_index not in completed_windows:
+        raise ValueError(
+            f"Movie window {window_index} has no durable cutsheet completion marker."
+        )
+    frames = data.get("frames")
+    if not isinstance(frames, list):
+        raise ValueError("Cutsheet frames must be a list.")
+    for frame in frames:
+        if not isinstance(frame, dict) or frame.get("window_index") != window_index:
+            continue
+        image = frame.get("image")
+        if not isinstance(image, str) or not image:
+            raise ValueError(f"Movie window {window_index} cutsheet frame has no image path.")
+        image_path = root / image
+        try:
+            image_path.resolve().relative_to(root.resolve())
+        except ValueError:
+            raise ValueError(
+                f"Movie window {window_index} cutsheet image path escapes its directory."
+            ) from None
+        if not image_path.is_file():
+            raise ValueError(
+                f"Movie window {window_index} cutsheet image is missing: {image_path}"
+            )
+
 
 def _validate_manifest_window_artifact(
     manifest: dict[str, Any],
