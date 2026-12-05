@@ -9,6 +9,7 @@ from aeyes.analysis.artifacts import (
 )
 from aeyes.analysis.movie_run_manifest import (
     append_movie_run_configuration_revision,
+    migrate_movie_run_manifest_revisions,
     create_movie_run_manifest,
     finish_movie_run_manifest,
     mark_movie_window_completed,
@@ -517,11 +518,55 @@ def test_new_configuration_revision_allocates_indexes_without_reusing_old_ids(tm
     )
     after = json.loads(path.read_text(encoding="utf-8"))
     assert indexes == [3, 4, 5]
-    assert after["windows"][:3] == original_windows
     assert [w["index"] for w in after["windows"]] == [0, 1, 2, 3, 4, 5]
+    assert [w["status"] for w in after["windows"][:3]] == [
+        "superseded", "superseded", "superseded"
+    ]
+    assert [w["superseded_by_revision"] for w in after["windows"][:3]] == [2, 2, 2]
+    assert [w["window_id"] for w in after["windows"][:3]] == [
+        item["window_id"] for item in original_windows
+    ]
     assert len({w["window_id"] for w in after["windows"]}) == 6
     assert [w["configuration_revision"] for w in after["windows"][3:]] == [2, 2, 2]
     assert after["configuration_revisions"][1]["parent_revision"] == 1
     assert after["configuration_revisions"][1]["overrides"]["sample_rate"] == 12
     assert after["active_configuration_revision"] == 2
     assert after["next_window_index"] == 6
+
+
+
+def test_legacy_manifest_migration_adds_revision_metadata_without_changing_artifact_history(tmp_path):
+    path = create_movie_run_manifest(
+        tmp_path / "run-manifest.json",
+        run_id="legacy-run",
+        movie=_movie(),
+        processing=_processing(),
+        analysis_range=TimeRange(Decimal("0"), Decimal("30")),
+        expected_windows=[
+            (Decimal("0"), Decimal("15")),
+            (Decimal("12"), Decimal("27")),
+            (Decimal("24"), Decimal("30")),
+        ],
+        configuration={"sample_rate": 6},
+    )
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data.pop("configuration_revisions")
+    data.pop("active_configuration_revision")
+    data.pop("next_window_index")
+    for window in data["windows"]:
+        window.pop("window_id")
+        window.pop("configuration_revision")
+    data["windows"][0]["status"] = "completed"
+    data["windows"][0]["artifact"] = "window-000000-00-00-00.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    assert migrate_movie_run_manifest_revisions(path) is True
+    migrated = json.loads(path.read_text(encoding="utf-8"))
+    assert migrated["configuration_revisions"][0]["reason"] == "legacy-schema-1.0-migration"
+    assert migrated["active_configuration_revision"] == 1
+    assert migrated["next_window_index"] == 3
+    assert migrated["windows"][0]["index"] == 0
+    assert migrated["windows"][0]["status"] == "completed"
+    assert migrated["windows"][0]["artifact"] == "window-000000-00-00-00.json"
+    assert [w["configuration_revision"] for w in migrated["windows"]] == [1, 1, 1]
+    assert migrate_movie_run_manifest_revisions(path) is False
