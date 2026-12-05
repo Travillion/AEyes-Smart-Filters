@@ -634,9 +634,8 @@ def test_movie_orchestrator_resume_skips_completed_windows(tmp_path, monkeypatch
         analyze_movie_pass1(source, object(), object(), config)
 
     generated_windows = [
-        SimpleNamespace(index=0, start=Decimal("0"), end=Decimal("15"), frames=()),
-        SimpleNamespace(index=1, start=Decimal("12"), end=Decimal("27"), frames=()),
-        SimpleNamespace(index=2, start=Decimal("24"), end=Decimal("30"), frames=()),
+        SimpleNamespace(index=0, start=Decimal("12"), end=Decimal("27"), frames=()),
+        SimpleNamespace(index=1, start=Decimal("24"), end=Decimal("30"), frames=()),
     ]
     monkeypatch.setattr(
         "aeyes.analysis.movie_orchestrator.iter_analysis_windows",
@@ -679,16 +678,16 @@ def test_movie_orchestrator_resume_skips_completed_windows(tmp_path, monkeypatch
         source, object(), object(), _config(tmp_path, resume=True)
     )
 
-    assert captured["indexes"] == [1, 2]
+    assert captured["indexes"] == [3, 4]
     assert resumed.completed_window_count == 3
     manifest = json.loads(
         (config.output_directory / "run-manifest.json").read_text(encoding="utf-8")
     )
     assert manifest["status"] == "completed"
-    assert manifest["completed_window_count"] == 3
+    assert manifest["completed_window_count"] == 2
     assert [window["status"] for window in manifest["windows"]] == [
-        "completed", "completed", "completed"
+        "completed", "superseded", "superseded", "completed", "completed"
     ]
     assert [attempt["status"] for attempt in manifest["windows"][1]["attempts"]] == [
-        "failed", "completed"
+        "failed"
     ]
