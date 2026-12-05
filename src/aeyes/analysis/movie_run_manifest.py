@@ -260,6 +260,16 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
                 attempts[-1]["error"] = None
             recovered.append(index)
 
+    pending_seen = False
+    for window in windows:
+        if window["status"] == "pending":
+            pending_seen = True
+        elif pending_seen:
+            raise ValueError(
+                "Movie run manifest has a completed window after a pending window; "
+                "sequential resume would change window successor context."
+            )
+
     completed_count = sum(item["status"] == "completed" for item in windows)
     changed = bool(recovered) or manifest.get("completed_window_count") != completed_count
     if changed:
