@@ -591,9 +591,24 @@ def _validate_manifest_window_artifact(
         ) from exc
 
     expected_movie = manifest["movie"]
-    expected_processing = manifest["processing"]
     actual_movie = artifact.movie
     actual_processing = artifact.processing
+    revision_number = window.get("configuration_revision")
+    revisions = manifest.get("configuration_revisions")
+    if isinstance(revisions, list) and revision_number is not None:
+        revision_record = next(
+            (item for item in revisions if item.get("revision") == revision_number),
+            None,
+        )
+        if revision_record is None:
+            raise ValueError(
+                f"Movie window {window['index']} references unknown configuration revision {revision_number}."
+            )
+        expected_processing = revision_record["processing"]
+    else:
+        # Schema-1.0 manifests predate revision history; their single
+        # run-level processing record remains authoritative.
+        expected_processing = manifest["processing"]
     if artifact.run_id != manifest["run_id"]:
         raise ValueError(f"Movie window {window['index']} artifact run_id does not match manifest.")
     if (
