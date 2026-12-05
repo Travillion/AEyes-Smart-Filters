@@ -303,8 +303,10 @@ def start_movie_window_attempt(path: str | Path, *, window_index: int) -> int:
     target = Path(path)
     manifest = _read(target)
     window = _window_for_index(manifest, window_index)
-    if window["status"] in {"completed", "superseded"}:
-        raise ValueError(f"Movie window {window_index} is {window['status']} and cannot be attempted.")
+    if window["status"] == "completed":
+        raise ValueError(f"Movie window {window_index} is already completed and cannot be attempted.")
+    if window["status"] == "superseded":
+        raise ValueError(f"Movie window {window_index} is superseded and cannot be attempted.")
     attempts = window.setdefault("attempts", [])
     if not isinstance(attempts, list):
         raise ValueError(f"Movie window {window_index} attempts must be a list.")
