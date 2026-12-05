@@ -41,23 +41,44 @@ def parse_showinfo_metadata(
         raise RuntimeError("FFmpeg showinfo reported an invalid time base.")
 
     records = list(_SHOWINFO_FRAME.finditer(stderr))
-    if len(records) > len(schedule.targets):
+    if len(records) != len(schedule.targets):
         raise RuntimeError(
-            "D3D11VA metadata pass selected more frames than the schedule requested."
+            "D3D11VA metadata pass produced an incomplete sampling schedule: "
+            f"selected {len(records)} of {len(schedule.targets)} requested frames "
+            f"within [{schedule.time_range.start}, {schedule.time_range.end})."
         )
 
     exact_time_base = Fraction(*time_base)
     result = []
+    previous_timestamp: Decimal | None = None
     for index, match in enumerate(records):
         pts = int(match.group(1))
         width = int(match.group(2))
         height = int(match.group(3))
         absolute_timestamp = _fraction_to_decimal(Fraction(pts) * exact_time_base)
+        timestamp = absolute_timestamp - timeline_origin
+        requested_timestamp = _fraction_to_decimal(schedule.targets[index])
+        if timestamp < requested_timestamp:
+            raise RuntimeError(
+                "D3D11VA metadata selected a frame before its requested timestamp: "
+                f"frame {index} at {timestamp}s for target {requested_timestamp}s."
+            )
+        if timestamp >= schedule.time_range.end:
+            raise RuntimeError(
+                "D3D11VA metadata selected a frame outside the requested time range: "
+                f"frame {index} at {timestamp}s, end {schedule.time_range.end}s."
+            )
+        if previous_timestamp is not None and timestamp <= previous_timestamp:
+            raise RuntimeError(
+                "D3D11VA metadata timestamps are not strictly increasing: "
+                f"{previous_timestamp}s followed by {timestamp}s."
+            )
+        previous_timestamp = timestamp
         result.append(
             SampledFrameMetadata(
                 index=index,
-                requested_timestamp=_fraction_to_decimal(schedule.targets[index]),
-                timestamp=absolute_timestamp - timeline_origin,
+                requested_timestamp=requested_timestamp,
+                timestamp=timestamp,
                 pts=pts,
                 time_base=exact_time_base,
                 width=width,
