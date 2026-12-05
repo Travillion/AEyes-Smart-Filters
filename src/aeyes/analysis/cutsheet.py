@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import html
 import json
+import os
+import tempfile
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -110,15 +112,25 @@ def write_window_cutsheet(
 
     manifest_path = root / "manifest.json"
     previous = []
+    completed_windows = []
     if manifest_path.exists():
-        previous = json.loads(manifest_path.read_text(encoding="utf-8")).get("frames", [])
-    previous.extend(entries.values())
-    previous.sort(key=lambda item: (item["window_index"], Decimal(item["timestamp_seconds"])))
-    manifest = {"schema_version": "1.0", "frames": previous}
-    manifest_path.write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
-        encoding="utf-8",
+        existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+        previous = existing.get("frames", [])
+        completed_windows = existing.get("windows", [])
+    # Retrying after a partial cutsheet write must not duplicate frame entries.
+    merged = {
+        (item["window_index"], item["timestamp_seconds"]): item
+        for item in previous
+    }
+    merged.update({
+        (item["window_index"], item["timestamp_seconds"]): item
+        for item in entries.values()
+    })
+    previous = sorted(
+        merged.values(),
+        key=lambda item: (item["window_index"], Decimal(item["timestamp_seconds"])),
     )
+    completed_windows = sorted(set(completed_windows) | {result.window_index})
 
     cards = []
     for item in previous:
@@ -138,4 +150,31 @@ def write_window_cutsheet(
             "figure{margin:0;background:#292929;padding:8px}img{width:100%;height:auto}"
             "figcaption{overflow-wrap:anywhere;padding-top:8px}</style><h1>Pass 1 evidence cutsheet</h1>"
             f"<main>{''.join(cards)}</main>")
-    (root / "index.html").write_text(page, encoding="utf-8")
+    _atomic_write_text(root / "index.html", page)
+    # Publish the window marker last: it certifies that its images and the
+    # aggregate HTML/JSON cutsheet outputs are present.
+    manifest = {
+        "schema_version": "1.0",
+        "windows": completed_windows,
+        "frames": previous,
+    }
+    _atomic_write_text(
+        manifest_path,
+        json.dumps(manifest, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
+    )
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_name, path)
+    finally:
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)
