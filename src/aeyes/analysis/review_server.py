@@ -223,7 +223,7 @@ def create_review_server(session, *, token=None):
                     raise ValueError("Request body must be between 1 byte and 64 KiB.")
                 body = json.loads(self.rfile.read(length))
                 if not isinstance(body, dict):
-                    raise ValueError("Request body must be a JSON object.")
+                    raise TypeError("Request body must be a JSON object.")
                 category = body.get("corrected_category")
                 if category is not None:
                     category = normalize_category(category).value
