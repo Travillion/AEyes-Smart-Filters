@@ -12,6 +12,8 @@ from aeyes.analysis.movie_run_manifest import (
     finish_movie_run_manifest,
     mark_movie_window_completed,
     reconcile_movie_run_manifest,
+    start_movie_window_attempt,
+    fail_movie_window_attempt,
 )
 from aeyes.video.timestamps import TimeRange
 
@@ -296,3 +298,51 @@ def test_manifest_update_publication_failure_preserves_previous_valid_manifest(
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["status"] == "running"
     assert data["error"] is None
+
+
+
+def test_movie_manifest_records_ordered_attempt_history_and_failure(tmp_path):
+    path = _reconciliation_manifest(tmp_path / "attempt-history")
+    first = start_movie_window_attempt(path, window_index=0)
+    fail_movie_window_attempt(
+        path, window_index=0, error="RuntimeError: model unavailable"
+    )
+    second = start_movie_window_attempt(path, window_index=0)
+    artifact = _write_matching_artifact(tmp_path / "attempt-history")
+    mark_movie_window_completed(path, window_index=0, artifact_path=artifact)
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    attempts = data["windows"][0]["attempts"]
+    assert (first, second) == (1, 2)
+    assert [item["status"] for item in attempts] == ["failed", "completed"]
+    assert attempts[0]["error"] == "RuntimeError: model unavailable"
+    assert attempts[0]["started_at"] and attempts[0]["ended_at"]
+    assert attempts[1]["started_at"] and attempts[1]["ended_at"]
+    assert attempts[1]["error"] is None
+    assert data["windows"][0]["status"] == "completed"
+
+
+def test_movie_manifest_does_not_allow_concurrent_attempts_or_retry_completed_window(tmp_path):
+    import pytest
+    path = _reconciliation_manifest(tmp_path / "attempt-guards")
+    start_movie_window_attempt(path, window_index=0)
+    with pytest.raises(ValueError, match="already has a running attempt"):
+        start_movie_window_attempt(path, window_index=0)
+    fail_movie_window_attempt(path, window_index=0, error="failed")
+    artifact = _write_matching_artifact(tmp_path / "attempt-guards")
+    mark_movie_window_completed(path, window_index=0, artifact_path=artifact)
+    with pytest.raises(ValueError, match="already completed"):
+        start_movie_window_attempt(path, window_index=0)
+
+
+def test_reconciliation_closes_running_attempt_when_orphan_artifact_exists(tmp_path):
+    output = tmp_path / "attempt-recovery"
+    output.mkdir()
+    manifest = _reconciliation_manifest(output)
+    start_movie_window_attempt(manifest, window_index=0)
+    _write_matching_artifact(output)
+    assert reconcile_movie_run_manifest(manifest) == [0]
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    attempt = data["windows"][0]["attempts"][0]
+    assert attempt["status"] == "completed"
+    assert attempt["ended_at"]
