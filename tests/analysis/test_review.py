@@ -54,9 +54,9 @@ def _observation(observation_id, timestamp, status=ObservationStatus.SUSPICIOUS)
         source_frame_index=int(Decimal(timestamp) * 25),
         request_round=0,
         model_id="test-model",
-        category="nudity" if status in {
-            ObservationStatus.SUSPICIOUS, ObservationStatus.QUALIFYING
-        } else None,
+        category="nudity"
+        if status in {ObservationStatus.SUSPICIOUS, ObservationStatus.QUALIFYING}
+        else None,
     )
 
 
@@ -88,16 +88,17 @@ def _make_run(tmp_path, observations=None, *, cutsheet=False):
         end_seconds=Decimal(10),
         processing=processing,
         interactions=(),
-        observations=tuple(observations or (
-            _observation("obs-late", "8.0"),
-            _observation("obs-early", "2.0"),
-            _observation("obs-clear", "4.0", ObservationStatus.CLEAR),
-        )),
+        observations=tuple(
+            observations
+            or (
+                _observation("obs-late", "8.0"),
+                _observation("obs-early", "2.0"),
+                _observation("obs-clear", "4.0", ObservationStatus.CLEAR),
+            )
+        ),
     )
     artifact_path = write_window_artifact(run_dir, artifact)
-    mark_movie_window_completed(
-        manifest_path, window_index=0, artifact_path=artifact_path
-    )
+    mark_movie_window_completed(manifest_path, window_index=0, artifact_path=artifact_path)
     finish_movie_run_manifest(manifest_path, status="completed")
     return run_dir
 
@@ -108,9 +109,7 @@ def test_review_session_loads_only_reviewable_observations_in_timestamp_order(tm
 
     assert session.run_id == "review-test-run"
     assert session.run_status == "completed"
-    assert [item.observation_id for item in session.items] == [
-        "obs-early", "obs-late"
-    ]
+    assert [item.observation_id for item in session.items] == ["obs-early", "obs-late"]
     assert all(item.evidence_path is None for item in session.items)
 
 
@@ -158,16 +157,21 @@ def test_review_decision_file_rejects_legacy_or_unknown_outcomes(tmp_path):
     session = load_review_session(run_dir)
     path = review_decisions_path(run_dir)
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({
-        "schema_version": "1.0.0",
-        "run_id": session.run_id,
-        "decisions": {
-            "obs-early": {
-                "outcome": "uncertain",
-                "updated_at": "2026-12-05T12:00:00Z",
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0.0",
+                "run_id": session.run_id,
+                "decisions": {
+                    "obs-early": {
+                        "outcome": "uncertain",
+                        "updated_at": "2026-12-05T12:00:00Z",
+                    }
+                },
             }
-        },
-    }), encoding="utf-8")
+        ),
+        encoding="utf-8",
+    )
 
     with pytest.raises(ReviewDataError, match="Invalid review outcome"):
         load_review_decisions(session)
@@ -202,23 +206,29 @@ def test_cutsheet_evidence_is_joined_by_observation_id(tmp_path):
     frames_dir.mkdir(parents=True)
     image_path = frames_dir / "obs-early.png"
     Image.new("RGB", (2, 2)).save(image_path)
-    (run_dir / "cutsheet" / "manifest.json").write_text(json.dumps({
-        "schema_version": "1.0",
-        "windows": [0],
-        "frames": [{
-            "timestamp_seconds": "2.0",
-            "window_index": 0,
-            "observation_ids": ["obs-early"],
-            "image": "frames/obs-early.png",
-        }],
-    }), encoding="utf-8")
+    (run_dir / "cutsheet" / "manifest.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "windows": [0],
+                "frames": [
+                    {
+                        "timestamp_seconds": "2.0",
+                        "window_index": 0,
+                        "observation_ids": ["obs-early"],
+                        "image": "frames/obs-early.png",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
 
     session = load_review_session(run_dir)
     by_id = {item.observation_id: item for item in session.items}
 
     assert by_id["obs-early"].evidence_path == image_path
     assert by_id["obs-late"].evidence_path is None
-
 
 
 def test_clearing_a_decision_returns_observation_to_unreviewed(tmp_path):
