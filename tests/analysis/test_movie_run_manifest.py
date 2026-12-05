@@ -8,6 +8,7 @@ from aeyes.analysis.artifacts import (
     write_window_artifact,
 )
 from aeyes.analysis.movie_run_manifest import (
+    append_movie_run_configuration_revision,
     create_movie_run_manifest,
     finish_movie_run_manifest,
     mark_movie_window_completed,
@@ -459,3 +460,68 @@ def test_reconciliation_recovers_artifact_after_manifest_callback_failure(tmp_pa
     assert attempt["status"] == "completed"
     assert attempt["error"] is None
     assert attempt["ended_at"]
+
+
+def test_manifest_starts_with_revision_one_and_stable_window_ids(tmp_path):
+    path = create_movie_run_manifest(
+        tmp_path / "run-manifest.json",
+        run_id="revision-run",
+        movie=_movie(),
+        processing=_processing(),
+        analysis_range=TimeRange(Decimal("0"), Decimal("30")),
+        expected_windows=[
+            (Decimal("0"), Decimal("15")),
+            (Decimal("12"), Decimal("27")),
+            (Decimal("24"), Decimal("30")),
+        ],
+        configuration={"sample_rate": 6},
+    )
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["active_configuration_revision"] == 1
+    assert data["configuration_revisions"][0]["revision"] == 1
+    assert [w["configuration_revision"] for w in data["windows"]] == [1, 1, 1]
+    assert [w["window_id"] for w in data["windows"]] == [
+        "r1:0:15", "r1:12:27", "r1:24:30"
+    ]
+    assert data["next_window_index"] == 3
+
+
+def test_new_configuration_revision_allocates_indexes_without_reusing_old_ids(tmp_path):
+    path = create_movie_run_manifest(
+        tmp_path / "run-manifest.json",
+        run_id="revision-run",
+        movie=_movie(),
+        processing=_processing(),
+        analysis_range=TimeRange(Decimal("0"), Decimal("30")),
+        expected_windows=[
+            (Decimal("0"), Decimal("15")),
+            (Decimal("12"), Decimal("27")),
+            (Decimal("24"), Decimal("30")),
+        ],
+        configuration={"sample_rate": 6},
+    )
+    before = json.loads(path.read_text(encoding="utf-8"))
+    original_windows = [dict(item) for item in before["windows"]]
+    indexes = append_movie_run_configuration_revision(
+        path,
+        processing=_processing(),
+        configuration={"sample_rate": 12, "decoder": "software"},
+        resume_boundary=Decimal("12"),
+        new_windows=[
+            (Decimal("12"), Decimal("20")),
+            (Decimal("18"), Decimal("26")),
+            (Decimal("24"), Decimal("30")),
+        ],
+        reason="resume with revised sampling and window layout",
+        overrides={"sample_rate": 12, "decoder": "software"},
+    )
+    after = json.loads(path.read_text(encoding="utf-8"))
+    assert indexes == [3, 4, 5]
+    assert after["windows"][:3] == original_windows
+    assert [w["index"] for w in after["windows"]] == [0, 1, 2, 3, 4, 5]
+    assert len({w["window_id"] for w in after["windows"]}) == 6
+    assert [w["configuration_revision"] for w in after["windows"][3:]] == [2, 2, 2]
+    assert after["configuration_revisions"][1]["parent_revision"] == 1
+    assert after["configuration_revisions"][1]["overrides"]["sample_rate"] == 12
+    assert after["active_configuration_revision"] == 2
+    assert after["next_window_index"] == 6
