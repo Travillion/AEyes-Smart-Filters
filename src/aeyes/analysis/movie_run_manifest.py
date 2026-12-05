@@ -336,8 +336,8 @@ def _read(path: Path) -> dict[str, Any]:
 
 
 def _write(path: Path, data: dict[str, Any], *, exclusive: bool = False) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     serialized = json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
     # Stage every manifest update in the same directory, flush the complete
     # document, then publish it atomically. Initial creation uses a hard link
     # so it remains exclusive (never replacing an existing run manifest).
@@ -352,10 +352,14 @@ def _write(path: Path, data: dict[str, Any], *, exclusive: bool = False) -> None
         if exclusive:
             try:
                 os.link(temporary_name, path)
-            except FileExistsError:
-                raise FileExistsError(
-                    f"Movie run manifest already exists: {path}"
-                ) from None
+            except OSError:
+                # Windows can report an existing hard-link destination as
+                # WinError 183; normalize that platform-specific error.
+                if path.exists():
+                    raise FileExistsError(
+                        f"Movie run manifest already exists: {path}"
+                    ) from None
+                raise
         else:
             os.replace(temporary_name, path)
     finally:
