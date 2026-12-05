@@ -259,7 +259,7 @@ def analyze_movie_pass1(
         if config.decoder == "d3d11va":
             metadata_prepass_started = perf_counter()
             candidate_schedule = UniformFpsPolicy(config.sample_rate).build_schedule(
-                analysis_range
+                generation_range
             )
             metadata_frames = tuple(iter_scheduled_frame_metadata(
                 source,
@@ -272,10 +272,9 @@ def analyze_movie_pass1(
                     movie_duration=media.duration,
                     window_seconds=config.window_seconds,
                     overlap_seconds=config.overlap_seconds,
-                    start_seconds=analysis_range.start,
-                    end_seconds=analysis_range.end,
+                    start_seconds=generation_range.start,
+                    end_seconds=generation_range.end,
                 )
-                if window.index not in completed_indexes
             )
             windows = (
                 replace(window, index=local_to_global[window.index])
@@ -293,7 +292,7 @@ def analyze_movie_pass1(
             # two-pass performance tradeoff has been measured.
             sampled_frames = iter_sampled_frames(
                 source,
-                analysis_range,
+                generation_range,
                 sample_rate=config.sample_rate,
                 decoder=config.decoder,
             )
@@ -303,12 +302,12 @@ def analyze_movie_pass1(
                     movie_duration=media.duration,
                     window_seconds=config.window_seconds,
                     overlap_seconds=config.overlap_seconds,
-                    start_seconds=analysis_range.start,
-                    end_seconds=analysis_range.end,
+                    start_seconds=generation_range.start,
+                    end_seconds=generation_range.end,
                 )
-                if window.index not in completed_indexes
             )
-        total_windows = len(expected_windows)\n        completed_this_invocation = 0
+        total_windows = len(expected_windows)
+        completed_this_invocation = 0
 
         def on_window_complete(window_result) -> None:
             index = window_result.window_index
