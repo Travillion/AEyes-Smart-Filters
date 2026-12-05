@@ -570,3 +570,77 @@ def test_legacy_manifest_migration_adds_revision_metadata_without_changing_artif
     assert migrated["windows"][0]["artifact"] == "window-000000-00-00-00.json"
     assert [w["configuration_revision"] for w in migrated["windows"]] == [1, 1, 1]
     assert migrate_movie_run_manifest_revisions(path) is False
+
+
+def test_reconciliation_validates_each_window_against_its_own_configuration_revision(tmp_path):
+    output = tmp_path / "run"
+    output.mkdir()
+    manifest_path = create_movie_run_manifest(
+        output / "run-manifest.json",
+        run_id="revision-validation",
+        movie=_movie(),
+        processing=_processing(),
+        analysis_range=TimeRange(Decimal("0"), Decimal("10")),
+        expected_windows=[
+            (Decimal("0"), Decimal("6")),
+            (Decimal("5"), Decimal("10")),
+        ],
+        configuration={"cutsheet_enabled": False, "sample_rate": 6},
+    )
+
+    old_artifact = _write_matching_artifact(
+        output,
+        run_id="revision-validation",
+        index=0,
+        start="0",
+        end="6",
+        processing=_processing(),
+    )
+    mark_movie_window_completed(
+        manifest_path,
+        window_index=0,
+        artifact_path=old_artifact,
+    )
+
+    revised_processing = ProcessingMetadata(
+        stage="pass1",
+        created_at="2026-12-04T12:00:00Z",
+        model_id="qwen3-vl:8b-instruct",
+        prompt_version="iterative-v3",
+        response_schema_version="iterative-response-v3",
+        sampling={"sample_rate": 8, "decoder": "software"},
+        preprocessing_version="ffmpeg-normalization-v1",
+        algorithm_version="pass1-movie-orchestrator-v1",
+    )
+    allocated = append_movie_run_configuration_revision(
+        manifest_path,
+        processing=revised_processing,
+        configuration={"cutsheet_enabled": False, "sample_rate": 8},
+        resume_boundary=Decimal("5"),
+        new_windows=[(Decimal("5"), Decimal("10"))],
+        reason="test revised model and sampling",
+        overrides={"model": "qwen3-vl:8b-instruct", "sample_rate": 8},
+    )
+    assert allocated == [2]
+
+    new_artifact = _write_matching_artifact(
+        output,
+        run_id="revision-validation",
+        index=2,
+        start="5",
+        end="10",
+        processing=revised_processing,
+    )
+    mark_movie_window_completed(
+        manifest_path,
+        window_index=2,
+        artifact_path=new_artifact,
+    )
+
+    assert reconcile_movie_run_manifest(manifest_path) == []
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert data["windows"][0]["status"] == "completed"
+    assert data["windows"][1]["status"] == "superseded"
+    assert data["windows"][2]["status"] == "completed"
+    assert data["completed_window_count"] == 1
+    assert data["active_configuration_revision"] == 2
