@@ -65,6 +65,19 @@ def _config(tmp_path, **overrides):
     return MovieAnalysisConfig(**values)
 
 
+
+def _mark_fake_cutsheet_complete(output_directory, window_index):
+    cutsheet = output_directory / "cutsheet"
+    cutsheet.mkdir(parents=True, exist_ok=True)
+    manifest_path = cutsheet / "manifest.json"
+    existing = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {
+        "schema_version": "1.0", "windows": [], "frames": []
+    }
+    existing["windows"] = sorted(set(existing["windows"]) | {window_index})
+    manifest_path.write_text(json.dumps(existing), encoding="utf-8")
+    (cutsheet / "index.html").write_text("<html></html>", encoding="utf-8")
+
+
 def _patch_pipeline(monkeypatch, captured):
     def fake_sampler(path, time_range, sample_rate, decoder):
         captured["sampler"] = (path, time_range, sample_rate, decoder)
@@ -111,6 +124,7 @@ def _patch_pipeline(monkeypatch, captured):
                 observations=(),
             )
             write_window_artifact(artifact_config.output_directory, artifact)
+            _mark_fake_cutsheet_complete(artifact_config.output_directory, index)
             on_window_complete(SimpleNamespace(window_index=index))
             completed.append(SimpleNamespace(window_index=index))
             if window_end >= end:
@@ -412,6 +426,7 @@ def test_movie_orchestrator_preserves_completed_windows_when_later_window_fails(
             observations=(),
         )
         write_window_artifact(artifact_config.output_directory, artifact)
+        _mark_fake_cutsheet_complete(artifact_config.output_directory, 0)
         on_window_complete(SimpleNamespace(window_index=0))
         error = RuntimeError("model failed in the second window")
         if on_attempt_start is not None:
