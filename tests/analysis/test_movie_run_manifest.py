@@ -14,6 +14,7 @@ from aeyes.analysis.movie_run_manifest import (
     reconcile_movie_run_manifest,
     start_movie_window_attempt,
     fail_movie_window_attempt,
+    resume_movie_run_manifest,
 )
 from aeyes.video.timestamps import TimeRange
 
@@ -345,3 +346,60 @@ def test_reconciliation_closes_running_attempt_when_orphan_artifact_exists(tmp_p
     attempt = data["windows"][0]["attempts"][0]
     assert attempt["status"] == "completed"
     assert attempt["ended_at"]
+
+
+
+def test_resume_reconciles_and_returns_only_unfinished_window_indexes(tmp_path):
+    output = tmp_path / "resume-run"
+    output.mkdir()
+    configuration = {"sample_rate": 6, "cutsheet_enabled": False}
+    expected = [
+        (Decimal("0"), Decimal("10")),
+        (Decimal("10"), Decimal("20")),
+    ]
+    path = create_movie_run_manifest(
+        output / "run-manifest.json",
+        run_id="resume-run",
+        movie=_movie(),
+        processing=_processing(),
+        analysis_range=TimeRange(Decimal("0"), Decimal("20")),
+        expected_windows=expected,
+        configuration=configuration,
+    )
+    artifact = _write_matching_artifact(
+        output, run_id="resume-run", index=0, start="0", end="10"
+    )
+    mark_movie_window_completed(path, window_index=0, artifact_path=artifact)
+    finish_movie_run_manifest(path, status="interrupted", error="simulated stop")
+
+    completed = resume_movie_run_manifest(
+        path,
+        run_id="resume-run",
+        movie=_movie(),
+        processing=_processing(),
+        analysis_range=TimeRange(Decimal("0"), Decimal("20")),
+        expected_windows=expected,
+        configuration=configuration,
+    )
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert completed == [0]
+    assert data["status"] == "running"
+    assert data["completed_at"] is None
+    assert data["error"] is None
+    assert [window["status"] for window in data["windows"]] == ["completed", "pending"]
+
+
+def test_resume_rejects_different_movie_without_mutating_manifest(tmp_path):
+    path = _reconciliation_manifest(tmp_path / "resume-identity")
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="movie identity differs"):
+        resume_movie_run_manifest(
+            path,
+            run_id="reconcile-run",
+            movie=MovieIdentity(source_path="different-movie.mkv"),
+            processing=_processing(),
+            analysis_range=TimeRange(Decimal("0"), Decimal("10")),
+            expected_windows=[(Decimal("0"), Decimal("10"))],
+            configuration={"sample_rate": 6},
+        )
+    assert path.read_bytes() == before
