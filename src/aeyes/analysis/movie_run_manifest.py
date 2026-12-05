@@ -172,14 +172,32 @@ def append_movie_run_configuration_revision(
         },
         "configuration": configuration,
     }
+    if not new_windows:
+        raise ValueError("A configuration revision must allocate at least one window.")
+    normalized_windows = [
+        (Decimal(str(start)), Decimal(str(end))) for start, end in new_windows
+    ]
+    if normalized_windows[0][0] != boundary:
+        raise ValueError("The first new window must begin exactly at the resume boundary.")
+    previous_end = boundary
+    for start_value, end_value in normalized_windows:
+        if (
+            not start_value.is_finite()
+            or not end_value.is_finite()
+            or start_value != previous_end
+            or end_value <= start_value
+            or end_value > original_end
+        ):
+            raise ValueError("New revision windows must continuously cover the remaining analysis range.")
+        previous_end = end_value
+    if previous_end != original_end:
+        raise ValueError("New revision windows must end at the immutable analysis-range end.")
+
     first_index = manifest.get("next_window_index", len(manifest["windows"]))
     if isinstance(first_index, bool) or not isinstance(first_index, int) or first_index < len(manifest["windows"]):
         raise ValueError("Movie run next_window_index is invalid.")
     allocated = []
-    for offset, (start, end) in enumerate(new_windows):
-        start_value, end_value = Decimal(str(start)), Decimal(str(end))
-        if not start_value.is_finite() or not end_value.is_finite() or start_value < boundary or end_value <= start_value or end_value > original_end:
-            raise ValueError("New revision window falls outside the remaining analysis range.")
+    for offset, (start_value, end_value) in enumerate(normalized_windows):
         index = first_index + offset
         manifest["windows"].append({
             "index": index,
