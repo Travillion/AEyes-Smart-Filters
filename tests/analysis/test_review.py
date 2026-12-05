@@ -196,7 +196,7 @@ def test_review_decision_write_failure_preserves_previous_file(tmp_path, monkeyp
 def test_cutsheet_evidence_is_joined_by_observation_id(tmp_path):
     from PIL import Image
 
-    run_dir = _make_run(tmp_path, cutsheet=True)
+    run_dir = _make_run(tmp_path)
     frames_dir = run_dir / "cutsheet" / "frames"
     frames_dir.mkdir(parents=True)
     image_path = frames_dir / "obs-early.png"
