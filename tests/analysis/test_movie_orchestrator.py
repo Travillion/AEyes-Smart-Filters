@@ -14,7 +14,9 @@ from aeyes.analysis.movie_orchestrator import (
     MovieAnalysisConfig,
     analyze_movie_pass1,
 )
+from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.probe import MediaInfo, VideoStreamInfo
+from aeyes.video.timestamps import TimeRange
 
 
 def _processing():
@@ -635,8 +637,8 @@ def test_movie_orchestrator_resume_skips_completed_windows(tmp_path, monkeypatch
         analyze_movie_pass1(source, object(), object(), config)
 
     generated_windows = [
-        SimpleNamespace(index=0, start=Decimal("12"), end=Decimal("22"), frames=()),
-        SimpleNamespace(index=1, start=Decimal("20"), end=Decimal("30"), frames=()),
+        AnalysisWindow(index=0, time_range=TimeRange(Decimal("12"), Decimal("22")), frames=()),
+        AnalysisWindow(index=1, time_range=TimeRange(Decimal("20"), Decimal("30")), frames=()),
     ]
     monkeypatch.setattr(
         "aeyes.analysis.movie_orchestrator.iter_analysis_windows",
