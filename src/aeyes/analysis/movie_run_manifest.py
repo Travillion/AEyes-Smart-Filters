@@ -196,6 +196,16 @@ def append_movie_run_configuration_revision(
     first_index = manifest.get("next_window_index", len(manifest["windows"]))
     if isinstance(first_index, bool) or not isinstance(first_index, int) or first_index < len(manifest["windows"]):
         raise ValueError("Movie run next_window_index is invalid.")
+    # Retire only unfinished windows from the previously active layout.
+    # Completed history and its immutable artifacts remain untouched.
+    for prior_window in manifest["windows"]:
+        if (
+            prior_window.get("configuration_revision", 1) == parent_revision
+            and prior_window.get("status") == "pending"
+        ):
+            prior_window["status"] = "superseded"
+            prior_window["superseded_by_revision"] = revision
+
     allocated = []
     for offset, (start_value, end_value) in enumerate(normalized_windows):
         index = first_index + offset
@@ -216,7 +226,7 @@ def append_movie_run_configuration_revision(
     revisions.append(revision_record)
     manifest["active_configuration_revision"] = revision
     manifest["next_window_index"] = first_index + len(allocated)
-    manifest["expected_window_count"] = len(manifest["windows"])
+    manifest["expected_window_count"] = len(allocated)
     manifest["updated_at"] = _now()
     _write(target, manifest)
     return allocated
@@ -317,8 +327,11 @@ def mark_movie_window_completed(
     _validate_cutsheet_window(manifest, target.parent, window_index)
     window["status"] = "completed"
     window["artifact"] = str(relative_artifact).replace("\\", "/")
+    active_revision = manifest.get("active_configuration_revision")
     manifest["completed_window_count"] = sum(
-        item["status"] == "completed" for item in windows
+        item["status"] == "completed"
+        and item.get("configuration_revision", 1) == active_revision
+        for item in windows
     )
     manifest["updated_at"] = _now()
     _write(target, manifest)
@@ -345,7 +358,7 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
         if not isinstance(window, dict) or window.get("index") != index:
             raise ValueError("Movie manifest window indices are inconsistent.")
         status = window.get("status")
-        if status not in {"pending", "completed"}:
+        if status not in {"pending", "completed", "superseded"}:
             raise ValueError(f"Unsupported movie window status for index {index}: {status!r}.")
         attempts = window.setdefault("attempts", [])
         if not isinstance(attempts, list):
@@ -360,6 +373,9 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
                 raise ValueError(f"Movie window {index} has invalid attempt history.")
             if attempt.get("status") == "running" and attempt_number != len(attempts):
                 raise ValueError(f"Movie window {index} has a non-final running attempt.")
+
+        if status == "superseded":
+            continue
 
         if status == "completed":
             artifact_value = window.get("artifact")
@@ -400,7 +416,13 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
             recovered.append(index)
 
     pending_seen = False
-    for window in windows:
+    active_revision = manifest.get("active_configuration_revision", 1)
+    active_windows = [
+        window for window in windows
+        if window.get("configuration_revision", 1) == active_revision
+        and window["status"] != "superseded"
+    ]
+    for window in active_windows:
         if window["status"] == "pending":
             pending_seen = True
         elif pending_seen:
@@ -409,7 +431,7 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
                 "sequential resume would change window successor context."
             )
 
-    completed_count = sum(item["status"] == "completed" for item in windows)
+    completed_count = sum(item["status"] == "completed" for item in active_windows)
     changed = bool(recovered) or manifest.get("completed_window_count") != completed_count
     if changed:
         manifest["completed_window_count"] = completed_count
@@ -432,8 +454,13 @@ def movie_run_resume_boundary(path: str | Path) -> Decimal:
     windows = manifest.get("windows")
     if not isinstance(windows, list):
         raise ValueError("Movie run manifest windows must be a list.")
+    active_revision = manifest.get("active_configuration_revision", 1)
     for window in windows:
-        if window.get("status") != "completed":
+        if (
+            window.get("configuration_revision", 1) == active_revision
+            and window.get("status") != "completed"
+            and window.get("status") != "superseded"
+        ):
             return Decimal(window["start_seconds"])
     raise ValueError("Cannot resume movie run: all windows are already completed.")
 
