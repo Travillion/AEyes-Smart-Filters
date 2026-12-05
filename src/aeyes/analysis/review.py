@@ -298,6 +298,36 @@ def load_review_decisions(session: ReviewSession) -> dict[str, ReviewDecision]:
     return decisions
 
 
+def _persist_decisions(
+    path: Path, run_id: str, decisions: Mapping[str, ReviewDecision]
+) -> None:
+    payload = {
+        "schema_version": REVIEW_DECISIONS_SCHEMA_VERSION,
+        "run_id": run_id,
+        "updated_at": _now(),
+        "decisions": {
+            key: _decision_to_dict(value)
+            for key, value in sorted(decisions.items())
+        },
+    }
+    serialized = json.dumps(
+        payload, indent=2, ensure_ascii=False, allow_nan=False
+    ) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(serialized)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_name, path)
+    finally:
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)
+
+
 def save_review_decision(
     session: ReviewSession,
     observation_id: str,
@@ -337,75 +367,10 @@ def save_review_decision(
         corrected_category=corrected_category,
     )
     decisions[observation_id] = decision
-    payload = {
-        "schema_version": REVIEW_DECISIONS_SCHEMA_VERSION,
-        "run_id": session.run_id,
-        "updated_at": _now(),
-        "decisions": {
-            key: _decision_to_dict(value)
-            for key, value in sorted(decisions.items())
-        },
-    }
-    serialized = json.dumps(
-        payload, indent=2, ensure_ascii=False, allow_nan=False
-    ) + "\n"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
-    )
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
-            stream.write(serialized)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary_name, path)
-    finally:
-        if os.path.exists(temporary_name):
-            os.unlink(temporary_name)
+    _persist_decisions(path, session.run_id, decisions)
     return decision
 
 
-def clear_review_decision(session: ReviewSession, observation_id: str) -> bool:
-    """Remove an explicit decision, returning the observation to unreviewed state."""
-    known_ids = {item.observation_id for item in session.items}
-    if observation_id not in known_ids:
-        raise ReviewDataError(f"Unknown review observation ID: {observation_id!r}.")
-
-    path = review_decisions_path(session.run_directory)
-    decisions = _load_decision_file(path, session.run_id)
-    unknown_ids = set(decisions) - known_ids
-    if unknown_ids:
-        raise ReviewDataError(
-            "Review decisions reference observations absent from this run: "
-            + ", ".join(sorted(unknown_ids))
-        )
-    if observation_id not in decisions:
-        return False
-
     del decisions[observation_id]
-    payload = {
-        "schema_version": REVIEW_DECISIONS_SCHEMA_VERSION,
-        "run_id": session.run_id,
-        "updated_at": _now(),
-        "decisions": {
-            key: _decision_to_dict(value)
-            for key, value in sorted(decisions.items())
-        },
-    }
-    serialized = json.dumps(
-        payload, indent=2, ensure_ascii=False, allow_nan=False
-    ) + "\n"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
-    )
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
-            stream.write(serialized)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary_name, path)
-    finally:
-        if os.path.exists(temporary_name):
-            os.unlink(temporary_name)
+    _persist_decisions(path, session.run_id, decisions)
     return True
