@@ -3,11 +3,11 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
