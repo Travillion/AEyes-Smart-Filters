@@ -397,6 +397,7 @@ def test_resume_reconciles_and_returns_only_unfinished_window_indexes(tmp_path):
 
 
 def test_resume_rejects_different_movie_without_mutating_manifest(tmp_path):
+    import pytest
     path = _reconciliation_manifest(tmp_path / "resume-identity")
     before = path.read_bytes()
     with pytest.raises(ValueError, match="movie identity differs"):
