@@ -403,3 +403,31 @@ def test_resume_rejects_different_movie_without_mutating_manifest(tmp_path):
             configuration={"sample_rate": 6},
         )
     assert path.read_bytes() == before
+
+
+
+def test_reconciliation_requires_configured_cutsheet_before_recovering_orphan_artifact(tmp_path):
+    import pytest
+    output = tmp_path / "cutsheet-recovery"
+    output.mkdir()
+    manifest = create_movie_run_manifest(
+        output / "run-manifest.json",
+        run_id="reconcile-run",
+        movie=_movie(),
+        processing=_processing(),
+        analysis_range=TimeRange(Decimal("0"), Decimal("10")),
+        expected_windows=[(Decimal("0"), Decimal("10"))],
+        configuration={"sample_rate": 6, "cutsheet_enabled": True},
+    )
+    _write_matching_artifact(output)
+    with pytest.raises(ValueError, match="missing its required cutsheet outputs"):
+        reconcile_movie_run_manifest(manifest)
+
+    cutsheet = output / "cutsheet"
+    cutsheet.mkdir()
+    (cutsheet / "index.html").write_text("<html></html>", encoding="utf-8")
+    (cutsheet / "manifest.json").write_text(
+        json.dumps({"schema_version": "1.0", "windows": [0], "frames": []}),
+        encoding="utf-8",
+    )
+    assert reconcile_movie_run_manifest(manifest) == [0]
