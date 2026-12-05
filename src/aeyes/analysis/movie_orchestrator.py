@@ -4,7 +4,7 @@ import json
 import os
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -28,7 +28,9 @@ from aeyes.analysis.movie_run_manifest import (
     mark_movie_window_completed,
     start_movie_window_attempt,
     fail_movie_window_attempt,
-    resume_movie_run_manifest,
+    append_movie_run_configuration_revision,
+    movie_run_resume_boundary,
+    read_movie_run_manifest,
 )
 from aeyes.analysis.selective_transfer import (
     DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
@@ -130,15 +132,8 @@ def analyze_movie_pass1(
     if media.duration is None or not media.duration.is_finite() or media.duration <= 0:
         raise ValueError(f"Could not determine a valid movie duration: {source}")
 
-    range_start = parse_timestamp(config.start_seconds)
-    range_end = media.duration if config.end_seconds is None else parse_timestamp(config.end_seconds)
-    if range_start >= media.duration:
-        raise ValueError("Analysis start must be before the end of the movie.")
-    if range_end > media.duration:
-        raise ValueError("Analysis end cannot exceed movie duration.")
-    if range_end <= range_start:
-        raise ValueError("Analysis end must be greater than analysis start.")
-    analysis_range = TimeRange(range_start, range_end)
+    requested_start = parse_timestamp(config.start_seconds)
+    requested_end = media.duration if config.end_seconds is None else parse_timestamp(config.end_seconds)
 
     stat = source.stat()
     movie = MovieIdentity(
@@ -147,15 +142,53 @@ def analyze_movie_pass1(
         modified_time_ns=stat.st_mtime_ns,
         duration_seconds=media.duration,
     )
+    manifest_path = config.output_directory / "run-manifest.json"
+    if config.resume:
+        existing = read_movie_run_manifest(manifest_path)
+        expected_movie = {
+            "source_path": movie.source_path,
+            "file_size_bytes": movie.file_size_bytes,
+            "modified_time_ns": movie.modified_time_ns,
+            "fingerprint": movie.fingerprint,
+            "duration_seconds": format(movie.duration_seconds, "f"),
+        }
+        if existing.get("movie") != expected_movie:
+            raise ValueError("Cannot resume: movie identity differs from the original run.")
+        original_range = existing.get("analysis_range", {})
+        range_start = Decimal(original_range["start_seconds"])
+        range_end = Decimal(original_range["end_seconds"])
+        if requested_start != range_start or requested_end != range_end:
+            raise ValueError(
+                "Cannot resume: the original analysis range is immutable; "
+                "start/end must match the existing run."
+            )
+        if existing.get("run_id") != config.run_id:
+            raise ValueError("Resume run_id does not match the existing manifest.")
+        if existing.get("status") not in {"running", "failed", "interrupted"}:
+            raise ValueError(f"Cannot resume movie run with status {existing.get('status')!r}.")
+        analysis_range = TimeRange(range_start, range_end)
+        resume_boundary = movie_run_resume_boundary(manifest_path)
+        generation_range = TimeRange(resume_boundary, range_end)
+    else:
+        range_start = requested_start
+        range_end = requested_end
+        analysis_range = TimeRange(range_start, range_end)
+        generation_range = analysis_range
+
+    if range_start < 0 or range_start >= media.duration:
+        raise ValueError("Analysis start must be before the end of the movie.")
+    if range_end > media.duration:
+        raise ValueError("Analysis end cannot exceed movie duration.")
+    if range_end <= range_start:
+        raise ValueError("Analysis end must be greater than analysis start.")
+
     stride = config.window_seconds - config.overlap_seconds
     expected_windows: list[tuple[Decimal, Decimal]] = []
-    window_start = analysis_range.start
-    while window_start < analysis_range.end:
-        window_end = min(window_start + config.window_seconds, analysis_range.end)
+    window_start = generation_range.start
+    while window_start < generation_range.end:
+        window_end = min(window_start + config.window_seconds, generation_range.end)
         expected_windows.append((window_start, window_end))
-        # Match iter_analysis_windows: a window that reaches the selected
-        # range end is the final owner of that tail, so no successor follows.
-        if window_end >= analysis_range.end:
+        if window_end >= generation_range.end:
             break
         window_start += stride
 
@@ -176,17 +209,28 @@ def analyze_movie_pass1(
             DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH if config.decoder == "d3d11va" else None
         ),
     }
-    manifest_path = config.output_directory / "run-manifest.json"
     if config.resume:
-        completed_indexes = set(resume_movie_run_manifest(
+        previous_completed = sum(
+            window.get("status") == "completed"
+            for window in existing.get("windows", [])
+        )
+        allocated_indexes = append_movie_run_configuration_revision(
             manifest_path,
-            run_id=config.run_id,
-            movie=movie,
             processing=config.processing,
-            analysis_range=analysis_range,
-            expected_windows=expected_windows,
             configuration=config_record,
-        ))
+            resume_boundary=generation_range.start,
+            new_windows=expected_windows,
+            reason="flexible-resume",
+            overrides={
+                "sample_rate": config.sample_rate,
+                "decoder": config.decoder,
+                "window_seconds": str(config.window_seconds),
+                "overlap_seconds": str(config.overlap_seconds),
+                "model_id": config.processing.model_id,
+                "prompt_version": config.processing.prompt_version,
+                "response_schema_version": config.processing.response_schema_version,
+            },
+        )
     else:
         create_movie_run_manifest(
             manifest_path,
@@ -197,7 +241,11 @@ def analyze_movie_pass1(
             expected_windows=expected_windows,
             configuration=config_record,
         )
-        completed_indexes = set()
+        previous_completed = 0
+        allocated_indexes = list(range(len(expected_windows)))
+
+    window_bounds = dict(zip(allocated_indexes, expected_windows, strict=True))
+    local_to_global = dict(enumerate(allocated_indexes))
 
     try:
         artifact_config = ArtifactRunConfig(
@@ -229,12 +277,15 @@ def analyze_movie_pass1(
                 )
                 if window.index not in completed_indexes
             )
-            windows = iter_selective_analysis_windows(
-                source,
-                metadata_windows,
-                decoder=config.decoder,
-                image_budget=INITIAL_IMAGE_BUDGET,
-                max_images_per_batch=DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
+            windows = (
+                replace(window, index=local_to_global[window.index])
+                for window in iter_selective_analysis_windows(
+                    source,
+                    metadata_windows,
+                    decoder=config.decoder,
+                    image_budget=INITIAL_IMAGE_BUDGET,
+                    max_images_per_batch=DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
+                )
             )
             metadata_prepass_seconds = perf_counter() - metadata_prepass_started
         else:
@@ -257,13 +308,14 @@ def analyze_movie_pass1(
                 )
                 if window.index not in completed_indexes
             )
-        total_windows = len(expected_windows)
+        total_windows = len(expected_windows)\n        completed_this_invocation = 0
 
         def on_window_complete(window_result) -> None:
             index = window_result.window_index
-            if index < 0 or index >= len(expected_windows):
+            nonlocal completed_this_invocation
+            if index not in window_bounds:
                 raise RuntimeError(f"Unexpected completed window index: {index}.")
-            start, _ = expected_windows[index]
+            start, _ = window_bounds[index]
             artifact_path = config.output_directory / window_artifact_filename(index, start)
             if not artifact_path.is_file():
                 raise RuntimeError(
@@ -275,16 +327,17 @@ def analyze_movie_pass1(
                 artifact_path=artifact_path,
             )
             if progress_callback is not None:
-                completed_count = index + 1
+                completed_this_invocation += 1
+                local_index = completed_this_invocation - 1
                 # A non-final window only owns its primary region up to
                 # the successor's start; the final window owns its full tail.
                 processed_until = (
-                    expected_windows[index + 1][0]
-                    if index + 1 < len(expected_windows)
-                    else expected_windows[index][1]
+                    expected_windows[local_index + 1][0]
+                    if local_index + 1 < len(expected_windows)
+                    else expected_windows[local_index][1]
                 )
                 progress_callback(
-                    completed_count,
+                    completed_this_invocation,
                     total_windows,
                     processed_until,
                     analysis_range.end,
@@ -325,7 +378,7 @@ def analyze_movie_pass1(
             total_elapsed_seconds=total_elapsed_seconds,
             metadata_prepass_seconds=metadata_prepass_seconds,
             window_processing_seconds=window_processing_seconds,
-            previously_completed_window_count=len(completed_indexes),
+            previously_completed_window_count=previous_completed,
         )
         _write_movie_run_summary(result)
         finish_movie_run_manifest(manifest_path, status="completed")
