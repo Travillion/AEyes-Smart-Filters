@@ -596,3 +596,99 @@ def test_software_decoder_keeps_the_existing_single_pass_sampling_path(
     )
     assert manifest["configuration"]["initial_image_transfer"] == "all_candidates"
     assert manifest["configuration"]["max_initial_images_per_batch"] is None
+
+
+
+def test_movie_orchestrator_resume_skips_completed_windows(tmp_path, monkeypatch):
+    source, _ = _prepare_orchestrator_test(tmp_path, monkeypatch)
+    config = _config(tmp_path)
+
+    def fail_after_first_window(windows, analyzer, provider, artifact_config, *, on_window_complete, on_attempt_start=None, on_attempt_failure=None):
+        if on_attempt_start is not None:
+            on_attempt_start(0)
+        first = WindowArtifact(
+            run_id=artifact_config.run_id,
+            movie=artifact_config.movie,
+            window_index=0,
+            start_seconds=Decimal("0"),
+            end_seconds=Decimal("15"),
+            processing=artifact_config.processing,
+            interactions=(),
+            observations=(),
+        )
+        write_window_artifact(artifact_config.output_directory, first)
+        _mark_fake_cutsheet_complete(artifact_config.output_directory, 0)
+        on_window_complete(SimpleNamespace(window_index=0))
+        error = RuntimeError("simulated interruption")
+        if on_attempt_start is not None:
+            on_attempt_start(1)
+        if on_attempt_failure is not None:
+            on_attempt_failure(1, error)
+        raise error
+
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator.analyze_windows_iteratively_with_artifacts",
+        fail_after_first_window,
+    )
+    with pytest.raises(RuntimeError, match="simulated interruption"):
+        analyze_movie_pass1(source, object(), object(), config)
+
+    generated_windows = [
+        SimpleNamespace(index=0, start=Decimal("0"), end=Decimal("15"), frames=()),
+        SimpleNamespace(index=1, start=Decimal("12"), end=Decimal("27"), frames=()),
+        SimpleNamespace(index=2, start=Decimal("24"), end=Decimal("30"), frames=()),
+    ]
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator.iter_analysis_windows",
+        lambda *args, **kwargs: iter(generated_windows),
+    )
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator.iter_selective_analysis_windows",
+        lambda path, metadata_windows, **kwargs: iter(metadata_windows),
+    )
+    captured = {}
+
+    def resume_analysis(windows, analyzer, provider, artifact_config, *, on_window_complete, on_attempt_start=None, on_attempt_failure=None):
+        pending = list(windows)
+        captured["indexes"] = [window.index for window in pending]
+        completed = []
+        for window in pending:
+            if on_attempt_start is not None:
+                on_attempt_start(window.index)
+            artifact = WindowArtifact(
+                run_id=artifact_config.run_id,
+                movie=artifact_config.movie,
+                window_index=window.index,
+                start_seconds=window.start,
+                end_seconds=window.end,
+                processing=artifact_config.processing,
+                interactions=(),
+                observations=(),
+            )
+            write_window_artifact(artifact_config.output_directory, artifact)
+            _mark_fake_cutsheet_complete(artifact_config.output_directory, window.index)
+            on_window_complete(SimpleNamespace(window_index=window.index))
+            completed.append(SimpleNamespace(window_index=window.index))
+        return SimpleNamespace(windows=tuple(completed), findings=(), candidates=(), observations=())
+
+    monkeypatch.setattr(
+        "aeyes.analysis.movie_orchestrator.analyze_windows_iteratively_with_artifacts",
+        resume_analysis,
+    )
+    resumed = analyze_movie_pass1(
+        source, object(), object(), _config(tmp_path, resume=True)
+    )
+
+    assert captured["indexes"] == [1, 2]
+    assert resumed.completed_window_count == 2
+    manifest = json.loads(
+        (config.output_directory / "run-manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["status"] == "completed"
+    assert manifest["completed_window_count"] == 3
+    assert [window["status"] for window in manifest["windows"]] == [
+        "completed", "completed", "completed"
+    ]
+    assert [attempt["status"] for attempt in manifest["windows"][1]["attempts"]] == [
+        "failed", "completed"
+    ]
