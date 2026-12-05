@@ -249,9 +249,14 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
             window["artifact"] = artifact_path.resolve().relative_to(
                 target.parent.resolve()
             ).as_posix()
-            if attempts and attempts[-1].get("status") == "running":
+            if attempts and attempts[-1].get("status") in {
+                "running", "failed", "interrupted"
+            }:
+                # A valid immutable artifact is the durable completion record.
+                # This also repairs the case where artifact publication
+                # succeeded but the subsequent manifest update failed.
                 attempts[-1]["status"] = "completed"
-                attempts[-1]["ended_at"] = _now()
+                attempts[-1]["ended_at"] = attempts[-1].get("ended_at") or _now()
                 attempts[-1]["error"] = None
             recovered.append(index)
 
