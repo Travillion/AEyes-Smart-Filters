@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from aeyes.analysis.artifacts import ProcessingMetadata
+from aeyes.analysis.movie_run_manifest import read_movie_run_manifest
 from aeyes.analysis.frame_provider import PyAVAdditionalFrameProvider
 from aeyes.analysis.movie_orchestrator import (
     MovieAnalysisConfig,
@@ -52,26 +53,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="Artifact directory (default: <movie directory>/aeyes-pass1/<run-id>).",
     )
     parser.add_argument("--run-id", help="Explicit run identifier (generated when omitted).")
-    parser.add_argument("--model", default=DEFAULT_MODEL, help=f"Ollama model (default: {DEFAULT_MODEL}).")
+    parser.add_argument("--resume", action="store_true", help="Resume an existing interrupted run; requires --output.")
+    parser.add_argument("--model", default=None, help=f"Ollama model (default: {DEFAULT_MODEL}).")
     parser.add_argument("--ollama-url", default=DEFAULT_OLLAMA_URL)
     parser.add_argument("--timeout", type=float, default=900)
     parser.add_argument(
         "--sample-rate",
         type=int,
         choices=SUPPORTED_SAMPLE_RATES,
-        default=6,
+        default=None,
         help="Initial sampling rate in frames per second (default: 6).",
     )
     parser.add_argument(
         "--decoder",
         choices=("d3d11va", "software"),
-        default="d3d11va",
+        default=None,
         help="Initial movie sampling decoder (default: d3d11va).",
     )
     parser.add_argument(
         "--start",
         type=_timestamp,
-        default=Decimal(0),
+        default=None,
         metavar="TIME",
         help="Inclusive movie timestamp to begin analysis (seconds, MM:SS, or HH:MM:SS; default: 0).",
     )
@@ -81,13 +83,13 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="TIME",
         help="Exclusive movie timestamp to stop analysis (same formats; default: movie end).",
     )
-    parser.add_argument("--window-seconds", type=_decimal, default=Decimal("15"))
-    parser.add_argument("--overlap-seconds", type=_decimal, default=Decimal("3"))
+    parser.add_argument("--window-seconds", type=_decimal, default=None)
+    parser.add_argument("--overlap-seconds", type=_decimal, default=None)
     parser.add_argument(
         "--cutsheet",
         dest="cutsheet",
         action="store_true",
-        default=True,
+        default=None,
         help="Save the evidence cutsheet (enabled by default).",
     )
     parser.add_argument(
@@ -106,54 +108,111 @@ def main() -> int:
         raise SystemExit(f"Media file not found: {media}")
     if args.timeout <= 0:
         raise SystemExit("--timeout must be positive.")
-    if args.window_seconds <= 0:
-        raise SystemExit("--window-seconds must be positive.")
-    if args.overlap_seconds < 0 or args.overlap_seconds >= args.window_seconds:
-        raise SystemExit("--overlap-seconds must be non-negative and less than window duration.")
-    if args.end is not None and args.end <= args.start:
-        raise SystemExit("--end must be greater than --start.")
 
-    created_at = datetime.now(timezone.utc).isoformat()
-    run_id = args.run_id or datetime.now(timezone.utc).strftime("pass1-%Y%m%dT%H%M%SZ")
-    output = (
-        args.output.expanduser().resolve()
-        if args.output
-        else media.parent / "aeyes-pass1" / run_id
-    )
-    sampling_metadata = {
-        "sample_rate": args.sample_rate,
-        "decoder": args.decoder,
-        "window_seconds": str(args.window_seconds),
-        "overlap_seconds": str(args.overlap_seconds),
-        "start_seconds": str(args.start),
-        "end_seconds": str(args.end) if args.end is not None else None,
-    }
-    processing = ProcessingMetadata(
-        stage="pass1",
-        created_at=created_at,
-        model_id=args.model,
-        prompt_version="iterative-v3",
-        response_schema_version="iterative-response-v3",
-        sampling=sampling_metadata,
-        preprocessing_version="ffmpeg-normalization-v1",
-        algorithm_version="pass1-movie-orchestrator-v1",
-    )
+    if args.resume:
+        if args.output is None:
+            raise SystemExit("--resume requires --output pointing to the existing run directory.")
+        output = args.output.expanduser().resolve()
+        manifest_path = output / "run-manifest.json"
+        try:
+            manifest = read_movie_run_manifest(manifest_path)
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"Cannot read resume manifest: {exc}") from exc
+        run_id = manifest["run_id"]
+        if args.run_id is not None and args.run_id != run_id:
+            raise SystemExit("--run-id does not match the existing run manifest.")
+        processing_data = manifest["processing"]
+        configuration = manifest["configuration"]
+        model = processing_data["model_id"]
+        sample_rate = int(configuration["sample_rate"])
+        decoder = configuration["decoder"]
+        window_seconds = Decimal(configuration["window_seconds"])
+        overlap_seconds = Decimal(configuration["overlap_seconds"])
+        start_seconds = Decimal(configuration["start_seconds"])
+        end_seconds = Decimal(configuration["end_seconds"])
+        cutsheet = bool(configuration["cutsheet_enabled"])
+        supplied = (
+            ("--model", args.model, model),
+            ("--sample-rate", args.sample_rate, sample_rate),
+            ("--decoder", args.decoder, decoder),
+            ("--window-seconds", args.window_seconds, window_seconds),
+            ("--overlap-seconds", args.overlap_seconds, overlap_seconds),
+            ("--start", args.start, start_seconds),
+            ("--end", args.end, end_seconds),
+            ("--cutsheet/--no-cutsheet", args.cutsheet, cutsheet),
+        )
+        for option, supplied_value, stored_value in supplied:
+            if supplied_value is not None and supplied_value != stored_value:
+                raise SystemExit(f"{option} differs from the original run; resume uses saved settings.")
+        processing = ProcessingMetadata(
+            stage=processing_data["stage"],
+            created_at=processing_data["created_at"],
+            model_id=processing_data["model_id"],
+            prompt_version=processing_data["prompt_version"],
+            response_schema_version=processing_data["response_schema_version"],
+            sampling=processing_data["sampling"],
+            preprocessing_version=processing_data["preprocessing_version"],
+            algorithm_version=processing_data["algorithm_version"],
+        )
+    else:
+        if args.end is not None and args.start is not None and args.end <= args.start:
+            raise SystemExit("--end must be greater than --start.")
+        run_id = args.run_id or datetime.now(timezone.utc).strftime("pass1-%Y%m%dT%H%M%SZ")
+        output = (
+            args.output.expanduser().resolve()
+            if args.output
+            else media.parent / "aeyes-pass1" / run_id
+        )
+        model = args.model or DEFAULT_MODEL
+        sample_rate = args.sample_rate or 6
+        decoder = args.decoder or "d3d11va"
+        window_seconds = args.window_seconds or Decimal("15")
+        overlap_seconds = args.overlap_seconds if args.overlap_seconds is not None else Decimal("3")
+        start_seconds = args.start if args.start is not None else Decimal(0)
+        end_seconds = args.end
+        cutsheet = args.cutsheet if args.cutsheet is not None else True
+        if window_seconds <= 0:
+            raise SystemExit("--window-seconds must be positive.")
+        if overlap_seconds < 0 or overlap_seconds >= window_seconds:
+            raise SystemExit("--overlap-seconds must be non-negative and less than window duration.")
+        if end_seconds is not None and end_seconds <= start_seconds:
+            raise SystemExit("--end must be greater than --start.")
+        sampling_metadata = {
+            "sample_rate": sample_rate,
+            "decoder": decoder,
+            "window_seconds": str(window_seconds),
+            "overlap_seconds": str(overlap_seconds),
+            "start_seconds": str(start_seconds),
+            "end_seconds": str(end_seconds) if end_seconds is not None else None,
+        }
+        processing = ProcessingMetadata(
+            stage="pass1",
+            created_at=datetime.now(timezone.utc).isoformat(),
+            model_id=model,
+            prompt_version="iterative-v3",
+            response_schema_version="iterative-response-v3",
+            sampling=sampling_metadata,
+            preprocessing_version="ffmpeg-normalization-v1",
+            algorithm_version="pass1-movie-orchestrator-v1",
+        )
+
     config = MovieAnalysisConfig(
         output_directory=output,
         run_id=run_id,
         processing=processing,
-        sample_rate=args.sample_rate,
-        decoder=args.decoder,
-        window_seconds=args.window_seconds,
-        overlap_seconds=args.overlap_seconds,
-        start_seconds=args.start,
-        end_seconds=args.end,
-        cutsheet_enabled=args.cutsheet,
+        sample_rate=sample_rate,
+        decoder=decoder,
+        window_seconds=window_seconds,
+        overlap_seconds=overlap_seconds,
+        start_seconds=start_seconds,
+        end_seconds=end_seconds,
+        cutsheet_enabled=cutsheet,
+        resume=args.resume,
     )
 
     analyzer = LocalOllamaIterativeAnalyzer(
         base_url=args.ollama_url,
-        model=args.model,
+        model=model,
         timeout_seconds=args.timeout,
     )
     analyzer.check_available()
@@ -161,17 +220,17 @@ def main() -> int:
 
     print("AEyes Smart Filters — Pass 1")
     print(f"Media: {media}")
-    print(f"Model: {args.model}")
-    print(f"Sampling: {args.sample_rate} fps, {args.decoder}")
-    print(f"Requested range: {args.start}s to {args.end if args.end is not None else 'movie end'}")
-    print(f"Windows: {args.window_seconds}s with {args.overlap_seconds}s overlap")
+    print(f"Model: {model}")
+    print(f"Sampling: {sample_rate} fps, {decoder}")
+    print(f"Requested range: {start_seconds}s to {end_seconds if end_seconds is not None else 'movie end'}")
+    print(f"Windows: {window_seconds}s with {overlap_seconds}s overlap")
     print(f"Run ID: {run_id}")
     print(f"Artifacts: {output}")
     print("Local-only processing; movie frames are not uploaded to a remote service.")
 
     def report_progress(completed: int, total: int, processed: Decimal, range_end: Decimal) -> None:
-        range_duration = range_end - args.start
-        elapsed = processed - args.start
+        range_duration = range_end - start_seconds
+        elapsed = processed - start_seconds
         percent = (elapsed / range_duration * Decimal(100)) if range_duration else Decimal(100)
         print(
             f"[{completed}/{total}] window complete — "
