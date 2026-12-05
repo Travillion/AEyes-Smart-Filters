@@ -590,8 +590,8 @@ def test_d3d11va_metadata_requires_complete_schedule():
         (Decimal("1.1"), Decimal("1.7"))
     ).build_schedule(TimeRange(Decimal("1"), Decimal("2")))
     stderr = (
-        "config in time_base: 1/1000, frame_rate: 24/1\\n"
-        "showinfo n: 0 pts: 1600 pts_time:1.6 s: 640x360\\n"
+        "config in time_base: 1/1000, frame_rate: 24/1\n"
+        "showinfo n: 0 pts: 1600 pts_time:1.6 s: 640x360\n"
     )
 
     with pytest.raises(RuntimeError, match="incomplete sampling schedule: selected 1 of 2"):
@@ -605,9 +605,9 @@ def test_d3d11va_metadata_preserves_origin_and_validates_selected_timestamps():
         (Decimal("1.1"), Decimal("1.7"))
     ).build_schedule(TimeRange(Decimal("1"), Decimal("2")))
     stderr = (
-        "config in time_base: 1/1000, frame_rate: 24/1\\n"
-        "showinfo n: 0 pts: 1600 pts_time:1.6 s: 640x360\\n"
-        "showinfo n: 1 pts: 2200 pts_time:2.2 s: 640x360\\n"
+        "config in time_base: 1/1000, frame_rate: 24/1\n"
+        "showinfo n: 0 pts: 1600 pts_time:1.6 s: 640x360\n"
+        "showinfo n: 1 pts: 2200 pts_time:2.2 s: 640x360\n"
     )
 
     frames = parse_showinfo_metadata(stderr, schedule, Decimal("0.5"))
@@ -642,9 +642,9 @@ def test_d3d11va_metadata_rejects_invalid_timestamp_sequence(pts_values, message
         TimeRange(Decimal("1"), Decimal("2"))
     )
     stderr = (
-        "config in time_base: 1/1000, frame_rate: 24/1\\n"
-        f"showinfo n: 0 pts: {pts_values[0]} pts_time:1.6 s: 640x360\\n"
-        f"showinfo n: 1 pts: {pts_values[1]} pts_time:2.2 s: 640x360\\n"
+        "config in time_base: 1/1000, frame_rate: 24/1\n"
+        f"showinfo n: 0 pts: {pts_values[0]} pts_time:1.6 s: 640x360\n"
+        f"showinfo n: 1 pts: {pts_values[1]} pts_time:2.2 s: 640x360\n"
     )
 
     with pytest.raises(RuntimeError, match=message):
