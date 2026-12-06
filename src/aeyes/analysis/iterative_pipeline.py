@@ -488,7 +488,9 @@ def _suspicious_assessments(raw_response, window, primary_end):
             raise AnalyzerResponseError(f"Frame {index} category must be a string or null.")
         if assessment == "suspicious":
             if not isinstance(category_raw, str):
-                raise AnalyzerResponseError("Suspicious assessment requires a category and reason.")
+                raise AnalyzerResponseError(
+                    "Suspicious assessment requires a non-null category."
+                )
             try:
                 category = normalize_category(category_raw)
                 subcategory = normalize_subcategory(category, item.get("subcategory"))
