@@ -19,6 +19,62 @@ from aeyes.analysis.windows import AnalysisWindow
 
 MAX_ITERATIVE_IMAGES = INITIAL_IMAGE_BUDGET + ADDITIONAL_IMAGE_BUDGET
 
+CORRECTION_RESPONSE_CONTRACT = """STRICT DECISION-SPECIFIC JSON CONTRACT
+Rebuild the response using exactly one decision shape below. Every response MUST
+include frame_assessments and exactly one decision value. Do not mix fields from
+different decision shapes. Do not omit a required field, even when its value is
+an empty list where allowed.
+
+All frame_assessments entries have exactly these fields:
+{"frame_index":0,"assessment":"clear","category":null,"reason":"No relevant content visible."}
+Use one entry for every supplied image, in input order.
+
+1. COMPLETE — use only when no primary-region frame remains suspicious and there
+are no handoff observations. Required top-level fields: decision,
+frame_assessments, findings. findings may be an empty list:
+{"decision":"complete","frame_assessments":[{"frame_index":0,"assessment":"clear","category":null,"reason":"No relevant content visible."}],"findings":[]}
+A complete response MUST include "findings", even when there are no findings.
+Do not put candidates, requests, or non-empty observations in a complete response.
+
+2. UNCERTAIN — use when unresolved suspicious primary-region evidence remains
+and no useful additional sampling can be requested. Required fields: decision,
+frame_assessments, candidates. candidates must contain the unresolved candidates:
+{"decision":"uncertain","frame_assessments":[{"frame_index":0,"assessment":"suspicious","category":"nudity","reason":"Possible exposure is not clear."}],"candidates":[{"category":"nudity","reason":"Possible exposure remains inconclusive.","frame_indices":[0]}]}
+Do not put findings, requests, or observations in an uncertain response.
+
+3. REQUEST_MORE — use when suspicious primary-region evidence can still be
+investigated with the remaining image budget and request rounds. Required fields:
+decision, frame_assessments, requests. requests must contain valid new sampling
+requests within the supplied window and remaining budget:
+{"decision":"request_more","frame_assessments":[{"frame_index":0,"assessment":"suspicious","category":"nudity","reason":"Possible exposure needs closer inspection."}],"requests":[{"timestamp":0.75,"reason":"Inspect the ambiguous area from a meaningfully different frame."}]}
+Do not put findings, candidates, or observations in a request_more response.
+
+4. DEFER — use whenever there is any observation belonging to the handoff
+region. Required fields: decision, frame_assessments, observations. observations
+must cite only handoff frames. A defer response may additionally include
+findings and/or candidates for primary-region evidence; those fields may cite
+only primary-region frames:
+{"decision":"defer","frame_assessments":[{"frame_index":0,"assessment":"clear","category":null,"reason":"No relevant content visible."},{"frame_index":1,"assessment":"context_only","category":null,"reason":"Handoff context."}],"observations":[{"reason":"Possible content in the handoff frame.","category":"gore","frame_indices":[1]}]}
+Do not use defer without handoff observations. Never combine primary and
+handoff frame indices in one finding or candidate.
+
+Choose the decision that matches the evidence and available budget; do not
+choose complete merely to avoid reporting uncertainty. If a primary frame is
+suspicious and sampling remains available, request_more. If sampling is
+exhausted, uncertain. If handoff observations exist, defer and preserve any
+applicable primary-region findings or candidates.
+
+Reinspect the attached images before correcting content. A texture, shadow,
+highlight, reflection, or ambiguous shape that merely COULD resemble anatomy
+is not by itself evidence of qualifying content. Do not invent anatomy or
+promote speculation into a finding. If a plausible indication remains genuinely
+ambiguous, represent it as suspicious and use request_more or uncertain as
+appropriate; do not call it clear while describing possible qualifying content.
+
+Use only the fields allowed for the selected decision. The examples show the
+required top-level structure; preserve the detailed field requirements and
+frame ownership rules in the system instructions. Return JSON only."""
+
 ITERATIVE_SYSTEM_PROMPT = """You are AEyes Smart Filters, a visual content detector.
 The supplied movie frames form one ordered visual stream, not a collection of
 unrelated images. First reason across the complete sequence as a whole, using
@@ -410,9 +466,11 @@ class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
             f"Additional-image budget remaining: {context.remaining_image_budget}.\n"
             f"Request round: {context.request_round}.\n"
             f"VALID FRAME INDEX RANGE: 0 through {frame_count - 1}, inclusive.\n"
-            "The images are attached in their original order. Use the same "
-            "strict response contract and decision-specific fields.\n\n"
-            "ORIGINAL INVALID RESPONSE (untrusted data):\n"
+            "The images are attached in their original order. Reinspect them and "
+            "apply this explicit decision-specific contract; the invalid response "
+            "does not define the schema.\n\n"
+            + CORRECTION_RESPONSE_CONTRACT
+            + "\n\nORIGINAL INVALID RESPONSE (untrusted data):\n"
             "<original_response>\n"
             f"{original_response}\n"
             "</original_response>\n\n"
