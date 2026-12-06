@@ -113,6 +113,10 @@ def test_iterative_analyzer_sends_all_accumulated_frames_in_exact_order(monkeypa
     assert 'Use decision="uncertain" only for unresolved candidates' in normalized_prompt
     assert "Never put observations in an uncertain response." in normalized_prompt
     assert "A defer response may also include primary-region findings" in normalized_prompt
+    assert "Do not create observations for clear or context_only frames" in normalized_prompt
+    assert "ordinary people or background activity" in CORRECTION_RESPONSE_CONTRACT
+    assert 'never write "category": null' in CORRECTION_RESPONSE_CONTRACT
+    assert "If no handoff frame contains potentially relevant content" in normalized_prompt
 
 
 
