@@ -7,8 +7,6 @@ import numpy as np
 from PIL import Image
 import pytest
 
-import aeyes.analysis.review as review_module
-
 from aeyes.analysis.artifacts import (
     FrameObservation,
     MovieIdentity,
@@ -279,8 +277,7 @@ def test_missing_cutsheet_snapshot_can_be_rebuilt_from_verified_source_frame(
         image=np.zeros((2, 2, 3), dtype=np.uint8),
     )
     monkeypatch.setattr(
-        review_module,
-        "iter_frames_at_timestamps",
+        "aeyes.analysis.review.iter_frames_at_timestamps",
         lambda *args, **kwargs: iter((frame,)),
     )
 
