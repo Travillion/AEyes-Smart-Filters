@@ -207,12 +207,25 @@ def test_alien_style_suspicious_assessment_requires_non_null_category():
             "to discern if any anatomy is exposed."
         ),
     }
-    analyzer = SequenceAnalyzer([{
-        "decision": "complete",
-        "frame_assessments": assessments,
-        "findings": [],
-    }])
-    provider = MappingFrameProvider({})
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "request_more",
+            "requests": [{
+                "start": 8,
+                "end": 9,
+                "frame_count": 2,
+                "reason": "Inspect the potentially exposed anatomy more closely.",
+            }],
+        },
+        {
+            "decision": "complete",
+            "frame_assessments": assessments,
+            "findings": [],
+        },
+    ])
+    provider = MappingFrameProvider({
+        Decimal(8): [make_frame(100, "8.2"), make_frame(101, "8.4")],
+    })
 
     with pytest.raises(
         AnalyzerResponseError,
@@ -220,10 +233,10 @@ def test_alien_style_suspicious_assessment_requires_non_null_category():
     ):
         analyze_windows_iteratively([window], analyzer, provider)
 
-    # The malformed response must not be silently reclassified or sampled
-    # using a category guessed by the pipeline.
-    assert analyzer.frame_counts == [14]
-    assert provider.calls == []
+    # The malformed follow-up must not be silently reclassified or trigger
+    # further sampling using a category guessed by the pipeline.
+    assert analyzer.frame_counts == [12, 14]
+    assert len(provider.calls) == 1
 
 
 def test_suspicious_assessment_forces_sampling_even_when_model_says_complete():
