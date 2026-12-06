@@ -608,6 +608,34 @@ def test_iterative_pipeline_splits_mixed_candidate_without_promoting_handoff_evi
     assert response.observations[0].evidence_frames[0].timestamp >= Decimal("12")
 
 
+def test_iterative_pipeline_keeps_primary_observation_uncertain_not_confirmed():
+    first = make_window(index=0, start="0", end="15", frame_count=30)
+    second = make_window(index=1, start="12", end="27", frame_count=12)
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "defer",
+            "observations": [{
+                "reason": "Possible exposure is unclear.",
+                "category": "nudity",
+                "frame_indices": [9, 11],
+            }],
+        },
+        {"decision": "complete", "findings": []},
+    ])
+
+    result = analyze_windows_iteratively(
+        [first, second], analyzer, MappingFrameProvider({})
+    )
+
+    response = result.windows[0].response
+    assert response.decision is AnalysisDecision.DEFER
+    assert response.findings == ()
+    assert len(response.candidates) == 1
+    assert response.candidates[0].evidence_frames[0].timestamp < Decimal("12")
+    assert len(response.observations) == 1
+    assert response.observations[0].evidence_frames[0].timestamp >= Decimal("12")
+
+
 def test_iterative_pipeline_does_not_normalize_malformed_evidence_indices():
     first = make_window(index=0, start="0", end="15", frame_count=30)
     second = make_window(index=1, start="12", end="27", frame_count=12)
