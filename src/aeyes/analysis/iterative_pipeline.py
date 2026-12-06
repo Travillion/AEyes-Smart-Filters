@@ -217,11 +217,14 @@ def analyze_windows_iteratively(
                         else None
                     )
                     if corrected_response is not None:
-                        corrected_payload = (
-                            json.loads(corrected_response)
-                            if isinstance(corrected_response, str)
-                            else corrected_response
-                        )
+                        corrected_payload = corrected_response
+                        if isinstance(corrected_response, str):
+                            try:
+                                corrected_payload = json.loads(corrected_response)
+                            except json.JSONDecodeError:
+                                # Let the strict response validator report malformed
+                                # corrected JSON through the normal bounded-failure path.
+                                pass
                         try:
                             corrected_suspicious = _suspicious_assessments(
                                 corrected_response, submitted_window, primary_end
