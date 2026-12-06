@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
 import json
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from decimal import Decimal
 
@@ -22,13 +22,12 @@ from aeyes.analysis.iterative_protocol import (
     IterativeAnalysisContext,
     IterativeAnalyzer,
 )
-from aeyes.analysis.response import AnalyzerResponseError
-from aeyes.analysis.taxonomy import normalize_category, normalize_subcategory
 from aeyes.analysis.models import EvidenceFrame
-from aeyes.analysis.windows import AnalysisWindow
+from aeyes.analysis.response import AnalyzerResponseError
 from aeyes.analysis.sampling_plan import select_evenly_spaced_indices
+from aeyes.analysis.taxonomy import normalize_category, normalize_subcategory
+from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
-
 
 # Additional extraction selects the first decoded frame at or after its target.
 # Keep fallback targets at least 50 ms before an already-sampled frame so a
