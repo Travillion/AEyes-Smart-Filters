@@ -3,6 +3,7 @@ import threading
 import urllib.error
 import urllib.request
 from decimal import Decimal
+from pathlib import Path
 
 from aeyes.analysis.artifacts import (
     FrameObservation,
@@ -148,7 +149,6 @@ def test_review_server_saves_and_clears_decisions(tmp_path):
         thread.join()
 
 
-
 def test_review_server_exposes_snapshot_rebuild_action(tmp_path, monkeypatch):
     import aeyes.analysis.review_server as server_module
 
@@ -158,7 +158,7 @@ def test_review_server_exposes_snapshot_rebuild_action(tmp_path, monkeypatch):
     monkeypatch.setattr(
         server_module,
         "rebuild_review_evidence",
-        lambda session, observation_id: __import__("pathlib").Path("restored.png"),
+        lambda session, observation_id: Path("restored.png"),
     )
     try:
         status, body = _request(
@@ -173,6 +173,7 @@ def test_review_server_exposes_snapshot_rebuild_action(tmp_path, monkeypatch):
         server.shutdown()
         server.server_close()
         thread.join()
+
 
 def test_review_server_rejects_invalid_category_and_unknown_observation(tmp_path):
     server = create_review_server(_session(tmp_path), token="test-secret")
