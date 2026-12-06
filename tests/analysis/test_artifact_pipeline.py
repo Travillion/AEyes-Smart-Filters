@@ -283,3 +283,41 @@ def test_artifact_runner_saves_raw_response_and_frame_context_on_validation_erro
         window.frames[7].timestamp
     )
     assert not list(tmp_path.glob("window-*.json"))
+
+
+
+class _CorrectingAnalyzer(_Analyzer):
+    def __init__(self, responses, corrected_response):
+        super().__init__(responses)
+        self.corrected_response = corrected_response
+
+    def correct_response(self, window, context, original_response, validation_error):
+        return self.corrected_response
+
+
+def test_artifact_persists_original_and_corrected_response_attempt(tmp_path):
+    original = {"decision": "uncertain", "observations": []}
+    corrected = {
+        "decision": "uncertain",
+        "candidates": [{
+            "category": "nudity",
+            "reason": "Possible exposure remains inconclusive.",
+            "frame_indices": [0],
+        }],
+    }
+    result = analyze_windows_iteratively_with_artifacts(
+        [_window()],
+        _CorrectingAnalyzer([original], corrected),
+        _Provider(),
+        _config(tmp_path),
+    )
+
+    assert len(result.windows) == 1
+    artifact = read_window_artifact(next(tmp_path.glob("window-*.json")))
+    interaction = artifact.interactions[0]
+    assert json.loads(interaction.raw_response) == original
+    assert interaction.parsed_response == corrected
+    attempts = interaction.request["correction_attempts"]
+    assert len(attempts) == 1
+    assert "unsupported fields: observations" in attempts[0]["validation_error"]
+    assert json.loads(attempts[0]["corrected_raw_response"]) == corrected
