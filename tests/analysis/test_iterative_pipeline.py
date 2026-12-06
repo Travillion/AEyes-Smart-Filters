@@ -99,7 +99,7 @@ def test_iterative_pipeline_selects_initial_twelve_and_resubmits_all_evidence():
     )
     provider = MappingFrameProvider(
         {
-            Decimal("8"): [make_frame(100, "8.2"), make_frame(101, "8.4")],
+            Decimal(8): [make_frame(100, "8.2"), make_frame(101, "8.4")],
             Decimal("12.5"): [make_frame(102, "12.6")],
         }
     )
@@ -341,7 +341,7 @@ def test_suspicious_assessment_becomes_candidate_when_budget_is_exhausted():
         },
     ])
     extracted = [make_frame(100 + i, str(Decimal("8.1") + Decimal(i) / 10)) for i in range(4)]
-    provider = MappingFrameProvider({Decimal("8"): extracted})
+    provider = MappingFrameProvider({Decimal(8): extracted})
 
     result = analyze_windows_iteratively([window], analyzer, provider)
 
@@ -423,8 +423,8 @@ def test_follow_up_sampling_spreads_requests_across_suspicious_timeline():
     actual = [call.timestamp for call in provider.calls]
     assert len(actual) == 4
     assert actual == sorted(actual)
-    assert actual[0] < Decimal("2")
-    assert actual[-1] > Decimal("3")
+    assert actual[0] < Decimal(2)
+    assert actual[-1] > Decimal(3)
 
 
 
@@ -512,7 +512,7 @@ def test_iterative_pipeline_rejects_invalid_frame_provider_results(
             }
         ]
     )
-    provider = MappingFrameProvider({Decimal("8"): returned_frames})
+    provider = MappingFrameProvider({Decimal(8): returned_frames})
 
     with pytest.raises(AnalyzerResponseError, match=expected_message):
         analyze_windows_iteratively([window], analyzer, provider)
@@ -545,7 +545,7 @@ def test_iterative_pipeline_converts_handoff_only_finding_to_deferred_observatio
     assert len(first_response.observations) == 1
     assert first_response.observations[0].category.value == "nudity"
     assert first_response.observations[0].subcategory.value == "female_breast"
-    assert first_response.observations[0].evidence_frames[0].timestamp >= Decimal("12")
+    assert first_response.observations[0].evidence_frames[0].timestamp >= Decimal(12)
     assert len(analyzer.frame_counts) == 2
 
 
@@ -573,9 +573,9 @@ def test_iterative_pipeline_splits_mixed_finding_by_frame_ownership():
     response = result.windows[0].response
     assert response.decision is AnalysisDecision.DEFER
     assert len(response.findings) == 1
-    assert response.findings[0].evidence_frames[0].timestamp < Decimal("12")
+    assert response.findings[0].evidence_frames[0].timestamp < Decimal(12)
     assert len(response.observations) == 1
-    assert response.observations[0].evidence_frames[0].timestamp >= Decimal("12")
+    assert response.observations[0].evidence_frames[0].timestamp >= Decimal(12)
     assert response.findings[0].confidence == Decimal("0.8")
     assert response.findings[0].description == "Graphic injury is visible."
 
@@ -603,9 +603,9 @@ def test_iterative_pipeline_splits_mixed_candidate_without_promoting_handoff_evi
     assert response.decision is AnalysisDecision.DEFER
     assert response.findings == ()
     assert len(response.candidates) == 1
-    assert response.candidates[0].evidence_frames[0].timestamp < Decimal("12")
+    assert response.candidates[0].evidence_frames[0].timestamp < Decimal(12)
     assert len(response.observations) == 1
-    assert response.observations[0].evidence_frames[0].timestamp >= Decimal("12")
+    assert response.observations[0].evidence_frames[0].timestamp >= Decimal(12)
 
 
 def test_iterative_pipeline_keeps_primary_observation_uncertain_not_confirmed():
@@ -631,9 +631,9 @@ def test_iterative_pipeline_keeps_primary_observation_uncertain_not_confirmed():
     assert response.decision is AnalysisDecision.DEFER
     assert response.findings == ()
     assert len(response.candidates) == 1
-    assert response.candidates[0].evidence_frames[0].timestamp < Decimal("12")
+    assert response.candidates[0].evidence_frames[0].timestamp < Decimal(12)
     assert len(response.observations) == 1
-    assert response.observations[0].evidence_frames[0].timestamp >= Decimal("12")
+    assert response.observations[0].evidence_frames[0].timestamp >= Decimal(12)
 
 
 def test_iterative_pipeline_does_not_normalize_malformed_evidence_indices():
@@ -695,11 +695,11 @@ def test_iterative_pipeline_passes_exact_ownership_and_budget_context():
     analyze_windows_iteratively([first, second], analyzer, MappingFrameProvider({}))
 
     first_context, second_context = analyzer.contexts
-    assert first_context.primary_region_end == Decimal("12")
+    assert first_context.primary_region_end == Decimal(12)
     assert first_context.has_successor is True
     assert first_context.remaining_image_budget == 4
     assert first_context.request_round == 0
-    assert second_context.primary_region_end == Decimal("27")
+    assert second_context.primary_region_end == Decimal(27)
     assert second_context.has_successor is False
 
 def test_suspicious_fallback_skips_targets_that_decode_to_sampled_frames():
@@ -779,7 +779,7 @@ def test_deferred_response_can_preserve_primary_finding_and_handoff_observation(
     )
     first = AnalysisWindow(
         index=0,
-        time_range=TimeRange(Decimal("0"), Decimal("15")),
+        time_range=TimeRange(Decimal(0), Decimal(15)),
         frames=tuple(make_frame(i, timestamp) for i, timestamp in enumerate(timestamps)),
     )
     second = make_window(index=1, start="12", end="27", frame_count=12)
@@ -855,7 +855,7 @@ def test_complete_response_accepts_empty_observations_list():
     response = parse_iterative_analyzer_response(
         {"decision": "complete", "findings": [], "observations": []},
         window,
-        primary_region_end=Decimal("15"),
+        primary_region_end=Decimal(15),
         has_successor=False,
     )
 
@@ -878,7 +878,7 @@ def test_complete_response_rejects_nonempty_observations():
                 "observations": [{"reason": "Unexpected handoff", "frame_indices": [11]}],
             },
             window,
-            primary_region_end=Decimal("15"),
+            primary_region_end=Decimal(15),
             has_successor=False,
         )
 
@@ -891,7 +891,7 @@ def _alien_630s_window_pair():
     )
     first = AnalysisWindow(
         index=2036,
-        time_range=TimeRange(Decimal("630"), Decimal("642")),
+        time_range=TimeRange(Decimal(630), Decimal(642)),
         frames=tuple(
             make_frame(index, timestamp)
             for index, timestamp in enumerate(timestamps)
@@ -919,7 +919,7 @@ def test_defer_response_rejects_observation_frame_index_outside_submitted_images
                 ],
             },
             first,
-            primary_region_end=Decimal("640"),
+            primary_region_end=Decimal(640),
             has_successor=True,
         )
 
@@ -974,6 +974,6 @@ def test_defer_response_rejects_explicit_null_observation_category():
                 ],
             },
             first,
-            primary_region_end=Decimal("640"),
+            primary_region_end=Decimal(640),
             has_successor=True,
         )
