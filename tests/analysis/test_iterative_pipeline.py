@@ -1083,6 +1083,47 @@ def test_invalid_uncertain_observations_get_one_correction_without_resampling():
     assert len(result.windows[0].response.candidates) == 1
 
 
+def test_corrected_handoff_candidate_is_safely_normalized_to_deferred_observation():
+    first = make_window(frame_count=12)
+    second = make_window(index=1, start="5", end="20", frame_count=12)
+    original = {
+        "decision": "uncertain",
+        "candidates": [{
+            "category": "nudity",
+            "reason": "Possible exposure is unclear.",
+            "frame_indices": [0],
+        }],
+        # This unsupported field triggers the correction path before ownership
+        # normalization can run on the original response.
+        "requests": [],
+    }
+    corrected = {
+        "decision": "uncertain",
+        "candidates": [{
+            "category": "nudity",
+            "reason": "Possible exposure is unclear.",
+            "frame_indices": [10],
+        }],
+    }
+    analyzer = CorrectingSequenceAnalyzer(
+        [original, {"decision": "complete", "findings": []}],
+        corrected,
+    )
+    provider = MappingFrameProvider({})
+
+    result = analyze_windows_iteratively([first, second], analyzer, provider)
+
+    response = result.windows[0].response
+    assert response.decision is AnalysisDecision.DEFER
+    assert response.candidates == ()
+    assert len(response.observations) == 1
+    assert response.observations[0].category == "nudity"
+    assert response.observations[0].evidence_frames[0].timestamp == Decimal("5.1")
+    assert len(analyzer.correction_calls) == 1
+    assert analyzer.frame_counts == [12, 12]
+    assert provider.calls == []
+
+
 def test_invalid_correction_fails_after_exactly_one_attempt():
     window = make_window()
     original = {"decision": "uncertain", "observations": []}
