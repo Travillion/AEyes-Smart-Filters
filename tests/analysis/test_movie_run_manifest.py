@@ -538,6 +538,11 @@ def test_new_configuration_revision_allocates_indexes_without_reusing_old_ids(tm
     )
     before = json.loads(path.read_text(encoding="utf-8"))
     original_windows = [dict(item) for item in before["windows"]]
+    finish_movie_run_manifest(path, status="failed", error="stale prior failure")
+    failed = json.loads(path.read_text(encoding="utf-8"))
+    assert failed["status"] == "failed"
+    assert failed["error"] == "stale prior failure"
+    assert failed["completed_at"] is not None
     indexes = append_movie_run_configuration_revision(
         path,
         processing=_processing(),
@@ -567,6 +572,9 @@ def test_new_configuration_revision_allocates_indexes_without_reusing_old_ids(tm
     assert after["configuration_revisions"][1]["overrides"]["sample_rate"] == 12
     assert after["active_configuration_revision"] == 2
     assert after["next_window_index"] == 6
+    assert after["status"] == "running"
+    assert after["error"] is None
+    assert after["completed_at"] is None
 
 
 
