@@ -109,6 +109,9 @@ def test_iterative_analyzer_sends_all_accumulated_frames_in_exact_order(monkeypa
     assert "Evaluate every later frame independently" not in ITERATIVE_SYSTEM_PROMPT
     assert "frame_indices" in ITERATIVE_SYSTEM_PROMPT
     assert "evidence_frame_indices" not in ITERATIVE_SYSTEM_PROMPT
+    assert 'Use decision="uncertain" only for unresolved candidates' in normalized_prompt
+    assert "Never put observations in an uncertain response." in normalized_prompt
+    assert "A defer response may also include primary-region findings" in normalized_prompt
 
 
 
