@@ -293,6 +293,12 @@ def append_movie_run_configuration_revision(
     manifest["active_configuration_revision"] = revision
     manifest["next_window_index"] = first_index + len(allocated)
     manifest["expected_window_count"] = len(allocated)
+    # Appending a revision is the point at which a failed/interrupted run is
+    # actively resumed. Clear terminal state here as well as in the legacy
+    # same-configuration resume helper so the manifest reflects live work.
+    manifest["status"] = "running"
+    manifest["error"] = None
+    manifest["completed_at"] = None
     manifest["updated_at"] = _now()
     _write(target, manifest)
     return allocated
