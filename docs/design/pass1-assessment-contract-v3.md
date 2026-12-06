@@ -240,7 +240,7 @@ Python must not guess a category from a reason, invent a missing assessment, rem
 
 Permit exactly one narrowly bounded format-repair attempt when the initial response fails structural or schema validation. The repair request must include the original response and precise validation errors and instruct the model to correct formatting/schema only, preserving every existing frame index, assessment, category, subcategory, and reason verbatim wherever present. It must not ask the model to inspect the images again, reconsider visual judgments, add missing visual conclusions, or infer evidence.
 
-A repair that changes existing semantic values, invents a missing assessment/category/reason, drops an assessment, or otherwise exceeds format correction is rejected. If the response cannot be repaired without semantic invention, the window fails safely and remains resumable. Preserve the raw response, validation error, repair prompt/response, semantic comparison, and final disposition in diagnostics.
+A repair may correct JSON syntax, quoting, escaping, or field structure. It may restore a value only when that value is mechanically implied by existing content (for example, adding `category: null` to an existing `clear` assessment). It must not invent a missing assessment, infer a category for a `suspicious` or `qualifying` assessment, write a missing reason, change an existing judgment, or drop an assessment. Any repair that exceeds those limits is rejected. If the response cannot be repaired without semantic invention, the window fails safely and remains resumable. Preserve the raw response, validation error, repair prompt/response, semantic comparison, and final disposition in diagnostics.
 
 ## 11. Decisions and remaining design details
 
