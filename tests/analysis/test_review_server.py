@@ -148,6 +148,32 @@ def test_review_server_saves_and_clears_decisions(tmp_path):
         thread.join()
 
 
+
+def test_review_server_exposes_snapshot_rebuild_action(tmp_path, monkeypatch):
+    import aeyes.analysis.review_server as server_module
+
+    server = create_review_server(_session(tmp_path), token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setattr(
+        server_module,
+        "rebuild_review_evidence",
+        lambda session, observation_id: __import__("pathlib").Path("restored.png"),
+    )
+    try:
+        status, body = _request(
+            server,
+            "/api/evidence/obs-one/rebuild",
+            method="POST",
+            token="test-secret",
+        )
+        assert status == 200
+        assert json.loads(body)["rebuilt"] is True
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
 def test_review_server_rejects_invalid_category_and_unknown_observation(tmp_path):
     server = create_review_server(_session(tmp_path), token="test-secret")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
