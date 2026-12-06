@@ -3,8 +3,8 @@
 
 The diagnostic performs the same metadata prepass and bounded selective image
 transfer used by movie Pass 1. It deliberately does not call Ollama, create
-artifacts, or modify an existing run. Memory checkpoints help distinguish
-bounded working-set variation from sustained growth in the Python process.
+artifacts, or modify an existing run. It records parent-process memory plus
+FFmpeg/FFprobe child-process memory samples, CPU time, and exit codes.
 
 Run from the repository root on Windows:
     python tools/diagnose_pass1_decode_stress.py "D:\\Temp Projects\\ALIEN\\Alien.mkv"
@@ -267,7 +267,11 @@ class ChildProcessMonitor:
             "ffmpeg_count": sum(item["executable"].startswith("ffmpeg") for item in entries),
             "ffprobe_count": sum(item["executable"].startswith("ffprobe") for item in entries),
             "nonzero_exit_codes": [
-                {"pid": item["pid"], "executable": item["executable"], "exit_code": item["exit_code"]}
+                {
+                    "pid": item["pid"],
+                    "executable": item["executable"],
+                    "exit_code": item["exit_code"],
+                }
                 for item in entries if item["exit_code"] not in (None, 0)
             ],
             "unobserved_exit_status_count": sum(
@@ -357,7 +361,7 @@ def main() -> int:
     started_at = datetime.now(UTC).isoformat()
     started_clock = time.perf_counter()
     report = {
-        "diagnostic": "pass1-selective-transfer-stress-v1",
+        "diagnostic": "pass1-selective-transfer-stress-v2",
         "status": "running",
         "started_at": started_at,
         "finished_at": None,
@@ -372,6 +376,7 @@ def main() -> int:
             "image_budget": INITIAL_IMAGE_BUDGET,
             "max_images_per_batch": args.max_images_per_batch,
             "max_windows": args.max_windows,
+            "child_process_sample_interval_seconds": 0.2,
             "decoder": "d3d11va",
             "model_inference": False,
         },
@@ -512,6 +517,23 @@ def main() -> int:
             "Working set: "
             f"{mib(report['baseline_memory']['working_set_bytes']):.1f} MiB -> "
             f"{mib(report['final_memory']['working_set_bytes']):.1f} MiB"
+        )
+    if report.get("child_process_summary"):
+        child_summary = report["child_process_summary"]
+        print(
+            "Decoder subprocesses: "
+            f"{child_summary[\u0022ffmpeg_count\u0022]} FFmpeg, "
+            f"{child_summary[\u0022ffprobe_count\u0022]} FFprobe"
+        )
+        print(
+            "Nonzero child exits: "
+            f"{len(child_summary[\u0022nonzero_exit_codes\u0022])}; "
+            "unobserved exit statuses: "
+            f"{child_summary[\u0022unobserved_exit_status_count\u0022]}"
+        )
+        print(
+            "Largest sampled child private memory: "
+            f"{mib(child_summary[\u0022max_observed_private_bytes\u0022]):.1f} MiB"
         )
     print(f"Report: {output}")
     if report.get("error"):
