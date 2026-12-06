@@ -71,10 +71,12 @@ def process_memory() -> dict[str, int]:
         wintypes.DWORD,
     ]
     get_process_memory.restype = wintypes.BOOL
+    get_current_process = kernel32.GetCurrentProcess
+    get_current_process.restype = wintypes.HANDLE
     counters = PROCESS_MEMORY_COUNTERS_EX()
     counters.cb = ctypes.sizeof(counters)
     if not get_process_memory(
-        kernel32.GetCurrentProcess(),
+        get_current_process(),
         ctypes.byref(counters),
         counters.cb,
     ):
