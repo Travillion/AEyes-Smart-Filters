@@ -18,6 +18,7 @@ from aeyes.analysis.review import (
     clear_review_decision,
     load_review_decisions,
     load_review_session,
+    rebuild_review_evidence,
     save_review_decision,
 )
 from aeyes.analysis.taxonomy import normalize_category
@@ -55,6 +56,7 @@ def _payload(session, decisions):
                 "window_end": format(item.window_end, "f"),
                 "artifact_path": item.artifact_path,
                 "has_evidence": bool(item.evidence_path and item.evidence_path.is_file()),
+                "can_rebuild_evidence": item.evidence_path is not None,
                 "decision": (
                     {
                         "outcome": decision.outcome.value,
@@ -116,13 +118,14 @@ function list(){let host=$('items');host.replaceChildren();for(let x of filtered
 function field(label,value,wide=false){let d=document.createElement('div');d.className='field'+(wide?' wide':'');let l=document.createElement('label');l.textContent=label;let p=document.createElement('p');p.textContent=value??'—';d.append(l,p);return d}
 function detail(){let x=current(),host=$('detail');if(!x){host.innerHTML='<div class="empty">No observations match these filters.</div>';return}let root=document.createElement('div');
 let h=document.createElement('h2');h.textContent=time(x.timestamp);let sub=document.createElement('div');sub.className='sub';sub.textContent=(x.category||'Uncategorized')+(x.subcategory?' / '+x.subcategory:'')+' · '+x.status+' · '+x.id;root.append(h,sub);
-let reveal=document.createElement('button');reveal.className='snapshot-toggle';reveal.textContent='Show snapshot';reveal.setAttribute('aria-expanded','false');let ev=document.createElement('div');ev.className='evidence';ev.hidden=true;reveal.onclick=()=>{let opening=ev.hidden;ev.hidden=!opening;reveal.textContent=opening?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(opening));if(opening&&!ev.hasChildNodes()){if(x.has_evidence){let img=document.createElement('img');img.alt='Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);ev.append(img)}else{let m=document.createElement('div');m.className='missing';m.textContent='Evidence image unavailable. This observation remains reviewable.';ev.append(m)}}};root.append(reveal,ev);
+let reveal=document.createElement('button');reveal.className='snapshot-toggle';reveal.textContent='Show snapshot';reveal.setAttribute('aria-expanded','false');let ev=document.createElement('div');ev.className='evidence';ev.hidden=true;reveal.onclick=()=>{let opening=ev.hidden;ev.hidden=!opening;reveal.textContent=opening?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(opening));if(opening&&!ev.hasChildNodes()){if(x.has_evidence){let img=document.createElement('img');img.alt='Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);ev.append(img)}else{let m=document.createElement('div');m.className='missing';m.textContent='Evidence snapshot is missing.';ev.append(m);if(x.can_rebuild_evidence){let b=document.createElement('button');b.textContent='Rebuild snapshot';b.onclick=()=>rebuildSnapshot(x,b,ev);ev.append(b)}else{let note=document.createElement('div');note.className='missing';note.textContent='No cutsheet manifest record is available for individual reconstruction.';ev.append(note)}}}};root.append(reveal,ev);
 let g=document.createElement('div');g.className='grid';g.append(field('Model explanation',x.reason,true),field('Model',x.model_id),field('Confidence',x.confidence??'Not supplied'),field('Source window','Window '+x.window_index+' · '+x.window_start+'s–'+x.window_end+'s'),field('Source frame',x.frame_index+' · request round '+x.request_round),field('Artifact',x.artifact_path,true));root.append(g);
 let box=document.createElement('div');box.className='review';let title=document.createElement('h3');title.textContent='Human review';box.append(title);let rg=document.createElement('div');rg.className='reviewgrid';
 let nw=document.createElement('div'),nl=document.createElement('label'),note=document.createElement('textarea');nl.textContent='Reviewer note';note.id='note';note.placeholder='Optional context or reason…';note.value=x.decision?.note||'';nw.append(nl,note);
 let cw=document.createElement('div'),cl=document.createElement('label'),cat=document.createElement('select');cl.textContent='Corrected category (optional)';cat.id='corrected';let blank=document.createElement('option');blank.value='';blank.textContent='Keep model category';cat.append(blank);for(let c of ['nudity','sexual_activity','violence','gore']){let o=document.createElement('option');o.value=c;o.textContent=c;cat.append(o)}cat.value=x.decision?.corrected_category||'';cw.append(cl,cat);rg.append(nw,cw);box.append(rg);
 let actions=document.createElement('div');actions.className='actions';if(x.decision){let state=document.createElement('span');state.className='decision-state '+x.decision.outcome;state.textContent=x.decision.outcome==='keep'?'Kept finding':'Rejected finding';actions.append(state);let b=document.createElement('button');b.className='clear';b.textContent='Clear decision';b.onclick=clearDecision;actions.append(b)}else{for(let [outcome,label] of [['keep','Keep finding'],['reject','Reject finding']]){let b=document.createElement('button');b.className=outcome;b.textContent=label;b.onclick=()=>save(outcome);actions.append(b)}}
 let status=document.createElement('span');status.id='status';status.textContent=x.decision?'Saved '+new Date(x.decision.updated_at).toLocaleString():'Not yet reviewed';actions.append(status);box.append(actions);root.append(box);host.replaceChildren(root)}
+async function rebuildSnapshot(x,button,host){button.disabled=true;button.textContent='Rebuilding…';try{await api('/api/evidence/'+encodeURIComponent(x.id)+'/rebuild',{method:'POST'});x.has_evidence=true;host.replaceChildren();let img=document.createElement('img');img.alt='Rebuilt Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);host.append(img)}catch(e){button.disabled=false;button.textContent='Rebuild snapshot';alert('Could not rebuild snapshot: '+e.message)}}
 async function save(outcome){let x=current();try{let r=await api('/api/decisions/'+encodeURIComponent(x.id),{method:'PUT',body:JSON.stringify({outcome,note:$('note').value,corrected_category:$('corrected').value||null})});x.decision=r.decision;updateSummary();list();detail()}catch(e){alert('Could not save decision: '+e.message)}}
 async function clearDecision(){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'DELETE'});x.decision=null;updateSummary();list();detail()}catch(e){alert('Could not clear decision: '+e.message)}}
 function updateSummary(){let kept=data.items.filter(x=>x.decision?.outcome==='keep').length,rejected=data.items.filter(x=>x.decision?.outcome==='reject').length;$('total').textContent=data.item_count+' observations';$('progress').textContent=(kept+rejected)+' reviewed · '+(data.item_count-kept-rejected)+' remaining'}
@@ -207,6 +210,25 @@ def create_review_server(session, *, token=None):
                     self.send_json(404, {"error": "Evidence image is unavailable."})
                 return
             self.send_json(404, {"error": "Not found."})
+
+        def do_POST(self):
+            if not self.authorized():
+                return
+            prefix = "/api/evidence/"
+            path = urlparse(self.path).path
+            suffix = "/rebuild"
+            if not path.startswith(prefix) or not path.endswith(suffix):
+                self.send_json(404, {"error": "Not found."})
+                return
+            observation_id = unquote(path.removeprefix(prefix).removesuffix(suffix))
+            try:
+                rebuilt = rebuild_review_evidence(session, observation_id)
+                self.send_json(200, {"rebuilt": True, "filename": rebuilt.name})
+            except ReviewDataError as exc:
+                self.send_json(409, {"error": str(exc)})
+            except OSError as exc:
+                LOGGER.exception("Unable to rebuild review evidence")
+                self.send_json(500, {"error": f"Unable to rebuild snapshot: {exc}"})
 
         def do_PUT(self):
             if not self.authorized():
