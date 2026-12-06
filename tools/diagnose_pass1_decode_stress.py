@@ -522,18 +522,18 @@ def main() -> int:
         child_summary = report["child_process_summary"]
         print(
             "Decoder subprocesses: "
-            f"{child_summary[\u0022ffmpeg_count\u0022]} FFmpeg, "
-            f"{child_summary[\u0022ffprobe_count\u0022]} FFprobe"
+            f"{child_summary['ffmpeg_count']} FFmpeg, "
+            f"{child_summary['ffprobe_count']} FFprobe"
         )
         print(
             "Nonzero child exits: "
-            f"{len(child_summary[\u0022nonzero_exit_codes\u0022])}; "
+            f"{len(child_summary['nonzero_exit_codes'])}; "
             "unobserved exit statuses: "
-            f"{child_summary[\u0022unobserved_exit_status_count\u0022]}"
+            f"{child_summary['unobserved_exit_status_count']}"
         )
         print(
             "Largest sampled child private memory: "
-            f"{mib(child_summary[\u0022max_observed_private_bytes\u0022]):.1f} MiB"
+            f"{mib(child_summary['max_observed_private_bytes']):.1f} MiB"
         )
     print(f"Report: {output}")
     if report.get("error"):
