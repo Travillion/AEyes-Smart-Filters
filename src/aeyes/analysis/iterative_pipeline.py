@@ -115,7 +115,16 @@ def analyze_windows_iteratively(
                 request_round=request_round,
             )
             raw_response = analyzer.analyze(submitted_window, context)
-            suspicious = _suspicious_assessments(raw_response, submitted_window, primary_end)
+            preliminary_error = None
+            try:
+                suspicious = _suspicious_assessments(
+                    raw_response, submitted_window, primary_end
+                )
+            except AnalyzerResponseError as exc:
+                # Frame-assessment and JSON validation are part of the same
+                # correctable model-response contract as the decision payload.
+                preliminary_error = exc
+                suspicious = ()
             for item in suspicious:
                 key = (item[1], item[2], item[4].timestamp)
                 if all((old[1], old[2], old[4].timestamp) != key for old in unresolved_suspicious):
@@ -126,7 +135,16 @@ def analyze_windows_iteratively(
             # only an unambiguous clean completion: full frame-assessment
             # validation has already run above, and every assessment must be
             # clear/context_only (never qualifying or suspicious).
-            payload = json.loads(raw_response) if isinstance(raw_response, str) else raw_response
+            try:
+                payload = (
+                    json.loads(raw_response)
+                    if isinstance(raw_response, str)
+                    else raw_response
+                )
+            except json.JSONDecodeError:
+                # The strict parser below will report the malformed JSON and
+                # give a response corrector one bounded opportunity to repair it.
+                payload = raw_response
             if (
                 isinstance(payload, Mapping)
                 and payload.get("decision") == AnalysisDecision.COMPLETE.value
@@ -142,6 +160,8 @@ def analyze_windows_iteratively(
                 payload = {**payload, "findings": []}
 
             try:
+                if preliminary_error is not None:
+                    raise preliminary_error
                 parsed = parse_iterative_analyzer_response(
                     payload,
                     submitted_window,
@@ -188,10 +208,10 @@ def analyze_windows_iteratively(
                         else None
                     )
                     if corrected_response is not None:
-                        corrected_suspicious = _suspicious_assessments(
-                            corrected_response, submitted_window, primary_end
-                        )
                         try:
+                            corrected_suspicious = _suspicious_assessments(
+                                corrected_response, submitted_window, primary_end
+                            )
                             parsed = parse_iterative_analyzer_response(
                                 corrected_response,
                                 submitted_window,
