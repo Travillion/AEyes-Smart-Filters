@@ -173,8 +173,6 @@ class ChildProcessMonitor:
             entry["peak_pagefile_usage_bytes"] = max(
                 entry["peak_pagefile_usage_bytes"], int(counters.PeakPagefileUsage)
             )
-            self._write_event("sample", entry)
-
         creation, exit_time, kernel, user = FILETIME(), FILETIME(), FILETIME(), FILETIME()
         if self._get_times(
             handle, ctypes.byref(creation), ctypes.byref(exit_time),
@@ -183,6 +181,8 @@ class ChildProcessMonitor:
             entry["cpu_time_seconds"] = round(
                 self._filetime_seconds(kernel) + self._filetime_seconds(user), 3
             )
+        if entry["sample_count"]:
+            self._write_event("sample", entry)
 
         if self._wait(handle, 0) == self.WAIT_OBJECT_0:
             code = wintypes.DWORD()
