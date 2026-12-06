@@ -188,17 +188,12 @@ def analyze_windows_iteratively(
                         else None
                     )
                     if corrected_response is not None:
-                        corrected_payload = (
-                            json.loads(corrected_response)
-                            if isinstance(corrected_response, str)
-                            else corrected_response
-                        )
                         corrected_suspicious = _suspicious_assessments(
                             corrected_response, submitted_window, primary_end
                         )
                         try:
                             parsed = parse_iterative_analyzer_response(
-                                corrected_payload,
+                                corrected_response,
                                 submitted_window,
                                 primary_region_end=primary_end,
                                 has_successor=has_successor,
@@ -213,7 +208,11 @@ def analyze_windows_iteratively(
                                 "The single response-correction attempt also failed "
                                 f"strict validation: {correction_error}"
                             ) from correction_error
-                        payload = corrected_payload
+                        payload = (
+                            json.loads(corrected_response)
+                            if isinstance(corrected_response, str)
+                            else corrected_response
+                        )
                         suspicious = corrected_suspicious
                     else:
                         # A bad model-generated request must not discard valid suspicious
