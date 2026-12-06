@@ -5,7 +5,6 @@ import os
 import tempfile
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
-from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -20,8 +19,16 @@ from aeyes.analysis.artifacts import (
     write_window_artifact,
 )
 from aeyes.analysis.cutsheet import write_window_cutsheet
-from aeyes.analysis.iterative_pipeline import IterativePipelineResult, WindowAnalysisResult, analyze_windows_iteratively
-from aeyes.analysis.iterative_protocol import AdditionalFrameProvider, IterativeAnalysisContext, IterativeAnalyzer
+from aeyes.analysis.iterative_pipeline import (
+    IterativePipelineResult,
+    WindowAnalysisResult,
+    analyze_windows_iteratively,
+)
+from aeyes.analysis.iterative_protocol import (
+    AdditionalFrameProvider,
+    IterativeAnalysisContext,
+    IterativeAnalyzer,
+)
 from aeyes.analysis.response import AnalyzerResponseError
 from aeyes.analysis.windows import AnalysisWindow
 
@@ -253,7 +260,8 @@ def analyze_windows_iteratively_with_artifacts(
                 _write_response_error_diagnostic(
                     config, recording.interactions[-1], exc
                 )
-            except Exception as diagnostic_error:
+            except Exception as diagnostic_error:  # noqa: BLE001
+                # Diagnostic failures must never replace the original analysis error.
                 exc.add_note(
                     "The raw model response diagnostic could not be saved: "
                     f"{type(diagnostic_error).__name__}: {diagnostic_error}"
@@ -261,7 +269,8 @@ def analyze_windows_iteratively_with_artifacts(
         if recording.active_window_index is not None and on_attempt_failure is not None:
             try:
                 on_attempt_failure(recording.active_window_index, exc)
-            except Exception as history_error:
+            except Exception as history_error:  # noqa: BLE001
+                # History callback failures must never replace the original analysis error.
                 exc.add_note(
                     "The failed window attempt could not be recorded: "
                     f"{type(history_error).__name__}: {history_error}"
