@@ -1060,7 +1060,9 @@ def test_invalid_uncertain_observations_get_one_correction_without_resampling():
             "frame_indices": [0],
         }],
     }
-    analyzer = CorrectingSequenceAnalyzer([original], corrected)
+    analyzer = CorrectingSequenceAnalyzer(
+        [original, {"decision": "complete", "findings": []}], corrected
+    )
     provider = MappingFrameProvider({})
 
     result = analyze_windows_iteratively(
