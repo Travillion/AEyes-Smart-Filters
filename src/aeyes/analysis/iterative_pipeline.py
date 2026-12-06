@@ -176,27 +176,69 @@ def analyze_windows_iteratively(
                         already_sampled_timestamps=tuple(frame.timestamp for frame in frames),
                     )
                 else:
-                    # A bad model-generated request must not discard valid suspicious
-                    # frame evidence. Re-parse the non-request outcome, then let AEyes
-                    # generate bounded, unsampled follow-up timestamps deterministically.
-                    if (
-                        not suspicious
-                        or not isinstance(payload, Mapping)
-                        or payload.get("decision") not in {
-                            AnalysisDecision.COMPLETE.value,
-                            AnalysisDecision.REQUEST_MORE.value,
-                        }
-                    ):
-                        raise
-                    parsed = parse_iterative_analyzer_response(
-                        {"decision": AnalysisDecision.COMPLETE.value, "findings": []},
-                        submitted_window,
-                        primary_region_end=primary_end,
-                        has_successor=has_successor,
-                        remaining_image_budget=remaining_budget,
-                        request_round=request_round,
-                        already_sampled_timestamps=tuple(frame.timestamp for frame in frames),
+                    corrector = getattr(analyzer, "correct_response", None)
+                    corrected_response = (
+                        corrector(
+                            submitted_window,
+                            context,
+                            raw_response,
+                            validation_error,
+                        )
+                        if callable(corrector)
+                        else None
                     )
+                    if corrected_response is not None:
+                        corrected_payload = (
+                            json.loads(corrected_response)
+                            if isinstance(corrected_response, str)
+                            else corrected_response
+                        )
+                        corrected_suspicious = _suspicious_assessments(
+                            corrected_response, submitted_window, primary_end
+                        )
+                        try:
+                            parsed = parse_iterative_analyzer_response(
+                                corrected_payload,
+                                submitted_window,
+                                primary_region_end=primary_end,
+                                has_successor=has_successor,
+                                remaining_image_budget=remaining_budget,
+                                request_round=request_round,
+                                already_sampled_timestamps=tuple(
+                                    frame.timestamp for frame in frames
+                                ),
+                            )
+                        except AnalyzerResponseError as correction_error:
+                            raise AnalyzerResponseError(
+                                "The single response-correction attempt also failed "
+                                f"strict validation: {correction_error}"
+                            ) from correction_error
+                        payload = corrected_payload
+                        suspicious = corrected_suspicious
+                    else:
+                        # A bad model-generated request must not discard valid suspicious
+                        # frame evidence. Re-parse the non-request outcome, then let AEyes
+                        # generate bounded, unsampled follow-up timestamps deterministically.
+                        if (
+                            not suspicious
+                            or not isinstance(payload, Mapping)
+                            or payload.get("decision") not in {
+                                AnalysisDecision.COMPLETE.value,
+                                AnalysisDecision.REQUEST_MORE.value,
+                            }
+                        ):
+                            raise
+                        parsed = parse_iterative_analyzer_response(
+                            {"decision": AnalysisDecision.COMPLETE.value, "findings": []},
+                            submitted_window,
+                            primary_region_end=primary_end,
+                            has_successor=has_successor,
+                            remaining_image_budget=remaining_budget,
+                            request_round=request_round,
+                            already_sampled_timestamps=tuple(
+                                frame.timestamp for frame in frames
+                            ),
+                        )
             if unresolved_suspicious and parsed.decision is not AnalysisDecision.REQUEST_MORE:
                 if suspicious and remaining_budget > 0 and request_round < MAX_ADDITIONAL_ROUNDS:
                     requests = _requests_for_suspicious_frames(
