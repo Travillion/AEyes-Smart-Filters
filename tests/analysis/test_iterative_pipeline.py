@@ -195,6 +195,37 @@ def test_complete_missing_findings_still_triggers_follow_up_for_suspicious_frame
     assert len(result.candidates) == 1
 
 
+def test_alien_style_suspicious_assessment_requires_non_null_category():
+    window = make_window(frame_count=14)
+    assessments = frame_assessments(14)
+    assessments[4] = {
+        "frame_index": 4,
+        "assessment": "suspicious",
+        "category": None,
+        "reason": (
+            "A person is moving quickly, and the motion blur makes it difficult "
+            "to discern if any anatomy is exposed."
+        ),
+    }
+    analyzer = SequenceAnalyzer([{
+        "decision": "complete",
+        "frame_assessments": assessments,
+        "findings": [],
+    }])
+    provider = MappingFrameProvider({})
+
+    with pytest.raises(
+        AnalyzerResponseError,
+        match="Suspicious assessment requires a category and reason",
+    ):
+        analyze_windows_iteratively([window], analyzer, provider)
+
+    # The malformed response must not be silently reclassified or sampled
+    # using a category guessed by the pipeline.
+    assert analyzer.frame_counts == [14]
+    assert provider.calls == []
+
+
 def test_suspicious_assessment_forces_sampling_even_when_model_says_complete():
     window = make_window(frame_count=12)
     analyzer = SequenceAnalyzer([
