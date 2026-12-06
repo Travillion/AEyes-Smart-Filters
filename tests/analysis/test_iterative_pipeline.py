@@ -1097,3 +1097,20 @@ def test_invalid_correction_fails_after_exactly_one_attempt():
 
     assert len(analyzer.correction_calls) == 1
     assert analyzer.frame_counts == [12]
+
+
+
+def test_invalid_json_response_can_be_corrected_without_resampling():
+    analyzer = CorrectingSequenceAnalyzer(
+        ["{not valid json"],
+        {"decision": "complete", "findings": []},
+    )
+
+    result = analyze_windows_iteratively(
+        [make_window()], analyzer, MappingFrameProvider({})
+    )
+
+    assert len(analyzer.correction_calls) == 1
+    assert "not valid JSON" in analyzer.correction_calls[0][3]
+    assert analyzer.frame_counts == [12]
+    assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
