@@ -31,11 +31,7 @@ from aeyes.analysis.selective_transfer import (
     DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
     iter_selective_analysis_windows,
 )
-from aeyes.analysis.windows import (
-    DEFAULT_OVERLAP_SECONDS,
-    DEFAULT_WINDOW_SECONDS,
-    iter_analysis_windows,
-)
+from aeyes.analysis.windows import iter_analysis_windows
 from aeyes.video.probe import probe_media
 from aeyes.video.sampler import iter_scheduled_frame_metadata
 from aeyes.video.sampling import UniformFpsPolicy
@@ -115,8 +111,8 @@ def main() -> int:
         help="Exclusive end timestamp; defaults to the range needed for --max-windows",
     )
     parser.add_argument("--sample-rate", type=int, choices=(2, 4, 6, 12), default=2)
-    parser.add_argument("--window-seconds", type=Decimal, default=DEFAULT_WINDOW_SECONDS)
-    parser.add_argument("--overlap-seconds", type=Decimal, default=DEFAULT_OVERLAP_SECONDS)
+    parser.add_argument("--window-seconds", type=Decimal, default=Decimal("12"))
+    parser.add_argument("--overlap-seconds", type=Decimal, default=Decimal("2"))
     parser.add_argument("--max-windows", type=int, default=200)
     parser.add_argument(
         "--max-images-per-batch",
