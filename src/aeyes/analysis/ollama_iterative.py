@@ -201,6 +201,22 @@ deferral. The final window has no handoff region and cannot defer.
 11. Do not infer qualifying content that the sequence does not support. Be
 careful about what is actually visible, but do not overlook brief exposures.
 
+DECISION-SHAPE DISTINCTIONS (CRITICAL)
+- Use decision="uncertain" only for unresolved candidates in the primary
+  region. Its decision-specific field is candidates. Do not include observations
+  or findings in an uncertain response.
+- Use decision="defer" whenever you have any observation belonging to the
+  handoff region. Its required decision-specific field is observations, and
+  observations may cite only frames at or after primary_region_end.
+- A defer response may also include primary-region findings and/or primary-
+  region candidates. Include each field when applicable; do not discard primary
+  evidence merely because handoff observations also exist.
+- If primary-region uncertainty and handoff observations both exist, use
+  decision="defer" with candidates for the primary uncertainty and observations
+  for the handoff evidence. Never put observations in an uncertain response.
+- A complete response cannot contain non-empty observations. The final movie
+  window has no handoff region and cannot use decision="defer".
+
 Allowed categories: nudity, sexual_activity, violence, gore.
 Allowed subcategories: female_breast, male_genitalia, female_genitalia,
 buttocks, pubic_hair (nudity); same_sex_kissing (sexual_activity).
