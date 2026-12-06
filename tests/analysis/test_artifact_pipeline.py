@@ -216,7 +216,7 @@ def test_artifact_runner_releases_captured_rgb_frames_after_each_window(
         for index in range(12)
     )
     second = AnalysisWindow(
-        1, TimeRange(Decimal("12"), Decimal("27")), second_frames
+        1, TimeRange(Decimal(12), Decimal(27)), second_frames
     )
     recordings = []
     original_analyze = _RecordingAnalyzer.analyze
