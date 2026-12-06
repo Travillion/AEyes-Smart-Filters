@@ -49,20 +49,25 @@ requests within the supplied window and remaining budget:
 {"decision":"request_more","frame_assessments":[{"frame_index":0,"assessment":"suspicious","category":"nudity","reason":"Possible exposure needs closer inspection."}],"requests":[{"timestamp":0.75,"reason":"Inspect the ambiguous area from a meaningfully different frame."}]}
 Do not put findings, candidates, or observations in a request_more response.
 
-4. DEFER — use whenever there is any observation belonging to the handoff
-region. Required fields: decision, frame_assessments, observations. observations
-must cite only handoff frames. A defer response may additionally include
-findings and/or candidates for primary-region evidence; those fields may cite
-only primary-region frames:
-{"decision":"defer","frame_assessments":[{"frame_index":0,"assessment":"clear","category":null,"reason":"No relevant content visible."},{"frame_index":1,"assessment":"context_only","category":null,"reason":"Handoff context."}],"observations":[{"reason":"Possible content in the handoff frame.","category":"gore","frame_indices":[1]}]}
-Do not use defer without handoff observations. Never combine primary and
-handoff frame indices in one finding or candidate.
-
-Choose the decision that matches the evidence and available budget; do not
-choose complete merely to avoid reporting uncertainty. If a primary frame is
-suspicious and sampling remains available, request_more. If sampling is
-exhausted, uncertain. If handoff observations exist, defer and preserve any
-applicable primary-region findings or candidates.
+4. DEFER — use only when at least one handoff frame contains potentially
+relevant content that must be passed to the successor window. Required fields:
+decision, frame_assessments, observations. Observations must cite only handoff
+frames. A defer response may additionally include findings and/or candidates
+for primary-region evidence; those fields may cite only primary-region frames:
+{"decision":"defer","frame_assessments":[{"frame_index":0,"assessment":"clear","category":null,"reason":"No relevant content visible."},{"frame_index":1,"assessment":"suspicious","category":"gore","reason":"Possible injury is visible."}],"observations":[{"reason":"Possible injury continues in the handoff frame.","category":"gore","frame_indices":[1]}]}
+An observation is NOT a description of every handoff frame. Include one only
+when that handoff frame itself contains confirmed, suspicious, or otherwise
+potentially relevant content, or meaningful unresolved continuation of such
+content. Do NOT create observations for clear or context_only frames, ordinary
+people or background activity, unrelated cutaways, or descriptive context with
+no plausible indication of a supported content category. If no handoff frame
+contains potentially relevant content, do not use defer.
+The observation category is optional. If a supported category can be identified,
+include its string value. If no category applies or can be established, OMIT the
+category key entirely; never write "category": null. Never invent a category.
+A defer response may preserve primary-region findings and/or candidates when
+applicable. Never combine primary and handoff frame indices in one finding or
+candidate.
 
 Reinspect the attached images before correcting content. A texture, shadow,
 highlight, reflection, or ambiguous shape that merely COULD resemble anatomy
@@ -244,11 +249,14 @@ Prefer exact timestamp requests for nearby follow-up frames; avoid broad ranges
 that overlap supplied evidence or exceed the remaining budget.
 10. Apply ownership to individual frames. Confirmed findings and uncertain
 candidates may cite only frames before primary_region_end. Frames at or after
-that boundary belong to the successor and must be returned as deferred
-observations. Never combine primary-region and handoff frame indices in one
-finding or candidate. If a response contains both confirmed primary-region
-content and possible content in the handoff region, use decision="defer" and
-return BOTH:
+that boundary belong to the successor. Any confirmed, suspicious, or otherwise
+potentially relevant content in those frames must be returned as deferred
+observations; clear frames, ordinary people, unrelated cutaways, and descriptive
+context with no plausible relevant content are NOT observations. Never create
+an observation merely to account for or describe a handoff frame. Never combine
+primary-region and handoff frame indices in one finding or candidate. If a
+response contains both confirmed primary-region content and potentially
+relevant content in the handoff region, use decision="defer" and return BOTH:
 - findings: the confirmed primary-region findings, citing only primary frames;
 - observations: the handoff-region observations, citing only handoff frames.
 A defer response may therefore contain both findings and observations. Do not
@@ -261,15 +269,21 @@ DECISION-SHAPE DISTINCTIONS (CRITICAL)
 - Use decision="uncertain" only for unresolved candidates in the primary
   region. Its decision-specific field is candidates. Do not include observations
   or findings in an uncertain response.
-- Use decision="defer" whenever you have any observation belonging to the
-  handoff region. Its required decision-specific field is observations, and
-  observations may cite only frames at or after primary_region_end.
+- Use decision="defer" only when at least one handoff frame contains
+  potentially relevant content that must be passed to the successor. Its
+  required decision-specific field is observations, and observations may cite
+  only frames at or after primary_region_end. Do not create observations for
+  clear/context_only frames or ordinary descriptive context. If no handoff
+  frame contains potentially relevant content, choose the decision required
+  by the primary-region evidence (complete, request_more, or uncertain).
 - A defer response may also include primary-region findings and/or primary-
   region candidates. Include each field when applicable; do not discard primary
   evidence merely because handoff observations also exist.
-- If primary-region uncertainty and handoff observations both exist, use
-  decision="defer" with candidates for the primary uncertainty and observations
-  for the handoff evidence. Never put observations in an uncertain response.
+- If primary-region uncertainty and genuine handoff observations both
+  exist, use decision="defer" with candidates for the primary uncertainty and
+  observations for the handoff evidence. Preserve both; do not discard primary
+  candidates merely because the response is deferred. Never put observations
+  in an uncertain response.
 - A complete response cannot contain non-empty observations. The final movie
   window has no handoff region and cannot use decision="defer".
 
