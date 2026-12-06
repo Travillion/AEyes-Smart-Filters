@@ -153,23 +153,22 @@ def analyze_windows_iteratively(
                     already_sampled_timestamps=tuple(frame.timestamp for frame in frames),
                 )
             except AnalyzerResponseError as validation_error:
-                # Give the vision model one targeted chance to correct evidence
-                # ownership mistakes. The parser remains authoritative: a second
-                # invalid response is allowed to fail this window and be resumed.
-                repair = getattr(analyzer, "repair_invalid_response", None)
+                # Repair frame ownership from the submitted timestamps, not by
+                # asking the vision model to reinterpret its own evidence. The
+                # strict parser validates every transformed response afterward.
                 ownership_error = (
                     "outside the primary region" in str(validation_error)
                     or "outside the handoff region" in str(validation_error)
                 )
-                if ownership_error and callable(repair):
-                    repaired_response = repair(
-                        submitted_window,
-                        context,
-                        raw_response,
-                        validation_error,
+                normalized = (
+                    _normalize_evidence_ownership(
+                        payload, submitted_window, primary_end, has_successor
                     )
+                    if ownership_error else None
+                )
+                if normalized is not None:
                     parsed = parse_iterative_analyzer_response(
-                        repaired_response,
+                        normalized,
                         submitted_window,
                         primary_region_end=primary_end,
                         has_successor=has_successor,
@@ -181,7 +180,6 @@ def analyze_windows_iteratively(
                     # A bad model-generated request must not discard valid suspicious
                     # frame evidence. Re-parse the non-request outcome, then let AEyes
                     # generate bounded, unsampled follow-up timestamps deterministically.
-                    payload = json.loads(raw_response) if isinstance(raw_response, str) else raw_response
                     if (
                         not suspicious
                         or not isinstance(payload, Mapping)
@@ -246,6 +244,151 @@ def analyze_windows_iteratively(
     return IterativePipelineResult(tuple(results))
 
 
+
+
+def _normalize_evidence_ownership(payload, window, primary_end, has_successor):
+    """Split structurally valid evidence by timestamp ownership without inventing evidence.
+
+    Returns a copied response only when an ownership violation can be repaired
+    without discarding or reclassifying evidence. Malformed records are left to
+    the strict parser and are never normalized.
+    """
+    if not isinstance(payload, Mapping) or not has_successor:
+        return None
+    decision = payload.get("decision")
+    if decision not in {
+        AnalysisDecision.COMPLETE.value,
+        AnalysisDecision.UNCERTAIN.value,
+        AnalysisDecision.DEFER.value,
+    }:
+        return None
+    allowed_top = {"decision", "frame_assessments", "findings", "candidates", "observations"}
+    if set(payload) - allowed_top:
+        return None
+
+    def split_record(record, required, optional=()):
+        if not isinstance(record, Mapping) or not required.issubset(record):
+            return None
+        if set(record) - required - set(optional):
+            return None
+        indices = record.get("frame_indices")
+        if not isinstance(indices, list) or not indices:
+            return None
+        if any(
+            isinstance(index, bool) or not isinstance(index, int)
+            or index < 0 or index >= len(window.frames)
+            for index in indices
+        ) or len(set(indices)) != len(indices):
+            return None
+        primary = [
+            index for index in indices
+            if window.frames[index].timestamp < primary_end
+        ]
+        handoff = [index for index in indices if index not in primary]
+        return dict(record), primary, handoff
+
+    findings_out = []
+    candidates_out = []
+    observations_out = []
+    changed = False
+
+    raw_findings = payload.get("findings", [])
+    raw_candidates = payload.get("candidates", [])
+    raw_observations = payload.get("observations", [])
+    if not all(isinstance(items, list) for items in (raw_findings, raw_candidates, raw_observations)):
+        return None
+
+    for record in raw_findings:
+        split = split_record(
+            record, {"category", "confidence", "description", "frame_indices"}, {"subcategory"}
+        )
+        if split is None:
+            return None
+        item, primary, handoff = split
+        if handoff:
+            changed = True
+            observations_out.append({
+                "reason": item["description"],
+                "category": item["category"],
+                **({"subcategory": item["subcategory"]} if "subcategory" in item else {}),
+                "frame_indices": handoff,
+            })
+        if primary:
+            item["frame_indices"] = primary
+            findings_out.append(item)
+
+    for record in raw_candidates:
+        split = split_record(
+            record, {"category", "reason", "frame_indices"}, {"subcategory"}
+        )
+        if split is None:
+            return None
+        item, primary, handoff = split
+        if handoff:
+            changed = True
+            observations_out.append({
+                "reason": item["reason"],
+                "category": item["category"],
+                **({"subcategory": item["subcategory"]} if "subcategory" in item else {}),
+                "frame_indices": handoff,
+            })
+        if primary:
+            item["frame_indices"] = primary
+            candidates_out.append(item)
+
+    for record in raw_observations:
+        split = split_record(
+            record, {"reason", "frame_indices"}, {"category", "subcategory"}
+        )
+        if split is None:
+            return None
+        item, primary, handoff = split
+        if primary:
+            # An observation is not a confirmed finding. It can only become an
+            # uncertain candidate when the model supplied a category.
+            if not isinstance(item.get("category"), str):
+                return None
+            changed = True
+            candidates_out.append({
+                "category": item["category"],
+                "reason": item["reason"],
+                **({"subcategory": item["subcategory"]} if "subcategory" in item else {}),
+                "frame_indices": primary,
+            })
+        if handoff:
+            item["frame_indices"] = handoff
+            observations_out.append(item)
+
+    if not changed:
+        return None
+    if observations_out:
+        if findings_out or candidates_out:
+            normalized_decision = AnalysisDecision.DEFER.value
+        else:
+            normalized_decision = AnalysisDecision.DEFER.value
+    elif candidates_out and not findings_out:
+        normalized_decision = AnalysisDecision.UNCERTAIN.value
+    elif candidates_out and findings_out:
+        # The current response schema has no complete-with-candidates variant.
+        return None
+    elif findings_out:
+        normalized_decision = AnalysisDecision.COMPLETE.value
+    else:
+        return None
+
+    normalized = {
+        "decision": normalized_decision,
+        "findings": findings_out,
+    }
+    if normalized_decision == AnalysisDecision.UNCERTAIN.value:
+        normalized = {"decision": normalized_decision, "candidates": candidates_out}
+    elif normalized_decision == AnalysisDecision.DEFER.value:
+        normalized["observations"] = observations_out
+        if candidates_out:
+            normalized["candidates"] = candidates_out
+    if "frame_assessments" in payload:
+        normalized["frame_assessments"] = payload["frame_assessments"]
+    return normalized
 
 def _extract_request_with_duplicate_recovery(
     frame_provider: AdditionalFrameProvider,
