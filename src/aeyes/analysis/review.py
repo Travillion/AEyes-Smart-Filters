@@ -11,6 +11,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
+
 from aeyes.analysis.artifacts import (
     ArtifactValidationError,
     FrameObservation,
@@ -18,6 +20,7 @@ from aeyes.analysis.artifacts import (
     read_window_artifact,
 )
 from aeyes.analysis.movie_run_manifest import read_movie_run_manifest
+from aeyes.video.sampler import iter_frames_at_timestamps
 
 REVIEW_DECISIONS_SCHEMA_VERSION = "1.0.0"
 REVIEWABLE_STATUSES = frozenset(
@@ -121,8 +124,6 @@ def _load_cutsheet_evidence(run_directory: Path) -> dict[str, Path]:
         if not isinstance(observation_ids, list) or not isinstance(image_relative, str):
             continue
         image_path = _safe_child(cutsheet_root, image_relative, description="Cutsheet image path")
-        if not image_path.is_file():
-            continue
         for observation_id in observation_ids:
             if isinstance(observation_id, str) and observation_id:
                 result[observation_id] = image_path
@@ -226,6 +227,81 @@ def load_review_session(run_directory: str | Path) -> ReviewSession:
         items=tuple(items),
     )
 
+
+
+def rebuild_review_evidence(session: ReviewSession, observation_id: str) -> Path:
+    """Recreate one missing cutsheet image from its exact source movie frame."""
+    item = next(
+        (candidate for candidate in session.items if candidate.observation_id == observation_id),
+        None,
+    )
+    if item is None:
+        raise ReviewDataError(f"Unknown review observation ID: {observation_id!r}.")
+    target = item.evidence_path
+    if target is None:
+        raise ReviewDataError(
+            "No cutsheet manifest entry exists for this observation; its snapshot "
+            "cannot be rebuilt individually."
+        )
+    if target.is_file():
+        return target
+
+    source = Path(session.movie_path).expanduser().resolve()
+    if not source.is_file():
+        raise ReviewDataError(f"Original movie is unavailable: {source}")
+    try:
+        run_manifest = read_movie_run_manifest(session.run_directory / "run-manifest.json")
+    except (OSError, ValueError) as exc:
+        raise ReviewDataError(f"Unable to verify original movie identity: {exc}") from exc
+    movie = run_manifest.get("movie")
+    if not isinstance(movie, Mapping):
+        raise ReviewDataError("Run manifest is missing movie identity.")
+    stat = source.stat()
+    if (
+        movie.get("source_path") != str(source)
+        or movie.get("file_size_bytes") != stat.st_size
+        or movie.get("modified_time_ns") != stat.st_mtime_ns
+    ):
+        raise ReviewDataError(
+            "The original movie no longer matches the file used for this Pass 1 run. "
+            "Snapshot reconstruction was stopped to avoid using the wrong source."
+        )
+
+    try:
+        frames = tuple(iter_frames_at_timestamps(source, (item.timestamp,), decoder="software"))
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ReviewDataError(f"Unable to extract the original frame: {exc}") from exc
+    if len(frames) != 1:
+        raise ReviewDataError("Frame extraction did not return exactly one image.")
+    frame = frames[0]
+    observation = item.observation
+    if (
+        frame.timestamp != observation.timestamp
+        or frame.pts != observation.pts
+        or frame.time_base.numerator != observation.time_base_numerator
+        or frame.time_base.denominator != observation.time_base_denominator
+        or frame.width <= 0
+        or frame.height <= 0
+    ):
+        raise ReviewDataError(
+            "The extracted frame does not match the recorded PTS/time-base identity. "
+            "The snapshot was not written."
+        )
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.stem}.", suffix=".png", dir=target.parent
+    )
+    os.close(descriptor)
+    try:
+        Image.fromarray(frame.image).save(temporary_name, format="PNG")
+        with open(temporary_name, "rb") as stream:
+            os.fsync(stream.fileno())
+        os.replace(temporary_name, target)
+    finally:
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)
+    return target
 
 def review_decisions_path(run_directory: str | Path) -> Path:
     return Path(run_directory).expanduser().resolve() / "review" / "decisions.json"
