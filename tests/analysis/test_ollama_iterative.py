@@ -93,6 +93,9 @@ def test_iterative_analyzer_sends_all_accumulated_frames_in_exact_order(monkeypa
     assert "If a person or object is no longer visible, do not describe it as still present." in normalized_prompt
     assert "A shot change is not automatically clear or context_only" in normalized_prompt
     assert "Use suspicious when the frame merits closer inspection but is inconclusive." in normalized_prompt
+    assert "Every frame_assessment with assessment=\"suspicious\" MUST have category set to" in normalized_prompt
+    assert "uncertainty about whether anatomy is exposed is category=\"nudity\"" in normalized_prompt
+    assert "A suspicious assessment in the primary region means the response MUST NOT use" in normalized_prompt
     assert "Use suspicious when the frame contains a plausible indication" not in normalized_prompt
     assert "ASSESSMENT PRIORITY (REQUIRED)" not in ITERATIVE_SYSTEM_PROMPT
     assert "suspicious takes precedence over context_only" not in normalized_prompt
