@@ -201,14 +201,35 @@ def test_iterative_analyzer_correction_reuses_same_images_and_reports_validation
         "aeyes.analysis.ollama_iterative._encode_image",
         lambda image, max_side, quality: f"encoded-{int(image[0, 0, 0])}",
     )
-    corrected = json.dumps({"decision": "uncertain", "candidates": []})
+    corrected = json.dumps({"decision": "complete", "findings": []})
 
     def fake_request(method, path, payload=None):
         captured["payload"] = payload
         return {"message": {"content": corrected}}
 
     monkeypatch.setattr(analyzer, "_request_json", fake_request)
-    original = json.dumps({"decision": "uncertain", "observations": []})
+    original = json.dumps({
+        "decision": "complete",
+        "frame_assessments": [
+            {
+                "frame_index": index,
+                "assessment": "suspicious" if 4 <= index <= 7 else "clear",
+                "category": "nudity" if 4 <= index <= 7 else None,
+                "reason": (
+                    "The fabric texture and highlights are ambiguous, potentially "
+                    "showing skin or anatomy."
+                    if 4 <= index <= 7
+                    else "Close-up of blue textured fabric."
+                ),
+            }
+            for index in range(12)
+        ],
+        "candidates": [{
+            "category": "nudity",
+            "reason": "Ambiguous shapes and highlights on blue fabric may represent skin or anatomy.",
+            "frame_indices": [4, 5, 6, 7],
+        }],
+    })
     result = analyzer.correct_response(
         make_window(),
         make_context(),
