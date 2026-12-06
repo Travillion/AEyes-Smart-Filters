@@ -954,3 +954,26 @@ def test_alien_630s_complete_with_nonempty_observations_fails_without_recovery()
     # into a completion or trigger additional sampling.
     assert analyzer.frame_counts == [12]
     assert provider.calls == []
+
+def test_defer_response_rejects_explicit_null_observation_category():
+    first, _ = _alien_630s_window_pair()
+
+    with pytest.raises(
+        AnalyzerResponseError,
+        match=r"Deferred observation 0 category must be a string",
+    ):
+        parse_iterative_analyzer_response(
+            {
+                "decision": "defer",
+                "observations": [
+                    {
+                        "reason": "A woman is visible in the hallway background.",
+                        "category": None,
+                        "frame_indices": [11],
+                    }
+                ],
+            },
+            first,
+            primary_region_end=Decimal("640"),
+            has_successor=True,
+        )
