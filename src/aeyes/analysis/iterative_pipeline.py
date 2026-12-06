@@ -217,12 +217,17 @@ def analyze_windows_iteratively(
                         else None
                     )
                     if corrected_response is not None:
+                        corrected_payload = (
+                            json.loads(corrected_response)
+                            if isinstance(corrected_response, str)
+                            else corrected_response
+                        )
                         try:
                             corrected_suspicious = _suspicious_assessments(
                                 corrected_response, submitted_window, primary_end
                             )
                             parsed = parse_iterative_analyzer_response(
-                                corrected_response,
+                                corrected_payload,
                                 submitted_window,
                                 primary_region_end=primary_end,
                                 has_successor=has_successor,
@@ -233,15 +238,51 @@ def analyze_windows_iteratively(
                                 ),
                             )
                         except AnalyzerResponseError as correction_error:
-                            raise AnalyzerResponseError(
-                                "The single response-correction attempt also failed "
-                                f"strict validation: {correction_error}"
-                            ) from correction_error
-                        payload = (
-                            json.loads(corrected_response)
-                            if isinstance(corrected_response, str)
-                            else corrected_response
-                        )
+                            # The correction itself can expose an ownership-only
+                            # violation. Apply the existing timestamp-based split
+                            # to that corrected payload, then run the same strict
+                            # parser again. This preserves evidence without asking
+                            # the model for another correction or changing the
+                            # parser's contract.
+                            correction_ownership_error = (
+                                "outside the primary region" in str(correction_error)
+                                or "outside the handoff region" in str(correction_error)
+                            )
+                            normalized_correction = (
+                                _normalize_evidence_ownership(
+                                    corrected_payload,
+                                    submitted_window,
+                                    primary_end,
+                                    has_successor,
+                                )
+                                if correction_ownership_error
+                                else None
+                            )
+                            if normalized_correction is None:
+                                raise AnalyzerResponseError(
+                                    "The single response-correction attempt also failed "
+                                    f"strict validation: {correction_error}"
+                                ) from correction_error
+                            try:
+                                parsed = parse_iterative_analyzer_response(
+                                    normalized_correction,
+                                    submitted_window,
+                                    primary_region_end=primary_end,
+                                    has_successor=has_successor,
+                                    remaining_image_budget=remaining_budget,
+                                    request_round=request_round,
+                                    already_sampled_timestamps=tuple(
+                                        frame.timestamp for frame in frames
+                                    ),
+                                )
+                            except AnalyzerResponseError as normalization_error:
+                                raise AnalyzerResponseError(
+                                    "The single response-correction attempt also failed "
+                                    "strict validation after evidence-ownership "
+                                    f"normalization: {normalization_error}"
+                                ) from normalization_error
+                            corrected_payload = normalized_correction
+                        payload = corrected_payload
                         suspicious = corrected_suspicious
                         for item in corrected_suspicious:
                             key = (item[1], item[2], item[4].timestamp)
