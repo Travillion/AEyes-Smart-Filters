@@ -100,7 +100,7 @@ def _safe_child(root: Path, relative: str, *, description: str) -> Path:
 
 
 def _load_cutsheet_evidence(run_directory: Path) -> dict[str, Path]:
-    """Map stable observation IDs to existing cached evidence images."""
+    """Map stable observation IDs to manifest-referenced evidence image paths."""
     manifest_path = run_directory / "cutsheet" / "manifest.json"
     if not manifest_path.is_file():
         return {}
@@ -295,7 +295,7 @@ def rebuild_review_evidence(session: ReviewSession, observation_id: str) -> Path
     os.close(descriptor)
     try:
         Image.fromarray(frame.image).save(temporary_name, format="PNG")
-        with open(temporary_name, "rb") as stream:
+        with open(temporary_name, "rb+") as stream:
             os.fsync(stream.fileno())
         os.replace(temporary_name, target)
     finally:
