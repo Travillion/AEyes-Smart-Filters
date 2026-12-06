@@ -518,6 +518,87 @@ def test_iterative_pipeline_rejects_invalid_frame_provider_results(
         analyze_windows_iteratively([window], analyzer, provider)
 
 
+def test_iterative_pipeline_repairs_finding_that_cites_handoff_frame_once():
+    first = make_window(index=0, start="0", end="15", frame_count=30)
+    second = make_window(index=1, start="12", end="27", frame_count=12)
+    invalid = {
+        "decision": "complete",
+        "findings": [{
+            "category": "gore",
+            "confidence": 0.8,
+            "description": "Graphic injury is visible.",
+            "frame_indices": [11],
+        }],
+    }
+    corrected = {
+        "decision": "defer",
+        "findings": [{
+            "category": "gore",
+            "confidence": 0.8,
+            "description": "Graphic injury is visible in the primary region.",
+            "frame_indices": [9],
+        }],
+        "observations": [{
+            "reason": "Possible continuation in the handoff region.",
+            "category": "gore",
+            "frame_indices": [11],
+        }],
+    }
+    analyzer = SequenceAnalyzer([
+        invalid,
+        {"decision": "complete", "findings": []},
+        {"decision": "complete", "findings": []},
+    ])
+    repairs = []
+
+    def repair(window, context, original_response, error):
+        repairs.append((window.index, str(error)))
+        return corrected
+
+    analyzer.repair_invalid_response = repair
+
+    result = analyze_windows_iteratively(
+        [first, second], analyzer, MappingFrameProvider({})
+    )
+
+    assert repairs == [(0, "Finding 0 references a frame outside the primary region.")]
+    assert result.windows[0].response.decision is AnalysisDecision.DEFER
+    assert result.windows[0].response.findings[0].evidence_frames[0].timestamp < Decimal("12")
+    assert result.windows[0].response.observations[0].evidence_frames[0].timestamp >= Decimal("12")
+
+
+def test_iterative_pipeline_does_not_retry_second_invalid_ownership_response():
+    first = make_window(index=0, start="0", end="15", frame_count=30)
+    second = make_window(index=1, start="12", end="27", frame_count=12)
+    invalid = {
+        "decision": "complete",
+        "findings": [{
+            "category": "gore",
+            "confidence": 0.8,
+            "description": "Graphic injury is visible.",
+            "frame_indices": [11],
+        }],
+    }
+    analyzer = SequenceAnalyzer([
+        invalid,
+        {"decision": "complete", "findings": []},
+    ])
+    repairs = []
+
+    def repair(window, context, original_response, error):
+        repairs.append(window.index)
+        return invalid
+
+    analyzer.repair_invalid_response = repair
+
+    with pytest.raises(AnalyzerResponseError, match="outside the primary region"):
+        analyze_windows_iteratively(
+            [first, second], analyzer, MappingFrameProvider({})
+        )
+
+    assert repairs == [0]
+
+
 def test_iterative_pipeline_rejects_findings_owned_by_next_window():
     first = make_window(index=0, start="0", end="15", frame_count=30)
     second = make_window(index=1, start="12", end="27", frame_count=12)
