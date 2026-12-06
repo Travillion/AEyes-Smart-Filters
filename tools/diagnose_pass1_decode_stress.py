@@ -85,6 +85,204 @@ def process_memory() -> dict[str, int]:
     }
 
 
+
+class FILETIME(ctypes.Structure):
+    _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+
+
+class ChildProcessMonitor:
+    """Sample FFmpeg/FFprobe child memory and capture exit codes."""
+
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    PROCESS_VM_READ = 0x0010
+    SYNCHRONIZE = 0x00100000
+    WAIT_OBJECT_0 = 0
+
+    def __init__(self, started_clock: float, sample_interval: float = 0.2) -> None:
+        import threading
+
+        self._started_clock = started_clock
+        self._sample_interval = sample_interval
+        self._kernel32 = ctypes.WinDLL("Kernel32.dll")
+        self._psapi = ctypes.WinDLL("Psapi.dll")
+        self._open_process = self._kernel32.OpenProcess
+        self._open_process.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        self._open_process.restype = wintypes.HANDLE
+        self._close_handle = self._kernel32.CloseHandle
+        self._close_handle.argtypes = [wintypes.HANDLE]
+        self._close_handle.restype = wintypes.BOOL
+        self._wait = self._kernel32.WaitForSingleObject
+        self._wait.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        self._wait.restype = wintypes.DWORD
+        self._get_exit_code = self._kernel32.GetExitCodeProcess
+        self._get_exit_code.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        self._get_exit_code.restype = wintypes.BOOL
+        self._get_times = self._kernel32.GetProcessTimes
+        self._get_times.argtypes = [
+            wintypes.HANDLE, ctypes.POINTER(FILETIME), ctypes.POINTER(FILETIME),
+            ctypes.POINTER(FILETIME), ctypes.POINTER(FILETIME),
+        ]
+        self._get_times.restype = wintypes.BOOL
+        self._get_memory = self._psapi.GetProcessMemoryInfo
+        self._get_memory.argtypes = [
+            wintypes.HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS_EX), wintypes.DWORD,
+        ]
+        self._get_memory.restype = wintypes.BOOL
+        self._entries: list[dict] = []
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._thread = None
+        self._original_popen = None
+
+    @staticmethod
+    def _filetime_seconds(value: FILETIME) -> float:
+        ticks = (value.dwHighDateTime << 32) | value.dwLowDateTime
+        return ticks / 10_000_000
+
+    def _sample(self, entry: dict) -> None:
+        handle = entry["handle"]
+        counters = PROCESS_MEMORY_COUNTERS_EX()
+        counters.cb = ctypes.sizeof(counters)
+        if self._get_memory(handle, ctypes.byref(counters), counters.cb):
+            entry["sample_count"] += 1
+            entry["current_private_bytes"] = int(counters.PrivateUsage)
+            entry["peak_observed_private_bytes"] = max(
+                entry["peak_observed_private_bytes"], int(counters.PrivateUsage)
+            )
+            entry["current_working_set_bytes"] = int(counters.WorkingSetSize)
+            entry["peak_working_set_bytes"] = max(
+                entry["peak_working_set_bytes"], int(counters.PeakWorkingSetSize)
+            )
+            entry["peak_pagefile_usage_bytes"] = max(
+                entry["peak_pagefile_usage_bytes"], int(counters.PeakPagefileUsage)
+            )
+
+        creation, exit_time, kernel, user = FILETIME(), FILETIME(), FILETIME(), FILETIME()
+        if self._get_times(
+            handle, ctypes.byref(creation), ctypes.byref(exit_time),
+            ctypes.byref(kernel), ctypes.byref(user),
+        ):
+            entry["cpu_time_seconds"] = round(
+                self._filetime_seconds(kernel) + self._filetime_seconds(user), 3
+            )
+
+        if self._wait(handle, 0) == self.WAIT_OBJECT_0:
+            code = wintypes.DWORD()
+            if self._get_exit_code(handle, ctypes.byref(code)):
+                entry["exit_code"] = int(code.value)
+            entry["status"] = "exited"
+            entry["duration_seconds"] = round(
+                time.perf_counter() - entry["_started_clock"], 3
+            )
+            self._close_handle(handle)
+            entry["handle"] = None
+
+    def register(self, pid: int, command) -> None:
+        if not isinstance(command, (list, tuple)) or not command:
+            return
+        executable = Path(str(command[0])).name.lower()
+        if executable not in {"ffmpeg", "ffmpeg.exe", "ffprobe", "ffprobe.exe"}:
+            return
+        handle = self._open_process(
+            self.PROCESS_QUERY_LIMITED_INFORMATION | self.PROCESS_VM_READ | self.SYNCHRONIZE,
+            False,
+            pid,
+        )
+        entry = {
+            "pid": pid,
+            "executable": executable,
+            "command": [str(part) for part in command],
+            "started_at_elapsed_seconds": round(time.perf_counter() - self._started_clock, 3),
+            "_started_clock": time.perf_counter(),
+            "handle": handle,
+            "status": "running" if handle else "monitor_open_failed",
+            "exit_code": None,
+            "duration_seconds": None,
+            "cpu_time_seconds": None,
+            "sample_count": 0,
+            "current_private_bytes": None,
+            "peak_observed_private_bytes": 0,
+            "current_working_set_bytes": None,
+            "peak_working_set_bytes": 0,
+            "peak_pagefile_usage_bytes": 0,
+        }
+        with self._lock:
+            self._entries.append(entry)
+            if handle:
+                self._sample(entry)
+
+    def _run(self) -> None:
+        while not self._stop_event.wait(self._sample_interval):
+            with self._lock:
+                for entry in self._entries:
+                    if entry["handle"]:
+                        self._sample(entry)
+
+    def start(self) -> None:
+        import threading
+
+        self._thread = threading.Thread(
+            target=self._run, name="aeyes-child-process-monitor", daemon=True
+        )
+        self._thread.start()
+        original_popen = subprocess.Popen
+        self._original_popen = original_popen
+        monitor = self
+
+        class MonitoredPopen(original_popen):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                command = kwargs.get("args", args[0] if args else self.args)
+                monitor.register(self.pid, command)
+
+        subprocess.Popen = MonitoredPopen
+
+    def stop(self) -> None:
+        if self._thread is not None:
+            self._stop_event.set()
+            self._thread.join()
+        with self._lock:
+            for entry in self._entries:
+                if entry["handle"]:
+                    self._sample(entry)
+                    if entry["handle"]:
+                        entry["status"] = "running_at_diagnostic_end"
+                        self._close_handle(entry["handle"])
+                        entry["handle"] = None
+        if self._original_popen is not None:
+            subprocess.Popen = self._original_popen
+
+    def snapshot(self) -> list[dict]:
+        private_keys = {"handle", "_started_clock"}
+        with self._lock:
+            return [
+                {key: value for key, value in entry.items() if key not in private_keys}
+                for entry in self._entries
+            ]
+
+    def summary(self) -> dict:
+        entries = self.snapshot()
+        return {
+            "process_count": len(entries),
+            "ffmpeg_count": sum(item["executable"].startswith("ffmpeg") for item in entries),
+            "ffprobe_count": sum(item["executable"].startswith("ffprobe") for item in entries),
+            "nonzero_exit_codes": [
+                {"pid": item["pid"], "executable": item["executable"], "exit_code": item["exit_code"]}
+                for item in entries if item["exit_code"] not in (None, 0)
+            ],
+            "unobserved_exit_status_count": sum(
+                item["exit_code"] is None for item in entries
+            ),
+            "max_observed_private_bytes": max(
+                (item["peak_observed_private_bytes"] for item in entries), default=0
+            ),
+            "max_peak_working_set_bytes": max(
+                (item["peak_working_set_bytes"] for item in entries), default=0
+            ),
+        }
+
+
+
 def mib(value: int) -> float:
     return round(value / (1024 * 1024), 2)
 
@@ -183,12 +381,16 @@ def main() -> int:
         "processed_window_count": 0,
         "baseline_memory": None,
         "memory_checkpoints": [],
+        "child_processes": [],
+        "child_process_summary": None,
         "windows": [],
         "error": None,
     }
     write_report(output, report)
 
+    monitor = ChildProcessMonitor(started_clock)
     try:
+        monitor.start()
         baseline_memory = process_memory()
         report["baseline_memory"] = baseline_memory
         metadata_started = time.perf_counter()
@@ -199,6 +401,9 @@ def main() -> int:
             time.perf_counter() - metadata_started, 3
         )
         report["metadata_frame_count"] = len(metadata_frames)
+        report["child_processes"] = monitor.snapshot()
+        report["child_process_summary"] = monitor.summary()
+        write_report(output, report)
         metadata_windows = tuple(iter_analysis_windows(
             metadata_frames,
             movie_duration=media.duration,
@@ -251,6 +456,8 @@ def main() -> int:
                     "working_set_mib": mib(memory["working_set_bytes"]),
                     "private_mib": mib(memory["private_bytes"]),
                 })
+                report["child_processes"] = monitor.snapshot()
+                report["child_process_summary"] = monitor.summary()
                 write_report(output, report)
             last_checkpoint = time.perf_counter()
             if index >= args.max_windows:
@@ -281,6 +488,9 @@ def main() -> int:
     else:
         return_code = 0
     finally:
+        monitor.stop()
+        report["child_processes"] = monitor.snapshot()
+        report["child_process_summary"] = monitor.summary()
         report["finished_at"] = datetime.now(UTC).isoformat()
         report["total_elapsed_seconds"] = round(time.perf_counter() - started_clock, 3)
         write_report(output, report)
