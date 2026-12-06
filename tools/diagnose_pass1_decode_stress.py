@@ -17,14 +17,14 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import json
+import os
+import time
+import traceback
 from ctypes import wintypes
 from datetime import UTC, datetime
 from decimal import Decimal
-import json
-import os
 from pathlib import Path
-import time
-import traceback
 
 from aeyes.analysis.iterative import INITIAL_IMAGE_BUDGET
 from aeyes.analysis.selective_transfer import (
