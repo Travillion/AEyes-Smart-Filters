@@ -120,7 +120,7 @@ The existing supported subcategories are:
 - `nudity`: `female_breast`, `male_genitalia`, `female_genitalia`, `buttocks`, `pubic_hair`
 - `sexual_activity`: `same_sex_kissing`
 
-**Open schema detail:** the current `FrameFinding` result requires a confidence value, but the proposed minimal frame assessment does not include one. See section 11.
+Confidence is intentionally omitted. The distinction between `suspicious` and `qualifying` is the operational confidence distinction; a numerical model score would imply calibration that has not been demonstrated and would add another failure point. The result model should not require a synthetic or uncalibrated confidence value.
 
 ## 5. Frame coverage and indexing invariants
 
@@ -154,19 +154,13 @@ The existing category definitions and inclusion/exclusion rules remain the sourc
 
 ## 7. Evidence history across iterative turns
 
-Every additional sampling turn resubmits the accumulated evidence. Python maintains a durable ledger keyed by the actual sampled-frame identity/timestamp, with the assessment history and model-turn provenance retained.
+Every additional sampling turn resubmits accumulated evidence. Python maintains a durable ledger keyed by actual sampled-frame identity/timestamp, with assessment history and model-turn provenance retained.
 
-Proposed safety invariant, consistent with existing regression behavior:
+Evidence history is retained for auditability, but it does not make an assessment permanently sticky. A later valid assessment of the same frame may replace the current assessment for that frame. The prior assessment remains in the audit history, not as a competing candidate or finding. In particular, a later `clear` or `context_only` assessment can resolve an earlier `suspicious` assessment when the same frame is reassessed with additional context. A `qualifying` assessment replaces `suspicious` as the current assessment for that frame. A qualifying assessment must not erase unrelated suspicious evidence on other frames.
 
-- A suspicious assessment from an earlier turn is not silently erased because a later response labels that same frame `clear` or `context_only`.
-- New evidence may strengthen an unresolved assessment to qualifying.
-- An earlier suspicious assessment remains available for review unless an explicit, separately specified resolution rule is approved and tested.
-- A qualifying assessment must not erase unrelated suspicious evidence on other frames.
-- The ledger must preserve the exact frame and timestamp that generated each assessment.
+If a later assessment changes category, the latest valid assessment is authoritative for that frame; the prior category and reason remain in the audit trail. Python must never merge categories or infer a category from the reason text.
 
-This deliberately preserves the existing test expectation that suspicious evidence from the first round survives a later clear reassessment. It prevents a later model response from accidentally making unresolved evidence disappear.
-
-**Open behavior detail:** define how to reconcile a prior suspicious category with a later qualifying assessment of a different category on the same frame. The safe default is to preserve the original suspicious record and retain the new qualifying assessment separately until an explicit reconciliation rule is defined.
+**Ownership rule:** each sampled frame has exactly one owning window, assigned by Python before model assessment. The owning window alone may turn that frame's assessment into a finding or review candidate. A frame in a window's handoff/overlap region is owned by the successor window, not the current window. The current window may receive such a frame as visual context, but it is not an assessment target for that window and cannot produce an observation, finding, or candidate from it. The successor assesses it as part of its primary region. This is deferred ownership, not sticky evidence.
 
 ## 8. Python-owned orchestration and derived outputs
 
@@ -182,17 +176,17 @@ The model response contains no workflow decision. Python derives the workflow fr
 
 Findings and candidates must cite only the exact frames that support them. No start/end times or scene durations are generated in Pass 1.
 
-### 8.2 Handoff evidence
+### 8.2 Overlap and deferred ownership
 
-For a window with a successor:
+There are no model-authored handoff observations in v3. Python assigns every frame to exactly one window before assessment.
 
-- A `qualifying` or `suspicious` assessment on a handoff-owned frame becomes a deferred observation for the successor window.
-- Handoff observations retain the category when known and the frame-specific reason.
-- `clear` and `context_only` frames never become observations merely to describe or account for the overlap.
-- Handoff evidence is never promoted to a primary-region finding or candidate by the current window.
-- The final movie window has no handoff region.
+- The current window assesses only frames it owns in its primary region.
+- Frames belonging to the successor window may be supplied separately as context images when needed for temporal interpretation, but they are not assessment targets in the current window.
+- The current window cannot create findings, candidates, or deferred observations for successor-owned frames.
+- The successor window assesses those frames as primary-owned evidence.
+- The final movie window has no successor-owned region.
 
-Primary findings/candidates and handoff observations may coexist in one window result. They are independent outputs, not mutually exclusive model decisions.
+This makes overlap a context/continuity mechanism, not shared evidence ownership. It also removes the ambiguity in which one window records suspicion and the next window independently labels the same frame clear. Only the owning window's assessment determines the frame's Pass 1 evidence state.
 
 ### 8.3 Derived result status
 
@@ -246,22 +240,26 @@ Python must not guess a category from a reason, invent a missing assessment, rem
 
 ### Response repair policy
 
-The current correction path asks the vision model to reconstruct a full decision-specific response. That mechanism should not be carried forward unchanged.
+Permit exactly one narrowly bounded format-repair attempt when the initial response fails structural or schema validation. The repair request must include the original response and precise validation errors and instruct the model to correct formatting/schema only, preserving every existing frame index, assessment, category, subcategory, and reason verbatim wherever present. It must not ask the model to inspect the images again, reconsider visual judgments, add missing visual conclusions, or infer evidence.
 
-A schema-only repair, if retained, must not be allowed to reinterpret images or change visual conclusions. The raw response, validation error, repair response, and final disposition must remain available in diagnostics. Whether to permit one narrowly bounded format-repair attempt or fail the window safely is an open decision for Milestone 1 review.
+A repair that changes existing semantic values, invents a missing assessment/category/reason, drops an assessment, or otherwise exceeds format correction is rejected. If the response cannot be repaired without semantic invention, the window fails safely and remains resumable. Preserve the raw response, validation error, repair prompt/response, semantic comparison, and final disposition in diagnostics.
 
-## 11. Explicit design decisions still requiring approval
+## 11. Decisions and remaining design details
 
-These are the remaining questions before implementation begins:
+The following decisions were confirmed during design review:
 
-1. **Confidence:** Should qualifying frame assessments carry a model confidence value to preserve the current `FrameFinding.confidence` field, or should the result model be revised so AEyes does not imply calibration the model cannot reliably provide?
-2. **Out-of-range entries:** Should v3 reject every extra assessment index, or preserve the current tolerance for extra entries when all supplied frames are still covered exactly once?
-3. **Suspicion resolution:** Confirm the sticky-suspicion rule: a later clear/context-only reassessment does not erase an earlier suspicious record. Define only the narrow conditions, if any, under which a suspicious record can be explicitly resolved.
-4. **Category changes:** Define how to reconcile a suspicious assessment and a later qualifying assessment with different categories on the same sampled frame.
-5. **Format repair:** Choose between one strictly format-only repair attempt with semantic preservation checks, or fail-safe rejection and resumable retry.
-6. **Finding aggregation:** Decide whether each qualifying frame initially creates its own finding, or whether Python groups compatible frame assessments into one frame-level finding record. Any grouping must preserve the exact supporting frames and must not infer scene boundaries.
-7. **Reason length:** Set a modest maximum reason length to limit response bloat without stripping useful visual detail.
-8. **Ordering:** Require the model to return assessments in input order as well as requiring exact index coverage, or accept any order and normalize in Python. Input order is preferred because it is easier for models and validators to inspect.
+1. **Confidence:** Omit numerical confidence. `suspicious` and `qualifying` are the meaningful evidence classes; do not preserve a misleading or uncalibrated confidence field in the result model.
+2. **Overlap ownership:** Defer ownership. Every frame has one owning window. A successor-owned overlap frame may be supplied to the preceding window only as context, never as an assessment target or evidence output. The successor assesses it in its primary region.
+3. **Suspicion resolution:** Suspicion is not sticky as a current decision. A later valid reassessment of the same owned frame replaces the current assessment; earlier assessments remain in the audit history. A later clear/context-only assessment can resolve prior suspicion.
+4. **Format repair:** Permit one strictly format-only repair attempt with semantic preservation checks. Reject repairs that invent or alter visual judgments; fail safely and remain resumable if repair cannot succeed.
+5. **Finding granularity:** Each qualifying frame produces its own finding. Python may deterministically group uninterrupted qualifying frame findings into an event later, preserving each exact frame/timestamp and without model-inferred scene boundaries.
+
+The following details remain open for explicit specification before or during implementation:
+
+6. **Out-of-range entries:** Reject every extra assessment index, or preserve the current narrow tolerance when all valid frames are covered exactly once?
+7. **Category changes:** The proposed rule is that the latest valid assessment is authoritative for the current state of that frame, while prior assessments remain in the audit trail. Confirm this through regression fixtures.
+8. **Reason length:** Set a modest maximum reason length to limit response bloat without stripping useful visual detail.
+9. **Ordering:** Require assessment records in input order, or accept any order and normalize in Python? Input order is preferred.
 
 ## 12. Milestone 1 regression-fixture plan
 
@@ -301,22 +299,22 @@ Before changing runtime code, build fixtures for the following contract and stat
 
 - Primary qualifying frames become findings.
 - Primary suspicious frames become candidates when unresolved.
-- Handoff qualifying and suspicious frames become observations.
-- Clear/context-only handoff frames create no observations.
-- Primary findings/candidates coexist with handoff observations.
-- Final window cannot produce handoff observations.
+- Successor-owned overlap frames are context-only inputs to the preceding window and are not assessed or emitted as evidence there.
+- Successor-owned overlap frames are assessed by the successor as primary-region frames.
+- No frame produces evidence from more than one owning window.
 - No output invents temporal boundaries or merges evidence from unrelated frames.
 
 ### Failure and recovery
 
 - Malformed model output is retained in diagnostics.
 - A failed window remains resumable without losing completed windows or evidence artifacts.
-- A format repair cannot silently alter assessment/category/reason semantics if repair is retained.
+- A format repair cannot silently alter existing assessment/category/reason semantics or invent missing visual judgments.
+- One window cannot emit findings/candidates for frames owned by its successor.
 - The parser never guesses categories or reassigns evidence to make a response pass.
 
 ## 13. Implementation boundary for Milestone 2
 
-Only after the decisions in section 11 are reviewed should implementation begin.
+Implementation may begin after the remaining schema details in section 11 are resolved and the revised regression fixtures are agreed.
 
 Milestone 2 should introduce the new validated assessment model and Python-owned orchestration behind focused tests. The current protocol should remain available until the replacement passes contract tests and a targeted runtime test. No full-movie Alien run is required to validate the contract design.
 
