@@ -153,7 +153,7 @@ class ChildProcessMonitor:
         }
         record["event"] = event
         record["elapsed_seconds"] = round(time.perf_counter() - self._started_clock, 3)
-        self._log_file.write(json.dumps(record, ensure_ascii=False) + "\\n")
+        self._log_file.write(json.dumps(record, ensure_ascii=False) + "\n")
         self._log_file.flush()
 
     def _sample(self, entry: dict) -> None:
