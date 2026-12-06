@@ -4,7 +4,7 @@ import json
 import os
 import tempfile
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -49,6 +49,7 @@ class _CapturedInteraction:
     context: IterativeAnalysisContext
     raw_response: str
     payload: Mapping[str, Any] | None
+    correction_attempts: tuple[Mapping[str, Any], ...] = ()
 
 
 class _RecordingAnalyzer:
@@ -91,6 +92,61 @@ class _RecordingAnalyzer:
         self.interactions.append(_CapturedInteraction(window, context, raw_response, payload))
         return response
 
+    def correct_response(
+        self,
+        window: AnalysisWindow,
+        context: IterativeAnalysisContext,
+        original_response: str | Mapping[str, Any],
+        validation_error: AnalyzerResponseError,
+    ) -> str | Mapping[str, Any] | None:
+        """Record one delegated correction attempt alongside its original turn."""
+        corrector = getattr(self._analyzer, "correct_response", None)
+        if not callable(corrector):
+            return None
+        if not self.interactions:
+            raise RuntimeError("Cannot correct a response before recording its original turn.")
+        interaction = self.interactions[-1]
+        try:
+            corrected = corrector(
+                window,
+                context,
+                interaction.raw_response,
+                str(validation_error),
+            )
+        except Exception as exc:
+            attempt = {
+                "validation_error": str(validation_error),
+                "correction_error": f"{type(exc).__name__}: {exc}",
+            }
+            self.interactions[-1] = replace(
+                interaction,
+                correction_attempts=(*interaction.correction_attempts, attempt),
+            )
+            raise
+        if isinstance(corrected, str):
+            corrected_raw = corrected
+            try:
+                corrected_payload = json.loads(corrected)
+            except json.JSONDecodeError:
+                corrected_payload = None
+        elif isinstance(corrected, Mapping):
+            corrected_payload = dict(corrected)
+            corrected_raw = json.dumps(
+                corrected_payload, ensure_ascii=False, allow_nan=False, sort_keys=True
+            )
+        else:
+            raise TypeError("Response corrector must return a JSON string or mapping.")
+        attempt = {
+            "validation_error": str(validation_error),
+            "corrected_raw_response": corrected_raw,
+        }
+        self.interactions[-1] = replace(
+            interaction,
+            payload=corrected_payload if isinstance(corrected_payload, Mapping) else None,
+            correction_attempts=(*interaction.correction_attempts, attempt),
+        )
+        return corrected
+
 
 def analyze_windows_iteratively_with_artifacts(
     windows: Iterable[AnalysisWindow],
@@ -127,6 +183,7 @@ def analyze_windows_iteratively_with_artifacts(
                     "primary_region_end": str(item.context.primary_region_end),
                     "has_successor": item.context.has_successor,
                     "remaining_image_budget": item.context.remaining_image_budget,
+                    "correction_attempts": list(item.correction_attempts),
                     "frames": [
                         {
                             "frame_index": index,
@@ -250,6 +307,7 @@ def _write_response_error_diagnostic(
             "message": str(error),
         },
         "raw_model_response": interaction.raw_response,
+        "correction_attempts": list(interaction.correction_attempts),
     }
     directory = config.output_directory / "diagnostics"
     directory.mkdir(parents=True, exist_ok=True)
