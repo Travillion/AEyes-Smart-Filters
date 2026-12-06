@@ -186,16 +186,25 @@ def analyze_windows_iteratively(
                     if ownership_error else None
                 )
                 if normalized is not None:
-                    parsed = parse_iterative_analyzer_response(
-                        normalized,
-                        submitted_window,
-                        primary_region_end=primary_end,
-                        has_successor=has_successor,
-                        remaining_image_budget=remaining_budget,
-                        request_round=request_round,
-                        already_sampled_timestamps=tuple(frame.timestamp for frame in frames),
-                    )
-                else:
+                    try:
+                        parsed = parse_iterative_analyzer_response(
+                            normalized,
+                            submitted_window,
+                            primary_region_end=primary_end,
+                            has_successor=has_successor,
+                            remaining_image_budget=remaining_budget,
+                            request_round=request_round,
+                            already_sampled_timestamps=tuple(
+                                frame.timestamp for frame in frames
+                            ),
+                        )
+                    except AnalyzerResponseError as normalization_error:
+                        # Deterministic ownership repair can expose a second
+                        # contract violation; that still gets the same bounded
+                        # model-correction opportunity using the original reply.
+                        validation_error = normalization_error
+                        normalized = None
+                if normalized is None:
                     corrector = getattr(analyzer, "correct_response", None)
                     corrected_response = (
                         corrector(
