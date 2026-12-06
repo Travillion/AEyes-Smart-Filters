@@ -73,6 +73,8 @@ def test_iterative_analyzer_sends_all_accumulated_frames_in_exact_order(monkeypa
     assert "Primary region ends at: 12 seconds" in prompt
     assert "Additional-image budget remaining: 0" in prompt
     assert "Frame 15: timestamp 7.5 seconds" in prompt
+    assert "VALID FRAME INDEX RANGE: 0 through 15, inclusive." in prompt
+    assert "There are 16 images total; 16 is the image count, NOT a valid frame index." in prompt
     assert "Assess all accumulated images together" in " ".join(prompt.split())
     from aeyes.analysis.ollama_iterative import ITERATIVE_SYSTEM_PROMPT
     assert "Never infer a start time, end time, duration" in ITERATIVE_SYSTEM_PROMPT
@@ -101,6 +103,29 @@ def test_iterative_analyzer_sends_all_accumulated_frames_in_exact_order(monkeypa
     assert "Evaluate every later frame independently" not in ITERATIVE_SYSTEM_PROMPT
     assert "frame_indices" in ITERATIVE_SYSTEM_PROMPT
     assert "evidence_frame_indices" not in ITERATIVE_SYSTEM_PROMPT
+
+
+
+def test_iterative_analyzer_prompt_uses_only_index_zero_for_one_image(monkeypatch):
+    analyzer = LocalOllamaIterativeAnalyzer()
+    captured = {}
+    monkeypatch.setattr(
+        "aeyes.analysis.ollama_iterative._encode_image",
+        lambda image, max_side, quality: "encoded",
+    )
+
+    def fake_request(method, path, payload=None):
+        captured["payload"] = payload
+        return {"message": {"content": json.dumps({"decision": "complete", "findings": []})}}
+
+    monkeypatch.setattr(analyzer, "_request_json", fake_request)
+    analyzer.analyze(make_window(1), make_context(1))
+
+    prompt = captured["payload"]["messages"][1]["content"]
+    assert "VALID FRAME INDEX RANGE: 0 through 0, inclusive." in prompt
+    assert "Frame 0 is the first image; frame 0 is the 1th and final image." in prompt
+    assert "There are 1 images total; 1 is the image count, NOT a valid frame index." in prompt
+    assert "Frame 1: timestamp" not in prompt
 
 
 def test_iterative_analyzer_rejects_more_than_sixteen_frames():
