@@ -281,7 +281,7 @@ def main() -> int:
     else:
         return_code = 0
     finally:
-        report["finished_at"] = datetime.now(timezone.utc).isoformat()
+        report["finished_at"] = datetime.now(UTC).isoformat()
         report["total_elapsed_seconds"] = round(time.perf_counter() - started_clock, 3)
         write_report(output, report)
 
