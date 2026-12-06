@@ -149,3 +149,40 @@ def test_iterative_analyzer_reports_metadata_for_empty_model_content(monkeypatch
         match=r"empty assistant response.*done_reason=stop.*eval_count=4.*thinking_chars=18",
     ):
         analyzer.analyze(make_window(12), make_context(12))
+
+def test_iterative_analyzer_can_request_targeted_ownership_correction(monkeypatch):
+    analyzer = LocalOllamaIterativeAnalyzer()
+    captured = {}
+    monkeypatch.setattr(
+        "aeyes.analysis.ollama_iterative._encode_image",
+        lambda image, max_side, quality: "encoded",
+    )
+    corrected = '{"decision":"complete","findings":[]}'
+    def fake_request(method, path, payload=None):
+        captured["payload"] = payload
+        return {"message": {"content": corrected}}
+
+    monkeypatch.setattr(analyzer, "_request_json", fake_request)
+    window = make_window(12)
+    context = IterativeAnalysisContext(
+        primary_region_end=Decimal(5),
+        has_successor=True,
+        remaining_image_budget=4,
+        request_round=0,
+    )
+
+    result = analyzer.repair_invalid_response(
+        window,
+        context,
+        '{"decision":"complete","findings":[...]}',
+        ValueError("Finding 0 references a frame outside the primary region."),
+    )
+
+    assert result == corrected
+    prompt = captured["payload"]["messages"][1]["content"]
+    assert "outside the primary region" in prompt
+    assert "Findings and uncertain candidates may cite only primary-region frames" in prompt
+    assert "move that evidence to observations" in prompt
+    assert "Rejected response:" in prompt
+    assert len(captured["payload"]["messages"][1]["images"]) == 12
+\n
