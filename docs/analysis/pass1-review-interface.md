@@ -84,7 +84,7 @@ aeyes-review "E:\Movies\Example\aeyes-pass1\pass1-YYYYMMDDTHHMMSSZ"
 
 Pass the path to the run directory itself (the directory containing `run-manifest.json`). The command starts a temporary HTTP server bound to `127.0.0.1`, opens the browser, and prints the local URL. Keep the terminal open while reviewing; press Ctrl+C there to stop the server. Decisions are saved under the run's `review\decisions.json` and are restored when the same command is run again.
 
-The server uses only the Python standard library, listens on an ephemeral local port, and requires a random per-session token for page and API access. It does not expose a network-facing service. The interface does not attempt to play the source MKV; it displays cached evidence images when present.
+The server uses only the Python standard library for HTTP, listens on an ephemeral local port, and requires a random per-session token for page and API access. It does not expose a network-facing service. The interface does not attempt to play the source MKV; it displays cached evidence images when present. Snapshots are hidden by default. If an image is missing but its cutsheet manifest entry remains, the reviewer can rebuild it on demand from the original movie. Reconstruction verifies the movie file size and modification time against the run manifest, then checks the extracted frame's exact timestamp, PTS, and time base before atomically restoring the PNG. It does not rerun inference or modify Pass 1 artifacts or review decisions. If the cutsheet manifest entry itself is missing, individual reconstruction is not currently available.
 
 ## Non-goals
 
