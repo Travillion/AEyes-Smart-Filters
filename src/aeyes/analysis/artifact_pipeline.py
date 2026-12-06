@@ -19,10 +19,10 @@ from aeyes.analysis.artifacts import (
     WindowArtifact,
     write_window_artifact,
 )
-from aeyes.analysis.iterative_pipeline import IterativePipelineResult, WindowAnalysisResult, analyze_windows_iteratively
-from aeyes.analysis.response import AnalyzerResponseError
 from aeyes.analysis.cutsheet import write_window_cutsheet
+from aeyes.analysis.iterative_pipeline import IterativePipelineResult, WindowAnalysisResult, analyze_windows_iteratively
 from aeyes.analysis.iterative_protocol import AdditionalFrameProvider, IterativeAnalysisContext, IterativeAnalyzer
+from aeyes.analysis.response import AnalyzerResponseError
 from aeyes.analysis.windows import AnalysisWindow
 
 
@@ -122,7 +122,10 @@ class _RecordingAnalyzer:
                 interaction,
                 correction_attempts=(*interaction.correction_attempts, attempt),
             )
-            raise
+            raise AnalyzerResponseError(
+                "The response-correction request failed: "
+                f"{type(exc).__name__}: {exc}"
+            ) from exc
         if isinstance(corrected, str):
             corrected_raw = corrected
             try:
