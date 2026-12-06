@@ -319,5 +319,5 @@ def test_artifact_persists_original_and_corrected_response_attempt(tmp_path):
     assert interaction.parsed_response == corrected
     attempts = interaction.request["correction_attempts"]
     assert len(attempts) == 1
-    assert "unsupported fields: observations" in attempts[0]["validation_error"]
+    assert "missing fields: candidates" in attempts[0]["validation_error"]
     assert json.loads(attempts[0]["corrected_raw_response"]) == corrected
