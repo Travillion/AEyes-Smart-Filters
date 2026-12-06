@@ -187,3 +187,39 @@ def test_iterative_analyzer_reports_metadata_for_empty_model_content(monkeypatch
         match=r"empty assistant response.*done_reason=stop.*eval_count=4.*thinking_chars=18",
     ):
         analyzer.analyze(make_window(12), make_context(12))
+
+
+
+def test_iterative_analyzer_correction_reuses_same_images_and_reports_validation_error(monkeypatch):
+    analyzer = LocalOllamaIterativeAnalyzer()
+    captured = {}
+    monkeypatch.setattr(
+        "aeyes.analysis.ollama_iterative._encode_image",
+        lambda image, max_side, quality: f"encoded-{int(image[0, 0, 0])}",
+    )
+    corrected = json.dumps({"decision": "uncertain", "candidates": []})
+
+    def fake_request(method, path, payload=None):
+        captured["payload"] = payload
+        return {"message": {"content": corrected}}
+
+    monkeypatch.setattr(analyzer, "_request_json", fake_request)
+    original = json.dumps({"decision": "uncertain", "observations": []})
+    result = analyzer.correct_response(
+        make_window(),
+        make_context(),
+        original,
+        "Analyzer response contains unsupported fields: observations.",
+    )
+
+    payload = captured["payload"]
+    assert result == corrected
+    assert payload["messages"][1]["images"] == [
+        f"encoded-{index}" for index in range(16)
+    ]
+    prompt = payload["messages"][1]["content"]
+    assert "failed AEyes strict response validation" in prompt
+    assert "unsupported fields: observations" in prompt
+    assert original in prompt
+    assert "untrusted data" in prompt
+    assert "VALID FRAME INDEX RANGE: 0 through 15" in prompt
