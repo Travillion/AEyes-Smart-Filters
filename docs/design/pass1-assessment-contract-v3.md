@@ -127,12 +127,16 @@ Confidence is intentionally omitted. The distinction between `suspicious` and `q
 For every model turn:
 
 1. Python supplies an ordered assessment-target list and, optionally, a separate list of context-only images.
-2. `frame_index` refers only to the assessment-target list.
+2. `frame_index` refers only to the assessment-target list and is zero-based.
 3. Every assessment target must be represented exactly once; context-only images must not be assessed.
-4. Missing indices, duplicate indices, invalid indices, and malformed assessment records are validation failures.
-5. An extra out-of-range assessment must never shift, replace, or conceal a valid frame assessment.
+4. The preferred response has exactly the indices `0` through `N-1`, in input order, where `N` is the number of assessment targets.
+5. Python applies two narrow, deterministic safeguards for common off-by-one mistakes before strict validation:
+   - If the response contains every valid index `0` through `N-1` exactly once plus exactly one extra record at index `N`, Python may discard only that extra terminal record. This is permitted only when all real targets are already covered exactly once, no valid index is duplicated, and the extra index is exactly the target count. Record a diagnostic warning with the raw extra record.
+   - If the response contains exactly the sequence `1` through `N` once each, with no index `0` and no other indices, Python may normalize this unmistakable 1-based sequence to `0` through `N-1`. Record the normalization in diagnostics. Do not apply this to partial, mixed, duplicated, or otherwise ambiguous index sets.
+6. Any other missing, duplicate, negative, non-integer, boolean, or out-of-range index is a validation failure. Never shift individual indices, infer a missing assessment, or discard an extra record at any other index.
+7. After either permitted normalization, strict validation must confirm exact one-to-one coverage and input order.
 
-The current implementation tolerates some extra out-of-range entries when all real frames are covered. Whether v3 should reject all extras or preserve that narrowly bounded tolerance is an explicit compatibility decision, not something to change incidentally.
+These narrowly bounded cases prevent an isolated count/index confusion from failing a run while ensuring no real frame assessment is silently reassigned or lost. They are deterministic Python compatibility handling, not model-directed guessing.
 
 Python retains the mapping from each submitted index to its actual sampled-frame identity and timestamp. The model never supplies or invents timestamps.
 
@@ -252,12 +256,12 @@ The following decisions were confirmed during design review:
 4. **Format repair:** Permit one strictly format-only repair attempt with semantic preservation checks. Reject repairs that invent or alter visual judgments; fail safely and remain resumable if repair cannot succeed.
 5. **Finding granularity:** Each qualifying frame produces its own finding. Python may deterministically group uninterrupted qualifying frame findings into an event later, preserving each exact frame/timestamp and without model-inferred scene boundaries.
 
-The following details remain open for explicit specification before or during implementation:
+These remaining schema choices are also settled:
 
-6. **Out-of-range entries:** Reject every extra assessment index, or preserve the current narrow tolerance when all valid frames are covered exactly once?
-7. **Category changes:** The proposed rule is that the latest valid assessment is authoritative for the current state of that frame, while prior assessments remain in the audit trail. Confirm this through regression fixtures.
-8. **Reason length:** Set a modest maximum reason length to limit response bloat without stripping useful visual detail.
-9. **Ordering:** Require assessment records in input order, or accept any order and normalize in Python? Input order is preferred.
+6. **Out-of-range entries:** Apply only the two deterministic safeguards in section 5: discard a single terminal `N` record only when all `0..N-1` records are already present exactly once, or normalize a complete unambiguous `1..N` sequence. Reject all other malformed index sets.
+7. **Category changes:** The latest valid assessment is authoritative for the current state of that frame; earlier values remain in the audit history. Python never merges categories.
+8. **Reason length:** Maximum 300 characters. Overlong reasons fail validation and may use the single format-only repair attempt; Python must not truncate them silently.
+9. **Ordering:** Require assessments in the same order as the submitted assessment targets. Do not silently reorder model output.
 
 ## 12. Milestone 1 regression-fixture plan
 
@@ -268,18 +272,22 @@ Before changing runtime code, build fixtures for the following contract and stat
 - Valid response for clear, context-only, suspicious, and qualifying frames.
 - Missing top-level field, unsupported top-level field, malformed JSON, and non-object response.
 - Missing assessment, duplicate index, negative index, boolean index, non-integer index, and out-of-range index.
-- Missing/empty reason and wrong field types.
+- For 12 targets, accept a complete `0..11` response plus one terminal `12` record by discarding only the extra `12` with a warning; reject it if any valid index is missing or duplicated.
+- For 12 targets, normalize a complete `1..12` sequence to `0..11`; reject mixed, partial, or duplicate variants.
+- Reject other extra indices, including `13`, and reject ambiguous `0..10,12` coverage.
+- Missing/empty reason, wrong field types, and reasons longer than 300 characters.
 - Invalid assessment enum.
 - Missing category for suspicious or qualifying.
 - Non-null category on clear/context-only.
 - Invalid category, invalid subcategory, and subcategory without category.
-- Assessment order and exact coverage of the submitted frame list.
+- Assessment order and exact coverage of the submitted frame list; reject reordered responses.
 
 ### Evidence history
 
 - A later clear reassessment replaces the current suspicious state but preserves the earlier suspicious assessment in the audit history.
 - A later context-only reassessment replaces the current suspicious state but preserves the earlier suspicious assessment in the audit history.
 - A later qualifying assessment replaces the current suspicious state while preserving the earlier assessment in the audit history.
+- A later assessment with a different category becomes current for that frame; prior category remains only in audit history.
 - Reassessment does not change the frame's original timestamp, identity, or owning window; frames are reassessed only by their owner.
 - Duplicate frame timestamps or reindexed batches cannot cause evidence to be attributed to the wrong image.
 
