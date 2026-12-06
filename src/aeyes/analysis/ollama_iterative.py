@@ -72,6 +72,22 @@ assessment (exactly one of qualifying, suspicious, context_only, clear),
 category (an allowed category when relevant, otherwise null), and reason
 (a concise explanation of what is or is not visible in this frame).
 
+STRICT SUSPICIOUS-ASSESSMENT REQUIREMENTS (CRITICAL)
+Every frame_assessment with assessment="suspicious" MUST have category set to
+exactly one of: nudity, sexual_activity, violence, or gore. Never use null or
+omit category for a suspicious assessment, even when the evidence is
+inconclusive. The category identifies the plausible type of content being
+investigated; it does not mean the content is confirmed. Choose the best-fitting
+category supported by the visual indication. For example, uncertainty about
+whether anatomy is exposed is category="nudity". Every suspicious assessment
+must also have a non-empty reason explaining the specific ambiguity.
+A suspicious assessment in the primary region means the response MUST NOT use
+decision="complete". If useful additional sampling is available, use
+decision="request_more" and request new frames to investigate the suspicious
+evidence. If no sampling budget or request rounds remain, use
+decision="uncertain" and include the unresolved frame in candidates. Never
+return complete while a primary-region frame is suspicious.
+
 ASSESSMENT AND CATEGORY ARE DIFFERENT FIELDS (CRITICAL)
 The assessment describes certainty/status; the category describes the type of
 content. Never put a category name in assessment. The only valid assessment
