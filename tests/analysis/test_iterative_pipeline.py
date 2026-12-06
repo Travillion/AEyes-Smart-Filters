@@ -216,7 +216,7 @@ def test_alien_style_suspicious_assessment_requires_non_null_category():
 
     with pytest.raises(
         AnalyzerResponseError,
-        match="Suspicious assessment requires a category and reason",
+        match="Suspicious assessment requires a non-null category",
     ):
         analyze_windows_iteratively([window], analyzer, provider)
 
