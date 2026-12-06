@@ -18,7 +18,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 from ctypes import wintypes
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 import json
 import os
@@ -103,7 +103,7 @@ def write_report(path: Path, report: dict) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("media", type=Path, help="Local movie file")
-    parser.add_argument("--start", type=Decimal, default=Decimal("0"))
+    parser.add_argument("--start", type=Decimal, default=Decimal(0))
     parser.add_argument(
         "--end",
         type=Decimal,
@@ -111,8 +111,8 @@ def main() -> int:
         help="Exclusive end timestamp; defaults to the range needed for --max-windows",
     )
     parser.add_argument("--sample-rate", type=int, choices=(2, 4, 6, 12), default=2)
-    parser.add_argument("--window-seconds", type=Decimal, default=Decimal("12"))
-    parser.add_argument("--overlap-seconds", type=Decimal, default=Decimal("2"))
+    parser.add_argument("--window-seconds", type=Decimal, default=Decimal(12))
+    parser.add_argument("--overlap-seconds", type=Decimal, default=Decimal(2))
     parser.add_argument("--max-windows", type=int, default=200)
     parser.add_argument(
         "--max-images-per-batch",
@@ -156,7 +156,7 @@ def main() -> int:
     analysis_range = TimeRange(args.start, end)
     schedule = UniformFpsPolicy(args.sample_rate).build_schedule(analysis_range)
     output = args.output.expanduser().resolve()
-    started_at = datetime.now(timezone.utc).isoformat()
+    started_at = datetime.now(UTC).isoformat()
     started_clock = time.perf_counter()
     report = {
         "diagnostic": "pass1-selective-transfer-stress-v1",
@@ -270,7 +270,7 @@ def main() -> int:
             if report["processed_window_count"] == report["planned_window_count"]
             else "INCOMPLETE"
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - Persist unexpected diagnostic failures in the report.
         report["status"] = "ERROR"
         report["error"] = {
             "type": type(exc).__name__,
