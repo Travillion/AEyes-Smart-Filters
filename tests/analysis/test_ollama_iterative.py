@@ -185,4 +185,3 @@ def test_iterative_analyzer_can_request_targeted_ownership_correction(monkeypatc
     assert "move that evidence to observations" in prompt
     assert "Rejected response:" in prompt
     assert len(captured["payload"]["messages"][1]["images"]) == 12
-\n
