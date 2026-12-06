@@ -234,6 +234,13 @@ def analyze_windows_iteratively(
                             else corrected_response
                         )
                         suspicious = corrected_suspicious
+                        for item in corrected_suspicious:
+                            key = (item[1], item[2], item[4].timestamp)
+                            if all(
+                                (old[1], old[2], old[4].timestamp) != key
+                                for old in unresolved_suspicious
+                            ):
+                                unresolved_suspicious.append(item)
                     else:
                         # A bad model-generated request must not discard valid suspicious
                         # frame evidence. Re-parse the non-request outcome, then let AEyes
