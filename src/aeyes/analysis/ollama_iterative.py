@@ -297,8 +297,8 @@ class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
             "images are attached in this exact order.\n"
             f"VALID FRAME INDEX RANGE: 0 through {frame_count - 1}, inclusive. "
             "Frame 0 is the first image; "
-            f"frame {frame_count - 1} is the {frame_count}th and final image. "
-            f"There are {frame_count} images total; {frame_count} is the image count, "
+            f"frame {frame_count - 1} is the final image. "
+            f"Total image count: {frame_count}. That number is the image count, "
             "NOT a valid frame index. Never use that count as a frame index. "
             "Every frame reference must identify one of the supplied images.\n"
             + "\n".join(frame_lines)
