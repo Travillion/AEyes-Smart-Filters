@@ -53,7 +53,7 @@ The model is not asked to return a decision, sampling request, finding, candidat
 
 The response contains exactly one top-level field: `frame_assessments`.
 
-Each supplied image must have exactly one corresponding assessment, in submitted-image order. The index is zero-based and refers to the image position in the current submitted batch—not a movie timestamp or an index from a previous model turn.
+Each assessment-target image must have exactly one corresponding assessment, in submitted-target order. Context-only images may also be supplied to help interpret the sequence, but they are explicitly marked as non-target context and must not receive assessment records. `frame_index` is zero-based and refers only to the assessment-target list—not a movie timestamp, context-image position, or an index from a previous model turn.
 
 Proposed example:
 
@@ -126,9 +126,9 @@ Confidence is intentionally omitted. The distinction between `suspicious` and `q
 
 For every model turn:
 
-1. The model receives an ordered list of images.
-2. `frame_index` refers only to that exact list.
-3. Every supplied image must be represented exactly once.
+1. Python supplies an ordered assessment-target list and, optionally, a separate list of context-only images.
+2. `frame_index` refers only to the assessment-target list.
+3. Every assessment target must be represented exactly once; context-only images must not be assessed.
 4. Missing indices, duplicate indices, invalid indices, and malformed assessment records are validation failures.
 5. An extra out-of-range assessment must never shift, replace, or conceal a valid frame assessment.
 
@@ -190,14 +190,12 @@ This makes overlap a context/continuity mechanism, not shared evidence ownership
 
 ### 8.3 Derived result status
 
-The existing result concepts can remain as Python-derived statuses for compatibility:
+Python derives result status from the owning window's primary evidence and sampling state:
 
 - `request_more`: internal orchestration state only; never model-authored.
 - `complete`: no unresolved primary suspicious evidence remains.
 - `uncertain`: unresolved primary suspicious evidence remains after sampling is exhausted or cannot usefully proceed.
-- `defer`: at least one relevant handoff observation exists; primary findings and candidates may also be retained.
-
-The implementation should avoid treating these result labels as mutually exclusive evidence buckets. In particular, a deferred window can also contain primary findings and unresolved candidates.
+The `defer` status is no longer needed for overlap handling: successor-owned frames are assessed by the successor, not emitted as observations by the preceding window. Result statuses describe only the owning window's primary evidence and sampling state.
 
 ## 9. Sampling policy
 
