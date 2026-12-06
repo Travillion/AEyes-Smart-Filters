@@ -1,5 +1,9 @@
 import json
 from decimal import Decimal
+from fractions import Fraction
+from types import SimpleNamespace
+
+import numpy as np
 
 import pytest
 
@@ -22,6 +26,7 @@ from aeyes.analysis.review import (
     clear_review_decision,
     load_review_decisions,
     load_review_session,
+    rebuild_review_evidence,
     review_decisions_path,
     save_review_decision,
 )
@@ -60,13 +65,17 @@ def _observation(observation_id, timestamp, status=ObservationStatus.SUSPICIOUS)
     )
 
 
-def _make_run(tmp_path, observations=None, *, cutsheet=False):
+def _make_run(tmp_path, observations=None, *, cutsheet=False, movie_path=None):
     run_dir = tmp_path / "run"
     run_dir.mkdir()
+    source = movie_path or (tmp_path / "Test.mkv")
+    if not source.exists():
+        source.write_bytes(b"test movie source")
+    stat = source.stat()
     movie = MovieIdentity(
-        source_path="E:/Movies/Test.mkv",
-        file_size_bytes=123,
-        modified_time_ns=456,
+        source_path=str(source.resolve()),
+        file_size_bytes=stat.st_size,
+        modified_time_ns=stat.st_mtime_ns,
         fingerprint="sha256:test",
         duration_seconds=Decimal(60),
     )
@@ -230,6 +239,58 @@ def test_cutsheet_evidence_is_joined_by_observation_id(tmp_path):
     assert by_id["obs-early"].evidence_path == image_path
     assert by_id["obs-late"].evidence_path is None
 
+
+
+def test_missing_cutsheet_snapshot_can_be_rebuilt_from_verified_source_frame(
+    tmp_path, monkeypatch
+):
+    from PIL import Image
+    import aeyes.analysis.review as review_module
+
+    movie_path = tmp_path / "source.mkv"
+    movie_path.write_bytes(b"unchanged source movie")
+    run_dir = _make_run(tmp_path, movie_path=movie_path)
+    (run_dir / "cutsheet" / "frames").mkdir(parents=True)
+    (run_dir / "cutsheet" / "manifest.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "windows": [0],
+                "frames": [
+                    {
+                        "timestamp_seconds": "2.0",
+                        "window_index": 0,
+                        "pts": 50,
+                        "time_base_numerator": 1,
+                        "time_base_denominator": 25,
+                        "observation_ids": ["obs-early"],
+                        "image": "frames/obs-early.png",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    session = load_review_session(run_dir)
+    frame = SimpleNamespace(
+        timestamp=Decimal("2.0"),
+        pts=50,
+        time_base=Fraction(1, 25),
+        width=2,
+        height=2,
+        image=np.zeros((2, 2, 3), dtype=np.uint8),
+    )
+    monkeypatch.setattr(
+        review_module,
+        "iter_frames_at_timestamps",
+        lambda *args, **kwargs: iter((frame,)),
+    )
+
+    rebuilt = rebuild_review_evidence(session, "obs-early")
+
+    assert rebuilt.is_file()
+    with Image.open(rebuilt) as image:
+        assert image.size == (2, 2)
 
 def test_clearing_a_decision_returns_observation_to_unreviewed(tmp_path):
     session = load_review_session(_make_run(tmp_path))
