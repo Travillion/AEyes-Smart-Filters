@@ -881,3 +881,76 @@ def test_complete_response_rejects_nonempty_observations():
             primary_region_end=Decimal("15"),
             has_successor=False,
         )
+
+
+def _alien_630s_window_pair():
+    timestamps = (
+        "630.100", "631.100", "632.100", "633.100",
+        "634.100", "635.100", "636.100", "637.100",
+        "638.100", "639.100", "640.500", "641.516",
+    )
+    first = AnalysisWindow(
+        index=2036,
+        time_range=TimeRange(Decimal("630"), Decimal("642")),
+        frames=tuple(
+            make_frame(index, timestamp)
+            for index, timestamp in enumerate(timestamps)
+        ),
+    )
+    second = make_window(index=2037, start="640", end="652", frame_count=12)
+    return first, second
+
+
+def test_defer_response_rejects_observation_frame_index_outside_submitted_images():
+    first, _ = _alien_630s_window_pair()
+
+    with pytest.raises(
+        AnalyzerResponseError,
+        match=r"Deferred observation 0 frame index 12 is outside the supplied window",
+    ):
+        parse_iterative_analyzer_response(
+            {
+                "decision": "defer",
+                "observations": [
+                    {
+                        "reason": "A woman is visible in the hallway background.",
+                        "frame_indices": [12],
+                    }
+                ],
+            },
+            first,
+            primary_region_end=Decimal("640"),
+            has_successor=True,
+        )
+
+
+def test_alien_630s_complete_with_nonempty_observations_fails_without_recovery():
+    first, second = _alien_630s_window_pair()
+    response = {
+        "decision": "complete",
+        "frame_assessments": frame_assessments(12),
+        "findings": [],
+        "observations": [
+            {
+                "reason": (
+                    "A woman is visible in the background of the hallway shot, "
+                    "but no qualifying content is present."
+                ),
+                "frame_indices": [12],
+            }
+        ],
+    }
+    analyzer = SequenceAnalyzer([response])
+    provider = MappingFrameProvider({})
+
+    with pytest.raises(
+        AnalyzerResponseError,
+        match="observations.*omitted or an empty list",
+    ):
+        analyze_windows_iteratively([first, second], analyzer, provider)
+
+    # All 12 supplied frames were assessed as clear, so the existing
+    # suspicious-evidence fallback must not turn this malformed response
+    # into a completion or trigger additional sampling.
+    assert analyzer.frame_counts == [12]
+    assert provider.calls == []
