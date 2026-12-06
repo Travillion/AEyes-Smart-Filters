@@ -44,7 +44,7 @@ The v3 contract removes these duplicated responsibilities from the model respons
 - Primary-region and handoff ownership.
 - Additional-frame selection, deduplication, budget, and request-round limits.
 - Whether another model assessment is required.
-- Findings, review candidates, and deferred observations.
+- Findings and review candidates derived from primary-owned assessments.
 - Final Pass 1 decision/status and persisted artifacts.
 
 The model is not asked to return a decision, sampling request, finding, candidate, observation, start time, end time, or duration.
@@ -277,10 +277,10 @@ Before changing runtime code, build fixtures for the following contract and stat
 
 ### Evidence history
 
-- Suspicious evidence survives a later clear reassessment.
-- Suspicious evidence survives a later context-only reassessment.
-- New qualifying evidence is retained without losing unrelated suspicious evidence.
-- A suspicious frame can be reassessed with new context without changing its original timestamp or identity.
+- A later clear reassessment replaces the current suspicious state but preserves the earlier suspicious assessment in the audit history.
+- A later context-only reassessment replaces the current suspicious state but preserves the earlier suspicious assessment in the audit history.
+- A later qualifying assessment replaces the current suspicious state while preserving the earlier assessment in the audit history.
+- Reassessment does not change the frame's original timestamp, identity, or owning window; frames are reassessed only by their owner.
 - Duplicate frame timestamps or reindexed batches cannot cause evidence to be attributed to the wrong image.
 
 ### Python-owned sampling
