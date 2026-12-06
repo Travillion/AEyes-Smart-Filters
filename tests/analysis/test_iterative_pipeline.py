@@ -418,7 +418,7 @@ def test_follow_up_sampling_spreads_requests_across_suspicious_timeline():
         for i, target in enumerate(targets)
     })
 
-    result = analyze_windows_iteratively([window], analyzer, provider)
+    analyze_windows_iteratively([window], analyzer, provider)
 
     actual = [call.timestamp for call in provider.calls]
     assert len(actual) == 4
