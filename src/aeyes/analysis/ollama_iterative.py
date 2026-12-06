@@ -353,16 +353,16 @@ class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
         validation_error: Exception,
     ) -> str:
         """Ask the model once to correct a response that violates frame ownership."""
-        frame_lines = "\\n".join(
+        frame_lines = "\n".join(
             f"- Frame {index}: timestamp {frame.timestamp} seconds"
             for index, frame in enumerate(window.frames)
         )
         correction_prompt = (
             "Your previous JSON response was rejected by the evidence-ownership "
-            "validator. Correct the response and return one complete JSON object.\\n\\n"
-            f"Validation error: {validation_error}\\n"
-            f"Primary region: [{window.start}, {context.primary_region_end}) seconds.\\n"
-            f"Handoff region: [{context.primary_region_end}, {window.end}) seconds.\\n"
+            "validator. Correct the response and return one complete JSON object.\n\n"
+            f"Validation error: {validation_error}\n"
+            f"Primary region: [{window.start}, {context.primary_region_end}) seconds.\n"
+            f"Handoff region: [{context.primary_region_end}, {window.end}) seconds.\n"
             "Findings and uncertain candidates may cite only primary-region frames. "
             "Deferred observations may cite only handoff-region frames. Never move, "
             "reinterpret, or invent timestamps; use only the supplied frame indices. "
@@ -370,9 +370,9 @@ class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
             "belongs to the handoff region, move that evidence to observations and "
             "use decision=defer; do not discard valid primary findings. If a finding "
             "mixes both regions, split it by frame ownership. Keep all required "
-            "frame_assessments.\\n\\n"
-            f"Supplied frames in exact order:\\n{frame_lines}\\n\\n"
-            f"Rejected response:\\n{original_response}\\n\\n"
+            "frame_assessments.\n\n"
+            f"Supplied frames in exact order:\n{frame_lines}\n\n"
+            f"Rejected response:\n{original_response}\n\n"
             "Return corrected JSON only."
         )
         encoded_images = [
@@ -407,4 +407,3 @@ class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
                 "Ollama returned an empty response during evidence-ownership correction."
             )
         return content
-\n
