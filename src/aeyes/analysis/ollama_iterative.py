@@ -344,3 +344,67 @@ class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
                 + "."
             )
         return content
+
+    def repair_invalid_response(
+        self,
+        window: AnalysisWindow,
+        context: IterativeAnalysisContext,
+        original_response: str,
+        validation_error: Exception,
+    ) -> str:
+        """Ask the model once to correct a response that violates frame ownership."""
+        frame_lines = "\\n".join(
+            f"- Frame {index}: timestamp {frame.timestamp} seconds"
+            for index, frame in enumerate(window.frames)
+        )
+        correction_prompt = (
+            "Your previous JSON response was rejected by the evidence-ownership "
+            "validator. Correct the response and return one complete JSON object.\\n\\n"
+            f"Validation error: {validation_error}\\n"
+            f"Primary region: [{window.start}, {context.primary_region_end}) seconds.\\n"
+            f"Handoff region: [{context.primary_region_end}, {window.end}) seconds.\\n"
+            "Findings and uncertain candidates may cite only primary-region frames. "
+            "Deferred observations may cite only handoff-region frames. Never move, "
+            "reinterpret, or invent timestamps; use only the supplied frame indices. "
+            "Preserve all valid assessments and findings. If evidence in a finding "
+            "belongs to the handoff region, move that evidence to observations and "
+            "use decision=defer; do not discard valid primary findings. If a finding "
+            "mixes both regions, split it by frame ownership. Keep all required "
+            "frame_assessments.\\n\\n"
+            f"Supplied frames in exact order:\\n{frame_lines}\\n\\n"
+            f"Rejected response:\\n{original_response}\\n\\n"
+            "Return corrected JSON only."
+        )
+        encoded_images = [
+            _encode_image(frame.image, self.image_max_side, self.jpeg_quality)
+            for frame in window.frames
+        ]
+        payload = {
+            "model": self.model,
+            "stream": False,
+            "format": "json",
+            "think": False,
+            "keep_alive": "10m",
+            "options": {"temperature": 0},
+            "messages": [
+                {"role": "system", "content": ITERATIVE_SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": correction_prompt,
+                    "images": encoded_images,
+                },
+            ],
+        }
+        response = self._request_json("POST", "/api/chat", payload)
+        try:
+            content = response["message"]["content"]
+        except (KeyError, TypeError) as exc:
+            raise LocalOllamaError(
+                "Ollama returned an unexpected response during evidence-ownership correction."
+            ) from exc
+        if not isinstance(content, str) or not content.strip():
+            raise LocalOllamaError(
+                "Ollama returned an empty response during evidence-ownership correction."
+            )
+        return content
+\n
