@@ -74,7 +74,7 @@ def test_iterative_analyzer_sends_all_accumulated_frames_in_exact_order(monkeypa
     assert "Additional-image budget remaining: 0" in prompt
     assert "Frame 15: timestamp 7.5 seconds" in prompt
     assert "VALID FRAME INDEX RANGE: 0 through 15, inclusive." in prompt
-    assert "There are 16 images total; 16 is the image count, NOT a valid frame index." in prompt
+    assert "Total image count: 16. That number is the image count, NOT a valid frame index." in prompt
     assert "Assess all accumulated images together" in " ".join(prompt.split())
     from aeyes.analysis.ollama_iterative import ITERATIVE_SYSTEM_PROMPT
     assert "Never infer a start time, end time, duration" in ITERATIVE_SYSTEM_PROMPT
@@ -123,8 +123,8 @@ def test_iterative_analyzer_prompt_uses_only_index_zero_for_one_image(monkeypatc
 
     prompt = captured["payload"]["messages"][1]["content"]
     assert "VALID FRAME INDEX RANGE: 0 through 0, inclusive." in prompt
-    assert "Frame 0 is the first image; frame 0 is the 1th and final image." in prompt
-    assert "There are 1 images total; 1 is the image count, NOT a valid frame index." in prompt
+    assert "Frame 0 is the first image; frame 0 is the final image." in prompt
+    assert "Total image count: 1. That number is the image count, NOT a valid frame index." in prompt
     assert "Frame 1: timestamp" not in prompt
 
 
