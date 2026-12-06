@@ -1021,3 +1021,77 @@ def test_defer_response_rejects_explicit_null_observation_category():
             primary_region_end=Decimal(640),
             has_successor=True,
         )
+
+
+
+class CorrectingSequenceAnalyzer(SequenceAnalyzer):
+    def __init__(self, responses, corrected_response):
+        super().__init__(responses)
+        self.corrected_response = corrected_response
+        self.correction_calls = []
+
+    def correct_response(self, window, context, original_response, validation_error):
+        self.correction_calls.append(
+            (len(window.frames), context, original_response, str(validation_error))
+        )
+        return self.corrected_response
+
+
+def test_invalid_uncertain_observations_get_one_correction_without_resampling():
+    window = make_window()
+    original = {
+        "decision": "uncertain",
+        "candidates": [{
+            "category": "nudity",
+            "reason": "Possible exposure is unclear.",
+            "frame_indices": [0],
+        }],
+        # Observations belong only to a defer response.
+        "observations": [{
+            "reason": "Possible content in the handoff region.",
+            "frame_indices": [11],
+        }],
+    }
+    corrected = {
+        "decision": "uncertain",
+        "candidates": [{
+            "category": "nudity",
+            "reason": "Possible exposure is unclear.",
+            "frame_indices": [0],
+        }],
+    }
+    analyzer = CorrectingSequenceAnalyzer([original], corrected)
+    provider = MappingFrameProvider({})
+
+    result = analyze_windows_iteratively(
+        [window, make_window(index=1, start="12", end="27", frame_count=12)],
+        analyzer,
+        provider,
+    )
+
+    assert len(analyzer.correction_calls) == 1
+    frame_count, context, sent_original, error = analyzer.correction_calls[0]
+    assert frame_count == 12
+    assert context.primary_region_end == Decimal(12)
+    assert sent_original == original
+    assert "observations" in error
+    assert analyzer.frame_counts == [12, 12]
+    assert provider.calls == []
+    assert result.windows[0].response.decision is AnalysisDecision.UNCERTAIN
+    assert len(result.windows[0].response.candidates) == 1
+
+
+def test_invalid_correction_fails_after_exactly_one_attempt():
+    window = make_window()
+    original = {"decision": "uncertain", "observations": []}
+    corrected = {"decision": "uncertain"}  # Still missing required candidates.
+    analyzer = CorrectingSequenceAnalyzer([original], corrected)
+
+    with pytest.raises(
+        AnalyzerResponseError,
+        match="single response-correction attempt also failed strict validation",
+    ):
+        analyze_windows_iteratively([window], analyzer, MappingFrameProvider({}))
+
+    assert len(analyzer.correction_calls) == 1
+    assert analyzer.frame_counts == [12]
