@@ -10,6 +10,7 @@ import pytest
 from aeyes.analysis.iterative_protocol import IterativeAnalysisContext
 from aeyes.analysis.ollama import LocalOllamaError
 from aeyes.analysis.ollama_iterative import (
+    CORRECTION_RESPONSE_CONTRACT,
     MAX_ITERATIVE_IMAGES,
     LocalOllamaIterativeAnalyzer,
 )
@@ -226,3 +227,10 @@ def test_iterative_analyzer_correction_reuses_same_images_and_reports_validation
     assert original in prompt
     assert "untrusted data" in prompt
     assert "VALID FRAME INDEX RANGE: 0 through 15" in prompt
+    assert CORRECTION_RESPONSE_CONTRACT in prompt
+    assert '"findings":[]' in CORRECTION_RESPONSE_CONTRACT.replace(" ", "")
+    assert '"decision":"uncertain"' in CORRECTION_RESPONSE_CONTRACT.replace(" ", "")
+    assert '"decision":"request_more"' in CORRECTION_RESPONSE_CONTRACT.replace(" ", "")
+    assert '"decision":"defer"' in CORRECTION_RESPONSE_CONTRACT.replace(" ", "")
+    assert "A texture, shadow" in CORRECTION_RESPONSE_CONTRACT
+    assert "Do not put candidates, requests, or non-empty observations in a complete response." in CORRECTION_RESPONSE_CONTRACT
