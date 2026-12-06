@@ -98,10 +98,14 @@ class ChildProcessMonitor:
     SYNCHRONIZE = 0x00100000
     WAIT_OBJECT_0 = 0
 
-    def __init__(self, started_clock: float, sample_interval: float = 0.2) -> None:
+    def __init__(
+        self, started_clock: float, log_path: Path, sample_interval: float = 0.2
+    ) -> None:
         import threading
 
         self._started_clock = started_clock
+        self._log_path = log_path
+        self._log_file = None
         self._sample_interval = sample_interval
         self._kernel32 = ctypes.WinDLL("Kernel32.dll")
         self._psapi = ctypes.WinDLL("Psapi.dll")
@@ -139,6 +143,19 @@ class ChildProcessMonitor:
         ticks = (value.dwHighDateTime << 32) | value.dwLowDateTime
         return ticks / 10_000_000
 
+    def _write_event(self, event: str, entry: dict) -> None:
+        if self._log_file is None:
+            return
+        record = {
+            key: value
+            for key, value in entry.items()
+            if key not in {"handle", "_started_clock"}
+        }
+        record["event"] = event
+        record["elapsed_seconds"] = round(time.perf_counter() - self._started_clock, 3)
+        self._log_file.write(json.dumps(record, ensure_ascii=False) + "\\n")
+        self._log_file.flush()
+
     def _sample(self, entry: dict) -> None:
         handle = entry["handle"]
         counters = PROCESS_MEMORY_COUNTERS_EX()
@@ -156,6 +173,7 @@ class ChildProcessMonitor:
             entry["peak_pagefile_usage_bytes"] = max(
                 entry["peak_pagefile_usage_bytes"], int(counters.PeakPagefileUsage)
             )
+            self._write_event("sample", entry)
 
         creation, exit_time, kernel, user = FILETIME(), FILETIME(), FILETIME(), FILETIME()
         if self._get_times(
@@ -174,6 +192,7 @@ class ChildProcessMonitor:
             entry["duration_seconds"] = round(
                 time.perf_counter() - entry["_started_clock"], 3
             )
+            self._write_event("exited", entry)
             self._close_handle(handle)
             entry["handle"] = None
 
@@ -208,6 +227,7 @@ class ChildProcessMonitor:
         }
         with self._lock:
             self._entries.append(entry)
+            self._write_event("started", entry)
             if handle:
                 self._sample(entry)
 
@@ -221,6 +241,8 @@ class ChildProcessMonitor:
     def start(self) -> None:
         import threading
 
+        self._log_path.parent.mkdir(parents=True, exist_ok=True)
+        self._log_file = self._log_path.open("w", encoding="utf-8")
         self._thread = threading.Thread(
             target=self._run, name="aeyes-child-process-monitor", daemon=True
         )
@@ -247,8 +269,12 @@ class ChildProcessMonitor:
                     self._sample(entry)
                     if entry["handle"]:
                         entry["status"] = "running_at_diagnostic_end"
+                        self._write_event("still_running_at_diagnostic_end", entry)
                         self._close_handle(entry["handle"])
                         entry["handle"] = None
+        if self._log_file is not None:
+            self._log_file.close()
+            self._log_file = None
         if self._original_popen is not None:
             subprocess.Popen = self._original_popen
 
@@ -388,12 +414,13 @@ def main() -> int:
         "memory_checkpoints": [],
         "child_processes": [],
         "child_process_summary": None,
+        "child_process_log": str(output.with_name(f"{output.stem}.children.jsonl")),
         "windows": [],
         "error": None,
     }
     write_report(output, report)
 
-    monitor = ChildProcessMonitor(started_clock)
+    monitor = ChildProcessMonitor(started_clock, output.with_name(f"{output.stem}.children.jsonl"))
     try:
         monitor.start()
         baseline_memory = process_memory()
