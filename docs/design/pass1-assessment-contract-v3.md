@@ -12,7 +12,7 @@ The central rule is:
 
 > The model interprets images. Python manages evidence and the analysis workflow.
 
-This is a design proposal. It does not change the current runtime behavior, parser, prompts, artifacts, or existing Alien run.
+This is the approved v3 design specification. The companion prompt document defines the v3 system and user prompt templates. Production runtime behavior, parser, and existing artifacts remain unchanged until the separately tested implementation milestone; the existing Alien run is not modified.
 
 ## 2. Problems in the current contract
 
@@ -258,7 +258,19 @@ Python must not guess a category from a reason, invent a missing frame/category 
 
 ### Malformed-response policy
 
-There are no model-directed correction, repair, or retry attempts for malformed or invalid responses. Python validates the initial response exactly once. If it fails parsing or contract validation, the window fails safely and remains resumable; Python must not ask the model to regenerate, reinterpret, or repair the response. Preserve the raw model response and precise validation diagnostics so the failure can be investigated. A resumed run may retry the window as part of normal resumable execution, but that is a fresh assessment attempt—not a corrective follow-up based on the malformed response.
+### Independent retry policy
+
+A malformed or contract-invalid model response receives at most one independent re-analysis attempt. This is not a correction or repair request.
+
+1. Preserve the first raw response and its precise parse/validation diagnostics.
+2. Submit the exact same ordered assessment-target images, context images, frame IDs, system prompt, and user prompt again in a fresh model interaction. Do not include the first response, its validation errors, or any indication that the previous attempt failed.
+3. Apply the identical strict parser and validator to the second response. Do not relax validation, normalize identifiers, infer missing assessments, or reconcile the two responses.
+4. If the second response is valid, use it as the window's accepted assessment provisionally and set `manual_review_required` to true. The window must remain visibly flagged until a human reviews the accepted retry.
+5. If the second response is also invalid, fail the window safely and leave it resumable. Do not make a third model attempt.
+
+The retry applies only to parsing or contract-validation failures. Transport failures, timeouts, and infrastructure errors remain governed by their separate operational retry policies. A normal resume after a failed window is a new run-resumption operation, not an additional in-request model retry.
+
+Persist both raw responses and both sets of diagnostics. Record `retry_triggered`, `retry_succeeded`, `initial_error_class`, `retry_error_class`, `manual_review_required`, and `manual_review_status` (`pending`, `approved`, or `rejected`). Do not add `attempt_count`: with a single bounded retry it duplicates `retry_triggered` without adding information.
 
 ## 11. Decisions and remaining design details
 
@@ -267,7 +279,7 @@ The following decisions were confirmed during design review:
 1. **Confidence:** Omit numerical confidence. `suspicious` and `qualifying` are the meaningful evidence classes; do not preserve a misleading or uncalibrated confidence field in the result model.
 2. **Overlap ownership:** Defer ownership. Every frame has one owning window. A successor-owned overlap frame may be supplied to the preceding window only as context, never as an assessment target or evidence output. The successor assesses it in its primary region.
 3. **Suspicion resolution:** Suspicion is not sticky as a current decision. A later valid reassessment of the same owned frame replaces the current assessment; earlier assessments remain in the audit history. A later frame record with an empty category-assessment array can resolve prior suspicion.
-4. **Malformed responses:** Do not attempt model-directed correction or repair. Reject invalid output, preserve diagnostics, and leave the window resumable.
+4. **Malformed responses:** Permit one independent fresh analysis of the exact same evidence and prompt after a parse/contract-validation failure. Never tell the model about the failure or provide its previous response. Apply the same strict validator. A valid retry is provisionally accepted but requires manual review; a second invalid response fails the window and remains resumable. Preserve both responses and diagnostics.
 5. **Finding granularity:** Each qualifying frame produces its own finding. Python may deterministically group uninterrupted qualifying frame findings into an event later, preserving each exact frame/timestamp and without model-inferred scene boundaries.
 
 These remaining schema choices are also settled:
@@ -331,14 +343,17 @@ Before changing runtime code, build fixtures for the following contract and stat
 
 ### Failure and recovery
 
-- Malformed model output is retained in diagnostics.
+- Malformed model output and validation diagnostics are retained.
+- A parse/contract-validation failure triggers exactly one independent re-analysis using the identical prompt and evidence, without exposing the prior failure to the model.
+- The second response is subjected to the same strict validation; no repair, normalization, guessing, merging, or reconciliation is permitted.
+- A valid second response is provisionally accepted and flagged for manual review; an invalid second response fails the window and leaves it resumable.
+- Persist both raw responses, both validation outcomes, retry classification fields, and manual-review status. Do not persist a redundant `attempt_count` field.
 - A failed window remains resumable without losing completed windows or evidence artifacts.
-- No corrective model request is made after malformed output; raw response and validation diagnostics are retained, and the window remains resumable.
 - One window cannot emit findings/candidates for frames owned by its successor.
 - The parser never guesses categories, repairs model output, or reassigns evidence to make a response pass.
 
 ## 13. Implementation boundary for Milestone 2
 
-Implementation may begin after the remaining schema details in section 11 are resolved and the revised regression fixtures are agreed.
+Implementation may begin after the contract and companion v3 prompt templates are approved and the revised regression fixtures are agreed.
 
-Milestone 2 should introduce the new validated assessment model and Python-owned orchestration behind focused tests. The current protocol should remain available until the replacement passes contract tests and a targeted runtime test. The Pass 1 review interface remains a false-positive elimination tool. EDL generation remains downstream of Pass 2 scene refinement and is outside this redesign.
+Milestone 2 should introduce the new validated assessment model, activate the v3 system/user prompts, and implement Python-owned orchestration behind focused tests. The production v2 prompt/parser pairing must remain intact until the v3 prompt and parser are switched together; do not deploy the v3 prompt against the v2 parser. The current protocol should remain available until the replacement passes contract tests and a targeted runtime test. The Pass 1 review interface remains a false-positive elimination tool. EDL generation remains downstream of Pass 2 scene refinement and is outside this redesign.
