@@ -21,7 +21,7 @@ The current model response combines two overlapping representations:
 - `frame_assessments`: a classification and explanation for each supplied image.
 - Decision-specific fields: `findings`, `candidates`, `requests`, and `observations`.
 
-The model must keep these representations consistent while also selecting a workflow decision, choosing timestamps, respecting sampling limits, and observing primary/handoff ownership. The parser primarily validates the decision-specific fields, while the pipeline separately inspects frame assessments. The correction prompt adds another schema description and can ask for a decision that is no longer available at the current request round.
+The model must keep these representations consistent while also selecting a workflow decision, choosing timestamps, respecting sampling limits, and observing primary/handoff ownership. The parser primarily validates the decision-specific fields, while the pipeline separately inspects frame assessments. The existing correction prompt adds another schema description and can ask for a decision that is no longer available at the current request round.
 
 The v3 contract removes these duplicated responsibilities from the model response.
 
@@ -129,24 +129,18 @@ Each category assessment has exactly three fields:
 
 The taxonomy's detailed content definitions and distinctions remain part of classification guidance, but there are no taxonomy subcategories. Numerical confidence is omitted because it would imply calibration that has not been demonstrated and add another failure point.
 
-## 5. Frame coverage and indexing invariants
+## 5. Frame identity and coverage invariants
 
 For every model turn:
 
-1. Python supplies an ordered assessment-target list and, optionally, a separately identified list of context images.
-2. The model may inspect context images for temporal or visual understanding, but only assessment targets are assessed and receive frame records.
-3. `frame_index` refers only to the assessment-target list and is zero-based.
-4. Every assessment target must be represented exactly once; context images are outside the target index sequence.
-5. The preferred response has exactly the indices `0` through `N-1`, in input order, where `N` is the number of assessment targets.
-6. Python applies two narrow, deterministic safeguards for common off-by-one mistakes before strict validation:
-   - If the response contains every valid index `0` through `N-1` exactly once plus exactly one extra record at index `N`, Python may discard only that extra terminal record. This is permitted only when all real targets are already covered exactly once, no valid index is duplicated, and the extra index is exactly the target count. Record a diagnostic warning with the raw extra record.
-   - If the response contains exactly the sequence `1` through `N` once each, with no index `0` and no other indices, Python may normalize this unmistakable 1-based sequence to `0` through `N-1`. Record the normalization in diagnostics. Do not apply this to partial, mixed, duplicated, or otherwise ambiguous index sets.
-7. Any other missing, duplicate, negative, non-integer, boolean, or out-of-range index is a validation failure. Never shift individual indices, infer a missing assessment, or discard an extra record at any other index.
-8. After either permitted normalization, strict validation must confirm exact one-to-one coverage and input order.
+1. Python assigns a unique opaque string `frame_id` to each assessment-target image before submission. IDs are stable for that sampled-frame identity across reassessments and are not derived from timestamps or list positions.
+2. Python supplies the ordered target IDs alongside the corresponding images. Context images are identified separately and are not assessment targets; they do not receive assessment records in that turn.
+3. The model must echo each supplied target ID exactly as given. It must not create, alter, normalize, or infer IDs. IDs should be short, visually distinct strings (for example, `F001`) to reduce transcription mistakes.
+4. Every assessment target must be represented exactly once, in the same order as the submitted target IDs.
+5. Missing IDs, duplicate IDs, unknown IDs, malformed IDs, extra records, or reordered records are validation failures. No ID is shifted, normalized, substituted, or silently discarded.
+6. Python resolves each accepted ID through its own manifest to the authoritative sampled-frame identity, timestamp, and owning window. The model never supplies or determines timestamps.
 
-These narrowly bounded cases prevent an isolated count/index confusion from failing a run while ensuring no real frame assessment is silently reassigned or lost. They are deterministic Python compatibility handling, not model-directed guessing.
-
-Python retains the mapping from each submitted index to its actual sampled-frame identity and timestamp. The model never supplies or invents timestamps.
+Because IDs are explicit opaque identifiers rather than numeric positions, there are no zero-based/one-based conventions, terminal-N exceptions, or off-by-one normalization safeguards. A response either covers the exact submitted target IDs in order or fails validation.
 
 ## 6. Temporal reasoning and frame-level evidence
 
@@ -260,7 +254,7 @@ A response must fail validation for:
 - Empty or non-string reasons, or reasons longer than 300 characters.
 - Frame references that do not map to the exact submitted image list.
 
-Python must not guess a category from a reason, invent a missing frame/category assessment, remap an invalid index, or silently discard valid suspicious evidence.
+Python must not guess a category from a reason, invent a missing frame/category assessment, remap an invalid frame ID, or silently discard valid suspicious evidence.
 
 ### Response repair policy
 
