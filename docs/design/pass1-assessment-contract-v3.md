@@ -133,15 +133,16 @@ The taxonomy's detailed content definitions and distinctions remain part of clas
 
 For every model turn:
 
-1. Python supplies an ordered assessment-target list and, optionally, a separate list of context-only images.
-2. `frame_index` refers only to the assessment-target list and is zero-based.
-3. Every assessment target must be represented exactly once; context-only images must not be assessed.
-4. The preferred response has exactly the indices `0` through `N-1`, in input order, where `N` is the number of assessment targets.
-5. Python applies two narrow, deterministic safeguards for common off-by-one mistakes before strict validation:
+1. Python supplies an ordered assessment-target list and, optionally, a separately identified list of context images.
+2. The model may inspect context images for temporal or visual understanding, but only assessment targets are assessed and receive frame records.
+3. `frame_index` refers only to the assessment-target list and is zero-based.
+4. Every assessment target must be represented exactly once; context images are outside the target index sequence.
+5. The preferred response has exactly the indices `0` through `N-1`, in input order, where `N` is the number of assessment targets.
+6. Python applies two narrow, deterministic safeguards for common off-by-one mistakes before strict validation:
    - If the response contains every valid index `0` through `N-1` exactly once plus exactly one extra record at index `N`, Python may discard only that extra terminal record. This is permitted only when all real targets are already covered exactly once, no valid index is duplicated, and the extra index is exactly the target count. Record a diagnostic warning with the raw extra record.
    - If the response contains exactly the sequence `1` through `N` once each, with no index `0` and no other indices, Python may normalize this unmistakable 1-based sequence to `0` through `N-1`. Record the normalization in diagnostics. Do not apply this to partial, mixed, duplicated, or otherwise ambiguous index sets.
-6. Any other missing, duplicate, negative, non-integer, boolean, or out-of-range index is a validation failure. Never shift individual indices, infer a missing assessment, or discard an extra record at any other index.
-7. After either permitted normalization, strict validation must confirm exact one-to-one coverage and input order.
+7. Any other missing, duplicate, negative, non-integer, boolean, or out-of-range index is a validation failure. Never shift individual indices, infer a missing assessment, or discard an extra record at any other index.
+8. After either permitted normalization, strict validation must confirm exact one-to-one coverage and input order.
 
 These narrowly bounded cases prevent an isolated count/index confusion from failing a run while ensuring no real frame assessment is silently reassigned or lost. They are deterministic Python compatibility handling, not model-directed guessing.
 
