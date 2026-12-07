@@ -126,7 +126,7 @@ Each category assessment has exactly three fields:
 - No negative assessment entries, frame-level status, frame-level category, frame-level reason, subcategory field, or numerical confidence field are emitted.
 - No category may be inferred by Python from free-text reasoning.
 
-The official taxonomy retains its subcategories as classification guidance. Removing subcategory identifiers from the model response does not remove or change those taxonomy definitions. Numerical confidence is omitted because it would imply calibration that has not been demonstrated and add another failure point.
+The official taxonomy's nudity subcategories remain part of classification guidance. Removing subcategory identifiers from the model response does not remove or change those taxonomy definitions. Numerical confidence is omitted because it would imply calibration that has not been demonstrated and add another failure point.
 
 ## 5. Frame coverage and indexing invariants
 
@@ -270,7 +270,7 @@ These remaining schema choices are also settled:
 9. **Ordering:** Require frame records in the same order as the submitted assessment targets. Do not silently reorder model output.
 10. **Nested assessments:** Each target frame has one frame record containing zero or more category assessments. No frame-level status, category, or reason is emitted; an empty category-assessment array means clear.
 11. **Category uniqueness:** Each category appears at most once per frame. Multiple subjects or instances are summarized in one reason rather than emitted as repeated entries.
-12. **No model subcategories:** The model response contains no subcategory field. The official taxonomy's subcategories remain part of classification guidance, but applicable details are described in the reason.
+12. **No model subcategories:** The model response contains no subcategory field. The official taxonomy's nudity subcategories remain part of classification guidance, but applicable details are described in the reason.
 
 ## 12. Milestone 1 regression-fixture plan
 
@@ -278,9 +278,9 @@ Before changing runtime code, build fixtures for the following contract and stat
 
 ### Schema and frame coverage
 
-- Valid response for clear, context-only, suspicious, and qualifying frames.
+- Valid response for frames with empty, single-entry, and multiple-entry category-assessment arrays.
 - Missing top-level field, unsupported top-level field, malformed JSON, and non-object response.
-- Missing assessment, duplicate index, negative index, boolean index, non-integer index, and out-of-range index.
+- Missing frame record, duplicate index, negative index, boolean index, non-integer index, and out-of-range index.
 - For 12 targets, accept a complete `0..11` response plus one terminal `12` record by discarding only the extra `12` with a warning; reject it if any valid index is missing or duplicated.
 - For 12 targets, normalize a complete `1..12` sequence to `0..11`; reject mixed, partial, or duplicate variants.
 - Reject other extra indices, including `13`, and reject ambiguous `0..10,12` coverage.
@@ -294,7 +294,6 @@ Before changing runtime code, build fixtures for the following contract and stat
 
 ### Evidence history
 
-- A later empty category-assessment array replaces the current suspicious state but preserves the earlier suspicious assessment in the audit history.
 - A later empty category-assessment array replaces the current suspicious state but preserves the earlier suspicious assessment in the audit history.
 - A later qualifying assessment replaces the current suspicious state while preserving the earlier assessment in the audit history.
 - A later assessment with a different category becomes current for that frame; prior category remains only in audit history.
