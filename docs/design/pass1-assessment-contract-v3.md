@@ -31,10 +31,12 @@ The v3 contract removes these duplicated responsibilities from the model respons
 
 - Inspecting every supplied image.
 - Interpreting the ordered sequence to clarify what is visible.
-- Assessing each frame independently for the supported content categories.
-- Distinguishing qualifying, suspicious, context-only, and clear frames.
-- Giving a concise, frame-specific explanation.
-- Identifying category and, when applicable, subcategory.
+- Assessing each target frame independently for each supported content category.
+- Returning zero or more positive/suspicious category assessments for each target frame.
+- Giving a concise, frame- and category-specific explanation.
+- Describing multiple subjects, instances, or applicable nudity details together in the reason when relevant.
+
+The model does not return explicit negative assessments. An empty category-assessment list means the frame contains no plausible indication of any supported category.
 
 ### Python owns
 
@@ -53,74 +55,78 @@ The model is not asked to return a decision, sampling request, finding, candidat
 
 The response contains exactly one top-level field: `frame_assessments`.
 
-Each assessment-target image must have exactly one corresponding assessment, in submitted-target order. Context-only images may also be supplied to help interpret the sequence, but they are explicitly marked as non-target context and must not receive assessment records. `frame_index` is zero-based and refers only to the assessment-target list—not a movie timestamp, context-image position, or an index from a previous model turn.
+Each assessment-target image must have exactly one corresponding frame record, in submitted-target order. Each record contains its zero-based `frame_index` and a `category_assessments` array. Context-only images may also be supplied to help interpret the sequence, but they are explicitly marked as non-target context and must not receive frame records. `frame_index` refers only to the assessment-target list—not a movie timestamp, context-image position, or an index from a previous model turn.
+
+A frame record with an empty `category_assessments` array is clear: there is no plausible indication of any supported category in that frame. The model does not emit explicit negative/clear entries. Each array entry represents one positive or suspicious category assessment.
 
 Proposed example:
 
 ```json
 {
   "frame_assessments": [
-    {
-      "frame_index": 0,
-      "assessment": "clear",
-      "category": null,
-      "reason": "No relevant content is visible in this frame."
-    },
+    { "frame_index": 0, "category_assessments": [] },
     {
       "frame_index": 1,
-      "assessment": "suspicious",
-      "category": "nudity",
-      "reason": "Possible exposed anatomy is partly obscured, so the frame is inconclusive."
+      "category_assessments": [
+        {
+          "category": "nudity",
+          "assessment": "suspicious",
+          "reason": "Possible exposed anatomy is partly obscured."
+        }
+      ]
     },
     {
       "frame_index": 2,
-      "assessment": "qualifying",
-      "category": "gore",
-      "reason": "Graphic blood and exposed tissue are clearly visible."
+      "category_assessments": [
+        {
+          "category": "violence",
+          "assessment": "qualifying",
+          "reason": "The head is visibly separated from the body."
+        },
+        {
+          "category": "gore",
+          "assessment": "qualifying",
+          "reason": "Graphic blood release and exposed tissue are visible."
+        }
+      ]
     },
     {
       "frame_index": 3,
-      "assessment": "context_only",
-      "category": null,
-      "reason": "This shot establishes the setting but contains no plausible indication of a supported category."
+      "category_assessments": [
+        {
+          "category": "nudity",
+          "assessment": "qualifying",
+          "reason": "Two subjects have exposed breasts, and one also has visible genitalia."
+        }
+      ]
     }
   ]
 }
 ```
 
-### 4.1 Assessment values
+### 4.1 Category assessment values
 
-Only these four values are valid:
+Each category assessment has exactly three fields:
 
-| Assessment | Meaning | Pass 1 consequence |
-|---|---|---|
-| `qualifying` | Supported content is actually visible in this frame. | Eligible to become a finding if it belongs to the primary region. |
-| `suspicious` | A plausible indication exists, but the frame is inconclusive. | Must remain accounted for; investigate further when possible, otherwise create a review candidate. |
-| `context_only` | The frame helps interpret the sequence but contains no plausible indication of supported content itself. | Never becomes a finding, candidate, or handoff observation by itself. |
-| `clear` | No supported content or plausible suspicion is visible. | No evidence output. |
+- `category`: one of `nudity`, `sexual_activity`, `violence`, or `gore`.
+- `assessment`: either `qualifying` or `suspicious`.
+- `reason`: a concise, frame- and category-specific explanation, maximum 300 characters.
 
-### 4.2 Field rules proposed for the first schema revision
+`qualifying` means supported content is actually visible in this frame. `suspicious` means a plausible indication exists, but the frame is inconclusive. A suspicious category identifies what type of content is being investigated; it does not mean the content is confirmed.
 
-- `frame_index`: required non-negative integer, unique within the response.
-- `assessment`: required enum value from the four values above.
-- `category`: required; one of `nudity`, `sexual_activity`, `violence`, `gore`, or `null`.
-- `subcategory`: optional; only valid when a supported category is present.
-- `reason`: required non-empty string describing the current frame.
+### 4.2 Category cardinality and reason rules
 
-Category consistency:
-
-- `qualifying` and `suspicious` require a supported, non-null category.
-- `clear` and `context_only` require `category: null` and must not have a subcategory.
-- A subcategory must be valid for its category.
-- A suspicious category describes the type of content being investigated; it does not mean the content is confirmed.
+- Every target frame has exactly one frame record.
+- A frame may have zero, one, or multiple category assessments.
+- Each supported category may appear at most once in a frame.
+- Multiple subjects or instances within one category are described together in that category's reason; the model is not asked to enumerate or identify individual instances.
+- For nudity, the reason may describe multiple exposed body parts or different applicable nudity subcategories together. The model does not emit taxonomy subcategory identifiers.
+- Categories are assessed independently. A frame may qualify for both violence and gore, or for both nudity and sexual activity. One category must not suppress or determine another.
+- An empty `category_assessments` array means no plausible indication of any supported category.
+- No negative assessment entries, frame-level status, frame-level category, frame-level reason, subcategory field, or numerical confidence field are emitted.
 - No category may be inferred by Python from free-text reasoning.
 
-The existing supported subcategories are:
-
-- `nudity`: `female_breast`, `male_genitalia`, `female_genitalia`, `buttocks`, `pubic_hair`
-- `sexual_activity`: `same_sex_kissing`
-
-Confidence is intentionally omitted. The distinction between `suspicious` and `qualifying` is the operational confidence distinction; a numerical model score would imply calibration that has not been demonstrated and would add another failure point. The result model should not require a synthetic or uncalibrated confidence value.
+The official taxonomy retains its subcategories as classification guidance. Removing subcategory identifiers from the model response does not remove or change those taxonomy definitions. Numerical confidence is omitted because it would imply calibration that has not been demonstrated and add another failure point.
 
 ## 5. Frame coverage and indexing invariants
 
@@ -158,13 +164,13 @@ The existing category definitions and inclusion/exclusion rules remain the sourc
 
 ## 7. Evidence history across iterative turns
 
-Every additional sampling turn resubmits accumulated evidence. Python maintains a durable ledger keyed by actual sampled-frame identity/timestamp, with assessment history and model-turn provenance retained.
+Every additional sampling turn resubmits accumulated evidence. Python maintains a durable ledger keyed by actual sampled-frame identity/timestamp, with complete frame-assessment history and model-turn provenance retained.
 
-Evidence history is retained for auditability, but it does not make an assessment permanently sticky. A later valid assessment of the same frame may replace the current assessment for that frame. The prior assessment remains in the audit history, not as a competing candidate or finding. In particular, a later `clear` or `context_only` assessment can resolve an earlier `suspicious` assessment when the same frame is reassessed with additional context. A `qualifying` assessment replaces `suspicious` as the current assessment for that frame. A qualifying assessment must not erase unrelated suspicious evidence on other frames.
+Evidence history is retained for auditability, but it does not make an assessment permanently sticky. A later valid assessment of the same frame replaces that frame's complete current category-assessment set. The prior frame record remains in the audit history, not as competing current evidence. A later empty `category_assessments` array therefore clears all current category assessments for that frame. A later frame record containing one category replaces the prior category set for that frame; categories omitted from the new record are no longer current. This whole-frame replacement rule makes the latest complete assessment authoritative while preserving prior turns for audit.
 
-If a later assessment changes category, the latest valid assessment is authoritative for that frame; the prior category and reason remain in the audit trail. Python must never merge categories or infer a category from the reason text.
+Within each frame record, each category may appear at most once. Python must never merge category assessments across turns or infer a category from reason text.
 
-**Ownership rule:** each sampled frame has exactly one owning window, assigned by Python before model assessment. The owning window alone may turn that frame's assessment into a finding or review candidate. A frame in a window's handoff/overlap region is owned by the successor window, not the current window. The current window may receive such a frame as visual context, but it is not an assessment target for that window and cannot produce an observation, finding, or candidate from it. The successor assesses it as part of its primary region. This is deferred ownership, not sticky evidence.
+**Ownership rule:** each sampled frame has exactly one owning window, assigned by Python before model assessment. The owning window alone may turn that frame's current assessments into findings or review candidates. A frame in a window's handoff/overlap region is owned by the successor window, not the current window. The current window may receive such a frame as visual context, but it is not an assessment target for that window and cannot produce an observation, finding, or candidate from it. The successor assesses it as part of its primary region. This is deferred ownership, not sticky evidence.
 
 ## 8. Python-owned orchestration and derived outputs
 
@@ -231,20 +237,20 @@ A response must fail validation for:
 
 - Invalid JSON or a non-object top-level value.
 - Missing or unsupported top-level fields.
-- Missing, duplicate, invalid, or malformed frame assessments.
-- Invalid assessment values.
-- Invalid category/subcategory combinations.
-- Category/status contradictions.
-- Empty or non-string reasons.
+- Missing, duplicate, invalid, or malformed frame records.
+- Missing or unsupported fields in a frame record or category assessment.
+- Duplicate category entries within a frame.
+- Invalid assessment values or categories.
+- Empty or non-string reasons, or reasons longer than 300 characters.
 - Frame references that do not map to the exact submitted image list.
 
-Python must not guess a category from a reason, invent a missing assessment, remap an invalid index, or silently discard valid suspicious evidence.
+Python must not guess a category from a reason, invent a missing frame/category assessment, remap an invalid index, or silently discard valid suspicious evidence.
 
 ### Response repair policy
 
-Permit exactly one narrowly bounded format-repair attempt when the initial response fails structural or schema validation. The repair request must include the original response and precise validation errors and instruct the model to correct formatting/schema only, preserving every existing frame index, assessment, category, subcategory, and reason verbatim wherever present. It must not ask the model to inspect the images again, reconsider visual judgments, add missing visual conclusions, or infer evidence.
+Permit exactly one narrowly bounded format-repair attempt when the initial response fails structural or schema validation. The repair request must include the original response and precise validation errors and instruct the model to correct formatting/schema only, preserving every existing frame index, category assessment, category, assessment value, and reason verbatim wherever present. It must not ask the model to inspect the images again, reconsider visual judgments, add missing visual conclusions, or infer evidence.
 
-A repair may correct JSON syntax, quoting, escaping, or field structure. It may restore a value only when that value is mechanically implied by existing content (for example, adding `category: null` to an existing `clear` assessment). It must not invent a missing assessment, infer a category for a `suspicious` or `qualifying` assessment, write a missing reason, change an existing judgment, or drop an assessment. Any repair that exceeds those limits is rejected. If the response cannot be repaired without semantic invention, the window fails safely and remains resumable. Preserve the raw response, validation error, repair prompt/response, semantic comparison, and final disposition in diagnostics.
+A repair may correct JSON syntax, quoting, escaping, or field structure. It must not invent a missing frame record, category assessment, category, assessment, or reason; change an existing judgment; add or remove category assessments; or drop an assessment. Any repair that exceeds those limits is rejected. If the response cannot be repaired without semantic invention, the window fails safely and remains resumable. Preserve the raw response, validation error, repair prompt/response, semantic comparison, and final disposition in diagnostics.
 
 ## 11. Decisions and remaining design details
 
@@ -261,7 +267,10 @@ These remaining schema choices are also settled:
 6. **Out-of-range entries:** Apply only the two deterministic safeguards in section 5: discard a single terminal `N` record only when all `0..N-1` records are already present exactly once, or normalize a complete unambiguous `1..N` sequence. Reject all other malformed index sets.
 7. **Category changes:** The latest valid assessment is authoritative for the current state of that frame; earlier values remain in the audit history. Python never merges categories.
 8. **Reason length:** Maximum 300 characters. Overlong reasons fail validation and may use the single format-only repair attempt; Python must not truncate them silently.
-9. **Ordering:** Require assessments in the same order as the submitted assessment targets. Do not silently reorder model output.
+9. **Ordering:** Require frame records in the same order as the submitted assessment targets. Do not silently reorder model output.
+10. **Nested assessments:** Each target frame has one frame record containing zero or more category assessments. No frame-level status, category, or reason is emitted; an empty category-assessment array means clear.
+11. **Category uniqueness:** Each category appears at most once per frame. Multiple subjects or instances are summarized in one reason rather than emitted as repeated entries.
+12. **No model subcategories:** The model response contains no subcategory field. The official taxonomy's subcategories remain part of classification guidance, but applicable details are described in the reason.
 
 ## 12. Milestone 1 regression-fixture plan
 
@@ -275,12 +284,13 @@ Before changing runtime code, build fixtures for the following contract and stat
 - For 12 targets, accept a complete `0..11` response plus one terminal `12` record by discarding only the extra `12` with a warning; reject it if any valid index is missing or duplicated.
 - For 12 targets, normalize a complete `1..12` sequence to `0..11`; reject mixed, partial, or duplicate variants.
 - Reject other extra indices, including `13`, and reject ambiguous `0..10,12` coverage.
-- Missing/empty reason, wrong field types, and reasons longer than 300 characters.
+- Missing/empty category reason, wrong field types, and reasons longer than 300 characters.
 - Invalid assessment enum.
-- Missing category for suspicious or qualifying.
-- Non-null category on clear/context-only.
-- Invalid category, invalid subcategory, and subcategory without category.
+- Invalid category and repeated category entries within one frame.
 - Assessment order and exact coverage of the submitted frame list; reject reordered responses.
+- Valid empty category-assessment arrays representing clear frames.
+- Multiple positive categories on one frame, including independent nudity/sexual-activity and violence/gore overlap.
+- Multiple subjects or exposed body parts represented in one nudity assessment reason, without repeated category entries.
 
 ### Evidence history
 
