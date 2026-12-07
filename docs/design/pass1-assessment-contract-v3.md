@@ -29,7 +29,7 @@ The v3 contract removes these duplicated responsibilities from the model respons
 
 ### Vision model owns
 
-- Inspecting every supplied image.
+- Inspecting supplied target and context images. Context images may help interpret temporal or visual context, but only assessment-target images receive frame records or category assessments.
 - Interpreting the ordered sequence to clarify what is visible.
 - Assessing each target frame independently for each supported content category.
 - Returning zero or more positive/suspicious category assessments for each target frame.
@@ -55,7 +55,7 @@ The model is not asked to return a decision, sampling request, finding, candidat
 
 The response contains exactly one top-level field: `frame_assessments`.
 
-Each assessment-target image must have exactly one corresponding frame record, in submitted-target order. Each record contains its zero-based `frame_index` and a `category_assessments` array. Context-only images may also be supplied to help interpret the sequence, but they are explicitly marked as non-target context and must not receive frame records. `frame_index` refers only to the assessment-target list—not a movie timestamp, context-image position, or an index from a previous model turn.
+Each assessment-target image must have exactly one corresponding frame record, in submitted-target order. Each record contains its zero-based `frame_index` and a `category_assessments` array. Python identifies context images separately from assessment targets; the model may inspect context images to understand temporal or visual context, but only targets are assessed and receive frame records. Context images are outside the target index sequence. `frame_index` refers only to the assessment-target list—not a movie timestamp, context-image position, or an index from a previous model turn.
 
 A frame record with an empty `category_assessments` array is clear: there is no plausible indication of any supported category in that frame. The model does not emit explicit negative/clear entries. Each array entry represents one positive or suspicious category assessment.
 
@@ -120,13 +120,14 @@ Each category assessment has exactly three fields:
 - A frame may have zero, one, or multiple category assessments.
 - Each supported category may appear at most once in a frame.
 - Multiple subjects or instances within one category are described together in that category's reason; the model is not asked to enumerate or identify individual instances.
-- For nudity, the reason may describe multiple exposed body parts or different applicable nudity subcategories together. The model does not emit taxonomy subcategory identifiers.
+- If one or more instances clearly meet the taxonomy and other instances of the same category remain suspicious, `qualifying` takes precedence for that frame/category. The reason may describe both the qualifying instance and any additional unresolved instance(s). Use `suspicious` only when no instance of that category can be confirmed.
+- All four categories have the same flat structure. The taxonomy retains its detailed definitions and distinctions as classification guidance, but it defines no subcategories and the model emits no subcategory identifiers.
 - Categories are assessed independently. A frame may qualify for both violence and gore, or for both nudity and sexual activity. One category must not suppress or determine another.
 - An empty `category_assessments` array means no plausible indication of any supported category.
 - No negative assessment entries, frame-level status, frame-level category, frame-level reason, subcategory field, or numerical confidence field are emitted.
 - No category may be inferred by Python from free-text reasoning.
 
-The official taxonomy's nudity subcategories remain part of classification guidance. Removing subcategory identifiers from the model response does not remove or change those taxonomy definitions. Numerical confidence is omitted because it would imply calibration that has not been demonstrated and add another failure point.
+The taxonomy's detailed content definitions and distinctions remain part of classification guidance, but there are no taxonomy subcategories. In particular, the same-sex mouth-to-mouth kissing rule remains part of the `sexual_activity` definition; it is not a separately represented subcategory. Numerical confidence is omitted because it would imply calibration that has not been demonstrated and add another failure point.
 
 ## 5. Frame coverage and indexing invariants
 
@@ -153,7 +154,7 @@ The simplified prompt must retain the visual reasoning rules that are essential 
 - Interpret the ordered sequence as a whole when context helps clarify an ambiguous image.
 - Re-identify the subjects, setting, viewpoint, and visible action in each current frame.
 - Do not copy a description or classification forward merely because the scene continues.
-- A frame is qualifying only when supported content is actually visible in that frame.
+- A category assessment is `qualifying` only when supported content for that category is actually visible in that frame.
 - Do not use nearby frames as evidence merely because they belong to the same scene.
 - Do not overlook a brief exposure solely because it is fleeting.
 - Content visible on a monitor, photograph, screen, or other in-frame display counts as content in the current frame.
@@ -178,8 +179,8 @@ The model response contains no workflow decision. Python derives the workflow fr
 
 ### 8.1 Primary-region evidence
 
-- Each primary-region `qualifying` assessment is eligible to produce a confirmed frame-level finding.
-- Each primary-region `suspicious` assessment remains unresolved and is eligible for additional sampling.
+- Each primary-region `qualifying` frame/category assessment produces its own confirmed frame-level finding.
+- Each unresolved primary-region `suspicious` frame/category assessment produces its own review candidate when sampling is exhausted or cannot usefully proceed; while useful sampling remains, it is eligible for additional sampling.
 - If useful sampling remains, Python selects additional timestamps deterministically.
 - If no useful sampling remains, unresolved suspicious evidence becomes a review candidate.
 - Frames with an empty `category_assessments` array do not produce findings or candidates.
@@ -191,7 +192,7 @@ Findings and candidates must cite only the exact frames that support them. No st
 There are no model-authored handoff observations in v3. Python assigns every frame to exactly one window before assessment.
 
 - The current window assesses only frames it owns in its primary region.
-- Frames belonging to the successor window may be supplied separately as context images when needed for temporal interpretation, but they are not assessment targets in the current window.
+- Frames belonging to the successor window may be supplied separately as context inputs when needed for temporal interpretation. The model may inspect them, but they are not assessment targets and receive no frame records or assessments in the current window.
 - The current window cannot create findings, candidates, or deferred observations for successor-owned frames.
 - The successor window assesses those frames as primary-owned evidence.
 - The final movie window has no successor-owned region.
@@ -233,6 +234,20 @@ The model may explain why a frame is suspicious, but it does not choose request 
 
 Validation remains strict. The redesign reduces what the model must produce; it does not relax what Python accepts.
 
+The exact schema is:
+
+- Top-level object: exactly `frame_assessments`.
+- Each frame record: exactly `frame_index` and `category_assessments`.
+- Each category assessment: exactly `category`, `assessment`, and `reason`.
+- `frame_index`: nonnegative integer; booleans are invalid.
+- `category`: exactly one of `nudity`, `sexual_activity`, `violence`, or `gore`.
+- `assessment`: exactly `qualifying` or `suspicious`.
+- `reason`: nonempty string, maximum 300 characters.
+- No category may occur more than once in a frame.
+- Frame records must cover all targets exactly once and remain in submitted-target order, subject only to the two explicit index safeguards in section 5.
+- An empty `category_assessments` array means no plausible indication of any supported category.
+- No subcategory, frame-level status/category/reason, confidence, or explicit negative entries are allowed.
+
 A response must fail validation for:
 
 - Invalid JSON or a non-object top-level value.
@@ -270,7 +285,9 @@ These remaining schema choices are also settled:
 9. **Ordering:** Require frame records in the same order as the submitted assessment targets. Do not silently reorder model output.
 10. **Nested assessments:** Each target frame has one frame record containing zero or more category assessments. No frame-level status, category, or reason is emitted; an empty category-assessment array means clear.
 11. **Category uniqueness:** Each category appears at most once per frame. Multiple subjects or instances are summarized in one reason rather than emitted as repeated entries.
-12. **No model subcategories:** The model response contains no subcategory field. The official taxonomy's nudity subcategories remain part of classification guidance, but applicable details are described in the reason.
+12. **Flat taxonomy:** No category has subcategories. The detailed definitions and distinctions remain in the four category definitions; for example, the same-sex mouth-to-mouth kissing rule remains within `sexual_activity`. The model response contains no subcategory field.
+13. **Mixed instance assessments:** Within one frame/category, any confirmed qualifying instance takes precedence over suspicious instances of that same category. The assessment is `suspicious` only if no instance can be confirmed; the reason can describe the mixture.
+14. **Finding/candidate granularity:** Each qualifying frame/category pair produces its own finding. Each unresolved suspicious frame/category pair produces its own review candidate. Multiple categories on one frame remain separate pairs.
 
 ## 12. Milestone 1 regression-fixture plan
 
@@ -291,6 +308,8 @@ Before changing runtime code, build fixtures for the following contract and stat
 - Valid empty category-assessment arrays representing clear frames.
 - Multiple positive categories on one frame, including independent nudity/sexual-activity and violence/gore overlap.
 - Multiple subjects or exposed body parts represented in one nudity assessment reason, without repeated category entries.
+- A frame/category with one qualifying instance and another suspicious instance is assessed as qualifying, with both reflected in the reason.
+- Separate frame/category pairs produce separate findings or review candidates, even when they share a frame.
 
 ### Evidence history
 
@@ -314,7 +333,7 @@ Before changing runtime code, build fixtures for the following contract and stat
 
 - Primary qualifying frames become findings.
 - Primary suspicious frames become candidates when unresolved.
-- Successor-owned overlap frames are context-only inputs to the preceding window and are not assessed or emitted as evidence there.
+- Successor-owned overlap frames may be supplied as context inputs to the preceding window and may be inspected for context, but are not assessment targets, do not receive frame records, and are not emitted as evidence there.
 - Successor-owned overlap frames are assessed by the successor as primary-region frames.
 - No frame produces evidence from more than one owning window.
 - No output invents temporal boundaries or merges evidence from unrelated frames.
