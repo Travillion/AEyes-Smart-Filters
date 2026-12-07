@@ -182,7 +182,7 @@ The model response contains no workflow decision. Python derives the workflow fr
 - Each primary-region `suspicious` assessment remains unresolved and is eligible for additional sampling.
 - If useful sampling remains, Python selects additional timestamps deterministically.
 - If no useful sampling remains, unresolved suspicious evidence becomes a review candidate.
-- `clear` and `context_only` assessments do not produce findings or candidates.
+- Frames with an empty `category_assessments` array do not produce findings or candidates.
 
 Findings and candidates must cite only the exact frames that support them. No start/end times or scene durations are generated in Pass 1.
 
@@ -258,7 +258,7 @@ The following decisions were confirmed during design review:
 
 1. **Confidence:** Omit numerical confidence. `suspicious` and `qualifying` are the meaningful evidence classes; do not preserve a misleading or uncalibrated confidence field in the result model.
 2. **Overlap ownership:** Defer ownership. Every frame has one owning window. A successor-owned overlap frame may be supplied to the preceding window only as context, never as an assessment target or evidence output. The successor assesses it in its primary region.
-3. **Suspicion resolution:** Suspicion is not sticky as a current decision. A later valid reassessment of the same owned frame replaces the current assessment; earlier assessments remain in the audit history. A later clear/context-only assessment can resolve prior suspicion.
+3. **Suspicion resolution:** Suspicion is not sticky as a current decision. A later valid reassessment of the same owned frame replaces the current assessment; earlier assessments remain in the audit history. A later frame record with an empty category-assessment array can resolve prior suspicion.
 4. **Format repair:** Permit one strictly format-only repair attempt with semantic preservation checks. Reject repairs that invent or alter visual judgments; fail safely and remain resumable if repair cannot succeed.
 5. **Finding granularity:** Each qualifying frame produces its own finding. Python may deterministically group uninterrupted qualifying frame findings into an event later, preserving each exact frame/timestamp and without model-inferred scene boundaries.
 
@@ -294,8 +294,8 @@ Before changing runtime code, build fixtures for the following contract and stat
 
 ### Evidence history
 
-- A later clear reassessment replaces the current suspicious state but preserves the earlier suspicious assessment in the audit history.
-- A later context-only reassessment replaces the current suspicious state but preserves the earlier suspicious assessment in the audit history.
+- A later empty category-assessment array replaces the current suspicious state but preserves the earlier suspicious assessment in the audit history.
+- A later empty category-assessment array replaces the current suspicious state but preserves the earlier suspicious assessment in the audit history.
 - A later qualifying assessment replaces the current suspicious state while preserving the earlier assessment in the audit history.
 - A later assessment with a different category becomes current for that frame; prior category remains only in audit history.
 - Reassessment does not change the frame's original timestamp, identity, or owning window; frames are reassessed only by their owner.
