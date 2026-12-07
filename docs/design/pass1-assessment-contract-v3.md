@@ -57,7 +57,7 @@ The response contains exactly one top-level field: `frame_assessments`.
 
 Each assessment-target image must have exactly one corresponding frame record, in submitted-target order. Each record contains its zero-based `frame_index` and a `category_assessments` array. Python identifies context images separately from assessment targets; the model may inspect context images to understand temporal or visual context, but only targets are assessed and receive frame records. Context images are outside the target index sequence. `frame_index` refers only to the assessment-target list—not a movie timestamp, context-image position, or an index from a previous model turn.
 
-A frame record with an empty `category_assessments` array is clear: there is no plausible indication of any supported category in that frame. The model does not emit explicit negative/clear entries. Each array entry represents one positive or suspicious category assessment.
+A frame record with an empty `category_assessments` array is clear: there is no plausible indication of any supported category in that frame. The model does not emit explicit negative/clear entries. Each array entry represents one qualifying or suspicious category assessment.
 
 Proposed example:
 
@@ -127,7 +127,7 @@ Each category assessment has exactly three fields:
 - No negative assessment entries, frame-level status, frame-level category, frame-level reason, subcategory field, or numerical confidence field are emitted.
 - No category may be inferred by Python from free-text reasoning.
 
-The taxonomy's detailed content definitions and distinctions remain part of classification guidance, but there are no taxonomy subcategories. In particular, the same-sex mouth-to-mouth kissing rule remains part of the `sexual_activity` definition; it is not a separately represented subcategory. Numerical confidence is omitted because it would imply calibration that has not been demonstrated and add another failure point.
+The taxonomy's detailed content definitions and distinctions remain part of classification guidance, but there are no taxonomy subcategories. Numerical confidence is omitted because it would imply calibration that has not been demonstrated and add another failure point.
 
 ## 5. Frame coverage and indexing invariants
 
