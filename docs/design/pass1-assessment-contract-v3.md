@@ -55,7 +55,7 @@ The model is not asked to return a decision, sampling request, finding, candidat
 
 The response contains exactly one top-level field: `frame_assessments`.
 
-Each assessment-target image must have exactly one corresponding frame record, in submitted-target order. Each record contains the exact opaque `frame_id` assigned by Python and a `category_assessments` array. Python identifies context images separately from assessment targets; the model may inspect context images to understand temporal or visual context, but only targets are assessed and receive frame records. Context images have no assessment `frame_id` in that turn. A frame ID identifies one specific submitted assessment-target image; it is not a timestamp, list position, or value the model may construct or modify. Python assigns IDs and maintains their mapping to the authoritative sampled-frame identity and timestamp. IDs should be short, visually distinct strings (for example, `F001`) to reduce transcription mistakes.
+Each assessment-target image must have exactly one corresponding frame record, in submitted-target order. Each record contains the exact opaque `frame_id` assigned by Python and a `category_assessments` array. Python identifies context images separately from assessment targets; the model may inspect context images to understand temporal or visual context, but only targets are assessed and receive frame records. Context images have no assessment `frame_id` in that turn. A frame ID identifies one specific submitted assessment-target image; it is not a timestamp, list position, or value the model may construct or modify. Python assigns IDs and maintains their mapping to the authoritative sampled-frame identity and timestamp.
 
 A frame record with an empty `category_assessments` array is clear: there is no plausible indication of any supported category in that frame. The model does not emit explicit negative/clear entries. Each array entry represents one qualifying or suspicious category assessment.
 
@@ -333,10 +333,9 @@ Before changing runtime code, build fixtures for the following contract and stat
 
 - Malformed model output is retained in diagnostics.
 - A failed window remains resumable without losing completed windows or evidence artifacts.
-- A malformed response is rejected without a correction prompt or second model attempt.
 - No corrective model request is made after malformed output; raw response and validation diagnostics are retained, and the window remains resumable.
 - One window cannot emit findings/candidates for frames owned by its successor.
-- The parser never guesses categories or reassigns evidence to make a response pass.
+- The parser never guesses categories, repairs model output, or reassigns evidence to make a response pass.
 
 ## 13. Implementation boundary for Milestone 2
 
