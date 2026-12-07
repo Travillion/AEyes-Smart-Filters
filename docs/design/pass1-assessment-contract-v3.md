@@ -1,4 +1,4 @@
-# Pass 1 Model Assessment Contract v3 — Design Draft
+# Pass 1 Model Assessment Contract v3
 
 **Status:** Finalized Milestone 1 design proposal; pending review; not implemented  
 **Base branch:** `test/alien-630s-malformed-response-regressions`  
