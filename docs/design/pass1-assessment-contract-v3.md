@@ -351,6 +351,4 @@ Before changing runtime code, build fixtures for the following contract and stat
 
 Implementation may begin after the remaining schema details in section 11 are resolved and the revised regression fixtures are agreed.
 
-Milestone 2 should introduce the new validated assessment model and Python-owned orchestration behind focused tests. The current protocol should remain available until the replacement passes contract tests and a targeted runtime test. No full-movie Alien run is required to validate the contract design.
-
-The Pass 1 review interface remains a false-positive elimination tool. EDL generation remains downstream of Pass 2 scene refinement and is outside this redesign.
+Milestone 2 should introduce the new validated assessment model and Python-owned orchestration behind focused tests. The current protocol should remain available until the replacement passes contract tests and a targeted runtime test. The Pass 1 review interface remains a false-positive elimination tool. EDL generation remains downstream of Pass 2 scene refinement and is outside this redesign.
