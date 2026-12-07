@@ -55,7 +55,7 @@ The model is not asked to return a decision, sampling request, finding, candidat
 
 The response contains exactly one top-level field: `frame_assessments`.
 
-Each assessment-target image must have exactly one corresponding frame record, in submitted-target order. Each record contains its zero-based `frame_index` and a `category_assessments` array. Python identifies context images separately from assessment targets; the model may inspect context images to understand temporal or visual context, but only targets are assessed and receive frame records. Context images are outside the target index sequence. `frame_index` refers only to the assessment-target list—not a movie timestamp, context-image position, or an index from a previous model turn.
+Each assessment-target image must have exactly one corresponding frame record, in submitted-target order. Each record contains the exact opaque `frame_id` assigned by Python and a `category_assessments` array. Python identifies context images separately from assessment targets; the model may inspect context images to understand temporal or visual context, but only targets are assessed and receive frame records. Context images have no assessment `frame_id` in that turn. A frame ID identifies one specific submitted assessment-target image; it is not a timestamp, list position, or value the model may construct or modify. Python assigns IDs and maintains their mapping to the authoritative sampled-frame identity and timestamp. IDs should be short, visually distinct strings (for example, `F001`) to reduce transcription mistakes.
 
 A frame record with an empty `category_assessments` array is clear: there is no plausible indication of any supported category in that frame. The model does not emit explicit negative/clear entries. Each array entry represents one qualifying or suspicious category assessment.
 
@@ -64,9 +64,9 @@ Proposed example:
 ```json
 {
   "frame_assessments": [
-    { "frame_index": 0, "category_assessments": [] },
+    { "frame_id": "F001", "category_assessments": [] },
     {
-      "frame_index": 1,
+      "frame_id": "F002",
       "category_assessments": [
         {
           "category": "nudity",
@@ -76,7 +76,7 @@ Proposed example:
       ]
     },
     {
-      "frame_index": 2,
+      "frame_id": "F003",
       "category_assessments": [
         {
           "category": "violence",
@@ -91,7 +91,7 @@ Proposed example:
       ]
     },
     {
-      "frame_index": 3,
+      "frame_id": "F004",
       "category_assessments": [
         {
           "category": "nudity",
@@ -232,14 +232,14 @@ Validation remains strict. The redesign reduces what the model must produce; it 
 The exact schema is:
 
 - Top-level object: exactly `frame_assessments`.
-- Each frame record: exactly `frame_index` and `category_assessments`.
+- Each frame record: exactly `frame_id` and `category_assessments`.
 - Each category assessment: exactly `category`, `assessment`, and `reason`.
-- `frame_index`: nonnegative integer; booleans are invalid.
+- `frame_id`: nonempty string exactly matching one Python-supplied target ID.
 - `category`: exactly one of `nudity`, `sexual_activity`, `violence`, or `gore`.
 - `assessment`: exactly `qualifying` or `suspicious`.
 - `reason`: nonempty string, maximum 300 characters.
 - No category may occur more than once in a frame.
-- Frame records must cover all targets exactly once and remain in submitted-target order, subject only to the two explicit index safeguards in section 5.
+- Frame records must cover all target IDs exactly once and remain in submitted-target order, with no normalization or exceptions.
 - An empty `category_assessments` array means no plausible indication of any supported category.
 - No subcategory, frame-level status/category/reason, confidence, or explicit negative entries are allowed.
 
@@ -247,20 +247,18 @@ A response must fail validation for:
 
 - Invalid JSON or a non-object top-level value.
 - Missing or unsupported top-level fields.
-- Missing, duplicate, invalid, or malformed frame records.
+- Missing, duplicate, unknown, malformed, extra, or reordered frame IDs/records.
 - Missing or unsupported fields in a frame record or category assessment.
 - Duplicate category entries within a frame.
 - Invalid assessment values or categories.
 - Empty or non-string reasons, or reasons longer than 300 characters.
-- Frame references that do not map to the exact submitted image list.
+- Frame IDs that do not map to the exact submitted image list.
 
 Python must not guess a category from a reason, invent a missing frame/category assessment, remap an invalid frame ID, or silently discard valid suspicious evidence.
 
-### Response repair policy
+### Malformed-response policy
 
-Permit exactly one narrowly bounded format-repair attempt when the initial response fails structural or schema validation. The repair request must include the original response and precise validation errors and instruct the model to correct formatting/schema only, preserving every existing frame index, category assessment, category, assessment value, and reason verbatim wherever present. It must not ask the model to inspect the images again, reconsider visual judgments, add missing visual conclusions, or infer evidence.
-
-A repair may correct JSON syntax, quoting, escaping, or field structure. It must not invent a missing frame record, category assessment, category, assessment, or reason; change an existing judgment; add or remove category assessments; or drop an assessment. Any repair that exceeds those limits is rejected. If the response cannot be repaired without semantic invention, the window fails safely and remains resumable. Preserve the raw response, validation error, repair prompt/response, semantic comparison, and final disposition in diagnostics.
+There are no model-directed correction, repair, or retry attempts for malformed or invalid responses. Python validates the initial response exactly once. If it fails parsing or contract validation, the window fails safely and remains resumable; Python must not ask the model to regenerate, reinterpret, or repair the response. Preserve the raw model response and precise validation diagnostics so the failure can be investigated. A resumed run may retry the window as part of normal resumable execution, but that is a fresh assessment attempt—not a corrective follow-up based on the malformed response.
 
 ## 11. Decisions and remaining design details
 
@@ -269,14 +267,14 @@ The following decisions were confirmed during design review:
 1. **Confidence:** Omit numerical confidence. `suspicious` and `qualifying` are the meaningful evidence classes; do not preserve a misleading or uncalibrated confidence field in the result model.
 2. **Overlap ownership:** Defer ownership. Every frame has one owning window. A successor-owned overlap frame may be supplied to the preceding window only as context, never as an assessment target or evidence output. The successor assesses it in its primary region.
 3. **Suspicion resolution:** Suspicion is not sticky as a current decision. A later valid reassessment of the same owned frame replaces the current assessment; earlier assessments remain in the audit history. A later frame record with an empty category-assessment array can resolve prior suspicion.
-4. **Format repair:** Permit one strictly format-only repair attempt with semantic preservation checks. Reject repairs that invent or alter visual judgments; fail safely and remain resumable if repair cannot succeed.
+4. **Malformed responses:** Do not attempt model-directed correction or repair. Reject invalid output, preserve diagnostics, and leave the window resumable.
 5. **Finding granularity:** Each qualifying frame produces its own finding. Python may deterministically group uninterrupted qualifying frame findings into an event later, preserving each exact frame/timestamp and without model-inferred scene boundaries.
 
 These remaining schema choices are also settled:
 
-6. **Out-of-range entries:** Apply only the two deterministic safeguards in section 5: discard a single terminal `N` record only when all `0..N-1` records are already present exactly once, or normalize a complete unambiguous `1..N` sequence. Reject all other malformed index sets.
+6. **Frame identity:** Use unique opaque frame IDs assigned by Python. Require exact one-to-one ID coverage in submitted order; reject missing, duplicate, unknown, malformed, extra, or reordered IDs.
 7. **Category changes:** The latest valid assessment is authoritative for the current state of that frame; earlier values remain in the audit history. Python never merges categories.
-8. **Reason length:** Maximum 300 characters. Overlong reasons fail validation and may use the single format-only repair attempt; Python must not truncate them silently.
+8. **Reason length:** Maximum 300 characters. Overlong reasons fail validation; Python must not truncate them silently.
 9. **Ordering:** Require frame records in the same order as the submitted assessment targets. Do not silently reorder model output.
 10. **Nested assessments:** Each target frame has one frame record containing zero or more category assessments. No frame-level status, category, or reason is emitted; an empty category-assessment array means clear.
 11. **Category uniqueness:** Each category appears at most once per frame. Multiple subjects or instances are summarized in one reason rather than emitted as repeated entries.
@@ -292,10 +290,8 @@ Before changing runtime code, build fixtures for the following contract and stat
 
 - Valid response for frames with empty, single-entry, and multiple-entry category-assessment arrays.
 - Missing top-level field, unsupported top-level field, malformed JSON, and non-object response.
-- Missing frame record, duplicate index, negative index, boolean index, non-integer index, and out-of-range index.
-- For 12 targets, accept a complete `0..11` response plus one terminal `12` record by discarding only the extra `12` with a warning; reject it if any valid index is missing or duplicated.
-- For 12 targets, normalize a complete `1..12` sequence to `0..11`; reject mixed, partial, or duplicate variants.
-- Reject other extra indices, including `13`, and reject ambiguous `0..10,12` coverage.
+- Assign unique opaque IDs to all 12 targets and accept an exact response containing each ID once in submitted order.
+- Reject missing, duplicate, unknown, malformed, extra, and reordered IDs; verify that no ID is normalized or silently remapped.
 - Missing/empty category reason, wrong field types, and reasons longer than 300 characters.
 - Invalid assessment enum.
 - Invalid category and repeated category entries within one frame.
@@ -312,7 +308,7 @@ Before changing runtime code, build fixtures for the following contract and stat
 - A later qualifying assessment replaces the current suspicious state while preserving the earlier assessment in the audit history.
 - A later assessment with a different category becomes current for that frame; prior category remains only in audit history.
 - Reassessment does not change the frame's original timestamp, identity, or owning window; frames are reassessed only by their owner.
-- Duplicate frame timestamps or reindexed batches cannot cause evidence to be attributed to the wrong image.
+- Duplicate frame timestamps, changed batch positions, or reassessments cannot cause evidence to be attributed to the wrong image because the Python manifest resolves each stable frame ID.
 
 ### Python-owned sampling
 
@@ -337,7 +333,8 @@ Before changing runtime code, build fixtures for the following contract and stat
 
 - Malformed model output is retained in diagnostics.
 - A failed window remains resumable without losing completed windows or evidence artifacts.
-- A format repair cannot silently alter existing assessment/category/reason semantics or invent missing visual judgments.
+- A malformed response is rejected without a correction prompt or second model attempt.
+- No corrective model request is made after malformed output; raw response and validation diagnostics are retained, and the window remains resumable.
 - One window cannot emit findings/candidates for frames owned by its successor.
 - The parser never guesses categories or reassigns evidence to make a response pass.
 
