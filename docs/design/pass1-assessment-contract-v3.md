@@ -1,6 +1,6 @@
 # Pass 1 Model Assessment Contract v3 — Design Draft
 
-**Status:** Milestone 1 design proposal; not implemented  
+**Status:** Finalized Milestone 1 design proposal; pending review; not implemented  
 **Base branch:** `test/alien-630s-malformed-response-regressions`  
 **Design branch:** `design/pass1-assessment-contract-v3`
 
@@ -270,7 +270,16 @@ A malformed or contract-invalid model response receives at most one independent 
 
 The retry applies only to parsing or contract-validation failures. Transport failures, timeouts, and infrastructure errors remain governed by their separate operational retry policies. A normal resume after a failed window is a new run-resumption operation, not an additional in-request model retry.
 
-Persist both raw responses and both sets of diagnostics. Record `retry_triggered`, `retry_succeeded`, `initial_error_class`, `retry_error_class`, `manual_review_required`, and `manual_review_status` (`pending`, `approved`, or `rejected`). Do not add `attempt_count`: with a single bounded retry it duplicates `retry_triggered` without adding information.
+Persist both raw responses and both sets of diagnostics. Record these fields with the following semantics:
+
+- `retry_triggered`: boolean; false when the first response is valid, true when the independent second request is made.
+- `retry_succeeded`: present only when `retry_triggered` is true; true when the second response passes validation, false when it does not.
+- `initial_error_class`: present when the first response fails parsing or contract validation and a retry is triggered.
+- `retry_error_class`: present when the second response also fails parsing or contract validation; absent when the retry succeeds.
+- `manual_review_required`: boolean; true for a valid second response, false otherwise.
+- `manual_review_status`: present only when manual review is required, with one of `pending`, `approved`, or `rejected`.
+
+Do not add `attempt_count`: with a single bounded retry it duplicates `retry_triggered` without adding information.
 
 ## 11. Decisions and remaining design details
 
@@ -343,11 +352,14 @@ Before changing runtime code, build fixtures for the following contract and stat
 
 ### Failure and recovery
 
-- Malformed model output and validation diagnostics are retained.
+- A valid first response is accepted normally and does not trigger manual review solely because of retry policy.
+- A malformed first response is retained with its parse/validation diagnostics.
 - A parse/contract-validation failure triggers exactly one independent re-analysis using the identical prompt and evidence, without exposing the prior failure to the model.
 - The second response is subjected to the same strict validation; no repair, normalization, guessing, merging, or reconciliation is permitted.
 - A valid second response is provisionally accepted and flagged for manual review; an invalid second response fails the window and leaves it resumable.
-- Persist both raw responses, both validation outcomes, retry classification fields, and manual-review status. Do not persist a redundant `attempt_count` field.
+- Tests verify that the retry uses identical prompt bytes, frame IDs, image order, and image content; the second request contains no first response or validation error; and no third request is made.
+- Tests verify both responses and their separate validation diagnostics are persisted, retry metadata follows the field semantics above, and manual-review status transitions only from pending to approved or rejected.
+- Transport failures and timeouts do not trigger this model-response retry policy.
 - A failed window remains resumable without losing completed windows or evidence artifacts.
 - One window cannot emit findings/candidates for frames owned by its successor.
 - The parser never guesses categories, repairs model output, or reassigns evidence to make a response pass.
