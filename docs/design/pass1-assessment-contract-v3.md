@@ -281,6 +281,18 @@ Persist both raw responses and both sets of diagnostics. Record these fields wit
 
 Do not add `attempt_count`: with a single bounded retry it duplicates `retry_triggered` without adding information.
 
+The error-class fields use stable machine-readable values derived from the parser/validator, not free-text model output or raw exception messages:
+
+- `invalid_json`: response cannot be parsed as JSON.
+- `invalid_top_level`: parsed JSON has an invalid top-level type or top-level field set.
+- `frame_coverage`: target frame records are missing, duplicated, unknown, extra, or out of order.
+- `invalid_frame_record`: a frame record has an invalid type, identifier, or field set.
+- `invalid_category_assessment`: a category-assessment entry has an invalid shape, category, assessment value, or duplicate category.
+- `invalid_reason`: a reason is missing, non-string, empty, or longer than 300 characters.
+- `other_contract_validation`: a deterministic contract failure not covered above.
+
+Keep the complete validator diagnostic alongside the classification so aggregation never replaces the information needed to investigate a specific failure.
+
 ## 11. Decisions and remaining design details
 
 The following decisions were confirmed during design review:
