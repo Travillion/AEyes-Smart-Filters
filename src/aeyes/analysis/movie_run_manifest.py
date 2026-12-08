@@ -131,7 +131,7 @@ def migrate_movie_run_manifest_revisions(path: str | Path) -> bool:
     configuration = manifest.get("configuration")
     windows = manifest.get("windows")
     if not isinstance(processing, dict) or not isinstance(configuration, dict):
-        raise ValueError(
+        raise ValueError(  # noqa: TRY004 - malformed persisted manifest data
             "Cannot migrate legacy manifest: processing/configuration provenance is missing."
         )
     if not isinstance(windows, list) or not windows:
@@ -216,7 +216,7 @@ def append_movie_run_configuration_revision(
     ):
         raise ValueError("Resume boundary must fall inside the immutable analysis range.")
     if not isinstance(configuration, dict) or not isinstance(overrides or {}, dict):
-        raise ValueError("Configuration and overrides must be JSON objects.")
+        raise TypeError("Configuration and overrides must be dictionaries.")
     try:
         import json
 
@@ -328,7 +328,9 @@ def start_movie_window_attempt(path: str | Path, *, window_index: int) -> int:
         raise ValueError(f"Movie window {window_index} is superseded and cannot be attempted.")
     attempts = window.setdefault("attempts", [])
     if not isinstance(attempts, list):
-        raise ValueError(f"Movie window {window_index} attempts must be a list.")
+        raise ValueError(  # noqa: TRY004 - malformed persisted attempt history
+            f"Movie window {window_index} attempts must be a list."
+        )
     if attempts and attempts[-1].get("status") == "running":
         raise ValueError(f"Movie window {window_index} already has a running attempt.")
     attempt_number = len(attempts) + 1
@@ -372,7 +374,7 @@ def fail_movie_window_attempt(
 def _window_for_index(manifest: dict[str, Any], window_index: int) -> dict[str, Any]:
     windows = manifest.get("windows")
     if not isinstance(window_index, int) or isinstance(window_index, bool):
-        raise ValueError("window_index must be an integer.")
+        raise TypeError("window_index must be an integer.")
     if not isinstance(windows, list) or window_index < 0 or window_index >= len(windows):
         raise ValueError(f"Unknown movie window index: {window_index}.")
     window = windows[window_index]
@@ -392,7 +394,7 @@ def mark_movie_window_completed(
     manifest = _read(target)
     windows = manifest["windows"]
     if isinstance(window_index, bool) or not isinstance(window_index, int):
-        raise ValueError("window_index must be an integer.")
+        raise TypeError("window_index must be an integer.")
     if window_index < 0 or window_index >= len(windows):
         raise ValueError(f"Unknown movie window index: {window_index}.")
     window = _window_for_index(manifest, window_index)
@@ -440,7 +442,9 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
     manifest = _read(target)
     windows = manifest.get("windows")
     if not isinstance(windows, list):
-        raise ValueError("Movie run manifest windows must be a list.")
+        raise ValueError(  # noqa: TRY004 - malformed persisted manifest data
+            "Movie run manifest windows must be a list."
+        )
     active_revision = manifest.get("active_configuration_revision", 1)
     active_windows = [
         window
@@ -462,7 +466,9 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
             raise ValueError(f"Unsupported movie window status for index {index}: {status!r}.")
         attempts = window.setdefault("attempts", [])
         if not isinstance(attempts, list):
-            raise ValueError(f"Movie window {index} attempts must be a list.")
+            raise ValueError(  # noqa: TRY004 - malformed persisted attempt history
+                f"Movie window {index} attempts must be a list."
+            )
         for attempt_number, attempt in enumerate(attempts, start=1):
             if (
                 not isinstance(attempt, dict)
@@ -566,7 +572,9 @@ def movie_run_resume_boundary(path: str | Path) -> Decimal:
     manifest = _read(target)
     windows = manifest.get("windows")
     if not isinstance(windows, list):
-        raise ValueError("Movie run manifest windows must be a list.")
+        raise ValueError(  # noqa: TRY004 - malformed persisted manifest data
+            "Movie run manifest windows must be a list."
+        )
     active_revision = manifest.get("active_configuration_revision", 1)
     for window in windows:
         if (
@@ -707,7 +715,9 @@ def _validate_cutsheet_window(
         raise ValueError(f"Movie window {window_index} has no durable cutsheet completion marker.")
     frames = data.get("frames")
     if not isinstance(frames, list):
-        raise ValueError("Cutsheet frames must be a list.")
+        raise ValueError(  # noqa: TRY004 - malformed persisted cutsheet data
+            "Cutsheet frames must be a list."
+        )
     for frame in frames:
         if not isinstance(frame, dict) or frame.get("window_index") != window_index:
             continue
