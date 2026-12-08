@@ -8,7 +8,6 @@ from typing import Any
 
 from aeyes.analysis.taxonomy import FindingCategory
 
-
 MAX_ASSESSMENT_REASON_LENGTH = 300
 
 

@@ -14,7 +14,6 @@ from aeyes.analysis.pass1_assessment_v3 import (
 )
 from aeyes.analysis.taxonomy import FindingCategory
 
-
 FRAME_IDS = ("opaque-a", "opaque-b")
 
 
