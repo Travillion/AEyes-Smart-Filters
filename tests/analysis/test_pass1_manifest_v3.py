@@ -9,6 +9,7 @@ from aeyes.analysis.pass1_manifest_v3 import (
     FrameIdRegistry,
     ManifestFrameRole,
     Pass1InputManifest,
+    Pass1ManifestEntry,
     SampledFrameIdentity,
     build_pass1_input_manifest,
 )
@@ -217,8 +218,6 @@ def test_manifest_rejects_window_with_no_assessment_targets():
 
 def test_manifest_requires_at_least_one_target_entry():
     context = make_frame(0, "12")
-    entry = __import__(
-        "aeyes.analysis.pass1_manifest_v3", fromlist=["Pass1ManifestEntry"]
-    ).Pass1ManifestEntry(ManifestFrameRole.CONTEXT, None, context)
+    entry = Pass1ManifestEntry(ManifestFrameRole.CONTEXT, None, context)
     with pytest.raises(ValueError, match="at least one target"):
         Pass1InputManifest((entry,))
