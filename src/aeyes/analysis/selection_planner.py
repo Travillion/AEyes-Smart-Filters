@@ -56,7 +56,9 @@ class SelectionRate:
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> SelectionRate:
         if not isinstance(value, dict) or set(value) != {"frames", "seconds"}:
-            raise ValueError("Serialized selection rate must contain frames and seconds.")
+            raise ValueError(
+                "Serialized selection rate must contain frames and seconds."
+            )
         return cls(frames=value["frames"], seconds=value["seconds"])
 
 
@@ -201,12 +203,20 @@ class PlannedSelectionWindow:
     target_timestamps: tuple[Fraction, ...]
 
     def __post_init__(self) -> None:
-        if isinstance(self.index, bool) or not isinstance(self.index, int) or self.index < 0:
+        if (
+            isinstance(self.index, bool)
+            or not isinstance(self.index, int)
+            or self.index < 0
+        ):
             raise ValueError("Planned window index must be a non-negative integer.")
         if self.primary_range.start != self.analysis_range.start:
-            raise ValueError("Primary ownership must begin at the analysis-window start.")
+            raise ValueError(
+                "Primary ownership must begin at the analysis-window start."
+            )
         if self.primary_range.end > self.analysis_range.end:
-            raise ValueError("Primary ownership cannot extend beyond the analysis window.")
+            raise ValueError(
+                "Primary ownership cannot extend beyond the analysis window."
+            )
         if len(self.selection_indices) != len(self.target_timestamps):
             raise ValueError("Selection indexes and target timestamps must align.")
         if any(
@@ -215,10 +225,16 @@ class PlannedSelectionWindow:
         ):
             raise ValueError("Window selection indexes must be strictly increasing.")
         if any(
-            not Fraction(self.primary_range.start) <= timestamp < Fraction(self.primary_range.end)
+            not (
+                Fraction(self.primary_range.start)
+                <= timestamp
+                < Fraction(self.primary_range.end)
+            )
             for timestamp in self.target_timestamps
         ):
-            raise ValueError("Window targets must belong to its half-open primary region.")
+            raise ValueError(
+                "Window targets must belong to its half-open primary region."
+            )
 
 
 @dataclass(frozen=True)
@@ -256,7 +272,9 @@ def plan_selection_windows(
     if window_size <= 0:
         raise ValueError("Window duration must be positive.")
     if overlap < 0 or overlap >= window_size:
-        raise ValueError("Window overlap must be non-negative and less than window duration.")
+        raise ValueError(
+            "Window overlap must be non-negative and less than window duration."
+        )
 
     stride = window_size - overlap
     range_start = schedule.time_range.start
