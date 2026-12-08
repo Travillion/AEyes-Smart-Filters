@@ -160,6 +160,8 @@ def parse_iterative_analyzer_response(
     expected = {"decision", "observations"}
     if "findings" in payload:
         expected.add("findings")
+    if "candidates" in payload:
+        expected.add("candidates")
     _require_keys(payload, expected)
     if not has_successor:
         raise AnalyzerResponseError("The final movie window cannot defer observations.")
@@ -171,8 +173,18 @@ def parse_iterative_analyzer_response(
     if not isinstance(raw_findings, list):
         raise AnalyzerResponseError("'findings' must be a list when supplied with deferred observations.")
     findings = tuple(_parse_finding(x, i, window, primary_end) for i, x in enumerate(raw_findings))
+    raw_candidates = payload.get("candidates", [])
+    if not isinstance(raw_candidates, list):
+        raise AnalyzerResponseError("'candidates' must be a list when supplied with deferred observations.")
+    candidates = tuple(
+        _parse_candidate(x, i, window, primary_end)
+        for i, x in enumerate(raw_candidates)
+    )
     return IterativeAnalysisResponse(
-        decision=decision, findings=findings, observations=observations
+        decision=decision,
+        findings=findings,
+        candidates=candidates,
+        observations=observations,
     )
 
 

@@ -1,0 +1,339 @@
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import mimetypes
+import secrets
+import threading
+import webbrowser
+from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, quote, unquote, urlparse
+
+from aeyes.analysis.review import (
+    ReviewDataError,
+    ReviewOutcome,
+    clear_review_decision,
+    load_review_decisions,
+    load_review_session,
+    rebuild_review_evidence,
+    save_review_decision,
+)
+from aeyes.analysis.taxonomy import normalize_category
+
+LOGGER = logging.getLogger(__name__)
+MAX_BODY = 64 * 1024
+IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+
+
+def _default(value):
+    if isinstance(value, Decimal):
+        return format(value, "f")
+    raise TypeError(type(value).__name__)
+
+
+def _payload(session, decisions):
+    items = []
+    for item in session.items:
+        obs = item.observation
+        decision = decisions.get(item.observation_id)
+        items.append(
+            {
+                "id": item.observation_id,
+                "timestamp": format(item.timestamp, "f"),
+                "status": obs.status.value,
+                "category": obs.category,
+                "subcategory": obs.subcategory,
+                "reason": obs.reason,
+                "confidence": format(obs.confidence, "f") if obs.confidence is not None else None,
+                "model_id": obs.model_id,
+                "window_index": obs.source_window_index,
+                "frame_index": obs.source_frame_index,
+                "request_round": obs.request_round,
+                "window_start": format(item.window_start, "f"),
+                "window_end": format(item.window_end, "f"),
+                "artifact_path": item.artifact_path,
+                "has_evidence": bool(item.evidence_path and item.evidence_path.is_file()),
+                "can_rebuild_evidence": item.evidence_path is not None,
+                "decision": (
+                    {
+                        "outcome": decision.outcome.value,
+                        "note": decision.note,
+                        "corrected_category": decision.corrected_category,
+                        "updated_at": decision.updated_at,
+                    }
+                    if decision
+                    else None
+                ),
+            }
+        )
+    return {
+        "run_id": session.run_id,
+        "run_status": session.run_status,
+        "movie_path": session.movie_path,
+        "movie_duration": format(session.movie_duration, "f")
+        if session.movie_duration is not None
+        else None,
+        "item_count": len(items),
+        "items": items,
+    }
+
+
+def _html(token):
+    token_json = json.dumps(token)
+    page = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>AEyes · Pass 1 Review</title>
+<style>
+:root{color-scheme:dark;--bg:#101318;--panel:#191f28;--panel2:#202936;--line:#303b49;--text:#edf2f7;--muted:#9ba9b9}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 Segoe UI,system-ui,sans-serif}
+header{padding:16px 22px;border-bottom:1px solid var(--line)}h1{font-size:18px;margin:0}header p{color:var(--muted);font-size:12px;margin:3px 0 0}
+main{display:grid;grid-template-columns:minmax(280px,360px) 1fr;min-height:calc(100vh - 68px)}aside{border-right:1px solid var(--line);min-height:0}
+.toolbar{padding:13px;border-bottom:1px solid var(--line)}.counts{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+.pill,.tag{border:1px solid var(--line);border-radius:16px;padding:3px 8px;color:var(--muted);font-size:11px}
+select,input,textarea{background:#111720;border:1px solid var(--line);border-radius:7px;color:var(--text);padding:9px;font:inherit}select{width:100%}
+.filters{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:7px}#items{overflow:auto;max-height:calc(100vh - 200px)}
+.item{padding:11px 13px;border-bottom:1px solid var(--line);cursor:pointer;border-left:3px solid transparent}.item:hover{background:var(--panel)}.item.active{background:var(--panel2);border-left-color:#78aef7}
+.itemtop{display:flex;justify-content:space-between;gap:8px}.time{font-weight:650;font-variant-numeric:tabular-nums}.meta,.reason{font-size:12px;color:var(--muted);margin-top:4px}.reason{color:#c6d0dc}
+.tag.keep{color:#82dfb9;background:#173a30}.tag.reject{color:#ffaaaa;background:#48292d}
+.detail{padding:22px;max-width:1100px;width:100%;margin:auto}.empty{padding:50px 15px;text-align:center;color:var(--muted)}
+h2{font-size:21px;margin:0}.sub{color:var(--muted);font-size:12px}.snapshot-toggle{margin-top:14px}.evidence{margin:10px 0 16px;background:#090c10;border:1px solid var(--line);border-radius:9px;min-height:170px;max-height:52vh;display:flex;align-items:center;justify-content:center;overflow:hidden}.evidence[hidden]{display:none}.evidence img{max-width:100%;max-height:52vh;object-fit:contain}.missing{color:var(--muted);padding:38px;text-align:center}.decision-state{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:7px;padding:9px 12px;font-weight:700}.decision-state.keep{color:#82dfb9;background:#173a30}.decision-state.reject{color:#ffaaaa;background:#48292d}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.field,.review{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:11px;min-width:0}.field.wide{grid-column:1/-1}.field label,.review label{display:block;color:var(--muted);font-size:11px;text-transform:uppercase;margin-bottom:4px}.field p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.review{margin-top:14px;padding:15px}.review h3{font-size:14px;margin:0 0 10px}.reviewgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}textarea{width:100%;min-height:70px;resize:vertical}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}button{border:1px solid var(--line);background:#293545;color:var(--text);padding:9px 14px;border-radius:7px;font:inherit;font-weight:600;cursor:pointer}button.keep{background:#174536}button.reject{background:#512d32}button.clear{background:transparent}#status{font-size:12px;color:var(--muted);margin-left:auto}
+@media(max-width:780px){main{grid-template-columns:1fr}aside{border-right:0;border-bottom:1px solid var(--line)}#items{max-height:32vh}.detail{padding:14px}.grid,.reviewgrid{grid-template-columns:1fr}.field.wide{grid-column:auto}}
+</style></head><body><header><h1>AEyes · Pass 1 Review</h1><p id="movie">Loading run…</p></header>
+<main><aside><div class="toolbar"><div class="counts"><span class="pill" id="total">0 observations</span><span class="pill" id="progress">0 reviewed</span></div>
+<select id="filter"><option value="all">All observations</option><option value="unreviewed">Unreviewed</option><option value="keep">Kept</option><option value="reject">Rejected</option></select>
+<div class="filters"><select id="category"><option value="all">All categories</option></select><select id="statusfilter"><option value="all">All assessments</option><option>qualifying</option><option>suspicious</option></select></div></div><div id="items"></div></aside>
+<section class="detail" id="detail"><div class="empty">Select an observation to review.</div></section></main>
+<script>
+const TOKEN=__TOKEN__;let data=null,selected=null;const $=id=>document.getElementById(id);
+const time=s=>{let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(n/3600),m=Math.floor(n%3600/60),v=(n%60).toFixed(3);return [h,m,v].map((x,i)=>String(x).padStart(i===2?6:2,'0')).join(':')};
+async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
+function current(){return data.items.find(x=>x.id===selected)}
+function filtered(){let f=$('filter').value,c=$('category').value,s=$('statusfilter').value;return data.items.filter(x=>(f==='all'||(f==='unreviewed'&&!x.decision)||(x.decision&&x.decision.outcome===f))&&(c==='all'||x.category===c)&&(s==='all'||x.status===s))}
+function list(){let host=$('items');host.replaceChildren();for(let x of filtered()){let el=document.createElement('div');el.className='item'+(x.id===selected?' active':'');el.onclick=()=>{selected=x.id;list();detail()};let top=document.createElement('div');top.className='itemtop';let t=document.createElement('span');t.className='time';t.textContent=time(x.timestamp);let tag=document.createElement('span');tag.className='tag '+(x.decision?.outcome||'');tag.textContent=x.decision?.outcome||'unreviewed';top.append(t,tag);let meta=document.createElement('div');meta.className='meta';meta.textContent=(x.category||'Uncategorized')+' · '+x.status;let reason=document.createElement('div');reason.className='reason';reason.textContent=x.reason;el.append(top,meta,reason);host.append(el)}}
+function field(label,value,wide=false){let d=document.createElement('div');d.className='field'+(wide?' wide':'');let l=document.createElement('label');l.textContent=label;let p=document.createElement('p');p.textContent=value??'—';d.append(l,p);return d}
+function detail(){let x=current(),host=$('detail');if(!x){host.innerHTML='<div class="empty">No observations match these filters.</div>';return}let root=document.createElement('div');
+let h=document.createElement('h2');h.textContent=time(x.timestamp);let sub=document.createElement('div');sub.className='sub';sub.textContent=(x.category||'Uncategorized')+(x.subcategory?' / '+x.subcategory:'')+' · '+x.status+' · '+x.id;root.append(h,sub);
+let reveal=document.createElement('button');reveal.className='snapshot-toggle';reveal.textContent='Show snapshot';reveal.setAttribute('aria-expanded','false');let ev=document.createElement('div');ev.className='evidence';ev.hidden=true;reveal.onclick=()=>{let opening=ev.hidden;ev.hidden=!opening;reveal.textContent=opening?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(opening));if(opening&&!ev.hasChildNodes()){if(x.has_evidence){let img=document.createElement('img');img.alt='Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);ev.append(img)}else{let m=document.createElement('div');m.className='missing';m.textContent='Evidence snapshot is missing.';ev.append(m);if(x.can_rebuild_evidence){let b=document.createElement('button');b.textContent='Rebuild snapshot';b.onclick=()=>rebuildSnapshot(x,b,ev);ev.append(b)}else{let note=document.createElement('div');note.className='missing';note.textContent='No cutsheet manifest record is available for individual reconstruction.';ev.append(note)}}}};root.append(reveal,ev);
+let g=document.createElement('div');g.className='grid';g.append(field('Model explanation',x.reason,true),field('Model',x.model_id),field('Confidence',x.confidence??'Not supplied'),field('Source window','Window '+x.window_index+' · '+x.window_start+'s–'+x.window_end+'s'),field('Source frame',x.frame_index+' · request round '+x.request_round),field('Artifact',x.artifact_path,true));root.append(g);
+let box=document.createElement('div');box.className='review';let title=document.createElement('h3');title.textContent='Human review';box.append(title);let rg=document.createElement('div');rg.className='reviewgrid';
+let nw=document.createElement('div'),nl=document.createElement('label'),note=document.createElement('textarea');nl.textContent='Reviewer note';note.id='note';note.placeholder='Optional context or reason…';note.value=x.decision?.note||'';nw.append(nl,note);
+let cw=document.createElement('div'),cl=document.createElement('label'),cat=document.createElement('select');cl.textContent='Corrected category (optional)';cat.id='corrected';let blank=document.createElement('option');blank.value='';blank.textContent='Keep model category';cat.append(blank);for(let c of ['nudity','sexual_activity','violence','gore']){let o=document.createElement('option');o.value=c;o.textContent=c;cat.append(o)}cat.value=x.decision?.corrected_category||'';cw.append(cl,cat);rg.append(nw,cw);box.append(rg);
+let actions=document.createElement('div');actions.className='actions';if(x.decision){let state=document.createElement('span');state.className='decision-state '+x.decision.outcome;state.textContent=x.decision.outcome==='keep'?'Kept finding':'Rejected finding';actions.append(state);let b=document.createElement('button');b.className='clear';b.textContent='Clear decision';b.onclick=clearDecision;actions.append(b)}else{for(let [outcome,label] of [['keep','Keep finding'],['reject','Reject finding']]){let b=document.createElement('button');b.className=outcome;b.textContent=label;b.onclick=()=>save(outcome);actions.append(b)}}
+let status=document.createElement('span');status.id='status';status.textContent=x.decision?'Saved '+new Date(x.decision.updated_at).toLocaleString():'Not yet reviewed';actions.append(status);box.append(actions);root.append(box);host.replaceChildren(root)}
+async function rebuildSnapshot(x,button,host){button.disabled=true;button.textContent='Rebuilding…';try{await api('/api/evidence/'+encodeURIComponent(x.id)+'/rebuild',{method:'POST'});x.has_evidence=true;host.replaceChildren();let img=document.createElement('img');img.alt='Rebuilt Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);host.append(img)}catch(e){button.disabled=false;button.textContent='Rebuild snapshot';alert('Could not rebuild snapshot: '+e.message)}}
+async function save(outcome){let x=current();try{let r=await api('/api/decisions/'+encodeURIComponent(x.id),{method:'PUT',body:JSON.stringify({outcome,note:$('note').value,corrected_category:$('corrected').value||null})});x.decision=r.decision;updateSummary();list();detail()}catch(e){alert('Could not save decision: '+e.message)}}
+async function clearDecision(){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'DELETE'});x.decision=null;updateSummary();list();detail()}catch(e){alert('Could not clear decision: '+e.message)}}
+function updateSummary(){let kept=data.items.filter(x=>x.decision?.outcome==='keep').length,rejected=data.items.filter(x=>x.decision?.outcome==='reject').length;$('total').textContent=data.item_count+' observations';$('progress').textContent=(kept+rejected)+' reviewed · '+(data.item_count-kept-rejected)+' remaining'}
+function init(){updateSummary();$('movie').textContent=data.movie_path+' · '+data.run_status;for(let c of [...new Set(data.items.map(x=>x.category).filter(Boolean))]){let o=document.createElement('option');o.value=c;o.textContent=c;$('category').append(o)}selected=data.items[0]?.id||null;list();detail();for(let id of ['filter','category','statusfilter'])$(id).onchange=()=>{if(!filtered().some(x=>x.id===selected))selected=filtered()[0]?.id||null;list();detail()}}
+async function start(){try{data=await api('/api/session');init()}catch(e){$('detail').textContent='Unable to load review session: '+e.message}}start();
+</script></body></html>"""
+    return page.replace("__TOKEN__", token_json).encode("utf-8")
+
+
+def create_review_server(session, *, token=None):
+    """Create a loopback-only server for one validated review session."""
+    access_token = token or secrets.token_urlsafe(32)
+    known = {item.observation_id: item for item in session.items}
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "AEyesReview/1.0"
+
+        def log_message(self, fmt, *args):
+            LOGGER.info("review server: " + fmt, *args)
+
+        def send_bytes(self, status, body, content_type):
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+            )
+            self.end_headers()
+            self.wfile.write(body)
+
+        def send_json(self, status, payload):
+            self.send_bytes(
+                status,
+                json.dumps(payload, ensure_ascii=False, default=_default).encode(),
+                "application/json; charset=utf-8",
+            )
+
+        def authorized(self, query=False):
+            supplied = self.headers.get("X-AEyes-Token", "")
+            if query and not supplied:
+                supplied = parse_qs(urlparse(self.path).query).get("token", [""])[0]
+            if not secrets.compare_digest(supplied, access_token):
+                self.send_json(403, {"error": "Invalid or missing local review token."})
+                return False
+            return True
+
+        def do_GET(self):
+            parsed = urlparse(self.path)
+            if parsed.path == "/":
+                supplied = parse_qs(parsed.query).get("token", [""])[0]
+                if not secrets.compare_digest(supplied, access_token):
+                    self.send_bytes(403, b"Invalid local review token.", "text/plain")
+                else:
+                    self.send_bytes(200, _html(access_token), "text/html; charset=utf-8")
+                return
+            if not self.authorized(query=True):
+                return
+            if parsed.path == "/api/session":
+                try:
+                    self.send_json(200, _payload(session, load_review_decisions(session)))
+                except ReviewDataError as exc:
+                    self.send_json(409, {"error": str(exc)})
+                return
+            if parsed.path.startswith("/api/evidence/"):
+                observation_id = unquote(parsed.path.removeprefix("/api/evidence/"))
+                item = known.get(observation_id)
+                path = item.evidence_path if item else None
+                if path is None or not path.is_file():
+                    self.send_json(404, {"error": "Evidence image not found."})
+                    return
+                kind = mimetypes.guess_type(path.name)[0]
+                if kind not in IMAGE_TYPES:
+                    self.send_json(415, {"error": "Unsupported evidence image type."})
+                    return
+                try:
+                    self.send_bytes(200, path.read_bytes(), kind)
+                except OSError:
+                    self.send_json(404, {"error": "Evidence image is unavailable."})
+                return
+            self.send_json(404, {"error": "Not found."})
+
+        def do_POST(self):
+            if not self.authorized():
+                return
+            prefix = "/api/evidence/"
+            path = urlparse(self.path).path
+            suffix = "/rebuild"
+            if not path.startswith(prefix) or not path.endswith(suffix):
+                self.send_json(404, {"error": "Not found."})
+                return
+            observation_id = unquote(path.removeprefix(prefix).removesuffix(suffix))
+            try:
+                rebuilt = rebuild_review_evidence(session, observation_id)
+                self.send_json(200, {"rebuilt": True, "filename": rebuilt.name})
+            except ReviewDataError as exc:
+                self.send_json(409, {"error": str(exc)})
+            except OSError as exc:
+                LOGGER.exception("Unable to rebuild review evidence")
+                self.send_json(500, {"error": f"Unable to rebuild snapshot: {exc}"})
+
+        def do_PUT(self):
+            if not self.authorized():
+                return
+            prefix = "/api/decisions/"
+            if not urlparse(self.path).path.startswith(prefix):
+                self.send_json(404, {"error": "Not found."})
+                return
+            observation_id = unquote(urlparse(self.path).path.removeprefix(prefix))
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > MAX_BODY:
+                    raise ValueError("Request body must be between 1 byte and 64 KiB.")
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict):
+                    raise TypeError("Request body must be a JSON object.")
+                category = body.get("corrected_category")
+                if category is not None:
+                    category = normalize_category(category).value
+                decision = save_review_decision(
+                    session,
+                    observation_id,
+                    ReviewOutcome(body.get("outcome")),
+                    note=body.get("note", ""),
+                    corrected_category=category,
+                )
+                self.send_json(
+                    200,
+                    {
+                        "decision": {
+                            "outcome": decision.outcome.value,
+                            "note": decision.note,
+                            "corrected_category": decision.corrected_category,
+                            "updated_at": decision.updated_at,
+                        }
+                    },
+                )
+            except (ValueError, TypeError, ReviewDataError) as exc:
+                self.send_json(400, {"error": str(exc)})
+            except OSError as exc:
+                LOGGER.exception("Unable to persist review decision")
+                self.send_json(500, {"error": f"Unable to save decision: {exc}"})
+
+        def do_DELETE(self):
+            if not self.authorized():
+                return
+            prefix = "/api/decisions/"
+            if not urlparse(self.path).path.startswith(prefix):
+                self.send_json(404, {"error": "Not found."})
+                return
+            observation_id = unquote(urlparse(self.path).path.removeprefix(prefix))
+            try:
+                clear_review_decision(session, observation_id)
+                self.send_json(200, {"cleared": True})
+            except ReviewDataError as exc:
+                self.send_json(400, {"error": str(exc)})
+            except OSError as exc:
+                LOGGER.exception("Unable to clear review decision")
+                self.send_json(500, {"error": f"Unable to clear decision: {exc}"})
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    server.review_token = access_token
+    return server
+
+
+def serve_review_session(run_directory, *, open_browser=True):
+    """Launch the local browser review UI for a Pass 1 run."""
+    session = load_review_session(run_directory)
+    if not session.items:
+        print("This Pass 1 run has no qualifying or suspicious observations to review.")
+        return
+    decisions = load_review_decisions(session)
+    server = create_review_server(session)
+    url = f"http://127.0.0.1:{server.server_port}/?token={quote(server.review_token)}"
+    print(f"AEyes Pass 1 Review — {session.movie_path}")
+    print(f"Observations: {len(session.items)} | Already reviewed: {len(decisions)}")
+    print("Local-only server; only this computer can connect.")
+    print(f"Open: {url}")
+    print("Press Ctrl+C here to stop the review server.")
+    if open_browser:
+        threading.Timer(0.4, webbrowser.open, args=(url,)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopping AEyes review server…")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Open the local browser interface for a Pass 1 run."
+    )
+    parser.add_argument(
+        "run_directory", type=Path, help="Run directory containing run-manifest.json"
+    )
+    args = parser.parse_args()
+    try:
+        serve_review_session(args.run_directory)
+    except ReviewDataError as exc:
+        parser.error(str(exc))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

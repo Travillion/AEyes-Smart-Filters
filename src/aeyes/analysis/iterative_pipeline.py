@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
 import json
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from decimal import Decimal
 
@@ -22,13 +22,12 @@ from aeyes.analysis.iterative_protocol import (
     IterativeAnalysisContext,
     IterativeAnalyzer,
 )
-from aeyes.analysis.response import AnalyzerResponseError
-from aeyes.analysis.taxonomy import normalize_category, normalize_subcategory
 from aeyes.analysis.models import EvidenceFrame
-from aeyes.analysis.windows import AnalysisWindow
+from aeyes.analysis.response import AnalyzerResponseError
 from aeyes.analysis.sampling_plan import select_evenly_spaced_indices
+from aeyes.analysis.taxonomy import normalize_category, normalize_subcategory
+from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
-
 
 # Additional extraction selects the first decoded frame at or after its target.
 # Keep fallback targets at least 50 ms before an already-sampled frame so a
@@ -116,7 +115,16 @@ def analyze_windows_iteratively(
                 request_round=request_round,
             )
             raw_response = analyzer.analyze(submitted_window, context)
-            suspicious = _suspicious_assessments(raw_response, submitted_window, primary_end)
+            preliminary_error = None
+            try:
+                suspicious = _suspicious_assessments(
+                    raw_response, submitted_window, primary_end
+                )
+            except AnalyzerResponseError as exc:
+                # Frame-assessment and JSON validation are part of the same
+                # correctable model-response contract as the decision payload.
+                preliminary_error = exc
+                suspicious = ()
             for item in suspicious:
                 key = (item[1], item[2], item[4].timestamp)
                 if all((old[1], old[2], old[4].timestamp) != key for old in unresolved_suspicious):
@@ -127,7 +135,16 @@ def analyze_windows_iteratively(
             # only an unambiguous clean completion: full frame-assessment
             # validation has already run above, and every assessment must be
             # clear/context_only (never qualifying or suspicious).
-            payload = json.loads(raw_response) if isinstance(raw_response, str) else raw_response
+            try:
+                payload = (
+                    json.loads(raw_response)
+                    if isinstance(raw_response, str)
+                    else raw_response
+                )
+            except json.JSONDecodeError:
+                # The strict parser below will report the malformed JSON and
+                # give a response corrector one bounded opportunity to repair it.
+                payload = raw_response
             if (
                 isinstance(payload, Mapping)
                 and payload.get("decision") == AnalysisDecision.COMPLETE.value
@@ -143,6 +160,8 @@ def analyze_windows_iteratively(
                 payload = {**payload, "findings": []}
 
             try:
+                if preliminary_error is not None:
+                    raise preliminary_error
                 parsed = parse_iterative_analyzer_response(
                     payload,
                     submitted_window,
@@ -152,29 +171,153 @@ def analyze_windows_iteratively(
                     request_round=request_round,
                     already_sampled_timestamps=tuple(frame.timestamp for frame in frames),
                 )
-            except AnalyzerResponseError:
-                # A bad model-generated request must not discard valid suspicious
-                # frame evidence. Re-parse the non-request outcome, then let AEyes
-                # generate bounded, unsampled follow-up timestamps deterministically.
-                payload = json.loads(raw_response) if isinstance(raw_response, str) else raw_response
-                if (
-                    not suspicious
-                    or not isinstance(payload, Mapping)
-                    or payload.get("decision") not in {
-                        AnalysisDecision.COMPLETE.value,
-                        AnalysisDecision.REQUEST_MORE.value,
-                    }
-                ):
-                    raise
-                parsed = parse_iterative_analyzer_response(
-                    {"decision": AnalysisDecision.COMPLETE.value, "findings": []},
-                    submitted_window,
-                    primary_region_end=primary_end,
-                    has_successor=has_successor,
-                    remaining_image_budget=remaining_budget,
-                    request_round=request_round,
-                    already_sampled_timestamps=tuple(frame.timestamp for frame in frames),
+            except AnalyzerResponseError as validation_error:
+                # Repair frame ownership from the submitted timestamps, not by
+                # asking the vision model to reinterpret its own evidence. The
+                # strict parser validates every transformed response afterward.
+                ownership_error = (
+                    "outside the primary region" in str(validation_error)
+                    or "outside the handoff region" in str(validation_error)
                 )
+                normalized = (
+                    _normalize_evidence_ownership(
+                        payload, submitted_window, primary_end, has_successor
+                    )
+                    if ownership_error else None
+                )
+                if normalized is not None:
+                    try:
+                        parsed = parse_iterative_analyzer_response(
+                            normalized,
+                            submitted_window,
+                            primary_region_end=primary_end,
+                            has_successor=has_successor,
+                            remaining_image_budget=remaining_budget,
+                            request_round=request_round,
+                            already_sampled_timestamps=tuple(
+                                frame.timestamp for frame in frames
+                            ),
+                        )
+                    except AnalyzerResponseError as normalization_error:
+                        # Deterministic ownership repair can expose a second
+                        # contract violation; that still gets the same bounded
+                        # model-correction opportunity using the original reply.
+                        validation_error = normalization_error
+                        normalized = None
+                if normalized is None:
+                    corrector = getattr(analyzer, "correct_response", None)
+                    corrected_response = (
+                        corrector(
+                            submitted_window,
+                            context,
+                            raw_response,
+                            validation_error,
+                        )
+                        if callable(corrector)
+                        else None
+                    )
+                    if corrected_response is not None:
+                        corrected_payload = corrected_response
+                        if isinstance(corrected_response, str):
+                            try:
+                                corrected_payload = json.loads(corrected_response)
+                            except json.JSONDecodeError:
+                                # Let the strict response validator report malformed
+                                # corrected JSON through the normal bounded-failure path.
+                                pass
+                        try:
+                            corrected_suspicious = _suspicious_assessments(
+                                corrected_response, submitted_window, primary_end
+                            )
+                            parsed = parse_iterative_analyzer_response(
+                                corrected_payload,
+                                submitted_window,
+                                primary_region_end=primary_end,
+                                has_successor=has_successor,
+                                remaining_image_budget=remaining_budget,
+                                request_round=request_round,
+                                already_sampled_timestamps=tuple(
+                                    frame.timestamp for frame in frames
+                                ),
+                            )
+                        except AnalyzerResponseError as correction_error:
+                            # The correction itself can expose an ownership-only
+                            # violation. Apply the existing timestamp-based split
+                            # to that corrected payload, then run the same strict
+                            # parser again. This preserves evidence without asking
+                            # the model for another correction or changing the
+                            # parser's contract.
+                            correction_ownership_error = (
+                                "outside the primary region" in str(correction_error)
+                                or "outside the handoff region" in str(correction_error)
+                            )
+                            normalized_correction = (
+                                _normalize_evidence_ownership(
+                                    corrected_payload,
+                                    submitted_window,
+                                    primary_end,
+                                    has_successor,
+                                )
+                                if correction_ownership_error
+                                else None
+                            )
+                            if normalized_correction is None:
+                                raise AnalyzerResponseError(
+                                    "The single response-correction attempt also failed "
+                                    f"strict validation: {correction_error}"
+                                ) from correction_error
+                            try:
+                                parsed = parse_iterative_analyzer_response(
+                                    normalized_correction,
+                                    submitted_window,
+                                    primary_region_end=primary_end,
+                                    has_successor=has_successor,
+                                    remaining_image_budget=remaining_budget,
+                                    request_round=request_round,
+                                    already_sampled_timestamps=tuple(
+                                        frame.timestamp for frame in frames
+                                    ),
+                                )
+                            except AnalyzerResponseError as normalization_error:
+                                raise AnalyzerResponseError(
+                                    "The single response-correction attempt also failed "
+                                    "strict validation after evidence-ownership "
+                                    f"normalization: {normalization_error}"
+                                ) from normalization_error
+                            corrected_payload = normalized_correction
+                        payload = corrected_payload
+                        suspicious = corrected_suspicious
+                        for item in corrected_suspicious:
+                            key = (item[1], item[2], item[4].timestamp)
+                            if all(
+                                (old[1], old[2], old[4].timestamp) != key
+                                for old in unresolved_suspicious
+                            ):
+                                unresolved_suspicious.append(item)
+                    else:
+                        # A bad model-generated request must not discard valid suspicious
+                        # frame evidence. Re-parse the non-request outcome, then let AEyes
+                        # generate bounded, unsampled follow-up timestamps deterministically.
+                        if (
+                            not suspicious
+                            or not isinstance(payload, Mapping)
+                            or payload.get("decision") not in {
+                                AnalysisDecision.COMPLETE.value,
+                                AnalysisDecision.REQUEST_MORE.value,
+                            }
+                        ):
+                            raise
+                        parsed = parse_iterative_analyzer_response(
+                            {"decision": AnalysisDecision.COMPLETE.value, "findings": []},
+                            submitted_window,
+                            primary_region_end=primary_end,
+                            has_successor=has_successor,
+                            remaining_image_budget=remaining_budget,
+                            request_round=request_round,
+                            already_sampled_timestamps=tuple(
+                                frame.timestamp for frame in frames
+                            ),
+                        )
             if unresolved_suspicious and parsed.decision is not AnalysisDecision.REQUEST_MORE:
                 if suspicious and remaining_budget > 0 and request_round < MAX_ADDITIONAL_ROUNDS:
                     requests = _requests_for_suspicious_frames(
@@ -221,6 +364,151 @@ def analyze_windows_iteratively(
     return IterativePipelineResult(tuple(results))
 
 
+
+
+def _normalize_evidence_ownership(payload, window, primary_end, has_successor):
+    """Split structurally valid evidence by timestamp ownership without inventing evidence.
+
+    Returns a copied response only when an ownership violation can be repaired
+    without discarding or reclassifying evidence. Malformed records are left to
+    the strict parser and are never normalized.
+    """
+    if not isinstance(payload, Mapping) or not has_successor:
+        return None
+    decision = payload.get("decision")
+    if decision not in {
+        AnalysisDecision.COMPLETE.value,
+        AnalysisDecision.UNCERTAIN.value,
+        AnalysisDecision.DEFER.value,
+    }:
+        return None
+    allowed_top = {"decision", "frame_assessments", "findings", "candidates", "observations"}
+    if set(payload) - allowed_top:
+        return None
+
+    def split_record(record, required, optional=()):
+        if not isinstance(record, Mapping) or not required.issubset(record):
+            return None
+        if set(record) - required - set(optional):
+            return None
+        indices = record.get("frame_indices")
+        if not isinstance(indices, list) or not indices:
+            return None
+        if any(
+            isinstance(index, bool) or not isinstance(index, int)
+            or index < 0 or index >= len(window.frames)
+            for index in indices
+        ) or len(set(indices)) != len(indices):
+            return None
+        primary = [
+            index for index in indices
+            if window.frames[index].timestamp < primary_end
+        ]
+        handoff = [index for index in indices if index not in primary]
+        return dict(record), primary, handoff
+
+    findings_out = []
+    candidates_out = []
+    observations_out = []
+    changed = False
+
+    raw_findings = payload.get("findings", [])
+    raw_candidates = payload.get("candidates", [])
+    raw_observations = payload.get("observations", [])
+    if not all(isinstance(items, list) for items in (raw_findings, raw_candidates, raw_observations)):
+        return None
+
+    for record in raw_findings:
+        split = split_record(
+            record, {"category", "confidence", "description", "frame_indices"}, {"subcategory"}
+        )
+        if split is None:
+            return None
+        item, primary, handoff = split
+        if handoff:
+            changed = True
+            observations_out.append({
+                "reason": item["description"],
+                "category": item["category"],
+                **({"subcategory": item["subcategory"]} if "subcategory" in item else {}),
+                "frame_indices": handoff,
+            })
+        if primary:
+            item["frame_indices"] = primary
+            findings_out.append(item)
+
+    for record in raw_candidates:
+        split = split_record(
+            record, {"category", "reason", "frame_indices"}, {"subcategory"}
+        )
+        if split is None:
+            return None
+        item, primary, handoff = split
+        if handoff:
+            changed = True
+            observations_out.append({
+                "reason": item["reason"],
+                "category": item["category"],
+                **({"subcategory": item["subcategory"]} if "subcategory" in item else {}),
+                "frame_indices": handoff,
+            })
+        if primary:
+            item["frame_indices"] = primary
+            candidates_out.append(item)
+
+    for record in raw_observations:
+        split = split_record(
+            record, {"reason", "frame_indices"}, {"category", "subcategory"}
+        )
+        if split is None:
+            return None
+        item, primary, handoff = split
+        if primary:
+            # An observation is not a confirmed finding. It can only become an
+            # uncertain candidate when the model supplied a category.
+            if not isinstance(item.get("category"), str):
+                return None
+            changed = True
+            candidates_out.append({
+                "category": item["category"],
+                "reason": item["reason"],
+                **({"subcategory": item["subcategory"]} if "subcategory" in item else {}),
+                "frame_indices": primary,
+            })
+        if handoff:
+            item["frame_indices"] = handoff
+            observations_out.append(item)
+
+    if not changed:
+        return None
+    if observations_out:
+        if findings_out or candidates_out:
+            normalized_decision = AnalysisDecision.DEFER.value
+        else:
+            normalized_decision = AnalysisDecision.DEFER.value
+    elif candidates_out and not findings_out:
+        normalized_decision = AnalysisDecision.UNCERTAIN.value
+    elif candidates_out and findings_out:
+        # The current response schema has no complete-with-candidates variant.
+        return None
+    elif findings_out:
+        normalized_decision = AnalysisDecision.COMPLETE.value
+    else:
+        return None
+
+    normalized = {
+        "decision": normalized_decision,
+        "findings": findings_out,
+    }
+    if normalized_decision == AnalysisDecision.UNCERTAIN.value:
+        normalized = {"decision": normalized_decision, "candidates": candidates_out}
+    elif normalized_decision == AnalysisDecision.DEFER.value:
+        normalized["observations"] = observations_out
+        if candidates_out:
+            normalized["candidates"] = candidates_out
+    if "frame_assessments" in payload:
+        normalized["frame_assessments"] = payload["frame_assessments"]
+    return normalized
 
 def _extract_request_with_duplicate_recovery(
     frame_provider: AdditionalFrameProvider,
@@ -320,7 +608,9 @@ def _suspicious_assessments(raw_response, window, primary_end):
             raise AnalyzerResponseError(f"Frame {index} category must be a string or null.")
         if assessment == "suspicious":
             if not isinstance(category_raw, str):
-                raise AnalyzerResponseError("Suspicious assessment requires a category and reason.")
+                raise AnalyzerResponseError(
+                    "Suspicious assessment requires a non-null category."
+                )
             try:
                 category = normalize_category(category_raw)
                 subcategory = normalize_subcategory(category, item.get("subcategory"))

@@ -99,7 +99,7 @@ def test_iterative_pipeline_selects_initial_twelve_and_resubmits_all_evidence():
     )
     provider = MappingFrameProvider(
         {
-            Decimal("8"): [make_frame(100, "8.2"), make_frame(101, "8.4")],
+            Decimal(8): [make_frame(100, "8.2"), make_frame(101, "8.4")],
             Decimal("12.5"): [make_frame(102, "12.6")],
         }
     )
@@ -193,6 +193,50 @@ def test_complete_missing_findings_still_triggers_follow_up_for_suspicious_frame
     assert [request.timestamp for request in provider.calls] == [Decimal("1.35")]
     assert result.windows[0].response.decision is AnalysisDecision.UNCERTAIN
     assert len(result.candidates) == 1
+
+
+def test_alien_style_suspicious_assessment_requires_non_null_category():
+    window = make_window(frame_count=14)
+    assessments = frame_assessments(14)
+    assessments[4] = {
+        "frame_index": 4,
+        "assessment": "suspicious",
+        "category": None,
+        "reason": (
+            "A person is moving quickly, and the motion blur makes it difficult "
+            "to discern if any anatomy is exposed."
+        ),
+    }
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "request_more",
+            "requests": [{
+                "start": 8,
+                "end": 9,
+                "frame_count": 2,
+                "reason": "Inspect the potentially exposed anatomy more closely.",
+            }],
+        },
+        {
+            "decision": "complete",
+            "frame_assessments": assessments,
+            "findings": [],
+        },
+    ])
+    provider = MappingFrameProvider({
+        Decimal(8): [make_frame(100, "8.2"), make_frame(101, "8.4")],
+    })
+
+    with pytest.raises(
+        AnalyzerResponseError,
+        match="Suspicious assessment requires a non-null category",
+    ):
+        analyze_windows_iteratively([window], analyzer, provider)
+
+    # The malformed follow-up must not be silently reclassified or trigger
+    # further sampling using a category guessed by the pipeline.
+    assert analyzer.frame_counts == [12, 14]
+    assert len(provider.calls) == 1
 
 
 def test_suspicious_assessment_forces_sampling_even_when_model_says_complete():
@@ -341,7 +385,7 @@ def test_suspicious_assessment_becomes_candidate_when_budget_is_exhausted():
         },
     ])
     extracted = [make_frame(100 + i, str(Decimal("8.1") + Decimal(i) / 10)) for i in range(4)]
-    provider = MappingFrameProvider({Decimal("8"): extracted})
+    provider = MappingFrameProvider({Decimal(8): extracted})
 
     result = analyze_windows_iteratively([window], analyzer, provider)
 
@@ -418,13 +462,13 @@ def test_follow_up_sampling_spreads_requests_across_suspicious_timeline():
         for i, target in enumerate(targets)
     })
 
-    result = analyze_windows_iteratively([window], analyzer, provider)
+    analyze_windows_iteratively([window], analyzer, provider)
 
     actual = [call.timestamp for call in provider.calls]
     assert len(actual) == 4
     assert actual == sorted(actual)
-    assert actual[0] < Decimal("2")
-    assert actual[-1] > Decimal("3")
+    assert actual[0] < Decimal(2)
+    assert actual[-1] > Decimal(3)
 
 
 
@@ -512,10 +556,147 @@ def test_iterative_pipeline_rejects_invalid_frame_provider_results(
             }
         ]
     )
-    provider = MappingFrameProvider({Decimal("8"): returned_frames})
+    provider = MappingFrameProvider({Decimal(8): returned_frames})
 
     with pytest.raises(AnalyzerResponseError, match=expected_message):
         analyze_windows_iteratively([window], analyzer, provider)
+
+
+def test_iterative_pipeline_converts_handoff_only_finding_to_deferred_observation():
+    first = make_window(index=0, start="0", end="15", frame_count=30)
+    second = make_window(index=1, start="12", end="27", frame_count=12)
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "complete",
+            "findings": [{
+                "category": "nudity",
+                "subcategory": "female_breast",
+                "confidence": 0.95,
+                "description": "A breast is visibly exposed.",
+                "frame_indices": [11],
+            }],
+        },
+        {"decision": "complete", "findings": []},
+    ])
+
+    result = analyze_windows_iteratively(
+        [first, second], analyzer, MappingFrameProvider({})
+    )
+
+    first_response = result.windows[0].response
+    assert first_response.decision is AnalysisDecision.DEFER
+    assert first_response.findings == ()
+    assert len(first_response.observations) == 1
+    assert first_response.observations[0].category.value == "nudity"
+    assert first_response.observations[0].subcategory.value == "female_breast"
+    assert first_response.observations[0].evidence_frames[0].timestamp >= Decimal(12)
+    assert len(analyzer.frame_counts) == 2
+
+
+def test_iterative_pipeline_splits_mixed_finding_by_frame_ownership():
+    first = make_window(index=0, start="0", end="15", frame_count=30)
+    second = make_window(index=1, start="12", end="27", frame_count=12)
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "complete",
+            "frame_assessments": frame_assessments(12),
+            "findings": [{
+                "category": "gore",
+                "confidence": 0.8,
+                "description": "Graphic injury is visible.",
+                "frame_indices": [9, 11],
+            }],
+        },
+        {"decision": "complete", "findings": []},
+    ])
+
+    result = analyze_windows_iteratively(
+        [first, second], analyzer, MappingFrameProvider({})
+    )
+
+    response = result.windows[0].response
+    assert response.decision is AnalysisDecision.DEFER
+    assert len(response.findings) == 1
+    assert response.findings[0].evidence_frames[0].timestamp < Decimal(12)
+    assert len(response.observations) == 1
+    assert response.observations[0].evidence_frames[0].timestamp >= Decimal(12)
+    assert response.findings[0].confidence == Decimal("0.8")
+    assert response.findings[0].description == "Graphic injury is visible."
+
+
+def test_iterative_pipeline_splits_mixed_candidate_without_promoting_handoff_evidence():
+    first = make_window(index=0, start="0", end="15", frame_count=30)
+    second = make_window(index=1, start="12", end="27", frame_count=12)
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "uncertain",
+            "candidates": [{
+                "category": "nudity",
+                "reason": "Possible exposure is unclear.",
+                "frame_indices": [9, 11],
+            }],
+        },
+        {"decision": "complete", "findings": []},
+    ])
+
+    result = analyze_windows_iteratively(
+        [first, second], analyzer, MappingFrameProvider({})
+    )
+
+    response = result.windows[0].response
+    assert response.decision is AnalysisDecision.DEFER
+    assert response.findings == ()
+    assert len(response.candidates) == 1
+    assert response.candidates[0].evidence_frames[0].timestamp < Decimal(12)
+    assert len(response.observations) == 1
+    assert response.observations[0].evidence_frames[0].timestamp >= Decimal(12)
+
+
+def test_iterative_pipeline_keeps_primary_observation_uncertain_not_confirmed():
+    first = make_window(index=0, start="0", end="15", frame_count=30)
+    second = make_window(index=1, start="12", end="27", frame_count=12)
+    analyzer = SequenceAnalyzer([
+        {
+            "decision": "defer",
+            "observations": [{
+                "reason": "Possible exposure is unclear.",
+                "category": "nudity",
+                "frame_indices": [9, 11],
+            }],
+        },
+        {"decision": "complete", "findings": []},
+    ])
+
+    result = analyze_windows_iteratively(
+        [first, second], analyzer, MappingFrameProvider({})
+    )
+
+    response = result.windows[0].response
+    assert response.decision is AnalysisDecision.DEFER
+    assert response.findings == ()
+    assert len(response.candidates) == 1
+    assert response.candidates[0].evidence_frames[0].timestamp < Decimal(12)
+    assert len(response.observations) == 1
+    assert response.observations[0].evidence_frames[0].timestamp >= Decimal(12)
+
+
+def test_iterative_pipeline_does_not_normalize_malformed_evidence_indices():
+    first = make_window(index=0, start="0", end="15", frame_count=30)
+    second = make_window(index=1, start="12", end="27", frame_count=12)
+    analyzer = SequenceAnalyzer([{
+        "decision": "complete",
+        "findings": [{
+            "category": "gore",
+            "confidence": 0.8,
+            "description": "Graphic injury is visible.",
+            "frame_indices": [99],
+        }],
+    }])
+
+    with pytest.raises(AnalyzerResponseError, match="outside the supplied window"):
+        analyze_windows_iteratively(
+            [first, second], analyzer, MappingFrameProvider({})
+        )
 
 
 def test_iterative_pipeline_rejects_findings_owned_by_next_window():
@@ -533,14 +714,16 @@ def test_iterative_pipeline_rejects_findings_owned_by_next_window():
                         "frame_indices": [11],
                     }
                 ],
-            }
+            },
+            {"decision": "complete", "findings": []},
         ]
     )
 
-    with pytest.raises(AnalyzerResponseError, match="primary"):
-        analyze_windows_iteratively(
-            [first, second], analyzer, MappingFrameProvider({})
-        )
+    result = analyze_windows_iteratively(
+        [first, second], analyzer, MappingFrameProvider({})
+    )
+    assert result.windows[0].response.decision is AnalysisDecision.DEFER
+    assert len(result.observations) == 1
 
 
 def test_iterative_pipeline_passes_exact_ownership_and_budget_context():
@@ -556,11 +739,11 @@ def test_iterative_pipeline_passes_exact_ownership_and_budget_context():
     analyze_windows_iteratively([first, second], analyzer, MappingFrameProvider({}))
 
     first_context, second_context = analyzer.contexts
-    assert first_context.primary_region_end == Decimal("12")
+    assert first_context.primary_region_end == Decimal(12)
     assert first_context.has_successor is True
     assert first_context.remaining_image_budget == 4
     assert first_context.request_round == 0
-    assert second_context.primary_region_end == Decimal("27")
+    assert second_context.primary_region_end == Decimal(27)
     assert second_context.has_successor is False
 
 def test_suspicious_fallback_skips_targets_that_decode_to_sampled_frames():
@@ -640,7 +823,7 @@ def test_deferred_response_can_preserve_primary_finding_and_handoff_observation(
     )
     first = AnalysisWindow(
         index=0,
-        time_range=TimeRange(Decimal("0"), Decimal("15")),
+        time_range=TimeRange(Decimal(0), Decimal(15)),
         frames=tuple(make_frame(i, timestamp) for i, timestamp in enumerate(timestamps)),
     )
     second = make_window(index=1, start="12", end="27", frame_count=12)
@@ -716,7 +899,7 @@ def test_complete_response_accepts_empty_observations_list():
     response = parse_iterative_analyzer_response(
         {"decision": "complete", "findings": [], "observations": []},
         window,
-        primary_region_end=Decimal("15"),
+        primary_region_end=Decimal(15),
         has_successor=False,
     )
 
@@ -739,6 +922,236 @@ def test_complete_response_rejects_nonempty_observations():
                 "observations": [{"reason": "Unexpected handoff", "frame_indices": [11]}],
             },
             window,
-            primary_region_end=Decimal("15"),
+            primary_region_end=Decimal(15),
             has_successor=False,
         )
+
+
+def _alien_630s_window_pair():
+    timestamps = (
+        "630.100", "631.100", "632.100", "633.100",
+        "634.100", "635.100", "636.100", "637.100",
+        "638.100", "639.100", "640.500", "641.516",
+    )
+    first = AnalysisWindow(
+        index=2036,
+        time_range=TimeRange(Decimal(630), Decimal(642)),
+        frames=tuple(
+            make_frame(index, timestamp)
+            for index, timestamp in enumerate(timestamps)
+        ),
+    )
+    second = make_window(index=2037, start="640", end="652", frame_count=12)
+    return first, second
+
+
+def test_defer_response_rejects_observation_frame_index_outside_submitted_images():
+    first, _ = _alien_630s_window_pair()
+
+    with pytest.raises(
+        AnalyzerResponseError,
+        match=r"Deferred observation 0 frame index 12 is outside the supplied window",
+    ):
+        parse_iterative_analyzer_response(
+            {
+                "decision": "defer",
+                "observations": [
+                    {
+                        "reason": "A woman is visible in the hallway background.",
+                        "frame_indices": [12],
+                    }
+                ],
+            },
+            first,
+            primary_region_end=Decimal(640),
+            has_successor=True,
+        )
+
+
+def test_alien_630s_complete_with_nonempty_observations_fails_without_recovery():
+    first, second = _alien_630s_window_pair()
+    response = {
+        "decision": "complete",
+        "frame_assessments": frame_assessments(12),
+        "findings": [],
+        "observations": [
+            {
+                "reason": (
+                    "A woman is visible in the background of the hallway shot, "
+                    "but no qualifying content is present."
+                ),
+                "frame_indices": [12],
+            }
+        ],
+    }
+    analyzer = SequenceAnalyzer([response])
+    provider = MappingFrameProvider({})
+
+    with pytest.raises(
+        AnalyzerResponseError,
+        match="observations.*omitted or an empty list",
+    ):
+        analyze_windows_iteratively([first, second], analyzer, provider)
+
+    # All 12 supplied frames were assessed as clear, so the existing
+    # suspicious-evidence fallback must not turn this malformed response
+    # into a completion or trigger additional sampling.
+    assert analyzer.frame_counts == [12]
+    assert provider.calls == []
+
+def test_defer_response_rejects_explicit_null_observation_category():
+    first, _ = _alien_630s_window_pair()
+
+    with pytest.raises(
+        AnalyzerResponseError,
+        match=r"Deferred observation 0 category must be a string",
+    ):
+        parse_iterative_analyzer_response(
+            {
+                "decision": "defer",
+                "observations": [
+                    {
+                        "reason": "A woman is visible in the hallway background.",
+                        "category": None,
+                        "frame_indices": [11],
+                    }
+                ],
+            },
+            first,
+            primary_region_end=Decimal(640),
+            has_successor=True,
+        )
+
+
+
+class CorrectingSequenceAnalyzer(SequenceAnalyzer):
+    def __init__(self, responses, corrected_response):
+        super().__init__(responses)
+        self.corrected_response = corrected_response
+        self.correction_calls = []
+
+    def correct_response(self, window, context, original_response, validation_error):
+        self.correction_calls.append(
+            (len(window.frames), context, original_response, str(validation_error))
+        )
+        return self.corrected_response
+
+
+def test_invalid_uncertain_observations_get_one_correction_without_resampling():
+    window = make_window()
+    original = {
+        "decision": "uncertain",
+        "candidates": [{
+            "category": "nudity",
+            "reason": "Possible exposure is unclear.",
+            "frame_indices": [0],
+        }],
+        # Observations belong only to a defer response.
+        "observations": [{
+            "reason": "Possible content in the handoff region.",
+            "frame_indices": [11],
+        }],
+    }
+    corrected = {
+        "decision": "uncertain",
+        "candidates": [{
+            "category": "nudity",
+            "reason": "Possible exposure is unclear.",
+            "frame_indices": [0],
+        }],
+    }
+    analyzer = CorrectingSequenceAnalyzer(
+        [original, {"decision": "complete", "findings": []}], corrected
+    )
+    provider = MappingFrameProvider({})
+
+    result = analyze_windows_iteratively(
+        [window, make_window(index=1, start="12", end="27", frame_count=12)],
+        analyzer,
+        provider,
+    )
+
+    assert len(analyzer.correction_calls) == 1
+    frame_count, context, sent_original, error = analyzer.correction_calls[0]
+    assert frame_count == 12
+    assert context.primary_region_end == Decimal(12)
+    assert sent_original == original
+    assert "observations" in error
+    assert analyzer.frame_counts == [12, 12]
+    assert provider.calls == []
+    assert result.windows[0].response.decision is AnalysisDecision.UNCERTAIN
+    assert len(result.windows[0].response.candidates) == 1
+
+
+def test_corrected_handoff_candidate_is_safely_normalized_to_deferred_observation():
+    first = make_window(frame_count=12)
+    second = make_window(index=1, start="5", end="20", frame_count=12)
+    original = {
+        "decision": "uncertain",
+        "candidates": [{
+            "category": "nudity",
+            "reason": "Possible exposure is unclear.",
+            "frame_indices": [0],
+        }],
+        # This unsupported field triggers the correction path before ownership
+        # normalization can run on the original response.
+        "requests": [],
+    }
+    corrected = {
+        "decision": "uncertain",
+        "candidates": [{
+            "category": "nudity",
+            "reason": "Possible exposure is unclear.",
+            "frame_indices": [10],
+        }],
+    }
+    analyzer = CorrectingSequenceAnalyzer(
+        [original, {"decision": "complete", "findings": []}],
+        corrected,
+    )
+    provider = MappingFrameProvider({})
+
+    result = analyze_windows_iteratively([first, second], analyzer, provider)
+
+    response = result.windows[0].response
+    assert response.decision is AnalysisDecision.DEFER
+    assert response.candidates == ()
+    assert len(response.observations) == 1
+    assert response.observations[0].category == "nudity"
+    assert response.observations[0].evidence_frames[0].timestamp == Decimal("5.1")
+    assert len(analyzer.correction_calls) == 1
+    assert analyzer.frame_counts == [12, 12]
+    assert provider.calls == []
+
+
+def test_invalid_correction_fails_after_exactly_one_attempt():
+    window = make_window()
+    original = {"decision": "uncertain", "observations": []}
+    corrected = {"decision": "uncertain"}  # Still missing required candidates.
+    analyzer = CorrectingSequenceAnalyzer([original], corrected)
+
+    with pytest.raises(
+        AnalyzerResponseError,
+        match="single response-correction attempt also failed strict validation",
+    ):
+        analyze_windows_iteratively([window], analyzer, MappingFrameProvider({}))
+
+    assert len(analyzer.correction_calls) == 1
+    assert analyzer.frame_counts == [12]
+
+
+
+def test_invalid_json_response_can_be_corrected_without_resampling():
+    analyzer = CorrectingSequenceAnalyzer(
+        ["{not valid json"],
+        {"decision": "complete", "findings": []},
+    )
+
+    result = analyze_windows_iteratively(
+        [make_window()], analyzer, MappingFrameProvider({})
+    )
+
+    assert len(analyzer.correction_calls) == 1
+    assert "not valid JSON" in analyzer.correction_calls[0][3]
+    assert analyzer.frame_counts == [12]
+    assert result.windows[0].response.decision is AnalysisDecision.COMPLETE

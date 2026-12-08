@@ -23,6 +23,7 @@ dev = [
 
 [project.scripts]
 aeyes = "aeyes.main:main"
+aeyes-review = "aeyes.analysis.review_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -15,8 +15,11 @@ from aeyes.analysis.artifacts import (
     read_window_artifact,
     window_artifact_filename,
 )
+from aeyes.analysis.pass1_artifacts_v3 import (
+    PASS1_V3_WINDOW_ARTIFACT_SCHEMA_VERSION,
+    read_pass1_v3_window_artifact,
+)
 from aeyes.video.timestamps import TimeRange
-
 
 MOVIE_RUN_MANIFEST_SCHEMA_VERSION = "1.0"
 
@@ -128,7 +131,9 @@ def migrate_movie_run_manifest_revisions(path: str | Path) -> bool:
     configuration = manifest.get("configuration")
     windows = manifest.get("windows")
     if not isinstance(processing, dict) or not isinstance(configuration, dict):
-        raise ValueError("Cannot migrate legacy manifest: processing/configuration provenance is missing.")
+        raise ValueError(  # noqa: TRY004 - malformed persisted manifest data
+            "Cannot migrate legacy manifest: processing/configuration provenance is missing."
+        )
     if not isinstance(windows, list) or not windows:
         raise ValueError("Cannot migrate legacy manifest: window history is missing.")
     try:
@@ -145,28 +150,29 @@ def migrate_movie_run_manifest_revisions(path: str | Path) -> bool:
         raise ValueError(f"Cannot migrate legacy manifest safely: {exc}") from exc
 
     range_start = Decimal(manifest["analysis_range"]["start_seconds"])
-    revisions = [{
-        "revision": 1,
-        "created_at": manifest.get("created_at") or _now(),
-        "parent_revision": None,
-        "resume_boundary_seconds": _decimal(range_start),
-        "reason": "legacy-schema-1.0-migration",
-        "overrides": {},
-        "processing": processing,
-        "configuration": configuration,
-    }]
+    revisions = [
+        {
+            "revision": 1,
+            "created_at": manifest.get("created_at") or _now(),
+            "parent_revision": None,
+            "resume_boundary_seconds": _decimal(range_start),
+            "reason": "legacy-schema-1.0-migration",
+            "overrides": {},
+            "processing": processing,
+            "configuration": configuration,
+        }
+    ]
     migrated_windows = []
     for window in windows:
-        window.setdefault("window_id", _window_id(
-            1, Decimal(window["start_seconds"]), Decimal(window["end_seconds"])
-        ))
+        window.setdefault(
+            "window_id",
+            _window_id(1, Decimal(window["start_seconds"]), Decimal(window["end_seconds"])),
+        )
         window.setdefault("configuration_revision", 1)
         migrated_windows.append(window)
     manifest["configuration_revisions"] = revisions
     manifest["active_configuration_revision"] = 1
-    manifest["next_window_index"] = max(
-        window["index"] for window in migrated_windows
-    ) + 1
+    manifest["next_window_index"] = max(window["index"] for window in migrated_windows) + 1
     manifest["expected_window_count"] = sum(
         window.get("status") != "superseded" for window in migrated_windows
     )
@@ -203,12 +209,17 @@ def append_movie_run_configuration_revision(
         raise ValueError("Configuration revision reason must be non-empty.")
     boundary = Decimal(str(resume_boundary))
     original_end = Decimal(manifest["analysis_range"]["end_seconds"])
-    if not boundary.is_finite() or boundary < Decimal(manifest["analysis_range"]["start_seconds"]) or boundary >= original_end:
+    if (
+        not boundary.is_finite()
+        or boundary < Decimal(manifest["analysis_range"]["start_seconds"])
+        or boundary >= original_end
+    ):
         raise ValueError("Resume boundary must fall inside the immutable analysis range.")
     if not isinstance(configuration, dict) or not isinstance(overrides or {}, dict):
-        raise ValueError("Configuration and overrides must be JSON objects.")
+        raise TypeError("Configuration and overrides must be dictionaries.")
     try:
         import json
+
         json.dumps(configuration, allow_nan=False)
         json.dumps(overrides or {}, allow_nan=False)
     except (TypeError, ValueError):
@@ -240,9 +251,7 @@ def append_movie_run_configuration_revision(
     }
     if not new_windows:
         raise ValueError("A configuration revision must allocate at least one window.")
-    normalized_windows = [
-        (Decimal(str(start)), Decimal(str(end))) for start, end in new_windows
-    ]
+    normalized_windows = [(Decimal(str(start)), Decimal(str(end))) for start, end in new_windows]
     if normalized_windows[0][0] != boundary:
         raise ValueError("The first new window must begin exactly at the resume boundary.")
     previous_end = boundary
@@ -254,13 +263,19 @@ def append_movie_run_configuration_revision(
             or end_value <= previous_end
             or end_value > original_end
         ):
-            raise ValueError("New revision windows must continuously cover the remaining analysis range without gaps.")
+            raise ValueError(
+                "New revision windows must continuously cover the remaining analysis range without gaps."
+            )
         previous_end = end_value
     if previous_end != original_end:
         raise ValueError("New revision windows must end at the immutable analysis-range end.")
 
     first_index = manifest.get("next_window_index", len(manifest["windows"]))
-    if isinstance(first_index, bool) or not isinstance(first_index, int) or first_index < len(manifest["windows"]):
+    if (
+        isinstance(first_index, bool)
+        or not isinstance(first_index, int)
+        or first_index < len(manifest["windows"])
+    ):
         raise ValueError("Movie run next_window_index is invalid.")
     # Retire only unfinished windows from the previously active layout.
     # Completed history and its immutable artifacts remain untouched.
@@ -275,17 +290,19 @@ def append_movie_run_configuration_revision(
     allocated = []
     for offset, (start_value, end_value) in enumerate(normalized_windows):
         index = first_index + offset
-        manifest["windows"].append({
-            "index": index,
-            "window_id": _window_id(revision, start_value, end_value),
-            "configuration_revision": revision,
-            "start_seconds": _decimal(start_value),
-            "end_seconds": _decimal(end_value),
-            "status": "pending",
-            "artifact": None,
-            "attempts": [],
-            "supersedes": None,
-        })
+        manifest["windows"].append(
+            {
+                "index": index,
+                "window_id": _window_id(revision, start_value, end_value),
+                "configuration_revision": revision,
+                "start_seconds": _decimal(start_value),
+                "end_seconds": _decimal(end_value),
+                "status": "pending",
+                "artifact": None,
+                "attempts": [],
+                "supersedes": None,
+            }
+        )
         allocated.append(index)
     if len({item["window_id"] for item in manifest["windows"]}) != len(manifest["windows"]):
         raise ValueError("Configuration revision would create duplicate window identities.")
@@ -304,22 +321,28 @@ def start_movie_window_attempt(path: str | Path, *, window_index: int) -> int:
     manifest = _read(target)
     window = _window_for_index(manifest, window_index)
     if window["status"] == "completed":
-        raise ValueError(f"Movie window {window_index} is already completed and cannot be attempted.")
+        raise ValueError(
+            f"Movie window {window_index} is already completed and cannot be attempted."
+        )
     if window["status"] == "superseded":
         raise ValueError(f"Movie window {window_index} is superseded and cannot be attempted.")
     attempts = window.setdefault("attempts", [])
     if not isinstance(attempts, list):
-        raise ValueError(f"Movie window {window_index} attempts must be a list.")
+        raise ValueError(  # noqa: TRY004 - malformed persisted attempt history
+            f"Movie window {window_index} attempts must be a list."
+        )
     if attempts and attempts[-1].get("status") == "running":
         raise ValueError(f"Movie window {window_index} already has a running attempt.")
     attempt_number = len(attempts) + 1
-    attempts.append({
-        "attempt": attempt_number,
-        "status": "running",
-        "started_at": _now(),
-        "ended_at": None,
-        "error": None,
-    })
+    attempts.append(
+        {
+            "attempt": attempt_number,
+            "status": "running",
+            "started_at": _now(),
+            "ended_at": None,
+            "error": None,
+        }
+    )
     manifest["updated_at"] = _now()
     _write(target, manifest)
     return attempt_number
@@ -351,7 +374,7 @@ def fail_movie_window_attempt(
 def _window_for_index(manifest: dict[str, Any], window_index: int) -> dict[str, Any]:
     windows = manifest.get("windows")
     if not isinstance(window_index, int) or isinstance(window_index, bool):
-        raise ValueError("window_index must be an integer.")
+        raise TypeError("window_index must be an integer.")
     if not isinstance(windows, list) or window_index < 0 or window_index >= len(windows):
         raise ValueError(f"Unknown movie window index: {window_index}.")
     window = windows[window_index]
@@ -371,12 +394,14 @@ def mark_movie_window_completed(
     manifest = _read(target)
     windows = manifest["windows"]
     if isinstance(window_index, bool) or not isinstance(window_index, int):
-        raise ValueError("window_index must be an integer.")
+        raise TypeError("window_index must be an integer.")
     if window_index < 0 or window_index >= len(windows):
         raise ValueError(f"Unknown movie window index: {window_index}.")
     window = _window_for_index(manifest, window_index)
     if window["status"] in {"completed", "superseded"}:
-        raise ValueError(f"Movie window {window_index} is {window['status']} and cannot be completed.")
+        raise ValueError(
+            f"Movie window {window_index} is {window['status']} and cannot be completed."
+        )
     attempts = window.setdefault("attempts", [])
     if attempts and attempts[-1].get("status") == "running":
         attempts[-1]["status"] = "completed"
@@ -390,20 +415,20 @@ def mark_movie_window_completed(
     try:
         relative_artifact = artifact.resolve().relative_to(target.parent.resolve())
     except ValueError:
-        raise ValueError("Movie window artifacts must be stored inside the run directory.") from None
+        raise ValueError(
+            "Movie window artifacts must be stored inside the run directory."
+        ) from None
     _validate_manifest_window_artifact(manifest, window, artifact)
     _validate_cutsheet_window(manifest, target.parent, window_index)
     window["status"] = "completed"
     window["artifact"] = str(relative_artifact).replace("\\", "/")
     active_revision = manifest.get("active_configuration_revision")
     manifest["completed_window_count"] = sum(
-        item["status"] == "completed"
-        and item.get("configuration_revision", 1) == active_revision
+        item["status"] == "completed" and item.get("configuration_revision", 1) == active_revision
         for item in windows
     )
     manifest["updated_at"] = _now()
     _write(target, manifest)
-
 
 
 def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
@@ -417,10 +442,13 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
     manifest = _read(target)
     windows = manifest.get("windows")
     if not isinstance(windows, list):
-        raise ValueError("Movie run manifest windows must be a list.")
+        raise ValueError(  # noqa: TRY004 - malformed persisted manifest data
+            "Movie run manifest windows must be a list."
+        )
     active_revision = manifest.get("active_configuration_revision", 1)
     active_windows = [
-        window for window in windows
+        window
+        for window in windows
         if isinstance(window, dict)
         and window.get("configuration_revision", 1) == active_revision
         and window.get("status") != "superseded"
@@ -438,7 +466,9 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
             raise ValueError(f"Unsupported movie window status for index {index}: {status!r}.")
         attempts = window.setdefault("attempts", [])
         if not isinstance(attempts, list):
-            raise ValueError(f"Movie window {index} attempts must be a list.")
+            raise ValueError(  # noqa: TRY004 - malformed persisted attempt history
+                f"Movie window {index} attempts must be a list."
+            )
         for attempt_number, attempt in enumerate(attempts, start=1):
             if (
                 not isinstance(attempt, dict)
@@ -488,12 +518,10 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
         _validate_cutsheet_window(manifest, target.parent, index)
         if status == "pending":
             window["status"] = "completed"
-            window["artifact"] = artifact_path.resolve().relative_to(
-                target.parent.resolve()
-            ).as_posix()
-            if attempts and attempts[-1].get("status") in {
-                "running", "failed", "interrupted"
-            }:
+            window["artifact"] = (
+                artifact_path.resolve().relative_to(target.parent.resolve()).as_posix()
+            )
+            if attempts and attempts[-1].get("status") in {"running", "failed", "interrupted"}:
                 # A valid immutable artifact is the durable completion record.
                 # This also repairs the case where artifact publication
                 # succeeded but the subsequent manifest update failed.
@@ -505,7 +533,8 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
     pending_seen = False
     active_revision = manifest.get("active_configuration_revision", 1)
     active_windows = [
-        window for window in windows
+        window
+        for window in windows
         if window.get("configuration_revision", 1) == active_revision
         and window["status"] != "superseded"
     ]
@@ -531,7 +560,6 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
     return recovered
 
 
-
 def movie_run_resume_boundary(path: str | Path) -> Decimal:
     """Return the first unfinished window's start after validating prior artifacts.
 
@@ -544,7 +572,9 @@ def movie_run_resume_boundary(path: str | Path) -> Decimal:
     manifest = _read(target)
     windows = manifest.get("windows")
     if not isinstance(windows, list):
-        raise ValueError("Movie run manifest windows must be a list.")
+        raise ValueError(  # noqa: TRY004 - malformed persisted manifest data
+            "Movie run manifest windows must be a list."
+        )
     active_revision = manifest.get("active_configuration_revision", 1)
     for window in windows:
         if (
@@ -577,9 +607,7 @@ def resume_movie_run_manifest(
     if manifest.get("run_id") != run_id:
         raise ValueError("Resume run_id does not match the existing manifest.")
     if manifest.get("status") not in {"running", "failed", "interrupted"}:
-        raise ValueError(
-            f"Cannot resume movie run with status {manifest.get('status')!r}."
-        )
+        raise ValueError(f"Cannot resume movie run with status {manifest.get('status')!r}.")
 
     expected_movie = {
         "source_path": movie.source_path,
@@ -643,8 +671,7 @@ def resume_movie_run_manifest(
     manifest["error"] = None
     _write(target, manifest)
     return sorted(
-        index for index, window in enumerate(manifest["windows"])
-        if window["status"] == "completed"
+        index for index, window in enumerate(manifest["windows"]) if window["status"] == "completed"
     )
 
 
@@ -676,9 +703,7 @@ def _validate_cutsheet_window(
     cutsheet_manifest = root / "manifest.json"
     index_page = root / "index.html"
     if not cutsheet_manifest.is_file() or not index_page.is_file():
-        raise ValueError(
-            f"Movie window {window_index} is missing its required cutsheet outputs."
-        )
+        raise ValueError(f"Movie window {window_index} is missing its required cutsheet outputs.")
     try:
         data = json.loads(cutsheet_manifest.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -687,12 +712,12 @@ def _validate_cutsheet_window(
         ) from exc
     completed_windows = data.get("windows")
     if not isinstance(completed_windows, list) or window_index not in completed_windows:
-        raise ValueError(
-            f"Movie window {window_index} has no durable cutsheet completion marker."
-        )
+        raise ValueError(f"Movie window {window_index} has no durable cutsheet completion marker.")
     frames = data.get("frames")
     if not isinstance(frames, list):
-        raise ValueError("Cutsheet frames must be a list.")
+        raise ValueError(  # noqa: TRY004 - malformed persisted cutsheet data
+            "Cutsheet frames must be a list."
+        )
     for frame in frames:
         if not isinstance(frame, dict) or frame.get("window_index") != window_index:
             continue
@@ -707,9 +732,7 @@ def _validate_cutsheet_window(
                 f"Movie window {window_index} cutsheet image path escapes its directory."
             ) from None
         if not image_path.is_file():
-            raise ValueError(
-                f"Movie window {window_index} cutsheet image is missing: {image_path}"
-            )
+            raise ValueError(f"Movie window {window_index} cutsheet image is missing: {image_path}")
 
 
 def _validate_manifest_window_artifact(
@@ -718,11 +741,20 @@ def _validate_manifest_window_artifact(
     artifact_path: Path,
 ) -> None:
     try:
-        artifact = read_window_artifact(artifact_path)
-    except (ArtifactValidationError, OSError, ValueError) as exc:
-        raise ValueError(
-            f"Movie window {window['index']} artifact is invalid: {exc}"
-        ) from exc
+        # Keep the existing v2 artifact reader unchanged. V3 has a distinct
+        # schema because its category assessments are per-target-frame records,
+        # not legacy FrameObservation/Finding objects.
+        with artifact_path.open("r", encoding="utf-8") as stream:
+            artifact_header = json.load(stream)
+        if (
+            isinstance(artifact_header, dict)
+            and artifact_header.get("schema_version") == PASS1_V3_WINDOW_ARTIFACT_SCHEMA_VERSION
+        ):
+            artifact = read_pass1_v3_window_artifact(artifact_path)
+        else:
+            artifact = read_window_artifact(artifact_path)
+    except (ArtifactValidationError, OSError, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Movie window {window['index']} artifact is invalid: {exc}") from exc
 
     expected_movie = manifest["movie"]
     actual_movie = artifact.movie
@@ -752,24 +784,31 @@ def _validate_manifest_window_artifact(
         or actual_movie.fingerprint != expected_movie.get("fingerprint")
         or _decimal(actual_movie.duration_seconds) != expected_movie.get("duration_seconds")
     ):
-        raise ValueError(f"Movie window {window['index']} artifact movie identity does not match manifest.")
+        raise ValueError(
+            f"Movie window {window['index']} artifact movie identity does not match manifest."
+        )
     if (
         actual_processing.stage != expected_processing["stage"]
         or actual_processing.created_at != expected_processing["created_at"]
         or actual_processing.model_id != expected_processing["model_id"]
         or actual_processing.prompt_version != expected_processing["prompt_version"]
-        or actual_processing.response_schema_version != expected_processing["response_schema_version"]
+        or actual_processing.response_schema_version
+        != expected_processing["response_schema_version"]
         or dict(actual_processing.sampling) != expected_processing["sampling"]
         or actual_processing.preprocessing_version != expected_processing["preprocessing_version"]
         or actual_processing.algorithm_version != expected_processing["algorithm_version"]
     ):
-        raise ValueError(f"Movie window {window['index']} artifact processing metadata does not match manifest.")
+        raise ValueError(
+            f"Movie window {window['index']} artifact processing metadata does not match manifest."
+        )
     if (
         artifact.window_index != window["index"]
         or artifact.start_seconds != Decimal(window["start_seconds"])
         or artifact.end_seconds != Decimal(window["end_seconds"])
     ):
-        raise ValueError(f"Movie window {window['index']} artifact window identity does not match manifest.")
+        raise ValueError(
+            f"Movie window {window['index']} artifact window identity does not match manifest."
+        )
 
 
 def finish_movie_run_manifest(
@@ -780,19 +819,24 @@ def finish_movie_run_manifest(
 ) -> None:
     """Set the terminal state after completion or an execution failure."""
     if status not in {"completed", "failed", "interrupted"}:
-        raise ValueError("Terminal movie manifest status must be completed, failed, or interrupted.")
+        raise ValueError(
+            "Terminal movie manifest status must be completed, failed, or interrupted."
+        )
     target = Path(path)
     manifest = _read(target)
     if status == "completed":
         active_revision = manifest.get("active_configuration_revision", 1)
         active_windows = [
-            window for window in manifest["windows"]
+            window
+            for window in manifest["windows"]
             if window.get("configuration_revision", 1) == active_revision
             and window.get("status") != "superseded"
         ]
         completed_count = sum(window.get("status") == "completed" for window in active_windows)
         if completed_count != manifest["expected_window_count"]:
-            raise ValueError("Cannot complete a movie run while expected windows remain incomplete.")
+            raise ValueError(
+                "Cannot complete a movie run while expected windows remain incomplete."
+            )
     manifest["status"] = status
     manifest["updated_at"] = _now()
     manifest["completed_at"] = _now()
@@ -813,9 +857,7 @@ def _write(path: Path, data: dict[str, Any], *, exclusive: bool = False) -> None
     # Stage every manifest update in the same directory, flush the complete
     # document, then publish it atomically. Initial creation uses a hard link
     # so it remains exclusive (never replacing an existing run manifest).
-    fd, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
-    )
+    fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(serialized)
@@ -828,9 +870,7 @@ def _write(path: Path, data: dict[str, Any], *, exclusive: bool = False) -> None
                 # Windows can report an existing hard-link destination as
                 # WinError 183; normalize that platform-specific error.
                 if path.exists():
-                    raise FileExistsError(
-                        f"Movie run manifest already exists: {path}"
-                    ) from None
+                    raise FileExistsError(f"Movie run manifest already exists: {path}") from None
                 raise
         else:
             os.replace(temporary_name, path)
@@ -844,4 +884,4 @@ def _decimal(value: Decimal | None) -> str | None:
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()

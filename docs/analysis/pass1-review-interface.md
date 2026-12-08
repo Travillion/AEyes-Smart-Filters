@@ -1,0 +1,104 @@
+# Pass 1 review interface
+
+## Purpose
+
+Provide a local, movie-wide human review workflow for completed Pass 1 runs. The reviewer triages model-generated frame observations before those observations are handed to Pass 2.
+
+The review interface does not run inference, change Pass 1 artifacts, consolidate scenes, refine temporal boundaries, or generate EDL files.
+
+## User workflow
+
+1. Open a completed or partially completed Pass 1 run by selecting its run directory.
+2. Review the eligible observations in movie-timestamp order.
+3. Inspect the observation's model assessment, category, explanation, source window, and model provenance. Evidence snapshots are hidden by default; reveal one only when you want to inspect it.
+4. Record one review outcome:
+   - `keep`: a human has verified the finding. Pass 2 must preserve it and may refine its boundaries, but must not disqualify it.
+   - `reject`: a human has disqualified the finding. Exclude it from Pass 2.
+   - no decision: the observation remains unreviewed and follows normal model-driven Pass 2 analysis; Pass 2 may confirm or disqualify it.
+5. Optionally add a reviewer note and correct the category when the model's category is wrong.
+6. Reopen the run later; saved review decisions and progress are restored. After a decision is saved, the Keep/Reject controls are replaced by a decision indicator and a Clear decision action. Clearing it restores the two review controls and returns the observation to the unreviewed state.
+
+## Review unit and scope
+
+The first version reviews individual frame-level observations, not scenes. A frame observation is the stable unit already represented by `FrameObservation.observation_id` in the immutable window artifact.
+
+Only `qualifying` and `suspicious` observations enter the initial review queue. `clear` and `context_only` assessments remain available in the source artifacts but are not review tasks.
+
+This is intentionally a triage queue, not temporal scene consolidation. Several observations from the same scene may appear separately. Grouping them into candidate regions belongs to a later refinement milestone and must not be guessed from proximity in this interface.
+
+## Existing data sources
+
+The run directory is the source of truth:
+
+- `run-manifest.json`: run identity, movie identity, run status, expected windows, and completed-window artifact paths.
+- Immutable `window-*.json` artifacts: canonical frame observations, exact decimal timestamps, model reasoning, category, source PTS/time base, and complete model interactions.
+- `cutsheet/manifest.json` and `cutsheet/frames/`: optional cached evidence images and per-frame assessment details.
+
+The review reader must trust only completed windows recorded in the run manifest. It must validate artifact identity and window bounds using the existing artifact reader. Missing cutsheet images must not make an otherwise valid observation disappear; show the observation and its metadata with an explicit evidence-unavailable state.
+
+The cutsheet is an evidence cache, not a review database. The existing cutsheet HTML is a read-only artifact and will not be extended to own review state.
+
+## Review decision persistence
+
+Human decisions are stored separately under:
+
+```text
+<run-directory>/
+  review/
+    decisions.json
+```
+
+The decision file is versioned and identifies the Pass 1 run. Explicit decisions are keyed by stable observation ID and include either `keep` or `reject`, a reviewed/updated timestamp, optional reviewer note, and optional corrected category. An observation without an entry is unreviewed; do not persist `pending` or `uncertain` as decision values.
+
+Writes must be atomic (temporary file, flush, replace). Updating a decision must never rewrite a window artifact, cutsheet, run manifest, or model response. The reader must reject decisions for unknown observation IDs and mismatched run IDs rather than silently applying them to another run.
+
+The decision file is append/update state for the review workflow, not a new analysis artifact. Re-reviewing an item replaces only that item's human decision record and preserves its original model evidence.
+
+## Pass 2 decision contract
+
+Human review is optional. Pass 2 must also support runs with no review decision file and partially reviewed runs.
+
+For each Pass 1 observation:
+
+- `keep` means a human verified that the finding exists. Pass 2 must preserve the finding and its human-accepted category (including an explicit corrected category, if supplied). Pass 2 may refine the temporal boundaries and consolidate it with related observations, but may not silently disqualify it.
+- `reject` means a human disqualified the finding. Pass 2 must exclude that observation from analysis.
+- No decision record means the observation is unreviewed. Pass 2 applies its normal model-driven verification and may confirm or disqualify it.
+
+The absence of a decision is not approval, rejection, or a persisted third outcome. This contract allows fully automated, partially reviewed, and fully reviewed runs to use the same Pass 2 pipeline.
+
+## Interface approach
+
+Use a small local browser interface served by Python's standard library; do not add a heavyweight web framework or external service. Bind only to loopback by default. The interface is generated from the selected run directory and reads evidence images from that run.
+
+The movie-wide queue is sorted by exact movie timestamp and supports practical filtering by review outcome and category. Each item shows its timestamp, assessment, category, explanation, evidence thumbnail when retained, and enough provenance to trace it to its source window and artifact. Review actions and notes are saved to the separate decision file. The reviewer can also clear a decision, removing its record so the observation returns to normal model-driven Pass 2 handling.
+
+Context clips are not generated automatically. A later on-demand clip feature may use the original local movie and the recorded timestamps; browser playback of the source MKV/HEVC is not assumed.
+
+## Launching the interface
+
+After installing the project in its virtual environment, launch a review session from PowerShell with:
+
+```powershell
+aeyes-review "E:\Movies\Example\aeyes-pass1\pass1-YYYYMMDDTHHMMSSZ"
+```
+
+Pass the path to the run directory itself (the directory containing `run-manifest.json`). The command starts a temporary HTTP server bound to `127.0.0.1`, opens the browser, and prints the local URL. Keep the terminal open while reviewing; press Ctrl+C there to stop the server. Decisions are saved under the run's `review\decisions.json` and are restored when the same command is run again.
+
+The server uses only the Python standard library for HTTP, listens on an ephemeral local port, and requires a random per-session token for page and API access. It does not expose a network-facing service. The interface does not attempt to play the source MKV; it displays cached evidence images when present. Snapshots are hidden by default. If an image is missing but its cutsheet manifest entry remains, the reviewer can rebuild it on demand from the original movie. Reconstruction verifies the movie file size and modification time against the run manifest, then checks the extracted frame's exact timestamp, PTS, and time base before atomically restoring the PNG. It does not rerun inference or modify Pass 1 artifacts or review decisions. If the cutsheet manifest entry itself is missing, individual reconstruction is not currently available.
+
+## Non-goals
+
+- No EDL generation or export.
+- No Pass 2 analysis or temporal refinement.
+- No automatic merging of nearby observations into scenes.
+- No automatic creation of contextual video clips.
+- No mutation or deletion of immutable Pass 1 artifacts.
+- No cloud upload or remote review service.
+
+## Implementation sequence
+
+1. Add a validated review-domain reader that loads completed artifacts and joins them to optional cutsheet evidence.
+2. Add a versioned, atomic binary review-decision store with tests for identity, unknown IDs, updates, and interrupted writes.
+3. Add the loopback-only review server and browser UI with timestamp ordering, filters, evidence display, and the two explicit review outcomes (`keep` and `reject`), with unreviewed represented by no decision record.
+4. Add the `aeyes-review` CLI entry point and document how to launch/reopen a review session.
+5. Test against synthetic runs and an existing short local Pass 1 run before relying on the interface for a feature-length movie.

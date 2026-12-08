@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+
+from aeyes.analysis.iterative import ADDITIONAL_IMAGE_BUDGET, INITIAL_IMAGE_BUDGET
+from aeyes.analysis.ollama import (
+    DEFAULT_IMAGE_MAX_SIDE,
+    DEFAULT_JPEG_QUALITY,
+    DEFAULT_MODEL,
+    DEFAULT_OLLAMA_URL,
+    LocalOllamaAnalyzer,
+    LocalOllamaError,
+    _encode_image,
+)
+from aeyes.analysis.pass1_manifest_v3 import (
+    Pass1InputManifest,
+    build_pass1_input_manifest,
+)
+from aeyes.analysis.pass1_prompts_v3 import (
+    PASS1_V3_SYSTEM_PROMPT,
+    build_pass1_v3_user_prompt,
+)
+from aeyes.analysis.windows import AnalysisWindow
+from aeyes.video.sampler import SampledFrame
+
+PASS1_V3_MAX_IMAGES = INITIAL_IMAGE_BUDGET + ADDITIONAL_IMAGE_BUDGET
+
+
+@dataclass(frozen=True)
+class Pass1V3AnalyzerResult:
+    """Raw model output paired with the exact manifest used for its request."""
+
+    raw_response: str
+    manifest: Pass1InputManifest
+
+
+class LocalOllamaPass1V3Analyzer(LocalOllamaAnalyzer):
+    """Submit one Pass 1 v3 assessment request to a local Ollama vision model.
+
+    This adapter is intentionally separate from the production v2 analyzer.
+    It returns the raw response together with the request-scoped manifest so
+    downstream validation and persistence can resolve IDs against the exact
+    images that were attached to this model turn.
+    """
+
+    def __init__(
+        self,
+        base_url: str = DEFAULT_OLLAMA_URL,
+        model: str = DEFAULT_MODEL,
+        timeout_seconds: float = 600,
+        image_max_side: int = DEFAULT_IMAGE_MAX_SIDE,
+        jpeg_quality: int = DEFAULT_JPEG_QUALITY,
+    ) -> None:
+        super().__init__(
+            base_url=base_url,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            max_images=PASS1_V3_MAX_IMAGES,
+            image_max_side=image_max_side,
+            jpeg_quality=jpeg_quality,
+        )
+
+    def analyze(
+        self,
+        window: AnalysisWindow[SampledFrame],
+        *,
+        primary_region_end: Decimal,
+    ) -> Pass1V3AnalyzerResult:
+        """Submit all window images with their target/context manifest."""
+        manifest = build_pass1_input_manifest(
+            window,
+            primary_region_end=primary_region_end,
+        )
+        if len(manifest.frames) > PASS1_V3_MAX_IMAGES:
+            raise LocalOllamaError(
+                f"Pass 1 v3 supports a maximum of {PASS1_V3_MAX_IMAGES} attached images."
+            )
+
+        encoded_images = [
+            _encode_image(frame.image, self.image_max_side, self.jpeg_quality)
+            for frame in manifest.frames
+        ]
+        payload = {
+            "model": self.model,
+            "stream": False,
+            "format": "json",
+            "think": False,
+            "keep_alive": "10m",
+            "options": {"temperature": 0},
+            "messages": [
+                {"role": "system", "content": PASS1_V3_SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": build_pass1_v3_user_prompt(manifest),
+                    "images": encoded_images,
+                },
+            ],
+        }
+
+        response = self._request_json("POST", "/api/chat", payload)
+        try:
+            content = response["message"]["content"]
+        except (KeyError, TypeError) as exc:
+            raise LocalOllamaError(
+                "Ollama returned an unexpected Pass 1 v3 response: missing message content."
+            ) from exc
+        if not isinstance(content, str):
+            raise LocalOllamaError("Ollama returned non-text Pass 1 v3 message content.")
+        if not content.strip():
+            message = response.get("message")
+            message = message if isinstance(message, dict) else {}
+            thinking = message.get("thinking")
+            thinking_length = len(thinking) if isinstance(thinking, str) else 0
+            details = [
+                f"done_reason={response.get('done_reason', 'unknown')}",
+                f"eval_count={response.get('eval_count', 'unknown')}",
+                f"thinking_chars={thinking_length}",
+            ]
+            raise LocalOllamaError(
+                "Ollama returned an empty Pass 1 v3 assistant response. " + ", ".join(details) + "."
+            )
+
+        return Pass1V3AnalyzerResult(raw_response=content, manifest=manifest)
