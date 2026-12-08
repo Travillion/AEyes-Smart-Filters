@@ -15,10 +15,13 @@ from aeyes.analysis.artifacts import (
     window_artifact_filename,
 )
 from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
+from aeyes.analysis.pass1_assessment_v3 import (
+    AssessmentValue,
+    MAX_ASSESSMENT_REASON_LENGTH,
+)
 from aeyes.analysis.pass1_evidence_v3 import Pass1V3AssessmentEvidence
 from aeyes.analysis.pass1_manifest_v3 import ManifestFrameRole
 from aeyes.analysis.taxonomy import FindingCategory
-from aeyes.analysis.pass1_assessment_v3 import AssessmentValue, MAX_ASSESSMENT_REASON_LENGTH
 from aeyes.analysis.windows import AnalysisWindow
 
 PASS1_V3_WINDOW_ARTIFACT_SCHEMA_VERSION = "pass1-v3-window-1.0.0"
@@ -100,10 +103,13 @@ class Pass1V3WindowArtifact:
         self._validate_manifest_coverage()
 
     def _validate_manifest_coverage(self) -> None:
+        if set(self.input_manifest) != {"images"}:
+            raise ValueError("input_manifest must contain only the images list.")
         images = self.input_manifest.get("images")
         if not isinstance(images, list) or len(images) != len(self.submitted_frames):
             raise ValueError("input_manifest images must align with submitted_frames.")
         target_ids = []
+        target_frame_metadata = {}
         for image, frame in zip(images, self.submitted_frames, strict=True):
             if not isinstance(image, Mapping) or not isinstance(frame, Mapping):
                 raise ValueError("Manifest entries and submitted frame metadata must be objects.")
@@ -114,6 +120,7 @@ class Pass1V3WindowArtifact:
                 if not isinstance(frame_id, str) or not frame_id:
                     raise ValueError("Target manifest entries require frame IDs.")
                 target_ids.append(frame_id)
+                target_frame_metadata[frame_id] = frame
             elif image.get("role") != ManifestFrameRole.CONTEXT.value or image.get("frame_id") is not None:
                 raise ValueError("Input manifest contains an invalid context entry.")
         assessment_ids = [
@@ -149,8 +156,17 @@ class Pass1V3WindowArtifact:
             source_index = assessment["source_frame_index"]
             if isinstance(source_index, bool) or not isinstance(source_index, int) or source_index < 0:
                 raise ValueError("Frame assessment source_frame_index is invalid.")
-            if _decimal(assessment["timestamp"], "assessment timestamp") < 0:
+            assessment_timestamp = _decimal(assessment["timestamp"], "assessment timestamp")
+            if assessment_timestamp < 0:
                 raise ValueError("Frame assessment timestamp cannot be negative.")
+            source_frame = target_frame_metadata[assessment["frame_id"]]
+            if (
+                source_index != source_frame["source_frame_index"]
+                or assessment_timestamp != _decimal(
+                    source_frame["actual_timestamp"], "submitted frame actual_timestamp"
+                )
+            ):
+                raise ValueError("Frame assessment evidence does not match its submitted target frame.")
             categories = assessment["category_assessments"]
             if not isinstance(categories, list):
                 raise ValueError("category_assessments must be a list.")
