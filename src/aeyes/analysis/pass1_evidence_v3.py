@@ -11,7 +11,6 @@ from aeyes.analysis.pass1_assessment_v3 import (
 from aeyes.analysis.pass1_manifest_v3 import Pass1InputManifest
 
 
-
 @dataclass(frozen=True)
 class Pass1V3FrameAssessmentEvidence:
     """Validated category assessments linked to one Python-owned sampled frame."""

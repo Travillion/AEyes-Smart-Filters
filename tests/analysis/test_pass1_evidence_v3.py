@@ -107,10 +107,7 @@ def test_resolver_maps_target_ids_to_exact_sampled_frame_evidence_and_ignores_co
             ),
         ),
     )
-    assert all(
-        item.evidence_frame.sample_index != 31
-        for item in resolved.frame_assessments
-    )
+    assert all(item.evidence_frame.sample_index != 31 for item in resolved.frame_assessments)
 
 
 def test_resolver_preserves_all_empty_target_assessments():
