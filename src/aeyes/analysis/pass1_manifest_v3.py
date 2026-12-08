@@ -4,7 +4,6 @@ import json
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import StrEnum
-from fractions import Fraction
 
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
@@ -15,57 +14,6 @@ class ManifestFrameRole(StrEnum):
 
     TARGET = "target"
     CONTEXT = "context"
-
-
-@dataclass(frozen=True)
-class SampledFrameIdentity:
-    """Stable source-frame identity, independent of batch position and image order."""
-
-    timestamp: Decimal
-    pts: int
-    time_base: Fraction
-
-    @classmethod
-    def from_frame(cls, frame: SampledFrame) -> SampledFrameIdentity:
-        timestamp = frame.timestamp
-        if (
-            not isinstance(timestamp, Decimal)
-            or not timestamp.is_finite()
-            or timestamp < 0
-        ):
-            raise ValueError(
-                "Sampled frame timestamp must be a finite, non-negative Decimal."
-            )
-        if isinstance(frame.pts, bool) or not isinstance(frame.pts, int):
-            raise ValueError("Sampled frame PTS must be an integer.")
-        time_base = Fraction(frame.time_base)
-        if time_base <= 0:
-            raise ValueError("Sampled frame time base must be positive.")
-        return cls(timestamp=timestamp, pts=frame.pts, time_base=time_base)
-
-
-class FrameIdRegistry:
-    """Assign stable opaque IDs to sampled source frames for one movie run.
-
-    Keep one registry for the lifetime of a movie-level Pass 1 run. Reindexed
-    copies and frames shared between overlapping windows resolve to the same ID
-    because identity is based on source timing metadata, not SampledFrame.index.
-    """
-
-    def __init__(self) -> None:
-        self._ids_by_identity: dict[SampledFrameIdentity, str] = {}
-
-    def assign(self, frame: SampledFrame) -> str:
-        """Return the existing ID for this source frame or assign a new one."""
-        identity = SampledFrameIdentity.from_frame(frame)
-        frame_id = self._ids_by_identity.get(identity)
-        if frame_id is None:
-            frame_id = f"F{len(self._ids_by_identity) + 1:03d}"
-            self._ids_by_identity[identity] = frame_id
-        return frame_id
-
-    def __len__(self) -> int:
-        return len(self._ids_by_identity)
 
 
 @dataclass(frozen=True)
@@ -99,7 +47,7 @@ class Pass1ManifestEntry:
 
 @dataclass(frozen=True)
 class Pass1InputManifest:
-    """Ordered manifest whose entries align one-to-one with attached images."""
+    """Ordered, request-scoped manifest aligned one-to-one with attached images."""
 
     entries: tuple[Pass1ManifestEntry, ...]
 
@@ -118,7 +66,7 @@ class Pass1InputManifest:
 
     @property
     def target_frame_ids(self) -> tuple[str, ...]:
-        """Opaque IDs in the exact order expected from the model response."""
+        """Request-local IDs in the exact order expected from the model response."""
         return tuple(
             entry.frame_id
             for entry in self.entries
@@ -149,7 +97,7 @@ class Pass1InputManifest:
         )
 
     def frame_for_id(self, frame_id: str) -> SampledFrame:
-        """Resolve a model-returned target ID to its exact Python-owned image."""
+        """Resolve a model-returned ID against this exact request manifest."""
         for entry in self.entries:
             if entry.role is ManifestFrameRole.TARGET and entry.frame_id == frame_id:
                 return entry.frame
@@ -168,13 +116,12 @@ def build_pass1_input_manifest(
     window: AnalysisWindow[SampledFrame],
     *,
     primary_region_end: Decimal,
-    frame_ids: FrameIdRegistry,
 ) -> Pass1InputManifest:
-    """Build an ordered target/context manifest using Python-owned window ownership.
+    """Build a request-local target/context manifest from a sampled window.
 
     Frames before primary_region_end are targets owned by this window. Frames
-    at or after the boundary are successor-owned context. The input frame order
-    is preserved exactly; callers must provide timestamp-ordered window frames.
+    at or after the boundary are successor-owned context. IDs are assigned to
+    target attachments in order and are meaningful only within this manifest.
     """
     if (
         not isinstance(primary_region_end, Decimal)
@@ -189,36 +136,48 @@ def build_pass1_input_manifest(
             f"Analysis window {window.index} has no sampled frames to manifest."
         )
 
-    validated_frames: list[tuple[SampledFrame, SampledFrameIdentity]] = []
+    entries: list[Pass1ManifestEntry] = []
+    seen_frame_objects: set[int] = set()
+    target_count = 0
     previous_timestamp: Decimal | None = None
-    seen_identities: set[SampledFrameIdentity] = set()
 
     for frame in window.frames:
-        identity = SampledFrameIdentity.from_frame(frame)
-        if previous_timestamp is not None and identity.timestamp < previous_timestamp:
+        timestamp = frame.timestamp
+        if (
+            not isinstance(timestamp, Decimal)
+            or not timestamp.is_finite()
+            or timestamp < 0
+        ):
+            raise ValueError(
+                "Sampled frame timestamp must be a finite, non-negative Decimal."
+            )
+        if isinstance(frame.pts, bool) or not isinstance(frame.pts, int):
+            raise ValueError("Sampled frame PTS must be an integer.")
+        if frame.time_base <= 0:
+            raise ValueError("Sampled frame time base must be positive.")
+        if previous_timestamp is not None and timestamp < previous_timestamp:
             raise ValueError(
                 "Manifest frames must be ordered by actual movie timestamp."
             )
-        previous_timestamp = identity.timestamp
-        if not window.start <= identity.timestamp < window.end:
+        previous_timestamp = timestamp
+        if not window.start <= timestamp < window.end:
             raise ValueError(
                 "Manifest frame timestamp must be inside the analysis window."
             )
-        if identity in seen_identities:
-            raise ValueError(
-                "The same sampled source frame cannot be attached more than once."
-            )
-        seen_identities.add(identity)
-        validated_frames.append((frame, identity))
 
-    entries: list[Pass1ManifestEntry] = []
-    for frame, identity in validated_frames:
-        frame_id = frame_ids.assign(frame)
-        if identity.timestamp < primary_region_end:
+        object_identity = id(frame)
+        if object_identity in seen_frame_objects:
+            raise ValueError(
+                "The same sampled frame object cannot be attached more than once."
+            )
+        seen_frame_objects.add(object_identity)
+
+        if timestamp < primary_region_end:
+            target_count += 1
             entries.append(
                 Pass1ManifestEntry(
                     role=ManifestFrameRole.TARGET,
-                    frame_id=frame_id,
+                    frame_id=f"F{target_count:03d}",
                     frame=frame,
                 )
             )
