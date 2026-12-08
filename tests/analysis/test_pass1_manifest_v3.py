@@ -90,7 +90,7 @@ def test_frame_id_resolves_to_exact_target_frame_in_its_request_manifest():
     frames = (make_frame(0, "0"), make_frame(1, "3"), make_frame(2, "12"))
     manifest = build_pass1_input_manifest(
         make_window(frames),
-        primary_region_end=Decimal("12"),
+        primary_region_end=Decimal(12),
     )
 
     assert manifest.frame_for_id("F002") is frames[1]
@@ -108,7 +108,7 @@ def test_each_request_assigns_ids_independently_of_other_sampling_results():
     )
     resumed_manifest = build_pass1_input_manifest(
         make_window(changed_samples),
-        primary_region_end=Decimal("15"),
+        primary_region_end=Decimal(15),
     )
 
     assert original_manifest.target_frame_ids == ("F001", "F002")
@@ -145,7 +145,7 @@ def test_frames_with_same_timing_metadata_are_distinct_request_attachments():
     )
     manifest = build_pass1_input_manifest(
         make_window(frames),
-        primary_region_end=Decimal("15"),
+        primary_region_end=Decimal(15),
     )
 
     assert manifest.target_frame_ids == ("F001", "F002")
@@ -158,7 +158,7 @@ def test_same_frame_object_cannot_be_attached_twice():
     with pytest.raises(ValueError, match="same sampled frame object"):
         build_pass1_input_manifest(
             make_window((frame, frame)),
-            primary_region_end=Decimal("15"),
+            primary_region_end=Decimal(15),
         )
 
 
@@ -167,7 +167,7 @@ def test_manifest_rejects_out_of_order_frames():
     with pytest.raises(ValueError, match="ordered by actual movie timestamp"):
         build_pass1_input_manifest(
             make_window(frames),
-            primary_region_end=Decimal("15"),
+            primary_region_end=Decimal(15),
         )
 
 
@@ -184,7 +184,7 @@ def test_manifest_rejects_empty_window():
     with pytest.raises(ValueError, match="no sampled frames"):
         build_pass1_input_manifest(
             make_window(()),
-            primary_region_end=Decimal("12"),
+            primary_region_end=Decimal(12),
         )
 
 
@@ -192,7 +192,7 @@ def test_manifest_rejects_window_with_no_assessment_targets():
     with pytest.raises(ValueError, match="Primary-region end"):
         build_pass1_input_manifest(
             make_window((make_frame(0, "0"),)),
-            primary_region_end=Decimal("0"),
+            primary_region_end=Decimal(0),
         )
 
 
