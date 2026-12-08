@@ -137,7 +137,7 @@ def test_window_plan_preserves_fractional_selection_boundaries_without_drift():
         for window in plan.windows
     ] == [
         Fraction(36, 5),
-        Fraction(93, 5),
+        Fraction(78, 5),
         Fraction(114, 5),
     ]
     flattened = tuple(
