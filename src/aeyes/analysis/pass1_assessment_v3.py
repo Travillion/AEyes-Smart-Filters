@@ -110,9 +110,7 @@ def parse_pass1_assessment_response(
 
 
 def _validate_expected_frame_ids(expected_frame_ids: Sequence[str]) -> None:
-    if isinstance(expected_frame_ids, (str, bytes)) or not isinstance(
-        expected_frame_ids, Sequence
-    ):
+    if isinstance(expected_frame_ids, (str, bytes)) or not isinstance(expected_frame_ids, Sequence):
         raise TypeError("expected_frame_ids must be a sequence of frame ID strings.")
     if not expected_frame_ids:
         raise ValueError("At least one assessment-target frame ID is required.")

@@ -144,20 +144,22 @@ def test_parser_rejects_invalid_frame_records(frame):
     ("entry", "error_class"),
     [
         (None, "invalid_category_assessment"),
-        ({"category": "nudity", "assessment": "clear", "reason": "Clear."},
-         "invalid_category_assessment"),
-        ({"category": "unknown", "assessment": "qualifying", "reason": "Reason."},
-         "invalid_category_assessment"),
-        ({"category": "nudity", "assessment": "qualifying", "reason": "Reason.",
-          "extra": 1}, "invalid_category_assessment"),
-        ({"category": "nudity", "assessment": "qualifying", "reason": ""},
-         "invalid_reason"),
-        ({"category": "nudity", "assessment": "qualifying", "reason": " "},
-         "invalid_reason"),
-        ({"category": "nudity", "assessment": "qualifying", "reason": "x" * 301},
-         "invalid_reason"),
-        ({"category": "nudity", "assessment": "qualifying", "reason": 7},
-         "invalid_reason"),
+        (
+            {"category": "nudity", "assessment": "clear", "reason": "Clear."},
+            "invalid_category_assessment",
+        ),
+        (
+            {"category": "unknown", "assessment": "qualifying", "reason": "Reason."},
+            "invalid_category_assessment",
+        ),
+        (
+            {"category": "nudity", "assessment": "qualifying", "reason": "Reason.", "extra": 1},
+            "invalid_category_assessment",
+        ),
+        ({"category": "nudity", "assessment": "qualifying", "reason": ""}, "invalid_reason"),
+        ({"category": "nudity", "assessment": "qualifying", "reason": " "}, "invalid_reason"),
+        ({"category": "nudity", "assessment": "qualifying", "reason": "x" * 301}, "invalid_reason"),
+        ({"category": "nudity", "assessment": "qualifying", "reason": 7}, "invalid_reason"),
     ],
 )
 def test_parser_rejects_invalid_category_assessments_and_reasons(entry, error_class):
