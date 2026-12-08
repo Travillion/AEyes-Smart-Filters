@@ -87,7 +87,10 @@ def test_v3_analyzer_sends_manifest_and_images_in_the_same_order(monkeypatch):
     payload = captured["payload"]
     assert result.raw_response == raw
     assert result.manifest.target_frame_ids == ("F001", "F002")
-    assert all(actual is expected for actual, expected in zip(result.manifest.frames, window.frames, strict=True))
+    assert all(
+        actual is expected
+        for actual, expected in zip(result.manifest.frames, window.frames, strict=True)
+    )
     assert captured["method"] == "POST"
     assert captured["path"] == "/api/chat"
     assert payload["model"] == "gemma4:12b"
@@ -111,7 +114,9 @@ def test_v3_analyzer_rejects_more_than_the_supported_image_budget():
     window = AnalysisWindow(
         index=0,
         time_range=TimeRange(Decimal(0), Decimal(30)),
-        frames=tuple(make_frame(index, str(index)) for index in range(PASS1_V3_MAX_IMAGES + 1)),
+        frames=tuple(
+            make_frame(index, str(index)) for index in range(PASS1_V3_MAX_IMAGES + 1)
+        ),
     )
 
     with pytest.raises(LocalOllamaError, match="maximum of 16"):
@@ -143,6 +148,9 @@ def test_v3_analyzer_rejects_empty_model_content_with_metadata(monkeypatch):
 
     with pytest.raises(
         LocalOllamaError,
-        match=r"empty Pass 1 v3 assistant response.*done_reason=stop.*eval_count=4.*thinking_chars=18",
+        match=(
+            r"empty Pass 1 v3 assistant response.*done_reason=stop.*"
+            r"eval_count=4.*thinking_chars=18"
+        ),
     ):
         analyzer.analyze(make_window(1), primary_region_end=Decimal(12))
