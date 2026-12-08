@@ -11,13 +11,13 @@ from aeyes.analysis.movie_run_manifest import (
     read_movie_run_manifest,
 )
 from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
-from aeyes.analysis.pass1_evidence_v3 import parse_pass1_v3_analyzer_result
 from aeyes.analysis.pass1_artifacts_v3 import (
     Pass1V3WindowArtifact,
     build_pass1_v3_window_artifact,
     read_pass1_v3_window_artifact,
     write_pass1_v3_window_artifact,
 )
+from aeyes.analysis.pass1_evidence_v3 import parse_pass1_v3_analyzer_result
 from aeyes.analysis.pass1_manifest_v3 import build_pass1_input_manifest
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame

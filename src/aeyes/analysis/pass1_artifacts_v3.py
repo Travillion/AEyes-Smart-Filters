@@ -16,8 +16,8 @@ from aeyes.analysis.artifacts import (
 )
 from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
 from aeyes.analysis.pass1_assessment_v3 import (
-    AssessmentValue,
     MAX_ASSESSMENT_REASON_LENGTH,
+    AssessmentValue,
 )
 from aeyes.analysis.pass1_evidence_v3 import Pass1V3AssessmentEvidence
 from aeyes.analysis.pass1_manifest_v3 import ManifestFrameRole
@@ -76,7 +76,11 @@ class Pass1V3WindowArtifact:
             raise ValueError("Pass 1 v3 artifact run_id cannot be empty.")
         if self.schema_version != PASS1_V3_WINDOW_ARTIFACT_SCHEMA_VERSION:
             raise ValueError(f"Unsupported Pass 1 v3 artifact schema: {self.schema_version!r}.")
-        if isinstance(self.window_index, bool) or not isinstance(self.window_index, int) or self.window_index < 0:
+        if (
+            isinstance(self.window_index, bool)
+            or not isinstance(self.window_index, int)
+            or self.window_index < 0
+        ):
             raise ValueError("Pass 1 v3 artifact window_index must be a non-negative integer.")
         start = _decimal(self.start_seconds, "start_seconds")
         end = _decimal(self.end_seconds, "end_seconds")
@@ -84,7 +88,9 @@ class Pass1V3WindowArtifact:
             raise ValueError("Pass 1 v3 artifact requires 0 <= start_seconds < end_seconds.")
         object.__setattr__(self, "start_seconds", start)
         object.__setattr__(self, "end_seconds", end)
-        if not isinstance(self.movie, MovieIdentity) or not isinstance(self.processing, ProcessingMetadata):
+        if not isinstance(self.movie, MovieIdentity) or not isinstance(
+            self.processing, ProcessingMetadata
+        ):
             raise TypeError("Pass 1 v3 artifact requires MovieIdentity and ProcessingMetadata.")
         if self.processing.stage != "pass1":
             raise ValueError("Pass 1 v3 artifact processing stage must be 'pass1'.")
@@ -113,7 +119,9 @@ class Pass1V3WindowArtifact:
         for image, frame in zip(images, self.submitted_frames, strict=True):
             if not isinstance(image, Mapping) or not isinstance(frame, Mapping):
                 raise ValueError("Manifest entries and submitted frame metadata must be objects.")
-            if image.get("role") != frame.get("role") or image.get("frame_id") != frame.get("frame_id"):
+            if image.get("role") != frame.get("role") or image.get("frame_id") != frame.get(
+                "frame_id"
+            ):
                 raise ValueError("Submitted frame metadata does not match input_manifest order.")
             if image.get("role") == ManifestFrameRole.TARGET.value:
                 frame_id = image.get("frame_id")
@@ -121,7 +129,10 @@ class Pass1V3WindowArtifact:
                     raise ValueError("Target manifest entries require frame IDs.")
                 target_ids.append(frame_id)
                 target_frame_metadata[frame_id] = frame
-            elif image.get("role") != ManifestFrameRole.CONTEXT.value or image.get("frame_id") is not None:
+            elif (
+                image.get("role") != ManifestFrameRole.CONTEXT.value
+                or image.get("frame_id") is not None
+            ):
                 raise ValueError("Input manifest contains an invalid context entry.")
         if len(set(target_ids)) != len(target_ids):
             raise ValueError("Input manifest target frame IDs must be unique.")
@@ -130,19 +141,38 @@ class Pass1V3WindowArtifact:
             for item in self.frame_assessments
         ]
         if assessment_ids != target_ids:
-            raise ValueError("Frame assessments must cover target IDs exactly and in manifest order.")
+            raise ValueError(
+                "Frame assessments must cover target IDs exactly and in manifest order."
+            )
 
         for frame in self.submitted_frames:
             required_frame_fields = {
-                "role", "frame_id", "source_frame_index", "requested_timestamp",
-                "actual_timestamp", "pts", "time_base_numerator",
-                "time_base_denominator", "width", "height",
+                "role",
+                "frame_id",
+                "source_frame_index",
+                "requested_timestamp",
+                "actual_timestamp",
+                "pts",
+                "time_base_numerator",
+                "time_base_denominator",
+                "width",
+                "height",
             }
             if set(frame) != required_frame_fields:
                 raise ValueError("Submitted frame metadata has an invalid field set.")
-            for field in ("source_frame_index", "time_base_numerator", "time_base_denominator", "width", "height"):
+            for field in (
+                "source_frame_index",
+                "time_base_numerator",
+                "time_base_denominator",
+                "width",
+                "height",
+            ):
                 value = frame[field]
-                if isinstance(value, bool) or not isinstance(value, int) or value < (1 if field != "source_frame_index" else 0):
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, int)
+                    or value < (1 if field != "source_frame_index" else 0)
+                ):
                     raise ValueError(f"Submitted frame {field} is invalid.")
             if isinstance(frame["pts"], bool) or not isinstance(frame["pts"], int):
                 raise ValueError("Submitted frame PTS must be an integer.")
@@ -153,30 +183,40 @@ class Pass1V3WindowArtifact:
 
         for assessment in self.frame_assessments:
             if not isinstance(assessment, Mapping) or set(assessment) != {
-                "frame_id", "source_frame_index", "timestamp", "category_assessments"
+                "frame_id",
+                "source_frame_index",
+                "timestamp",
+                "category_assessments",
             }:
                 raise ValueError("Frame assessment has an invalid field set.")
             source_index = assessment["source_frame_index"]
-            if isinstance(source_index, bool) or not isinstance(source_index, int) or source_index < 0:
+            if (
+                isinstance(source_index, bool)
+                or not isinstance(source_index, int)
+                or source_index < 0
+            ):
                 raise ValueError("Frame assessment source_frame_index is invalid.")
             assessment_timestamp = _decimal(assessment["timestamp"], "assessment timestamp")
             if assessment_timestamp < 0:
                 raise ValueError("Frame assessment timestamp cannot be negative.")
             source_frame = target_frame_metadata[assessment["frame_id"]]
-            if (
-                source_index != source_frame["source_frame_index"]
-                or assessment_timestamp != _decimal(
-                    source_frame["actual_timestamp"], "submitted frame actual_timestamp"
-                )
+            if source_index != source_frame[
+                "source_frame_index"
+            ] or assessment_timestamp != _decimal(
+                source_frame["actual_timestamp"], "submitted frame actual_timestamp"
             ):
-                raise ValueError("Frame assessment evidence does not match its submitted target frame.")
+                raise ValueError(
+                    "Frame assessment evidence does not match its submitted target frame."
+                )
             categories = assessment["category_assessments"]
             if not isinstance(categories, list):
                 raise ValueError("category_assessments must be a list.")
             seen_categories = set()
             for category in categories:
                 if not isinstance(category, Mapping) or set(category) != {
-                    "category", "assessment", "reason"
+                    "category",
+                    "assessment",
+                    "reason",
                 }:
                     raise ValueError("Category assessment has an invalid field set.")
                 try:
@@ -205,7 +245,9 @@ class Pass1V3WindowArtifact:
                 "modified_time_ns": self.movie.modified_time_ns,
                 "fingerprint": self.movie.fingerprint,
                 "duration_seconds": (
-                    str(self.movie.duration_seconds) if self.movie.duration_seconds is not None else None
+                    str(self.movie.duration_seconds)
+                    if self.movie.duration_seconds is not None
+                    else None
                 ),
             },
             "window": {
@@ -245,15 +287,16 @@ def build_pass1_v3_window_artifact(
     if not isinstance(evidence, Pass1V3AssessmentEvidence):
         raise TypeError("evidence must be a Pass1V3AssessmentEvidence.")
     if evidence.manifest is not result.manifest:
-        raise ValueError("Resolved evidence must retain the analyzer result's exact request manifest.")
-    if (
-        len(result.manifest.entries) != len(window.frames)
-        or any(
-            entry.frame is not frame
-            for entry, frame in zip(result.manifest.entries, window.frames, strict=True)
+        raise ValueError(
+            "Resolved evidence must retain the analyzer result's exact request manifest."
         )
+    if len(result.manifest.entries) != len(window.frames) or any(
+        entry.frame is not frame
+        for entry, frame in zip(result.manifest.entries, window.frames, strict=True)
     ):
-        raise ValueError("Analyzer result manifest must match the exact supplied window frame sequence.")
+        raise ValueError(
+            "Analyzer result manifest must match the exact supplied window frame sequence."
+        )
 
     submitted_frames = tuple(
         {
@@ -295,13 +338,18 @@ def build_pass1_v3_window_artifact(
 
 def pass1_v3_window_artifact_from_dict(data: Mapping[str, Any]) -> Pass1V3WindowArtifact:
     """Validate and reconstruct a persisted v3 window artifact."""
-    if not isinstance(data, Mapping) or data.get("schema_version") != PASS1_V3_WINDOW_ARTIFACT_SCHEMA_VERSION:
+    if (
+        not isinstance(data, Mapping)
+        or data.get("schema_version") != PASS1_V3_WINDOW_ARTIFACT_SCHEMA_VERSION
+    ):
         raise ValueError("Not a supported Pass 1 v3 window artifact.")
     try:
         movie_data = data["movie"]
         window_data = data["window"]
         processing_data = data["processing"]
-        if not all(isinstance(item, Mapping) for item in (movie_data, window_data, processing_data)):
+        if not all(
+            isinstance(item, Mapping) for item in (movie_data, window_data, processing_data)
+        ):
             raise ValueError("movie, window, and processing must be objects.")
         movie = MovieIdentity(
             source_path=movie_data["source_path"],
@@ -310,7 +358,8 @@ def pass1_v3_window_artifact_from_dict(data: Mapping[str, Any]) -> Pass1V3Window
             fingerprint=movie_data.get("fingerprint"),
             duration_seconds=(
                 _decimal(movie_data["duration_seconds"], "movie.duration_seconds")
-                if movie_data.get("duration_seconds") is not None else None
+                if movie_data.get("duration_seconds") is not None
+                else None
             ),
         )
         return Pass1V3WindowArtifact(
@@ -346,9 +395,9 @@ def write_pass1_v3_window_artifact(
     target_dir = Path(directory)
     target_dir.mkdir(parents=True, exist_ok=True)
     path = target_dir / window_artifact_filename(artifact.window_index, artifact.start_seconds)
-    serialized = json.dumps(
-        artifact.to_dict(), indent=2, ensure_ascii=False, allow_nan=False
-    ) + "\n"
+    serialized = (
+        json.dumps(artifact.to_dict(), indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    )
     if path.exists():
         if path.read_text(encoding="utf-8") != serialized:
             raise FileExistsError(f"Refusing to overwrite immutable window artifact: {path}")
