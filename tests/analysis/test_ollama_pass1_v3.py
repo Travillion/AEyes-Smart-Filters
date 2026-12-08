@@ -114,9 +114,7 @@ def test_v3_analyzer_rejects_more_than_the_supported_image_budget():
     window = AnalysisWindow(
         index=0,
         time_range=TimeRange(Decimal(0), Decimal(30)),
-        frames=tuple(
-            make_frame(index, str(index)) for index in range(PASS1_V3_MAX_IMAGES + 1)
-        ),
+        frames=tuple(make_frame(index, str(index)) for index in range(PASS1_V3_MAX_IMAGES + 1)),
     )
 
     with pytest.raises(LocalOllamaError, match="maximum of 16"):

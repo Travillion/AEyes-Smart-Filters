@@ -118,9 +118,7 @@ class LocalOllamaPass1V3Analyzer(LocalOllamaAnalyzer):
                 f"thinking_chars={thinking_length}",
             ]
             raise LocalOllamaError(
-                "Ollama returned an empty Pass 1 v3 assistant response. "
-                + ", ".join(details)
-                + "."
+                "Ollama returned an empty Pass 1 v3 assistant response. " + ", ".join(details) + "."
             )
 
         return Pass1V3AnalyzerResult(raw_response=content, manifest=manifest)
