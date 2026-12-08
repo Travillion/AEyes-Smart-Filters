@@ -51,7 +51,7 @@ def test_manifest_preserves_attachment_order_and_separates_targets_from_context(
     )
     manifest = build_pass1_input_manifest(
         make_window(frames),
-        primary_region_end=Decimal("12"),
+        primary_region_end=Decimal(12),
     )
 
     assert manifest.frames == frames
@@ -76,7 +76,7 @@ def test_manifest_json_maps_each_entry_to_image_by_shared_attachment_order():
     frames = (make_frame(0, "0"), make_frame(1, "3"), make_frame(2, "12"))
     manifest = build_pass1_input_manifest(
         make_window(frames),
-        primary_region_end=Decimal("6"),
+        primary_region_end=Decimal(6),
     )
 
     assert manifest.to_json() == (
@@ -104,7 +104,7 @@ def test_each_request_assigns_ids_independently_of_other_sampling_results():
 
     original_manifest = build_pass1_input_manifest(
         make_window(original_samples),
-        primary_region_end=Decimal("15"),
+        primary_region_end=Decimal(15),
     )
     resumed_manifest = build_pass1_input_manifest(
         make_window(changed_samples),
@@ -115,9 +115,7 @@ def test_each_request_assigns_ids_independently_of_other_sampling_results():
     assert resumed_manifest.target_frame_ids == ("F001", "F002")
     assert original_manifest.frame_for_id("F001") is original_samples[0]
     assert resumed_manifest.frame_for_id("F001") is changed_samples[0]
-    assert original_manifest.frame_for_id("F001") is not resumed_manifest.frame_for_id(
-        "F001"
-    )
+    assert original_manifest.frame_for_id("F001") is not resumed_manifest.frame_for_id("F001")
 
 
 def test_context_frames_do_not_consume_request_local_target_ids():
@@ -128,14 +126,16 @@ def test_context_frames_do_not_consume_request_local_target_ids():
     )
     manifest = build_pass1_input_manifest(
         make_window(frames),
-        primary_region_end=Decimal("14"),
+        primary_region_end=Decimal(14),
     )
 
-    assert manifest.target_frame_ids == ("F001",)
-    assert manifest.entries[0].frame_id is None
-    assert manifest.entries[1].frame_id is None
-    assert manifest.entries[2].frame_id == "F001"
-    assert manifest.frame_for_id("F001") is frames[2]
+    assert manifest.target_frame_ids == ("F001", "F002")
+    assert manifest.entries[0].frame_id == "F001"
+    assert manifest.entries[1].frame_id == "F002"
+    assert manifest.entries[2].frame_id is None
+    assert manifest.frame_for_id("F001") is frames[0]
+    assert manifest.frame_for_id("F002") is frames[1]
+    assert manifest.context_frames == (frames[2],)
 
 
 def test_frames_with_same_timing_metadata_are_distinct_request_attachments():
@@ -171,7 +171,7 @@ def test_manifest_rejects_out_of_order_frames():
         )
 
 
-@pytest.mark.parametrize("primary_end", [Decimal("0"), Decimal("-1"), Decimal("16")])
+@pytest.mark.parametrize("primary_end", [Decimal(0), Decimal(-1), Decimal(16)])
 def test_manifest_rejects_invalid_primary_region_boundary(primary_end):
     with pytest.raises(ValueError, match="Primary-region end"):
         build_pass1_input_manifest(
