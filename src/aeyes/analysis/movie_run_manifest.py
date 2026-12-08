@@ -15,6 +15,10 @@ from aeyes.analysis.artifacts import (
     read_window_artifact,
     window_artifact_filename,
 )
+from aeyes.analysis.pass1_artifacts_v3 import (
+    PASS1_V3_WINDOW_ARTIFACT_SCHEMA_VERSION,
+    read_pass1_v3_window_artifact,
+)
 from aeyes.video.timestamps import TimeRange
 
 
@@ -718,8 +722,20 @@ def _validate_manifest_window_artifact(
     artifact_path: Path,
 ) -> None:
     try:
-        artifact = read_window_artifact(artifact_path)
-    except (ArtifactValidationError, OSError, ValueError) as exc:
+        # Keep the existing v2 artifact reader unchanged. V3 has a distinct
+        # schema because its category assessments are per-target-frame records,
+        # not legacy FrameObservation/Finding objects.
+        with artifact_path.open("r", encoding="utf-8") as stream:
+            artifact_header = json.load(stream)
+        if (
+            isinstance(artifact_header, dict)
+            and artifact_header.get("schema_version")
+            == PASS1_V3_WINDOW_ARTIFACT_SCHEMA_VERSION
+        ):
+            artifact = read_pass1_v3_window_artifact(artifact_path)
+        else:
+            artifact = read_window_artifact(artifact_path)
+    except (ArtifactValidationError, OSError, ValueError, json.JSONDecodeError) as exc:
         raise ValueError(
             f"Movie window {window['index']} artifact is invalid: {exc}"
         ) from exc
