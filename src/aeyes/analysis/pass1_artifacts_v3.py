@@ -5,7 +5,7 @@ import os
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +17,9 @@ from aeyes.analysis.artifacts import (
 from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
 from aeyes.analysis.pass1_evidence_v3 import Pass1V3AssessmentEvidence
 from aeyes.analysis.pass1_manifest_v3 import ManifestFrameRole
-from aeyes.video.timestamps import TimeRange
+from aeyes.analysis.taxonomy import FindingCategory
+from aeyes.analysis.pass1_assessment_v3 import AssessmentValue, MAX_ASSESSMENT_REASON_LENGTH
+from aeyes.analysis.windows import AnalysisWindow
 
 PASS1_V3_WINDOW_ARTIFACT_SCHEMA_VERSION = "pass1-v3-window-1.0.0"
 
@@ -27,7 +29,7 @@ def _decimal(value: Any, field: str) -> Decimal:
         raise ValueError(f"{field} must be a finite decimal.")
     try:
         result = Decimal(str(value))
-    except (TypeError, ValueError):
+    except (InvalidOperation, TypeError, ValueError):
         raise ValueError(f"{field} must be a finite decimal.") from None
     if not result.is_finite():
         raise ValueError(f"{field} must be a finite decimal.")
@@ -121,6 +123,59 @@ class Pass1V3WindowArtifact:
         if assessment_ids != target_ids:
             raise ValueError("Frame assessments must cover target IDs exactly and in manifest order.")
 
+        for frame in self.submitted_frames:
+            required_frame_fields = {
+                "role", "frame_id", "source_frame_index", "requested_timestamp",
+                "actual_timestamp", "pts", "time_base_numerator",
+                "time_base_denominator", "width", "height",
+            }
+            if set(frame) != required_frame_fields:
+                raise ValueError("Submitted frame metadata has an invalid field set.")
+            for field in ("source_frame_index", "time_base_numerator", "time_base_denominator", "width", "height"):
+                value = frame[field]
+                if isinstance(value, bool) or not isinstance(value, int) or value < (1 if field != "source_frame_index" else 0):
+                    raise ValueError(f"Submitted frame {field} is invalid.")
+            if isinstance(frame["pts"], bool) or not isinstance(frame["pts"], int):
+                raise ValueError("Submitted frame PTS must be an integer.")
+            for field in ("requested_timestamp", "actual_timestamp"):
+                if _decimal(frame[field], f"submitted frame {field}") < 0:
+                    raise ValueError(f"Submitted frame {field} cannot be negative.")
+
+        for assessment in self.frame_assessments:
+            if not isinstance(assessment, Mapping) or set(assessment) != {
+                "frame_id", "source_frame_index", "timestamp", "category_assessments"
+            }:
+                raise ValueError("Frame assessment has an invalid field set.")
+            source_index = assessment["source_frame_index"]
+            if isinstance(source_index, bool) or not isinstance(source_index, int) or source_index < 0:
+                raise ValueError("Frame assessment source_frame_index is invalid.")
+            if _decimal(assessment["timestamp"], "assessment timestamp") < 0:
+                raise ValueError("Frame assessment timestamp cannot be negative.")
+            categories = assessment["category_assessments"]
+            if not isinstance(categories, list):
+                raise ValueError("category_assessments must be a list.")
+            seen_categories = set()
+            for category in categories:
+                if not isinstance(category, Mapping) or set(category) != {
+                    "category", "assessment", "reason"
+                }:
+                    raise ValueError("Category assessment has an invalid field set.")
+                try:
+                    category_value = FindingCategory(category["category"])
+                    AssessmentValue(category["assessment"])
+                except (TypeError, ValueError):
+                    raise ValueError("Category assessment has an unsupported value.") from None
+                if category_value in seen_categories:
+                    raise ValueError("Frame assessment repeats a category.")
+                seen_categories.add(category_value)
+                reason = category["reason"]
+                if (
+                    not isinstance(reason, str)
+                    or not reason.strip()
+                    or len(reason) > MAX_ASSESSMENT_REASON_LENGTH
+                ):
+                    raise ValueError("Category assessment reason is invalid.")
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "schema_version": self.schema_version,
@@ -162,7 +217,7 @@ def build_pass1_v3_window_artifact(
     *,
     run_id: str,
     movie: MovieIdentity,
-    window: Any,
+    window: AnalysisWindow,
     processing: ProcessingMetadata,
 ) -> Pass1V3WindowArtifact:
     """Build the durable v3 artifact without translating assessments into v2 findings."""
