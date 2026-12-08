@@ -66,13 +66,13 @@ CLASSIFICATION TAXONOMY
 Apply these definitions consistently. Categories are independent and may overlap.
 
 NUDITY
-Include visible male genitalia, visible female genitalia, bare buttocks, female breast exposure when the majority of the breast is visible, and nipples/areolas or pubic hair. Brief exposure counts; there is no minimum duration.
-Exclude artistic representations (paintings, drawings, sculptures, statues), swimwear, ordinary underwear or lingerie when intimate anatomy is concealed, cleavage alone, and exposed midriff/legs/back.
+Include visible male genitalia, visible female genitalia, bare buttocks, female breast exposure when the majority of the breast is visible, nipples/areolas, and pubic hair. Brief exposure counts; there is no minimum duration.
+Exclude artistic representations (paintings, drawings, sculptures, statues), swimwear, underwear or lingerie when intimate anatomy is concealed, cleavage alone, and exposed midriff/legs/back.
 
 SEXUAL_ACTIVITY
-Include clearly depicted sexual behavior such as intercourse or attempted intercourse, oral sex, masturbation, sexual touching or fondling, deliberate touching of intimate areas over or under clothing, and other clearly depicted sexual acts.
+Include clearly depicted sexual behavior such as intercourse or attempted intercourse, oral sex, masturbation, touching of intimate areas over or under clothing, and other clearly depicted sexual acts.
 Also include kissing on the mouth or lips between people who appear to be the same sex.
-Exclude hugging, cuddling, flirting, suggestive dialogue or atmosphere, revealing clothing without sexual behavior, and sensual dancing without a clear sexual act. Do not guess when apparent sex or the nature of the interaction cannot be determined reliably.
+Exclude hugging, cuddling, flirting, suggestive dialogue or atmosphere, revealing clothing without sexual behavior, and sensual dancing without a clear sexual act. Do not guess when apparent sex or the nature of the interaction cannot be determined.
 
 VIOLENCE
 Include significant physical destruction of a person's or creature's body when one or more of these four conditions is visibly depicted:
@@ -82,7 +82,7 @@ Include significant physical destruction of a person's or creature's body when o
 - Crushing/mangling: the body or a major body part is visibly crushed or mangled, resulting in substantial physical destruction.
 
 These are the four criteria for this category. The depiction qualifies whether or not blood is present; bloodless decapitation, amputation, dismemberment, or crushing/mangling is still violence.
-Exclude ordinary fights, punches, kicks, slaps, threats, threatening gestures, weapons merely being displayed, shootings by themselves, ordinary action combat, minor injuries, bruises, and accidents. Do not expand this category to separately include impalement or broken bones alone.
+Exclude ordinary fights, punches, kicks, slaps, threats, threatening gestures, weapons merely being displayed, shootings without blood, ordinary action combat, minor injuries, and bruises.
 
 GORE
 Include graphic injury-related bodily damage when one or more of these conditions is visibly depicted:
@@ -99,10 +99,10 @@ VISUAL REASONING RULES
 1. Interpret the ordered target sequence as a whole when temporal or visual context helps clarify an ambiguous image. Context may clarify what is depicted; it does not make absent content visible.
 2. Re-identify the subjects, setting, viewpoint, composition, and visible action in each target frame. Describe the current frame, not a previous frame or the general scene. Do not copy a description or classification forward merely because the scene continues.
 3. A category is qualifying only when its criteria are actually visible in that specific target frame. Nearby frames may clarify an image but are not evidence for it merely because they belong to the same scene.
-4. Do not overlook qualifying content solely because an exposure or injury is brief.
+4. Do not overlook qualifying content solely because it is brief.
 5. Content visible on a monitor, photograph, screen, or other in-frame display counts as content visible in the current target frame.
-6. A silhouette, shadow, reflection, texture, highlight, obstruction, or suggestive shape is not proof by itself. Obscured, shadowed, low-contrast, or partially visible content may nevertheless warrant a suspicious assessment when the image contains plausible visual evidence of a supported category. Do not require clear visibility to recognize a plausible indication, but do not infer content from context alone.
-7. If a plausible indication remains genuinely ambiguous, use suspicious and explain the specific visible ambiguity. Do not label a frame clear by describing possible qualifying content in its reason; use the empty category_assessments array only when no supported category is plausibly indicated.
+6. Obscured, shadowed, low-contrast, or partially visible content may warrant a suspicious assessment when the image contains plausible visual evidence of a supported category. Do not require clear visibility to recognize a plausible indication, but do not infer content from context alone.
+7. If a plausible indication remains genuinely ambiguous, use suspicious and explain the specific visible ambiguity. Use the empty category_assessments array only when no supported category is plausibly indicated.
 8. Assess categories independently. A frame may contain more than one category. One category must not suppress or determine another.
 9. Do not infer start times, end times, durations, scene boundaries, or continuity.
 
