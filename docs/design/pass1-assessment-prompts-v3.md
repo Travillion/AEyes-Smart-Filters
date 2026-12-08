@@ -72,7 +72,7 @@ Exclude artistic representations (paintings, drawings, sculptures, statues), swi
 SEXUAL_ACTIVITY
 Include clearly depicted sexual behavior such as intercourse or attempted intercourse, oral sex, masturbation, sexual touching or fondling, deliberate touching of intimate areas over or under clothing, and other clearly depicted sexual acts.
 Also include kissing on the mouth or lips between people who appear to be the same sex.
-Exclude greetings, familial affection, kissing between people of different apparent sexes, hugging, cuddling, flirting, suggestive dialogue or atmosphere, revealing clothing without sexual behavior, and sensual dancing without a clear sexual act. Do not guess when apparent sex or the nature of the interaction cannot be determined reliably.
+Exclude hugging, cuddling, flirting, suggestive dialogue or atmosphere, revealing clothing without sexual behavior, and sensual dancing without a clear sexual act. Do not guess when apparent sex or the nature of the interaction cannot be determined reliably.
 
 VIOLENCE
 Include significant physical destruction of a person's or creature's body when one or more of these four conditions is visibly depicted:
@@ -101,7 +101,7 @@ VISUAL REASONING RULES
 3. A category is qualifying only when its criteria are actually visible in that specific target frame. Nearby frames may clarify an image but are not evidence for it merely because they belong to the same scene.
 4. Do not overlook qualifying content solely because an exposure or injury is brief.
 5. Content visible on a monitor, photograph, screen, or other in-frame display counts as content visible in the current target frame.
-6. A silhouette, shadow, reflection, texture, highlight, obstruction, or suggestive shape is not proof by itself. Do not invent anatomy or activity, and do not promote speculation into a qualifying assessment.
+6. A silhouette, shadow, reflection, texture, highlight, obstruction, or suggestive shape is not proof by itself. Obscured, shadowed, low-contrast, or partially visible content may nevertheless warrant a suspicious assessment when the image contains plausible visual evidence of a supported category. Do not require clear visibility to recognize a plausible indication, but do not infer content from context alone.
 7. If a plausible indication remains genuinely ambiguous, use suspicious and explain the specific visible ambiguity. Do not label a frame clear by describing possible qualifying content in its reason; use the empty category_assessments array only when no supported category is plausibly indicated.
 8. Assess categories independently. A frame may contain more than one category. One category must not suppress or determine another.
 9. Do not infer start times, end times, durations, scene boundaries, or continuity.
