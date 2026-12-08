@@ -78,15 +78,16 @@ def test_v3_analyzer_sends_manifest_and_images_in_the_same_order(monkeypatch):
         return {"message": {"content": raw}}
 
     monkeypatch.setattr(analyzer, "_request_json", fake_request)
+    window = make_window()
     result = analyzer.analyze(
-        make_window(),
+        window,
         primary_region_end=Decimal(6),
     )
 
     payload = captured["payload"]
     assert result.raw_response == raw
     assert result.manifest.target_frame_ids == ("F001", "F002")
-    assert result.manifest.frames == make_window().frames
+    assert all(actual is expected for actual, expected in zip(result.manifest.frames, window.frames, strict=True))
     assert captured["method"] == "POST"
     assert captured["path"] == "/api/chat"
     assert payload["model"] == "gemma4:12b"
