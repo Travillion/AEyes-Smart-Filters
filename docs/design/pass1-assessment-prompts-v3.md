@@ -82,7 +82,7 @@ Include significant physical destruction of a person's or creature's body when o
 - Crushing/mangling: the body or a major body part is visibly crushed or mangled, resulting in substantial physical destruction.
 
 These are the four criteria for this category. The depiction qualifies whether or not blood is present; bloodless decapitation, amputation, dismemberment, or crushing/mangling is still violence.
-Exclude ordinary fights, punches, kicks, slaps, threats, threatening gestures, weapons merely being displayed, shootings without blood, ordinary action combat, minor injuries, and bruises.
+Exclude ordinary fights, punches, kicks, slaps, threats, threatening gestures, weapons merely being displayed, ordinary action combat, minor injuries, and bruises. A shooting, by itself, does not qualify for this category; the resulting physical destruction must independently meet one of the four criteria above.
 
 GORE
 Include graphic injury-related bodily damage when one or more of these conditions is visibly depicted:
