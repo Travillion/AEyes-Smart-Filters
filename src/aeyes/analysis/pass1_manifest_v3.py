@@ -28,8 +28,14 @@ class SampledFrameIdentity:
     @classmethod
     def from_frame(cls, frame: SampledFrame) -> SampledFrameIdentity:
         timestamp = frame.timestamp
-        if not isinstance(timestamp, Decimal) or not timestamp.is_finite() or timestamp < 0:
-            raise ValueError("Sampled frame timestamp must be a finite, non-negative Decimal.")
+        if (
+            not isinstance(timestamp, Decimal)
+            or not timestamp.is_finite()
+            or timestamp < 0
+        ):
+            raise ValueError(
+                "Sampled frame timestamp must be a finite, non-negative Decimal."
+            )
         if isinstance(frame.pts, bool) or not isinstance(frame.pts, int):
             raise ValueError("Sampled frame PTS must be an integer.")
         time_base = Fraction(frame.time_base)
@@ -71,11 +77,17 @@ class Pass1ManifestEntry:
     frame: SampledFrame = field(repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        if not isinstance(self.role, ManifestFrameRole):
+            raise TypeError("Manifest entry role must be a ManifestFrameRole.")
         if self.role is ManifestFrameRole.TARGET:
             if not isinstance(self.frame_id, str) or not self.frame_id:
-                raise ValueError("Assessment-target manifest entries require a frame ID.")
+                raise ValueError(
+                    "Assessment-target manifest entries require a frame ID."
+                )
         elif self.frame_id is not None:
-            raise ValueError("Context-only manifest entries must not expose a frame ID.")
+            raise ValueError(
+                "Context-only manifest entries must not expose a frame ID."
+            )
 
     def to_dict(self) -> dict[str, str]:
         """Return the model-visible entry; attachment order supplies image mapping."""
@@ -94,9 +106,13 @@ class Pass1InputManifest:
     def __post_init__(self) -> None:
         if not self.entries:
             raise ValueError("A Pass 1 input manifest must contain at least one image.")
+        if any(not isinstance(entry, Pass1ManifestEntry) for entry in self.entries):
+            raise TypeError("Manifest entries must be Pass1ManifestEntry instances.")
         target_ids = self.target_frame_ids
         if not target_ids:
-            raise ValueError("A Pass 1 input manifest must contain at least one target image.")
+            raise ValueError(
+                "A Pass 1 input manifest must contain at least one target image."
+            )
         if len(set(target_ids)) != len(target_ids):
             raise ValueError("Target frame IDs must be unique within a manifest.")
 
@@ -118,14 +134,18 @@ class Pass1InputManifest:
     def target_frames(self) -> tuple[SampledFrame, ...]:
         """Assessment-target frames in submitted-target order."""
         return tuple(
-            entry.frame for entry in self.entries if entry.role is ManifestFrameRole.TARGET
+            entry.frame
+            for entry in self.entries
+            if entry.role is ManifestFrameRole.TARGET
         )
 
     @property
     def context_frames(self) -> tuple[SampledFrame, ...]:
         """Context-only frames in attachment order."""
         return tuple(
-            entry.frame for entry in self.entries if entry.role is ManifestFrameRole.CONTEXT
+            entry.frame
+            for entry in self.entries
+            if entry.role is ManifestFrameRole.CONTEXT
         )
 
     def frame_for_id(self, frame_id: str) -> SampledFrame:
@@ -161,25 +181,38 @@ def build_pass1_input_manifest(
         or not primary_region_end.is_finite()
         or not window.start < primary_region_end <= window.end
     ):
-        raise ValueError("Primary-region end must be finite and inside the window after its start.")
+        raise ValueError(
+            "Primary-region end must be finite and inside the window after its start."
+        )
     if not window.frames:
-        raise ValueError(f"Analysis window {window.index} has no sampled frames to manifest.")
+        raise ValueError(
+            f"Analysis window {window.index} has no sampled frames to manifest."
+        )
 
-    entries: list[Pass1ManifestEntry] = []
+    validated_frames: list[tuple[SampledFrame, SampledFrameIdentity]] = []
     previous_timestamp: Decimal | None = None
     seen_identities: set[SampledFrameIdentity] = set()
 
     for frame in window.frames:
         identity = SampledFrameIdentity.from_frame(frame)
         if previous_timestamp is not None and identity.timestamp < previous_timestamp:
-            raise ValueError("Manifest frames must be ordered by actual movie timestamp.")
+            raise ValueError(
+                "Manifest frames must be ordered by actual movie timestamp."
+            )
         previous_timestamp = identity.timestamp
         if not window.start <= identity.timestamp < window.end:
-            raise ValueError("Manifest frame timestamp must be inside the analysis window.")
+            raise ValueError(
+                "Manifest frame timestamp must be inside the analysis window."
+            )
         if identity in seen_identities:
-            raise ValueError("The same sampled source frame cannot be attached more than once.")
+            raise ValueError(
+                "The same sampled source frame cannot be attached more than once."
+            )
         seen_identities.add(identity)
+        validated_frames.append((frame, identity))
 
+    entries: list[Pass1ManifestEntry] = []
+    for frame, identity in validated_frames:
         frame_id = frame_ids.assign(frame)
         if identity.timestamp < primary_region_end:
             entries.append(
