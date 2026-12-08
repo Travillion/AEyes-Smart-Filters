@@ -12,7 +12,7 @@ The central rule is:
 
 > The model interprets images. Python manages evidence and the analysis workflow.
 
-This is the approved v3 design specification. The companion prompt document defines the v3 system and user prompt templates. Production runtime behavior, parser, and existing artifacts remain unchanged until the separately tested implementation milestone; the existing Alien run is not modified.
+This is the approved v3 design specification. The companion prompt document defines the v3 system and user prompt templates. Production runtime behavior, parser, and existing artifacts remain unchanged until the separately tested implementation milestone.
 
 ## 2. Problems in the current contract
 
