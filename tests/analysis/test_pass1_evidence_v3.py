@@ -83,6 +83,7 @@ def test_resolver_maps_target_ids_to_exact_sampled_frame_evidence_and_ignores_co
     resolved = parse_pass1_v3_analyzer_result(result)
 
     assert isinstance(resolved, Pass1V3AssessmentEvidence)
+    assert resolved.manifest is result.manifest
     assert resolved.frame_assessments == (
         Pass1V3FrameAssessmentEvidence(
             frame_id="F001",
