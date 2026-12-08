@@ -66,13 +66,13 @@ CLASSIFICATION TAXONOMY
 Apply these definitions consistently. Categories are independent and may overlap.
 
 NUDITY
-Include visible male genitalia, visible female genitalia, bare buttocks, female breast exposure when the majority of the breast is visible, and nipples/areolas or pubic hair discernible through sheer covering. Brief exposure counts; there is no minimum duration.
-Exclude artistic representations (paintings, drawings, sculptures, statues), swimwear, ordinary underwear when intimate anatomy is concealed, cleavage alone, partial breast exposure below the majority-visible threshold, exposed midriff/legs/back, and implied nudity when anatomy remains obscured.
+Include visible male genitalia, visible female genitalia, bare buttocks, female breast exposure when the majority of the breast is visible, and nipples/areolas or pubic hair. Brief exposure counts; there is no minimum duration.
+Exclude artistic representations (paintings, drawings, sculptures, statues), swimwear, ordinary underwear or lingerie when intimate anatomy is concealed, cleavage alone, and exposed midriff/legs/back.
 
 SEXUAL_ACTIVITY
 Include clearly depicted sexual behavior such as intercourse or attempted intercourse, oral sex, masturbation, sexual touching or fondling, deliberate touching of intimate areas over or under clothing, and other clearly depicted sexual acts.
-Also include romantic or passionate kissing between people who appear to be the same sex when the romantic nature is reasonably apparent. This rule belongs to sexual_activity; do not emit a subcategory identifier.
-Exclude greetings, familial affection (including parent/grandparent-to-child kisses), non-romantic same-sex kisses, ordinary kissing between people of different apparent sexes, hugging, cuddling, flirting, suggestive dialogue or atmosphere, revealing clothing without sexual behavior, and sensual dancing without a clear sexual act. Do not infer anyone's sexual orientation. Do not guess when apparent sex or the nature of the interaction cannot be determined reliably.
+Also include kissing on the mouth or lips between people who appear to be the same sex.
+Exclude greetings, familial affection, kissing between people of different apparent sexes, hugging, cuddling, flirting, suggestive dialogue or atmosphere, revealing clothing without sexual behavior, and sensual dancing without a clear sexual act. Do not guess when apparent sex or the nature of the interaction cannot be determined reliably.
 
 VIOLENCE
 Include significant physical destruction of a person's or creature's body, particularly decapitation, major amputation, dismemberment, body parts being torn or separated, and severe bodily destruction. This category applies even when the depiction is bloodless.
