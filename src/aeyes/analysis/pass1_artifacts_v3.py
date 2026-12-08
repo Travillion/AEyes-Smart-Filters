@@ -123,6 +123,8 @@ class Pass1V3WindowArtifact:
                 target_frame_metadata[frame_id] = frame
             elif image.get("role") != ManifestFrameRole.CONTEXT.value or image.get("frame_id") is not None:
                 raise ValueError("Input manifest contains an invalid context entry.")
+        if len(set(target_ids)) != len(target_ids):
+            raise ValueError("Input manifest target frame IDs must be unique.")
         assessment_ids = [
             item.get("frame_id") if isinstance(item, Mapping) else None
             for item in self.frame_assessments
@@ -145,8 +147,9 @@ class Pass1V3WindowArtifact:
             if isinstance(frame["pts"], bool) or not isinstance(frame["pts"], int):
                 raise ValueError("Submitted frame PTS must be an integer.")
             for field in ("requested_timestamp", "actual_timestamp"):
-                if _decimal(frame[field], f"submitted frame {field}") < 0:
-                    raise ValueError(f"Submitted frame {field} cannot be negative.")
+                timestamp = _decimal(frame[field], f"submitted frame {field}")
+                if timestamp < 0 or not self.start_seconds <= timestamp < self.end_seconds:
+                    raise ValueError(f"Submitted frame {field} must be inside its source window.")
 
         for assessment in self.frame_assessments:
             if not isinstance(assessment, Mapping) or set(assessment) != {
@@ -243,6 +246,14 @@ def build_pass1_v3_window_artifact(
         raise TypeError("evidence must be a Pass1V3AssessmentEvidence.")
     if evidence.manifest is not result.manifest:
         raise ValueError("Resolved evidence must retain the analyzer result's exact request manifest.")
+    if (
+        len(result.manifest.entries) != len(window.frames)
+        or any(
+            entry.frame is not frame
+            for entry, frame in zip(result.manifest.entries, window.frames, strict=True)
+        )
+    ):
+        raise ValueError("Analyzer result manifest must match the exact supplied window frame sequence.")
 
     submitted_frames = tuple(
         {
