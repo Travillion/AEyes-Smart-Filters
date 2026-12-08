@@ -29,7 +29,9 @@ PASS1_V3_WINDOW_ARTIFACT_SCHEMA_VERSION = "pass1-v3-window-1.0.0"
 
 def _decimal(value: Any, field: str) -> Decimal:
     if isinstance(value, bool):
-        raise ValueError(f"{field} must be a finite decimal.")
+        raise ValueError(  # noqa: TRY004 - invalid serialized numeric value
+            f"{field} must be a finite decimal."
+        )
     try:
         result = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError):
@@ -118,7 +120,9 @@ class Pass1V3WindowArtifact:
         target_frame_metadata = {}
         for image, frame in zip(images, self.submitted_frames, strict=True):
             if not isinstance(image, Mapping) or not isinstance(frame, Mapping):
-                raise ValueError("Manifest entries and submitted frame metadata must be objects.")
+                raise ValueError(  # noqa: TRY004 - malformed persisted artifact structure
+                    "Manifest entries and submitted frame metadata must be objects."
+                )
             if image.get("role") != frame.get("role") or image.get("frame_id") != frame.get(
                 "frame_id"
             ):
@@ -175,7 +179,9 @@ class Pass1V3WindowArtifact:
                 ):
                     raise ValueError(f"Submitted frame {field} is invalid.")
             if isinstance(frame["pts"], bool) or not isinstance(frame["pts"], int):
-                raise ValueError("Submitted frame PTS must be an integer.")
+                raise ValueError(  # noqa: TRY004 - malformed persisted frame metadata
+                    "Submitted frame PTS must be an integer."
+                )
             for field in ("requested_timestamp", "actual_timestamp"):
                 timestamp = _decimal(frame[field], f"submitted frame {field}")
                 if timestamp < 0 or not self.start_seconds <= timestamp < self.end_seconds:
@@ -210,7 +216,9 @@ class Pass1V3WindowArtifact:
                 )
             categories = assessment["category_assessments"]
             if not isinstance(categories, list):
-                raise ValueError("category_assessments must be a list.")
+                raise ValueError(  # noqa: TRY004 - malformed persisted assessment structure
+                    "category_assessments must be a list."
+                )
             seen_categories = set()
             for category in categories:
                 if not isinstance(category, Mapping) or set(category) != {
