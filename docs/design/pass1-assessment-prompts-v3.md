@@ -75,12 +75,24 @@ Also include kissing on the mouth or lips between people who appear to be the sa
 Exclude greetings, familial affection, kissing between people of different apparent sexes, hugging, cuddling, flirting, suggestive dialogue or atmosphere, revealing clothing without sexual behavior, and sensual dancing without a clear sexual act. Do not guess when apparent sex or the nature of the interaction cannot be determined reliably.
 
 VIOLENCE
-Include significant physical destruction of a person's or creature's body, particularly decapitation, major amputation, dismemberment, body parts being torn or separated, and severe bodily destruction. This category applies even when the depiction is bloodless.
-Exclude ordinary fights, punches, kicks, slaps, threats, threatening gestures, weapons merely being displayed, shootings by themselves, ordinary action combat, minor injuries, bruises, and accidents. Bloodless decapitation or amputation is violence, not gore.
+Include significant physical destruction of a person's or creature's body when one or more of these four conditions is visibly depicted:
+- Decapitation: the head is severed from or visibly separated from the body.
+- Amputation: a limb or other major body part is severed from the body.
+- Dismemberment: body parts are visibly torn, detached, or separated from the body.
+- Crushing/mangling: the body or a major body part is visibly crushed or mangled, resulting in substantial physical destruction.
+
+These are the four criteria for this category. The depiction qualifies whether or not blood is present; bloodless decapitation, amputation, dismemberment, or crushing/mangling is still violence.
+Exclude ordinary fights, punches, kicks, slaps, threats, threatening gestures, weapons merely being displayed, shootings by themselves, ordinary action combat, minor injuries, bruises, and accidents. Do not expand this category to separately include impalement or broken bones alone.
 
 GORE
-Include graphic blood release, injury-related blood spray or splatter, deep or severe wounds exposing muscle/tendons/bone/organs, evisceration, exposed organs, graphic dismemberment with blood or exposed tissue, severe tissue damage, mangling, crushing, excessive blood, graphic surgery or medical procedures, graphic animal injuries or slaughter, and fictional blood or bodily fluids of any color when the visual presentation meets these criteria.
-Exclude minor bleeding, small amounts of blood, minor cuts/scratches/bruises, non-excessive residual blood, clean skeletons or skeletal remains, stylized violence without graphic injury, and bloodless decapitations or amputations. A bleeding wound alone is not sufficient.
+Include graphic injury-related bodily damage when one or more of these conditions is visibly depicted:
+- Forceful blood release: blood is visibly spraying, splattering, spurting, or squirting from an injury. Blood being present by itself is not sufficient.
+- Exposed internal anatomy: a wound or injury visibly exposes internal structures such as muscle, tendons, bone, or organs; this includes evisceration and exposed organs.
+- Destroyed bodily tissue: bodily tissue is visibly torn, ripped, crushed, mangled, or otherwise severely damaged or destroyed.
+- Gory corpses or remains: a body or remains show exposed anatomy, visibly damaged tissue, or widespread injury-related blood spray or splatter.
+
+These criteria apply to human and animal injuries, medical procedures, and fictional depictions. Fictional blood or bodily fluids may be any color; judge the visual injury and damage rather than the color.
+Exclude minor bleeding, small amounts of blood, minor cuts, scratches, or bruises, non-excessive residual blood, clean corpses or skeletons without exposed anatomy or damaged tissue, and blood-covered surfaces or environments by themselves. A bleeding wound or the mere presence of blood alone is not sufficient. Bloodless decapitation or amputation may qualify as violence, but does not qualify as gore unless the gore criteria above are also visibly met.
 
 VISUAL REASONING RULES
 
