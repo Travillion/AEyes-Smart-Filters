@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 
+from aeyes.analysis.iterative import ADDITIONAL_IMAGE_BUDGET, INITIAL_IMAGE_BUDGET
 from aeyes.analysis.ollama import (
     DEFAULT_IMAGE_MAX_SIDE,
     DEFAULT_JPEG_QUALITY,
@@ -23,7 +24,7 @@ from aeyes.analysis.pass1_prompts_v3 import (
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
 
-PASS1_V3_MAX_IMAGES = 16
+PASS1_V3_MAX_IMAGES = INITIAL_IMAGE_BUDGET + ADDITIONAL_IMAGE_BUDGET
 
 
 @dataclass(frozen=True)
