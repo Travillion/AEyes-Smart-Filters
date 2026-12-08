@@ -4,11 +4,12 @@ from dataclasses import dataclass
 
 from aeyes.analysis.models import EvidenceFrame
 from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
-from aeyes.analysis.pass1_manifest_v3 import Pass1InputManifest
 from aeyes.analysis.pass1_assessment_v3 import (
     CategoryAssessment,
     parse_pass1_assessment_response,
 )
+from aeyes.analysis.pass1_manifest_v3 import Pass1InputManifest
+
 
 
 @dataclass(frozen=True)
