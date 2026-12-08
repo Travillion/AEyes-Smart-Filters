@@ -1,4 +1,3 @@
-from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
 
@@ -6,11 +5,9 @@ import numpy as np
 import pytest
 
 from aeyes.analysis.pass1_manifest_v3 import (
-    FrameIdRegistry,
     ManifestFrameRole,
     Pass1InputManifest,
     Pass1ManifestEntry,
-    SampledFrameIdentity,
     build_pass1_input_manifest,
 )
 from aeyes.analysis.windows import AnalysisWindow
@@ -55,7 +52,6 @@ def test_manifest_preserves_attachment_order_and_separates_targets_from_context(
     manifest = build_pass1_input_manifest(
         make_window(frames),
         primary_region_end=Decimal("12"),
-        frame_ids=FrameIdRegistry(),
     )
 
     assert manifest.frames == frames
@@ -81,7 +77,6 @@ def test_manifest_json_maps_each_entry_to_image_by_shared_attachment_order():
     manifest = build_pass1_input_manifest(
         make_window(frames),
         primary_region_end=Decimal("6"),
-        frame_ids=FrameIdRegistry(),
     )
 
     assert manifest.to_json() == (
@@ -91,12 +86,11 @@ def test_manifest_json_maps_each_entry_to_image_by_shared_attachment_order():
     assert manifest.frames == frames
 
 
-def test_frame_id_resolves_to_exact_target_frame_not_a_position_or_timestamp():
+def test_frame_id_resolves_to_exact_target_frame_in_its_request_manifest():
     frames = (make_frame(0, "0"), make_frame(1, "3"), make_frame(2, "12"))
     manifest = build_pass1_input_manifest(
         make_window(frames),
         primary_region_end=Decimal("12"),
-        frame_ids=FrameIdRegistry(),
     )
 
     assert manifest.frame_for_id("F002") is frames[1]
@@ -104,77 +98,67 @@ def test_frame_id_resolves_to_exact_target_frame_not_a_position_or_timestamp():
         manifest.frame_for_id("F003")
 
 
-def test_frame_ids_remain_stable_when_sample_index_changes_between_turns():
-    original = make_frame(7, "4.25", pts=102)
-    reindexed = replace(original, index=999)
-    registry = FrameIdRegistry()
+def test_each_request_assigns_ids_independently_of_other_sampling_results():
+    original_samples = (make_frame(0, "0"), make_frame(1, "3"))
+    changed_samples = (make_frame(20, "1.5"), make_frame(21, "7.5"))
 
-    first_id = registry.assign(original)
-    second_id = registry.assign(reindexed)
+    original_manifest = build_pass1_input_manifest(
+        make_window(original_samples),
+        primary_region_end=Decimal("15"),
+    )
+    resumed_manifest = build_pass1_input_manifest(
+        make_window(changed_samples),
+        primary_region_end=Decimal("15"),
+    )
 
-    assert first_id == second_id == "F001"
-    assert len(registry) == 1
-    assert SampledFrameIdentity.from_frame(original) == SampledFrameIdentity.from_frame(
-        reindexed
+    assert original_manifest.target_frame_ids == ("F001", "F002")
+    assert resumed_manifest.target_frame_ids == ("F001", "F002")
+    assert original_manifest.frame_for_id("F001") is original_samples[0]
+    assert resumed_manifest.frame_for_id("F001") is changed_samples[0]
+    assert original_manifest.frame_for_id("F001") is not resumed_manifest.frame_for_id(
+        "F001"
     )
 
 
-def test_shared_overlap_frame_is_context_then_target_with_the_same_stable_identity():
-    shared = make_frame(4, "12", pts=288)
-    registry = FrameIdRegistry()
-    first_window = make_window(
-        (make_frame(0, "0"), make_frame(1, "6"), shared),
-        index=0,
-        start="0",
-        end="15",
+def test_context_frames_do_not_consume_request_local_target_ids():
+    frames = (
+        make_frame(0, "12"),
+        make_frame(1, "13"),
+        make_frame(2, "14"),
     )
-    successor_window = make_window(
-        (shared, make_frame(5, "18")),
-        index=1,
-        start="12",
-        end="27",
+    manifest = build_pass1_input_manifest(
+        make_window(frames),
+        primary_region_end=Decimal("14"),
     )
 
-    first_manifest = build_pass1_input_manifest(
-        first_window,
-        primary_region_end=Decimal("12"),
-        frame_ids=registry,
-    )
-    successor_manifest = build_pass1_input_manifest(
-        successor_window,
-        primary_region_end=Decimal("24"),
-        frame_ids=registry,
-    )
-
-    assert first_manifest.entries[-1].role is ManifestFrameRole.CONTEXT
-    assert first_manifest.entries[-1].frame_id is None
-    assert successor_manifest.entries[0].role is ManifestFrameRole.TARGET
-    assert successor_manifest.target_frame_ids[0] == registry.assign(shared)
-    assert successor_manifest.frame_for_id(registry.assign(shared)) is shared
+    assert manifest.target_frame_ids == ("F001",)
+    assert manifest.entries[0].frame_id is None
+    assert manifest.entries[1].frame_id is None
+    assert manifest.entries[2].frame_id == "F001"
+    assert manifest.frame_for_id("F001") is frames[2]
 
 
-def test_same_timestamp_with_distinct_source_pts_receives_distinct_ids():
+def test_frames_with_same_timing_metadata_are_distinct_request_attachments():
     frames = (
         make_frame(0, "3", pts=72),
-        make_frame(1, "3", pts=73),
+        make_frame(1, "3", pts=72),
     )
     manifest = build_pass1_input_manifest(
         make_window(frames),
         primary_region_end=Decimal("15"),
-        frame_ids=FrameIdRegistry(),
     )
 
     assert manifest.target_frame_ids == ("F001", "F002")
+    assert manifest.frame_for_id("F001") is frames[0]
+    assert manifest.frame_for_id("F002") is frames[1]
 
 
-def test_duplicate_source_frame_cannot_be_attached_twice():
+def test_same_frame_object_cannot_be_attached_twice():
     frame = make_frame(0, "3", pts=72)
-    duplicate = replace(frame, index=100)
-    with pytest.raises(ValueError, match="cannot be attached more than once"):
+    with pytest.raises(ValueError, match="same sampled frame object"):
         build_pass1_input_manifest(
-            make_window((frame, duplicate)),
+            make_window((frame, frame)),
             primary_region_end=Decimal("15"),
-            frame_ids=FrameIdRegistry(),
         )
 
 
@@ -184,7 +168,6 @@ def test_manifest_rejects_out_of_order_frames():
         build_pass1_input_manifest(
             make_window(frames),
             primary_region_end=Decimal("15"),
-            frame_ids=FrameIdRegistry(),
         )
 
 
@@ -194,7 +177,6 @@ def test_manifest_rejects_invalid_primary_region_boundary(primary_end):
         build_pass1_input_manifest(
             make_window((make_frame(0, "0"),)),
             primary_region_end=primary_end,
-            frame_ids=FrameIdRegistry(),
         )
 
 
@@ -203,7 +185,6 @@ def test_manifest_rejects_empty_window():
         build_pass1_input_manifest(
             make_window(()),
             primary_region_end=Decimal("12"),
-            frame_ids=FrameIdRegistry(),
         )
 
 
@@ -212,7 +193,6 @@ def test_manifest_rejects_window_with_no_assessment_targets():
         build_pass1_input_manifest(
             make_window((make_frame(0, "0"),)),
             primary_region_end=Decimal("0"),
-            frame_ids=FrameIdRegistry(),
         )
 
 
