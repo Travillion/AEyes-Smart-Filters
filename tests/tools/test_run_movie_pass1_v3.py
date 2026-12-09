@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 from decimal import Decimal
 from fractions import Fraction
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +17,11 @@ from aeyes.analysis.window_budget import (
     serialize_pass1_window_plan,
 )
 from aeyes.video.timestamps import TimeRange
-from tools import run_movie_pass1_v3 as cli
+_CLI_PATH = Path(__file__).resolve().parents[2] / "tools" / "run_movie_pass1_v3.py"
+_CLI_SPEC = importlib.util.spec_from_file_location("run_movie_pass1_v3", _CLI_PATH)
+assert _CLI_SPEC is not None and _CLI_SPEC.loader is not None
+cli = importlib.util.module_from_spec(_CLI_SPEC)
+_CLI_SPEC.loader.exec_module(cli)
 
 
 def test_selection_rate_parser_normalizes_ratio():
