@@ -13,6 +13,7 @@ from aeyes.analysis.pass1_artifacts_v3 import (
     write_pass1_v3_window_artifact,
 )
 from aeyes.analysis.pass1_evidence_v3 import parse_pass1_v3_analyzer_result
+from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
 from aeyes.analysis.selection_planner import (
     PlannedSelectionWindow,
     SelectionWindowPlan,
@@ -31,7 +32,7 @@ class Pass1V3Analyzer(Protocol):
         window: AnalysisWindow[SampledFrame],
         *,
         primary_region_end: Decimal,
-    ):
+    ) -> Pass1V3AnalyzerResult:
         """Submit one initial assessment request and return its raw result."""
         ...
 
