@@ -60,7 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Run local-only AEyes Pass 1 v3 analysis. Selection frequency is expressed "
-            "as frames per movie seconds (for example, 1:1 or 2:1); window sizes are "
+            "as a frames:seconds ratio (for example, 1:1 or 2:1); window sizes are "
             "derived from the configured initial-image budget."
         )
     )
@@ -363,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
         print("AEyes Smart Filters — Pass 1 v3")
         print(f"Media: {media}")
         print(f"Model: {model}")
-        print(f"Selection frequency: {rate} frames per movie-second ratio")
+        print(f"Selection ratio (frames:seconds): {rate}")
         print(f"Decoder: {decoder}")
         print(f"Initial image budget: {budget.initial_image_budget}")
         print(f"Requested range: {start}s to {end}s")
