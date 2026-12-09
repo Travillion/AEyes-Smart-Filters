@@ -73,8 +73,7 @@ def create_pass1_v3_movie_run_manifest(
         window.index for window in active_windows
     ]
     expected_windows = [
-        (window.analysis_range.start, window.analysis_range.end)
-        for window in active_windows
+        (window.analysis_range.start, window.analysis_range.end) for window in active_windows
     ]
     return create_movie_run_manifest(
         path,
@@ -135,8 +134,7 @@ def read_pass1_v3_movie_window_plan(
     revision_windows = [
         window
         for window in manifest_windows
-        if isinstance(window, dict)
-        and window.get("configuration_revision", 1) == selected_revision
+        if isinstance(window, dict) and window.get("configuration_revision", 1) == selected_revision
     ]
     if len(revision_windows) != len(planned_indexes):
         raise ValueError("Manifest windows do not align with the saved plan-window mapping.")

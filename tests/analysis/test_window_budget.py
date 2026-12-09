@@ -66,13 +66,8 @@ def test_budget_handles_non_terminating_selection_intervals_without_cadence_drif
 
     assert plan.config.stride_seconds == Decimal("6.666666666")
     assert plan.overlap_seconds == Decimal("1.333333333")
-    assert all(
-        len(schedule.indices_in(window.analysis_range)) <= 12
-        for window in plan.windows
-    )
-    flattened = tuple(
-        index for window in plan.windows for index in window.selection_indices
-    )
+    assert all(len(schedule.indices_in(window.analysis_range)) <= 12 for window in plan.windows)
+    flattened = tuple(index for window in plan.windows for index in window.selection_indices)
     assert flattened == tuple(range(schedule.first_index, schedule.stop_index))
 
 
@@ -95,11 +90,11 @@ def test_custom_budget_and_overlap_policy_are_serializable():
 @pytest.mark.parametrize(
     ("initial_image_budget", "overlap_fraction", "max_overlap_seconds"),
     (
-        (0, Fraction(1, 5), Decimal("3")),
-        (True, Fraction(1, 5), Decimal("3")),
-        (12, Fraction(-1, 5), Decimal("3")),
-        (12, Fraction(1, 1), Decimal("3")),
-        (12, Fraction(1, 5), Decimal("-1")),
+        (0, Fraction(1, 5), Decimal(3)),
+        (True, Fraction(1, 5), Decimal(3)),
+        (12, Fraction(-1, 5), Decimal(3)),
+        (12, Fraction(1, 1), Decimal(3)),
+        (12, Fraction(1, 5), Decimal(-1)),
         (12, Fraction(1, 5), Decimal("NaN")),
     ),
 )
@@ -114,7 +109,6 @@ def test_window_budget_rejects_invalid_policy_values(
         )
 
 
-
 def test_serialized_plan_persists_explicit_windows_and_restores_without_movie_scan():
     schedule = SelectionSchedule(
         time_range=TimeRange(Decimal("0.1"), Decimal("123.4")),
@@ -126,9 +120,7 @@ def test_serialized_plan_persists_explicit_windows_and_restores_without_movie_sc
 
     assert len(saved["windows"]) == len(original.windows)
     assert saved["windows"][0]["analysis_range"]["start_seconds"] == "0.1"
-    assert saved["windows"][0]["selection_indices"] == list(
-        original.windows[0].selection_indices
-    )
+    assert saved["windows"][0]["selection_indices"] == list(original.windows[0].selection_indices)
     assert restore_pass1_window_plan(saved) == original
 
 

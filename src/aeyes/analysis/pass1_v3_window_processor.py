@@ -135,9 +135,7 @@ class Pass1V3WindowProcessor:
 
         schedule = plan.schedule
         analysis_indices = schedule.indices_in(planned_window.analysis_range)
-        analysis_timestamps = tuple(
-            schedule.timestamp_at(index) for index in analysis_indices
-        )
+        analysis_timestamps = tuple(schedule.timestamp_at(index) for index in analysis_indices)
         if not analysis_timestamps:
             raise ValueError("A window with primary targets must contain analysis timestamps.")
 
@@ -146,9 +144,7 @@ class Pass1V3WindowProcessor:
             targets=analysis_timestamps,
             strategy="pass1_v3_window",
         )
-        decoded = tuple(
-            self.frame_loader(self.media_path, window_schedule, self.decoder)
-        )
+        decoded = tuple(self.frame_loader(self.media_path, window_schedule, self.decoder))
         if len(decoded) != len(analysis_indices):
             raise ValueError(
                 "Window decoder returned an incomplete selection: "

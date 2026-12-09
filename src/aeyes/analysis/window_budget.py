@@ -17,7 +17,7 @@ from aeyes.video.timestamps import TimeRange
 PASS1_WINDOW_BUDGET_POLICY_VERSION = 1
 DEFAULT_INITIAL_IMAGE_BUDGET = 12
 DEFAULT_OVERLAP_FRACTION = Fraction(1, 5)
-DEFAULT_MAX_OVERLAP_SECONDS = Decimal("3")
+DEFAULT_MAX_OVERLAP_SECONDS = Decimal(3)
 _WINDOW_BOUNDARY_QUANTUM = Decimal("0.000000001")
 
 
@@ -51,10 +51,7 @@ def _serialized_fraction(value: Any, name: str) -> Fraction:
     if (
         not isinstance(value, dict)
         or set(value) != {"numerator", "denominator"}
-        or any(
-            isinstance(part, bool) or not isinstance(part, int)
-            for part in value.values()
-        )
+        or any(isinstance(part, bool) or not isinstance(part, int) for part in value.values())
     ):
         raise ValueError(f"Serialized {name} must contain integer numerator/denominator.")
     try:
@@ -123,9 +120,7 @@ class Pass1WindowBudget:
             raise ValueError("Unsupported Pass 1 window boundary precision.")
         return cls(
             initial_image_budget=value["initial_image_budget"],
-            overlap_fraction=_serialized_fraction(
-                value["overlap_fraction"], "overlap fraction"
-            ),
+            overlap_fraction=_serialized_fraction(value["overlap_fraction"], "overlap fraction"),
             max_overlap_seconds=_serialized_decimal(
                 value["max_overlap_seconds"], "maximum overlap"
             ),
@@ -302,8 +297,7 @@ def restore_pass1_window_plan(value: dict[str, Any]) -> SelectionWindowPlan:
                 primary_range=ranges[1],
                 selection_indices=tuple(indices),
                 target_timestamps=tuple(
-                    _serialized_fraction(timestamp, "target timestamp")
-                    for timestamp in timestamps
+                    _serialized_fraction(timestamp, "target timestamp") for timestamp in timestamps
                 ),
             )
         )
