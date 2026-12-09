@@ -214,7 +214,7 @@ def test_window_plan_rejects_inconsistent_serialized_configuration():
 
 def test_sparse_final_window_may_have_no_targets():
     schedule = SelectionSchedule(
-        time_range=TimeRange(Decimal(0), Decimal("10.5")),
+        time_range=TimeRange(Decimal(0), Decimal("9.5")),
         rate=SelectionRate(frames=1, seconds=10),
     )
 
