@@ -120,7 +120,7 @@ class LocalOllamaAnalyzer:
         ):
             raise ValueError("Maximum image side must be a positive integer.")
         if isinstance(jpeg_quality, bool) or not isinstance(jpeg_quality, int):
-            raise ValueError("JPEG quality must be an integer.")
+            raise TypeError("JPEG quality must be an integer.")
         if not 1 <= jpeg_quality <= 100:
             raise ValueError("JPEG quality must be between 1 and 100.")
 

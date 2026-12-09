@@ -4,7 +4,6 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final
 
-
 TAXONOMY_ID: Final = "aeyes-content-detection"
 TAXONOMY_VERSION: Final = "1.0.0"
 

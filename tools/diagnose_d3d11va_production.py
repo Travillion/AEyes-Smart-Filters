@@ -20,15 +20,15 @@ The Deja Vu case exercises the unmodified production default. It does not add
 -extra_hw_frames; compare its result with diagnose_d3d11va_minimal.py
 --extra-hw-frames 32 to test the previously observed workaround separately.
 """
+
 from __future__ import annotations
 
 import argparse
+import json
+import traceback
 from decimal import Decimal
 from fractions import Fraction
-import json
 from pathlib import Path
-import sys
-import traceback
 
 import av
 
@@ -36,12 +36,11 @@ from aeyes.video.probe import probe_media
 from aeyes.video.sampler import iter_sampled_frames
 from aeyes.video.timestamps import TimeRange
 
-
 CASES = {
     "deja-vu": {
         "media": r"E:\Movies\Deja Vu\Deja Vu.mkv",
         "start": Decimal("2379.0505"),
-        "duration": Decimal("15"),
+        "duration": Decimal(15),
         "sample_rate": 6,
         "expected_codec_family": "VC-1",
         "expected_dynamic_range": "SDR",
@@ -49,7 +48,7 @@ CASES = {
     "jaws": {
         "media": r"E:\Movies\Jaws\Jaws.mkv",
         "start": Decimal("166.007"),
-        "duration": Decimal("15"),
+        "duration": Decimal(15),
         "sample_rate": 6,
         "expected_codec_family": "HEVC",
         "expected_dynamic_range": "Dolby Vision (HDR)",
@@ -57,7 +56,7 @@ CASES = {
     "ant-man": {
         "media": r"E:\Movies\Ant-Man\Marvel's Ant-Man - Lossless.mkv",
         "start": Decimal("166.007"),
-        "duration": Decimal("15"),
+        "duration": Decimal(15),
         "sample_rate": 6,
         "expected_codec_family": "H.264/AVC",
         "expected_dynamic_range": "SDR",
@@ -65,7 +64,7 @@ CASES = {
     "dunkirk": {
         "media": r"E:\Movies\Dunkirk\Dunkirk.mkv",
         "start": Decimal("166.007"),
-        "duration": Decimal("15"),
+        "duration": Decimal(15),
         "sample_rate": 6,
         "expected_codec_family": "HEVC (verify from probe)",
         "expected_dynamic_range": "HDR10",
@@ -117,7 +116,7 @@ def run_decoder(media: Path, time_range: TimeRange, sample_rate: int, decoder: s
             "frame_count": len(frames),
             "frames": frames,
         }
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 -- include unexpected decoder failures in the report.
         return {
             "status": "ERROR",
             "error_type": type(exc).__name__,
@@ -140,8 +139,10 @@ def main() -> int:
     parser.add_argument("--output-dir", type=Path)
     args = parser.parse_args()
 
-    root = args.output_dir.expanduser().resolve() if args.output_dir else (
-        Path("artifacts/d3d11va-production")
+    root = (
+        args.output_dir.expanduser().resolve()
+        if args.output_dir
+        else (Path("artifacts/d3d11va-production"))
     )
     root.mkdir(parents=True, exist_ok=True)
     summaries = []
@@ -159,9 +160,7 @@ def main() -> int:
                 "status": "INPUT_ERROR",
                 "error": "Media file does not exist.",
             }
-            (case_dir / "report.json").write_text(
-                json.dumps(summary, indent=2), encoding="utf-8"
-            )
+            (case_dir / "report.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
             summaries.append(summary)
             overall_status = "ERROR"
             continue
@@ -175,9 +174,7 @@ def main() -> int:
                 "status": "INPUT_ERROR",
                 "error": "No primary video stream was found.",
             }
-            (case_dir / "report.json").write_text(
-                json.dumps(summary, indent=2), encoding="utf-8"
-            )
+            (case_dir / "report.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
             summaries.append(summary)
             overall_status = "ERROR"
             continue
@@ -223,21 +220,20 @@ def main() -> int:
             pts_equal = None
             if sw is not None and hw is not None:
                 delta = hw.timestamp - sw.timestamp
-                pts_equal = (
-                    Fraction(hw.pts) * hw.time_base
-                    == Fraction(sw.pts) * sw.time_base
-                )
-            comparisons.append({
-                "sample_index": index,
-                "requested_seconds": str(target),
-                "software_actual_seconds": str(sw.timestamp) if sw else None,
-                "hardware_reported_requested_seconds": (
-                    str(hw.requested_timestamp) if hw else None
-                ),
-                "hardware_actual_seconds": str(hw.timestamp) if hw else None,
-                "hardware_minus_software_seconds": str(delta) if delta is not None else None,
-                "source_pts_exact_match": pts_equal,
-            })
+                pts_equal = Fraction(hw.pts) * hw.time_base == Fraction(sw.pts) * sw.time_base
+            comparisons.append(
+                {
+                    "sample_index": index,
+                    "requested_seconds": str(target),
+                    "software_actual_seconds": str(sw.timestamp) if sw else None,
+                    "hardware_reported_requested_seconds": (
+                        str(hw.requested_timestamp) if hw else None
+                    ),
+                    "hardware_actual_seconds": str(hw.timestamp) if hw else None,
+                    "hardware_minus_software_seconds": str(delta) if delta is not None else None,
+                    "source_pts_exact_match": pts_equal,
+                }
+            )
 
         checks = {
             "software_returned_expected_count": len(software_frames) == len(expected),
@@ -253,9 +249,7 @@ def main() -> int:
                 and len(hardware_frames) == len(expected)
                 and all(row["source_pts_exact_match"] for row in comparisons)
             ),
-            "hardware_rgb_uint8": all(
-                row["image_is_rgb_uint8"] for row in hardware_records
-            ),
+            "hardware_rgb_uint8": all(row["image_is_rgb_uint8"] for row in hardware_records),
         }
         case_status = (
             "PASS"

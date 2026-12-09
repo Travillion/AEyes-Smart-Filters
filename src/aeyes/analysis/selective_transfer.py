@@ -1,4 +1,5 @@
 """Plan, decode, and route bounded initial-image batches for Pass 1."""
+
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
@@ -55,9 +56,7 @@ def route_planned_frames(
 
     missing = set(expected).difference(by_key)
     if missing:
-        raise ValueError(
-            f"Selective image pass omitted {len(missing)} planned source frame(s)."
-        )
+        raise ValueError(f"Selective image pass omitted {len(missing)} planned source frame(s).")
 
     routed = []
     for selection, metadata_window in zip(plan.windows, metadata_windows):
@@ -79,7 +78,6 @@ def route_planned_frames(
             )
         )
     return tuple(routed)
-
 
 
 DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH = 32
@@ -122,9 +120,7 @@ def iter_selective_analysis_windows(
 
     for window in metadata_windows:
         candidate = (*batch, window)
-        candidate_plan = plan_initial_frame_transfer(
-            candidate, image_budget=image_budget
-        )
+        candidate_plan = plan_initial_frame_transfer(candidate, image_budget=image_budget)
         if len(candidate_plan.frames) > max_images_per_batch:
             if not batch or batch_plan is None:
                 raise ValueError(
@@ -136,9 +132,7 @@ def iter_selective_analysis_windows(
                 yield routed_window
             del routed
             batch = [window]
-            batch_plan = plan_initial_frame_transfer(
-                batch, image_budget=image_budget
-            )
+            batch_plan = plan_initial_frame_transfer(batch, image_budget=image_budget)
             if len(batch_plan.frames) > max_images_per_batch:
                 raise ValueError(
                     f"One analysis window requires {len(batch_plan.frames)} initial "

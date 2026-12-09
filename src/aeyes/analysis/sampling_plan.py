@@ -4,10 +4,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
+from itertools import pairwise
 
 from aeyes.analysis.windows import AnalysisWindow
-from aeyes.video.sampling import SamplingSchedule
 from aeyes.video.sampler import SampledFrameMetadata
+from aeyes.video.sampling import SamplingSchedule
 from aeyes.video.timestamps import TimeRange
 
 
@@ -66,10 +67,7 @@ def select_evenly_spaced_indices(frame_count: int, budget: int) -> tuple[int, ..
         return tuple(range(frame_count))
 
     last_index = frame_count - 1
-    return tuple(
-        index * last_index // (budget - 1)
-        for index in range(budget)
-    )
+    return tuple(index * last_index // (budget - 1) for index in range(budget))
 
 
 def _frame_key(frame: SampledFrameMetadata) -> FrameKey:
@@ -112,15 +110,13 @@ def plan_initial_frame_transfer(
 
     for window in window_items:
         if isinstance(window.index, bool) or not isinstance(window.index, int):
-            raise ValueError("Analysis window indices must be integers.")
+            raise TypeError("Analysis window indices must be integers.")
         if window.index in seen_window_indices:
             raise ValueError(f"Duplicate analysis window index: {window.index}.")
         seen_window_indices.add(window.index)
 
         ordered_frames = tuple(sorted(window.frames, key=lambda frame: frame.timestamp))
-        selected_indices = select_evenly_spaced_indices(
-            len(ordered_frames), image_budget
-        )
+        selected_indices = select_evenly_spaced_indices(len(ordered_frames), image_budget)
         selected_keys: list[FrameKey] = []
 
         for selected_index in selected_indices:
@@ -146,25 +142,23 @@ def plan_initial_frame_transfer(
             selected_by_key[key] = planned
             selected_keys.append(key)
 
-        window_selections.append(
-            WindowFrameSelection(window.index, tuple(selected_keys))
-        )
+        window_selections.append(WindowFrameSelection(window.index, tuple(selected_keys)))
 
     if not selected_by_key:
         raise ValueError("No initial frames were selected from the supplied windows.")
 
-    ordered_planned_frames = tuple(sorted(
-        selected_by_key.values(),
-        key=lambda frame: (
-            frame.timestamp,
-            frame.key.pts,
-            frame.key.time_base,
-        ),
-    ))
+    ordered_planned_frames = tuple(
+        sorted(
+            selected_by_key.values(),
+            key=lambda frame: (
+                frame.timestamp,
+                frame.key.pts,
+                frame.key.time_base,
+            ),
+        )
+    )
 
-    for previous, current in zip(
-        ordered_planned_frames, ordered_planned_frames[1:]
-    ):
+    for previous, current in pairwise(ordered_planned_frames):
         if previous.timestamp == current.timestamp and previous.key != current.key:
             raise ValueError(
                 "Distinct selected source frames share a timestamp; "

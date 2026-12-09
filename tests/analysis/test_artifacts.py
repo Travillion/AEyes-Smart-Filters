@@ -66,8 +66,8 @@ def make_artifact(observations=None):
             duration_seconds=Decimal("7200.1234567"),
         ),
         window_index=3,
-        start_seconds=Decimal("36"),
-        end_seconds=Decimal("48"),
+        start_seconds=Decimal(36),
+        end_seconds=Decimal(48),
         processing=make_processing(),
         interactions=(
             ModelInteraction(
@@ -92,14 +92,14 @@ def test_artifact_round_trip_preserves_exact_decimal_values():
 
 
 def test_window_filename_is_sortable_and_human_readable():
-    assert window_artifact_filename(0, Decimal("0")) == "window-000000-00-00-00.json"
-    assert window_artifact_filename(159, Decimal("1908")) == "window-000159-00-31-48.json"
+    assert window_artifact_filename(0, Decimal(0)) == "window-000000-00-00-00.json"
+    assert window_artifact_filename(159, Decimal(1908)) == "window-000159-00-31-48.json"
     assert window_artifact_filename(2, Decimal("12.125")) == "window-000002-00-00-12-f125.json"
 
 
 def test_window_index_keeps_filenames_unique_even_when_starts_match():
-    first = window_artifact_filename(1, Decimal("12"))
-    second = window_artifact_filename(2, Decimal("12"))
+    first = window_artifact_filename(1, Decimal(12))
+    second = window_artifact_filename(2, Decimal(12))
     assert first != second
 
 
@@ -119,9 +119,13 @@ def test_window_artifact_write_is_idempotent_but_refuses_mutation(tmp_path):
 
     changed = make_artifact((make_observation(),))
     changed = WindowArtifact(
-        run_id="different-run", movie=changed.movie, window_index=changed.window_index,
-        start_seconds=changed.start_seconds, end_seconds=changed.end_seconds,
-        processing=changed.processing, interactions=changed.interactions,
+        run_id="different-run",
+        movie=changed.movie,
+        window_index=changed.window_index,
+        start_seconds=changed.start_seconds,
+        end_seconds=changed.end_seconds,
+        processing=changed.processing,
+        interactions=changed.interactions,
         observations=changed.observations,
     )
     with pytest.raises(FileExistsError, match="immutable window artifact"):
@@ -142,7 +146,7 @@ def test_discarded_image_keeps_reextraction_metadata_without_path():
     image = ImageReference(
         image_id="frame-000007",
         availability=ImageAvailability.DISCARDED,
-        requested_timestamp=Decimal("36"),
+        requested_timestamp=Decimal(36),
         actual_timestamp=Decimal("36.0416666667"),
         pts=8641,
         time_base_numerator=1,
@@ -164,7 +168,7 @@ def test_retained_image_requires_relative_path():
         ImageReference(
             image_id="frame-1",
             availability=ImageAvailability.RETAINED,
-            requested_timestamp=Decimal("1"),
+            requested_timestamp=Decimal(1),
             actual_timestamp=Decimal("1.04"),
             pts=25,
             time_base_numerator=1,
@@ -176,19 +180,23 @@ def test_retained_image_requires_relative_path():
 
 def test_observation_must_belong_to_its_window():
     with pytest.raises(ArtifactValidationError, match="inside its source window"):
-        make_artifact((FrameObservation(
-            observation_id="outside",
-            timestamp=Decimal("48"),
-            pts=1200,
-            time_base_numerator=1,
-            time_base_denominator=25,
-            status="clear",
-            reason="No objectionable content visible.",
-            source_window_index=3,
-            source_frame_index=0,
-            request_round=0,
-            model_id="test-model",
-        ),))
+        make_artifact(
+            (
+                FrameObservation(
+                    observation_id="outside",
+                    timestamp=Decimal(48),
+                    pts=1200,
+                    time_base_numerator=1,
+                    time_base_denominator=25,
+                    status="clear",
+                    reason="No objectionable content visible.",
+                    source_window_index=3,
+                    source_frame_index=0,
+                    request_round=0,
+                    model_id="test-model",
+                ),
+            )
+        )
 
 
 @pytest.mark.parametrize("confidence", [Decimal("-0.1"), Decimal("1.1")])
@@ -196,7 +204,7 @@ def test_observation_rejects_confidence_outside_unit_interval(confidence):
     with pytest.raises(ArtifactValidationError, match="between 0 and 1"):
         FrameObservation(
             observation_id="bad-confidence",
-            timestamp=Decimal("36"),
+            timestamp=Decimal(36),
             pts=900,
             time_base_numerator=1,
             time_base_denominator=25,
@@ -214,7 +222,7 @@ def test_observation_rejects_category_subcategory_mismatch():
     with pytest.raises(ArtifactValidationError, match="not valid for category"):
         FrameObservation(
             observation_id="bad-taxonomy",
-            timestamp=Decimal("36"),
+            timestamp=Decimal(36),
             pts=900,
             time_base_numerator=1,
             time_base_denominator=25,
@@ -251,7 +259,6 @@ def test_non_finite_decimal_is_rejected():
             request_round=0,
             model_id="test-model",
         )
-
 
 
 def test_window_artifact_write_failure_never_publishes_partial_final_file(tmp_path, monkeypatch):

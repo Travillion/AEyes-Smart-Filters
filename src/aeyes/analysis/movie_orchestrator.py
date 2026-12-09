@@ -5,7 +5,7 @@ import os
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from time import perf_counter
@@ -23,14 +23,14 @@ from aeyes.analysis.iterative import INITIAL_IMAGE_BUDGET
 from aeyes.analysis.iterative_pipeline import IterativePipelineResult
 from aeyes.analysis.iterative_protocol import AdditionalFrameProvider, IterativeAnalyzer
 from aeyes.analysis.movie_run_manifest import (
+    append_movie_run_configuration_revision,
     create_movie_run_manifest,
+    fail_movie_window_attempt,
     finish_movie_run_manifest,
     mark_movie_window_completed,
-    start_movie_window_attempt,
-    fail_movie_window_attempt,
-    append_movie_run_configuration_revision,
     movie_run_resume_boundary,
     read_movie_run_manifest,
+    start_movie_window_attempt,
 )
 from aeyes.analysis.selective_transfer import (
     DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
@@ -123,7 +123,7 @@ def analyze_movie_pass1(
     progress_callback: ProgressCallback | None = None,
 ) -> MovieAnalysisResult:
     """Run Pass 1 and maintain a durable movie-level manifest as windows finish."""
-    run_started_at = datetime.now(timezone.utc).isoformat()
+    run_started_at = datetime.now(UTC).isoformat()
     run_started_clock = perf_counter()
     source = Path(media_path).expanduser().resolve()
     media = probe_media(source, ffprobe_path=config.ffprobe_path)
@@ -133,7 +133,9 @@ def analyze_movie_pass1(
         raise ValueError(f"Could not determine a valid movie duration: {source}")
 
     requested_start = parse_timestamp(config.start_seconds)
-    requested_end = media.duration if config.end_seconds is None else parse_timestamp(config.end_seconds)
+    requested_end = (
+        media.duration if config.end_seconds is None else parse_timestamp(config.end_seconds)
+    )
 
     stat = source.stat()
     movie = MovieIdentity(
@@ -220,8 +222,7 @@ def analyze_movie_pass1(
     }
     if config.resume:
         previous_completed = sum(
-            window.get("status") == "completed"
-            for window in existing.get("windows", [])
+            window.get("status") == "completed" for window in existing.get("windows", [])
         )
         allocated_indexes = append_movie_run_configuration_revision(
             manifest_path,
@@ -270,13 +271,16 @@ def analyze_movie_pass1(
             candidate_schedule = UniformFpsPolicy(config.sample_rate).build_schedule(
                 generation_range
             )
-            metadata_frames = tuple(iter_scheduled_frame_metadata(
-                source,
-                candidate_schedule,
-                decoder=config.decoder,
-            ))
+            metadata_frames = tuple(
+                iter_scheduled_frame_metadata(
+                    source,
+                    candidate_schedule,
+                    decoder=config.decoder,
+                )
+            )
             metadata_windows = tuple(
-                window for window in iter_analysis_windows(
+                window
+                for window in iter_analysis_windows(
                     metadata_frames,
                     movie_duration=media.duration,
                     window_seconds=config.window_seconds,
@@ -353,6 +357,7 @@ def analyze_movie_pass1(
                 )
 
         window_processing_started = perf_counter()
+
         def on_attempt_start(index: int) -> None:
             start_movie_window_attempt(manifest_path, window_index=index)
 
@@ -374,7 +379,7 @@ def analyze_movie_pass1(
             on_attempt_failure=on_attempt_failure,
         )
         window_processing_seconds = perf_counter() - window_processing_started
-        analysis_finished_at = datetime.now(timezone.utc).isoformat()
+        analysis_finished_at = datetime.now(UTC).isoformat()
         total_elapsed_seconds = perf_counter() - run_started_clock
         result = MovieAnalysisResult(
             media=media,
@@ -449,12 +454,15 @@ def movie_analysis_summary(result: MovieAnalysisResult) -> dict[str, object]:
 def _write_movie_run_summary(result: MovieAnalysisResult) -> Path:
     """Atomically persist the final summary before returning a successful run."""
     target = result.output_directory / "run-summary.json"
-    serialized = json.dumps(
-        movie_analysis_summary(result),
-        indent=2,
-        ensure_ascii=False,
-        allow_nan=False,
-    ) + "\n"
+    serialized = (
+        json.dumps(
+            movie_analysis_summary(result),
+            indent=2,
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+        + "\n"
+    )
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
     )
@@ -470,7 +478,6 @@ def _write_movie_run_summary(result: MovieAnalysisResult) -> Path:
     return target
 
 
-
 def _record_terminal_state_after_error(
     manifest_path: Path,
     status: str,
@@ -483,7 +490,8 @@ def _record_terminal_state_after_error(
             status=status,
             error=f"{type(original_error).__name__}: {original_error}",
         )
-    except Exception as manifest_error:
+    except Exception as manifest_error:  # noqa: BLE001
+        # Preserve the original failure if recording its terminal state fails.
         original_error.add_note(
             "Additionally, the movie run manifest could not be updated: "
             f"{type(manifest_error).__name__}: {manifest_error}"

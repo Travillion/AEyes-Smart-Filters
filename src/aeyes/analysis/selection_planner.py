@@ -13,7 +13,7 @@ SELECTION_WINDOW_PLAN_ALGORITHM_VERSION = 1
 
 
 def _as_fraction(value: Fraction | Decimal | int) -> Fraction:
-    if isinstance(value, bool) or isinstance(value, float):
+    if isinstance(value, (bool, float)):
         raise TypeError("Selection schedule times must not use booleans or floats.")
     if isinstance(value, Decimal) and not value.is_finite():
         raise ValueError("Selection schedule times must be finite.")

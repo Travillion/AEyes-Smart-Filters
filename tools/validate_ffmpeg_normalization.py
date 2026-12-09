@@ -9,16 +9,17 @@ Writes a retained source NUT, normalized PNGs, JSON metadata, and an HTML
 review page. The source movie is never modified. This is a targeted diagnostic,
 not a movie-wide scan.
 """
+
 from __future__ import annotations
 
 import argparse
-from fractions import Fraction
 import html
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import time
+from fractions import Fraction
+from pathlib import Path
 from typing import Any
 
 import av
@@ -45,7 +46,8 @@ def frame_metadata(frame: av.VideoFrame) -> dict[str, Any]:
         "time_base": str(Fraction(frame.time_base)) if frame.time_base else None,
         "timestamp": (
             str(Fraction(frame.pts) * Fraction(frame.time_base))
-            if frame.pts is not None and frame.time_base else None
+            if frame.pts is not None and frame.time_base
+            else None
         ),
         "width": frame.width,
         "height": frame.height,
@@ -79,7 +81,8 @@ def select_frames(media: Path, timestamps: list[Fraction]):
                 Fraction(container.start_time, av.time_base)
                 if container.start_time is not None
                 else Fraction(stream.start_time) * Fraction(stream.time_base)
-                if stream.start_time is not None else Fraction(0)
+                if stream.start_time is not None
+                else Fraction(0)
             )
             absolute_target = requested + origin
             seek_pts = int(absolute_target / Fraction(stream.time_base))
@@ -108,14 +111,16 @@ def select_frames(media: Path, timestamps: list[Fraction]):
                 raise RuntimeError(f"No frame found at or after {float(requested):.6f}s.")
 
             frames.append(selected)
-            records.append({
-                "requested_seconds": float(requested),
-                "actual_seconds": float(actual),
-                "source_frame": frame_metadata(selected),
-                "seek_seconds": seek_seconds,
-                "decode_seconds": decode_seconds,
-                "frames_decoded_for_request": decoded_count,
-            })
+            records.append(
+                {
+                    "requested_seconds": float(requested),
+                    "actual_seconds": float(actual),
+                    "source_frame": frame_metadata(selected),
+                    "seek_seconds": seek_seconds,
+                    "decode_seconds": decode_seconds,
+                    "frames_decoded_for_request": decoded_count,
+                }
+            )
     return frames, records
 
 
@@ -127,17 +132,14 @@ def _pixel_array(frame: av.VideoFrame) -> np.ndarray:
 def write_source_nut(frames: list[av.VideoFrame], path: Path) -> None:
     first = frames[0]
     fmt = first.format.name
-    supported = {
-        item.name for item in (av.codec.Codec("ffv1", "w").video_formats or [])
-    }
+    supported = {item.name for item in (av.codec.Codec("ffv1", "w").video_formats or [])}
     if fmt not in supported:
         raise RuntimeError(
             f"PyAV FFV1 does not advertise source pixel format {fmt!r}; "
             "refusing an implicit conversion."
         )
     if any(
-        frame.width != first.width or frame.height != first.height
-        or frame.format.name != fmt
+        frame.width != first.width or frame.height != first.height or frame.format.name != fmt
         for frame in frames
     ):
         raise RuntimeError("Selected frames do not share dimensions and pixel format.")
@@ -185,41 +187,58 @@ def filter_chain(mode: str, source_frame: dict[str, Any]) -> str:
 
 
 def run_ffmpeg(
-    ffmpeg: str, source_nut: Path, output_dir: Path, mode: str,
+    ffmpeg: str,
+    source_nut: Path,
+    output_dir: Path,
+    mode: str,
     source_frame: dict[str, Any],
 ) -> str:
     pattern = output_dir / "normalized-%03d.png"
     command = [
-        ffmpeg, "-hide_banner", "-loglevel", "warning", "-nostdin", "-y",
-        "-i", str(source_nut), "-map", "0:v:0", "-an", "-sn", "-dn",
-        "-vf", filter_chain(mode, source_frame), "-fps_mode", "passthrough",
-        "-start_number", "0", str(pattern),
+        ffmpeg,
+        "-hide_banner",
+        "-loglevel",
+        "warning",
+        "-nostdin",
+        "-y",
+        "-i",
+        str(source_nut),
+        "-map",
+        "0:v:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        filter_chain(mode, source_frame),
+        "-fps_mode",
+        "passthrough",
+        "-start_number",
+        "0",
+        str(pattern),
     ]
-    result = subprocess.run(command, capture_output=True, text=True, errors="replace")
+    result = subprocess.run(command, capture_output=True, text=True, errors="replace", check=False)
     if result.returncode:
         raise RuntimeError(
-            f"FFmpeg normalization failed ({result.returncode}):\n"
-            f"{result.stderr[-12000:]}"
+            f"FFmpeg normalization failed ({result.returncode}):\n{result.stderr[-12000:]}"
         )
     return result.stderr.strip()
 
 
 def write_report(output_dir: Path, report: dict[str, Any]) -> None:
-    (output_dir / "report.json").write_text(
-        json.dumps(report, indent=2), encoding="utf-8"
-    )
+    (output_dir / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     cards = []
     for item in report["frames"]:
         image = html.escape(item["image"])
         cards.append(
             '<section class="frame">'
-            f'<h2>Frame {item["index"]:03d} — requested '
-            f'{item["requested_seconds"]:.6f}s / actual {item["actual_seconds"]:.6f}s</h2>'
+            f"<h2>Frame {item['index']:03d} — requested "
+            f"{item['requested_seconds']:.6f}s / actual {item['actual_seconds']:.6f}s</h2>"
             f'<img src="{image}" alt="Normalized frame {item["index"]}">'
-            f'<pre>{html.escape(json.dumps(item["source_frame"], indent=2))}</pre>'
-            '</section>'
+            f"<pre>{html.escape(json.dumps(item['source_frame'], indent=2))}</pre>"
+            "</section>"
         )
-    page = """<!doctype html><html><head><meta charset="utf-8">
+    page = (
+        """<!doctype html><html><head><meta charset="utf-8">
 <title>AEyes FFmpeg normalization review</title>
 <style>
 body{font:15px system-ui,sans-serif;max-width:1200px;margin:2rem auto;padding:0 1rem;background:#171717;color:#eee}
@@ -229,7 +248,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#bbb}
 </style></head><body>
 <h1>AEyes FFmpeg normalization review</h1>
 <p>Images below are the normalized RGB outputs. Source frame metadata is shown for each selection.</p>
-""" + "\n".join(cards) + "\n</body></html>"
+"""
+        + "\n".join(cards)
+        + "\n</body></html>"
+    )
     (output_dir / "index.html").write_text(page, encoding="utf-8")
 
 
@@ -251,8 +273,7 @@ def main() -> int:
     output_dir = (
         args.output_dir.expanduser().resolve()
         if args.output_dir
-        else Path("artifacts/ffmpeg-normalization")
-        / f"{media.stem}-{args.mode}"
+        else Path("artifacts/ffmpeg-normalization") / f"{media.stem}-{args.mode}"
     )
     output_dir.mkdir(parents=True, exist_ok=True)
     source_nut = output_dir / "selected-source-frames.nut"
@@ -267,9 +288,7 @@ def main() -> int:
         before = source["source_frame"]
         if before["pixel_format"] != transported["pixel_format"]:
             raise RuntimeError(f"Frame {index}: pixel format changed during NUT transport.")
-        if (before["width"], before["height"]) != (
-            transported["width"], transported["height"]
-        ):
+        if (before["width"], before["height"]) != (transported["width"], transported["height"]):
             raise RuntimeError(f"Frame {index}: dimensions changed during NUT transport.")
         # The selected source color description is retained separately and
         # supplied explicitly to the FFmpeg filters below. NUT's metadata
@@ -331,20 +350,24 @@ def main() -> int:
     for index, (selection, png, pts_time) in enumerate(zip(selections, pngs, input_pts)):
         with av.open(str(png), mode="r") as image_container:
             image_frame = next(image_container.decode(video=0))
-            output_frames.append({
-                "width": image_frame.width,
-                "height": image_frame.height,
-                "pixel_format": image_frame.format.name,
-            })
-        report_frames.append({
-            "index": index,
-            "requested_seconds": selection["requested_seconds"],
-            "actual_seconds": selection["actual_seconds"],
-            "source_pts_time": str(pts_time),
-            "source_frame": selection["source_frame"],
-            "image": png.name,
-            "normalized_image": output_frames[-1],
-        })
+            output_frames.append(
+                {
+                    "width": image_frame.width,
+                    "height": image_frame.height,
+                    "pixel_format": image_frame.format.name,
+                }
+            )
+        report_frames.append(
+            {
+                "index": index,
+                "requested_seconds": selection["requested_seconds"],
+                "actual_seconds": selection["actual_seconds"],
+                "source_pts_time": str(pts_time),
+                "source_frame": selection["source_frame"],
+                "image": png.name,
+                "normalized_image": output_frames[-1],
+            }
+        )
 
     report = {
         "status": "PASS",
@@ -381,17 +404,22 @@ def main() -> int:
         "frames": report_frames,
     }
     write_report(output_dir, report)
-    print(json.dumps({
-        "status": "PASS",
-        "output_directory": str(output_dir),
-        "review_page": str(output_dir / "index.html"),
-        "report": str(output_dir / "report.json"),
-        "source_nut": str(source_nut),
-        "normalized_images": [str(path) for path in pngs],
-        "frame_count": len(frames),
-        "mode": args.mode,
-        "filter_chain": filter_chain(args.mode, selections[0]["source_frame"]),
-    }, indent=2))
+    print(
+        json.dumps(
+            {
+                "status": "PASS",
+                "output_directory": str(output_dir),
+                "review_page": str(output_dir / "index.html"),
+                "report": str(output_dir / "report.json"),
+                "source_nut": str(source_nut),
+                "normalized_images": [str(path) for path in pngs],
+                "frame_count": len(frames),
+                "mode": args.mode,
+                "filter_chain": filter_chain(args.mode, selections[0]["source_frame"]),
+            },
+            indent=2,
+        )
+    )
     print("\nDIAGNOSTIC RESULT: PASS — NUT transport and FFmpeg normalization completed.")
     return 0
 

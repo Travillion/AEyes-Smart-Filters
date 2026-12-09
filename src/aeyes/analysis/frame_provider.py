@@ -53,27 +53,16 @@ class PyAVAdditionalFrameProvider:
 
         if request.time_range is not None:
             for frame in frames:
-                if not (
-                    request.time_range.start
-                    <= frame.timestamp
-                    < request.time_range.end
-                ):
+                if not (request.time_range.start <= frame.timestamp < request.time_range.end):
                     raise MediaSamplingError(
                         "The decoder could not provide a distinct frame inside "
                         "the requested time range."
                     )
         elif frames[0].timestamp < request.timestamp:
-            raise MediaSamplingError(
-                "The decoder returned a frame before the requested timestamp."
-            )
+            raise MediaSamplingError("The decoder returned a frame before the requested timestamp.")
 
-        if any(
-            frame.timestamp < window.start or frame.timestamp >= window.end
-            for frame in frames
-        ):
-            raise MediaSamplingError(
-                "An extracted frame falls outside its analysis window."
-            )
+        if any(frame.timestamp < window.start or frame.timestamp >= window.end for frame in frames):
+            raise MediaSamplingError("An extracted frame falls outside its analysis window.")
         return frames
 
 
@@ -85,7 +74,4 @@ def _evenly_spaced_timestamps(
     if frame_count < 1:
         raise ValueError("Frame count must be positive.")
     interval = time_range.duration / Decimal(frame_count)
-    return tuple(
-        time_range.start + interval * index
-        for index in range(frame_count)
-    )
+    return tuple(time_range.start + interval * index for index in range(frame_count))

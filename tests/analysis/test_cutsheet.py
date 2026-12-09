@@ -1,6 +1,5 @@
 from decimal import Decimal
 from fractions import Fraction
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -67,7 +66,9 @@ def test_cutsheet_saves_only_flagged_baseline_frames_and_new_followups(tmp_path)
     frames = manifest["frames"]
     assert [item["timestamp_seconds"] for item in frames] == ["2.0", "2.5", "3.0"]
     assert [item["sample_reasons"] for item in frames] == [
-        ["suspicious"], ["follow_up"], ["qualifying"]
+        ["suspicious"],
+        ["follow_up"],
+        ["qualifying"],
     ]
     assert len(list((tmp_path / "cutsheet" / "frames").glob("*.png"))) == 3
     assert (tmp_path / "cutsheet" / "index.html").is_file()
@@ -79,6 +80,7 @@ def test_cutsheet_uses_fraction_for_time_base_and_rejects_non_rgb_arrays(tmp_pat
     interactions = [_interaction(0, [bad], _assessments(["suspicious"]))]
 
     import pytest
+
     with pytest.raises(ValueError, match="uint8 RGB"):
         write_window_cutsheet(
             tmp_path,

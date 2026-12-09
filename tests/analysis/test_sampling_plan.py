@@ -35,9 +35,7 @@ def make_window(index: int, start: str, end: str, frames) -> AnalysisWindow:
 
 
 def test_even_selection_indices_match_existing_endpoint_preserving_rule():
-    assert select_evenly_spaced_indices(90, 12) == (
-        0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 89
-    )
+    assert select_evenly_spaced_indices(90, 12) == (0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 89)
     assert select_evenly_spaced_indices(12, 12) == tuple(range(12))
     assert select_evenly_spaced_indices(3, 12) == (0, 1, 2)
     assert select_evenly_spaced_indices(0, 12) == ()
@@ -53,10 +51,7 @@ def test_even_selection_rejects_invalid_counts_and_budgets(frame_count, budget):
 
 
 def test_plan_matches_current_selection_for_real_window_membership():
-    candidates = [
-        make_frame(index, Decimal(index) / Decimal(6))
-        for index in range(180)
-    ]
+    candidates = [make_frame(index, Decimal(index) / Decimal(6)) for index in range(180)]
     windows = tuple(
         iter_analysis_windows(
             candidates,
@@ -73,8 +68,7 @@ def test_plan_matches_current_selection_for_real_window_membership():
         ordered = tuple(sorted(source_window.frames, key=lambda frame: frame.timestamp))
         expected_indices = select_evenly_spaced_indices(len(ordered), 12)
         expected_keys = tuple(
-            FrameKey(ordered[index].pts, ordered[index].time_base)
-            for index in expected_indices
+            FrameKey(ordered[index].pts, ordered[index].time_base) for index in expected_indices
         )
         assert planned_window.window_index == source_window.index
         assert planned_window.frame_keys == expected_keys
@@ -87,9 +81,7 @@ def test_plan_matches_current_selection_for_real_window_membership():
 
     assert plan.schedule.strategy == "selective_window_initial"
     assert len(plan.schedule.targets) == len(plan.frames)
-    assert plan.schedule.targets == tuple(
-        Fraction(frame.timestamp) for frame in plan.frames
-    )
+    assert plan.schedule.targets == tuple(Fraction(frame.timestamp) for frame in plan.frames)
     assert [frame.timestamp for frame in plan.frames] == sorted(
         frame.timestamp for frame in plan.frames
     )

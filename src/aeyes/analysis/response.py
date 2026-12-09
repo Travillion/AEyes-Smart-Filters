@@ -68,9 +68,7 @@ def _parse_finding(
         raise AnalyzerResponseError(f"{prefix} is missing fields: {', '.join(sorted(missing))}.")
     if unknown:
         fields = ", ".join(sorted(unknown))
-        raise AnalyzerResponseError(
-            f"{prefix} contains unsupported fields: {fields}."
-        )
+        raise AnalyzerResponseError(f"{prefix} contains unsupported fields: {fields}.")
 
     start = _decimal_number(raw["start"], f"{prefix} start")
     end = _decimal_number(raw["end"], f"{prefix} end")
@@ -104,9 +102,7 @@ def _parse_finding(
     seen_indices: set[int] = set()
     for frame_index in evidence_indices:
         if isinstance(frame_index, bool) or not isinstance(frame_index, int):
-            raise AnalyzerResponseError(
-                f"{prefix} evidence frame indices must be integers."
-            )
+            raise AnalyzerResponseError(f"{prefix} evidence frame indices must be integers.")
         if frame_index < 0 or frame_index >= len(window.frames):
             raise AnalyzerResponseError(
                 f"{prefix} evidence frame index {frame_index} is outside the supplied window."

@@ -55,9 +55,7 @@ def test_trace_saves_a_separate_sheet_for_each_model_round(tmp_path):
 
     trace.record_evidence(window, context)
 
-    assert trace.evidence_sheets == [
-        str(tmp_path / "model-round-01.png")
-    ]
+    assert trace.evidence_sheets == [str(tmp_path / "model-round-01.png")]
     assert (tmp_path / "model-round-01.png").is_file()
 
 

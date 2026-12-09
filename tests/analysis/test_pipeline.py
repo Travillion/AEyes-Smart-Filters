@@ -19,7 +19,7 @@ def make_finding(
         time_range=TimeRange(Decimal(start), Decimal(end)),
         confidence=Decimal("0.95"),
         description="Deterministic test finding",
-        evidence_frames=(EvidenceFrame(4, Decimal("14")),),
+        evidence_frames=(EvidenceFrame(4, Decimal(14)),),
     )
 
 
@@ -30,9 +30,9 @@ def make_windows():
 def test_finding_keeps_absolute_timestamps_and_evidence_references():
     finding = make_finding()
 
-    assert finding.time_range.start == Decimal("13")
-    assert finding.time_range.end == Decimal("16")
-    assert finding.evidence_frames == (EvidenceFrame(4, Decimal("14")),)
+    assert finding.time_range.start == Decimal(13)
+    assert finding.time_range.end == Decimal(16)
+    assert finding.evidence_frames == (EvidenceFrame(4, Decimal(14)),)
 
 
 @pytest.mark.parametrize("confidence", [Decimal("-0.01"), Decimal("1.01"), Decimal("NaN")])
@@ -62,7 +62,7 @@ def test_finding_rejects_empty_required_text(category, description):
 
 def test_evidence_frame_rejects_invalid_reference():
     with pytest.raises(ValueError):
-        EvidenceFrame(-1, Decimal("2"))
+        EvidenceFrame(-1, Decimal(2))
     with pytest.raises(ValueError):
         EvidenceFrame(1, Decimal("-0.1"))
 

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
+import shutil
+import subprocess
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
-import shutil
-import subprocess
-import tempfile
 
 import av
 import numpy as np
@@ -199,8 +199,8 @@ def _iter_pyav_scheduled_frame_metadata(
     schedule: SamplingSchedule,
 ) -> Iterator[SampledFrameMetadata]:
     """Select source frames and emit metadata without image conversion or normalization."""
-    for index, requested, timestamp, frame, time_base in (
-        _iter_pyav_selected_source_frames(media_path, schedule)
+    for index, requested, timestamp, frame, time_base in _iter_pyav_selected_source_frames(
+        media_path, schedule
     ):
         if frame.pts is None:
             raise MediaSamplingError("Selected source frame has no presentation timestamp.")
@@ -235,8 +235,8 @@ def _iter_pyav_scheduled_frames(
     batch_metadata: list[tuple[Decimal, Decimal, int, Fraction]] = []
     sample_index = 0
 
-    for index, requested, timestamp, frame, time_base in (
-        _iter_pyav_selected_source_frames(media_path, schedule)
+    for index, requested, timestamp, frame, time_base in _iter_pyav_selected_source_frames(
+        media_path, schedule
     ):
         if frame.pts is None:
             raise MediaSamplingError("Selected source frame has no presentation timestamp.")
@@ -309,9 +309,7 @@ def iter_frames_at_timestamps(
     is delegated to system FFmpeg in bounded batches, preserving source timing.
     """
     if decoder != "software":
-        raise ValueError(
-            "Exact-timestamp extraction currently supports only the software decoder."
-        )
+        raise ValueError("Exact-timestamp extraction currently supports only the software decoder.")
     requested = tuple(timestamps)
     if not requested:
         return
@@ -383,12 +381,14 @@ def iter_frames_at_timestamps(
                 )
 
             batch_frames.append(selected)
-            batch_metadata.append((
-                requested_timestamp,
-                selected_timestamp,
-                selected.pts,
-                selected_time_base,
-            ))
+            batch_metadata.append(
+                (
+                    requested_timestamp,
+                    selected_timestamp,
+                    selected.pts,
+                    selected_time_base,
+                )
+            )
             if len(batch_frames) >= NORMALIZATION_BATCH_SIZE:
                 yield from _normalize_sample_batch(
                     batch_frames,
@@ -408,6 +408,7 @@ def iter_frames_at_timestamps(
             first_index=sample_index,
         )
 
+
 def _d3d11va_decoder_options(codec: str | None) -> list[str]:
     """Return decoder options needed for a codec on the Intel D3D11VA path."""
     if (codec or "").lower() == "vc1":
@@ -426,25 +427,15 @@ def _schedule_selection_expression(
     timeline_origin: Decimal,
 ) -> str:
     """Build a bounded FFmpeg select expression for an ordered schedule."""
-    targets = tuple(
-        Fraction(target) + Fraction(timeline_origin)
-        for target in schedule.targets
-    )
+    targets = tuple(Fraction(target) + Fraction(timeline_origin) for target in schedule.targets)
     start = Fraction(schedule.time_range.start) + Fraction(timeline_origin)
     end = Fraction(schedule.time_range.end) + Fraction(timeline_origin)
 
     # Keep the existing compact arithmetic expression for a range-anchored
     # uniform grid. This preserves the proven production filter for 2/4/6/12 fps.
     if targets[0] == start:
-        interval = (
-            targets[1] - targets[0]
-            if len(targets) > 1
-            else end - start
-        )
-        if all(
-            target == start + index * interval
-            for index, target in enumerate(targets)
-        ):
+        interval = targets[1] - targets[0] if len(targets) > 1 else end - start
+        if all(target == start + index * interval for index, target in enumerate(targets)):
             interval_decimal = _fraction_to_decimal(interval)
             return (
                 f"select=gte(t\\,{_fraction_to_decimal(start)}"
@@ -469,10 +460,7 @@ def _schedule_selection_expression(
         midpoint = (first + stop) // 2
         left = build_lookup(first, midpoint)
         right = build_lookup(midpoint, stop)
-        return (
-            f"if(lt(selected_n\\,{midpoint})\\,"
-            f"{left}\\,{right})"
-        )
+        return f"if(lt(selected_n\\,{midpoint})\\,{left}\\,{right})"
 
     target_expression = build_lookup(0, len(targets))
     return (
@@ -490,9 +478,7 @@ def _normalization_filter_for_schedule(
 ) -> str:
     """Build the D3D11VA download, schedule selection, and normalization chain."""
     source_format = (pixel_format or "").lower()
-    download_format = (
-        "p010le" if "10" in source_format or "12" in source_format else "nv12"
-    )
+    download_format = "p010le" if "10" in source_format or "12" in source_format else "nv12"
     selection = _schedule_selection_expression(schedule, timeline_origin)
     if is_hdr:
         color = (
@@ -516,10 +502,7 @@ def _normalization_filter_for_schedule(
         "sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,"
         "sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL"
     )
-    return (
-        f"{selection},hwdownload,format={download_format},"
-        f"{color},{metadata}"
-    )
+    return f"{selection},hwdownload,format={download_format},{color},{metadata}"
 
 
 def _normalization_filter(
@@ -531,9 +514,7 @@ def _normalization_filter(
 ) -> str:
     """Compatibility helper for the established uniform-FPS filter."""
     schedule = UniformFpsPolicy(sample_rate).build_schedule(TimeRange(start, end))
-    return _normalization_filter_for_schedule(
-        pixel_format, is_hdr, schedule, Decimal(0)
-    )
+    return _normalization_filter_for_schedule(pixel_format, is_hdr, schedule, Decimal(0))
 
 
 def _iter_d3d11va_scheduled_frames(
@@ -560,24 +541,45 @@ def _iter_d3d11va_scheduled_frames(
     time_range = schedule.time_range
     command = [
         ffmpeg_path,
-        "-hide_banner", "-loglevel", "error", "-nostdin",
-        "-init_hw_device", "d3d11va=igpu:,vendor_id=0x8086",
-        "-filter_hw_device", "igpu",
-        "-hwaccel", "d3d11va",
-        "-hwaccel_output_format", "d3d11",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-init_hw_device",
+        "d3d11va=igpu:,vendor_id=0x8086",
+        "-filter_hw_device",
+        "igpu",
+        "-hwaccel",
+        "d3d11va",
+        "-hwaccel_output_format",
+        "d3d11",
         *_d3d11va_decoder_options(info.codec),
-        "-ss", str(time_range.start),
-        "-t", str(time_range.end - time_range.start),
-        "-copyts", "-i", str(source),
-        "-map", f"0:{info.index}",
-        "-an", "-sn", "-dn",
-        "-vf", _normalization_filter_for_schedule(
-            info.pixel_format, info.is_hdr, schedule, origin
-        ),
-        "-fps_mode", "passthrough",
-        "-enc_time_base:v", "demux",
-        "-c:v", "ffv1", "-level", "3", "-pix_fmt", "rgb24",
-        "-f", "nut",
+        "-ss",
+        str(time_range.start),
+        "-t",
+        str(time_range.end - time_range.start),
+        "-copyts",
+        "-i",
+        str(source),
+        "-map",
+        f"0:{info.index}",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        _normalization_filter_for_schedule(info.pixel_format, info.is_hdr, schedule, origin),
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base:v",
+        "demux",
+        "-c:v",
+        "ffv1",
+        "-level",
+        "3",
+        "-pix_fmt",
+        "rgb24",
+        "-f",
+        "nut",
     ]
 
     sample_index = 0
@@ -622,8 +624,7 @@ def _iter_d3d11va_scheduled_frames(
                     )
                 source_pts = source_pts_value.numerator
                 timestamp = (
-                    Decimal(absolute_pts_time.numerator)
-                    / Decimal(absolute_pts_time.denominator)
+                    Decimal(absolute_pts_time.numerator) / Decimal(absolute_pts_time.denominator)
                     - origin
                 )
 

@@ -317,7 +317,6 @@ resolved with more images, request them rather than prematurely completing.
 JSON only."""
 
 
-
 class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
     """Analyze every accumulated frame with the local Ollama vision model."""
 
@@ -447,9 +446,7 @@ class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
             ]
             raise LocalOllamaError(
                 "Ollama returned an empty assistant response. "
-                "Gemma 4 may have produced no final content; "
-                + ", ".join(details)
-                + "."
+                "Gemma 4 may have produced no final content; " + ", ".join(details) + "."
             )
         return content
 
@@ -489,7 +486,8 @@ class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
             f"{original_response}\n"
             "</original_response>\n\n"
             "Return only the corrected JSON object. Do not explain the correction."
-            + "\n\n" + "\n".join(frame_lines)
+            + "\n\n"
+            + "\n".join(frame_lines)
         )
         encoded_images = [
             _encode_image(frame.image, self.image_max_side, self.jpeg_quality)
@@ -521,4 +519,3 @@ class LocalOllamaIterativeAnalyzer(LocalOllamaAnalyzer):
         if not isinstance(content, str) or not content.strip():
             raise LocalOllamaError("Ollama returned an empty or non-text correction response.")
         return content
-

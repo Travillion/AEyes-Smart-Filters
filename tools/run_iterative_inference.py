@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-import sys
 from typing import Any
 
 from PIL import Image, ImageDraw
@@ -12,18 +12,17 @@ from PIL import Image, ImageDraw
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from aeyes.analysis.frame_provider import PyAVAdditionalFrameProvider  # noqa: E402
-from aeyes.analysis.iterative import AnalysisDecision  # noqa: E402
-from aeyes.analysis.iterative_pipeline import (  # noqa: E402
+from aeyes.analysis.frame_provider import PyAVAdditionalFrameProvider
+from aeyes.analysis.iterative import AnalysisDecision
+from aeyes.analysis.iterative_pipeline import (
     IterativePipelineResult,
     analyze_windows_iteratively,
 )
-from aeyes.analysis.iterative_protocol import IterativeAnalysisContext  # noqa: E402
-from aeyes.analysis.ollama_iterative import LocalOllamaIterativeAnalyzer  # noqa: E402
-from aeyes.analysis.windows import AnalysisWindow  # noqa: E402
-from aeyes.video.sampler import SampledFrame, iter_sampled_frames  # noqa: E402
-from aeyes.video.timestamps import TimeRange  # noqa: E402
-
+from aeyes.analysis.iterative_protocol import IterativeAnalysisContext
+from aeyes.analysis.ollama_iterative import LocalOllamaIterativeAnalyzer
+from aeyes.analysis.windows import AnalysisWindow
+from aeyes.video.sampler import SampledFrame, iter_sampled_frames
+from aeyes.video.timestamps import TimeRange
 
 DEFAULT_MODEL = "gemma4:12b"
 CONTACT_SHEET_THUMBNAIL_WIDTH = 480
@@ -74,10 +73,7 @@ def save_evidence_contact_sheet(
         image_top = top + (CONTACT_SHEET_THUMBNAIL_HEIGHT - thumbnail.height) // 2
         sheet.paste(thumbnail, (image_left, image_top))
 
-        label = (
-            f"#{frame.index:02d}  {frame.timestamp}s  "
-            f"{frame.width}x{frame.height}"
-        )
+        label = f"#{frame.index:02d}  {frame.timestamp}s  {frame.width}x{frame.height}"
         draw.text(
             (left + 8, top + CONTACT_SHEET_THUMBNAIL_HEIGHT + 8),
             label,
@@ -130,7 +126,9 @@ class ConsoleTrace:
             "remaining_image_budget": context.remaining_image_budget,
             "decision": decision,
             "raw_response": raw_response,
-            "frame_assessments": payload.get("frame_assessments", []) if isinstance(payload, dict) else [],
+            "frame_assessments": payload.get("frame_assessments", [])
+            if isinstance(payload, dict)
+            else [],
             "requests": [],
         }
 
@@ -294,9 +292,7 @@ class ConsoleTrace:
                 "findings": [
                     {
                         "category": finding.category.value,
-                        "subcategory": (
-                            finding.subcategory.value if finding.subcategory else None
-                        ),
+                        "subcategory": (finding.subcategory.value if finding.subcategory else None),
                         "confidence": str(finding.confidence),
                         "description": finding.description,
                         "frame_indices": [frame.sample_index for frame in finding.evidence_frames],
@@ -314,7 +310,9 @@ class ConsoleTrace:
                             candidate.subcategory.value if candidate.subcategory else None
                         ),
                         "reason": candidate.reason,
-                        "frame_indices": [frame.sample_index for frame in candidate.evidence_frames],
+                        "frame_indices": [
+                            frame.sample_index for frame in candidate.evidence_frames
+                        ],
                         "evidence_frames": [
                             {"sample_index": frame.sample_index, "timestamp": str(frame.timestamp)}
                             for frame in candidate.evidence_frames
@@ -325,7 +323,9 @@ class ConsoleTrace:
                 "deferred_observations": [
                     {
                         "reason": observation.reason,
-                        "frame_indices": [frame.sample_index for frame in observation.evidence_frames],
+                        "frame_indices": [
+                            frame.sample_index for frame in observation.evidence_frames
+                        ],
                         "evidence_frames": [
                             {"sample_index": frame.sample_index, "timestamp": str(frame.timestamp)}
                             for frame in observation.evidence_frames
@@ -383,7 +383,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--duration",
         type=decimal_argument,
-        default=Decimal("15"),
+        default=Decimal(15),
         help="Window duration in seconds (default: 15).",
     )
     parser.add_argument(
@@ -428,7 +428,7 @@ def main() -> int:
         raise SystemExit(f"Media file not found: {media}")
     if args.start < 0:
         raise SystemExit("--start must be non-negative.")
-    if args.duration <= 0 or args.duration > Decimal("15"):
+    if args.duration <= 0 or args.duration > Decimal(15):
         raise SystemExit("--duration must be greater than zero and no more than 15 seconds.")
 
     end = args.start + args.duration
@@ -479,12 +479,8 @@ def main() -> int:
         if args.report:
             report_path = args.report.expanduser().resolve()
             report_path.parent.mkdir(parents=True, exist_ok=True)
-            failure_report = trace.failure_report(
-                media, args.model, window, args.sample_rate, exc
-            )
-            report_path.write_text(
-                json.dumps(failure_report, indent=2), encoding="utf-8"
-            )
+            failure_report = trace.failure_report(media, args.model, window, args.sample_rate, exc)
+            report_path.write_text(json.dumps(failure_report, indent=2), encoding="utf-8")
             print(f"\nFailure trace report written to: {report_path}")
         raise
 
@@ -510,17 +506,23 @@ def main() -> int:
         label = finding.category.value
         if finding.subcategory:
             label += f"/{finding.subcategory.value}"
-        frame_list = ", ".join(f"#{frame.sample_index} @ {frame.timestamp}s" for frame in finding.evidence_frames)
+        frame_list = ", ".join(
+            f"#{frame.sample_index} @ {frame.timestamp}s" for frame in finding.evidence_frames
+        )
         print(f"  FINDING {label}: confidence {finding.confidence}; evidence {frame_list}")
         print(f"    {finding.description}")
 
     for candidate in final.candidates:
-        frame_list = ", ".join(f"#{frame.sample_index} @ {frame.timestamp}s" for frame in candidate.evidence_frames)
+        frame_list = ", ".join(
+            f"#{frame.sample_index} @ {frame.timestamp}s" for frame in candidate.evidence_frames
+        )
         print(f"  REVIEW {candidate.category.value}: evidence {frame_list}")
         print(f"    WHY UNCERTAIN: {candidate.reason}")
 
     for observation in final.observations:
-        frame_list = ", ".join(f"#{frame.sample_index} @ {frame.timestamp}s" for frame in observation.evidence_frames)
+        frame_list = ", ".join(
+            f"#{frame.sample_index} @ {frame.timestamp}s" for frame in observation.evidence_frames
+        )
         print(f"  DEFERRED: evidence {frame_list}")
         print(f"    WHY DEFERRED: {observation.reason}")
 

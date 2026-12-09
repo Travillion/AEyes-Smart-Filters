@@ -27,7 +27,7 @@ def make_frame(index: int, timestamp: str) -> SampledFrame:
 def window() -> AnalysisWindow:
     return AnalysisWindow(
         index=3,
-        time_range=TimeRange(Decimal("15"), Decimal("27")),
+        time_range=TimeRange(Decimal(15), Decimal(27)),
         frames=(make_frame(30, "15.5"), make_frame(31, "16.0"), make_frame(32, "26.5")),
     )
 

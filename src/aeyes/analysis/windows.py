@@ -4,12 +4,13 @@ from collections import deque
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Generic, Protocol, TypeVar
+from typing import Protocol
 
 from aeyes.video.timestamps import TimeRange, parse_timestamp
 
-DEFAULT_WINDOW_SECONDS = Decimal("15")
-DEFAULT_OVERLAP_SECONDS = Decimal("3")
+DEFAULT_WINDOW_SECONDS = Decimal(15)
+DEFAULT_OVERLAP_SECONDS = Decimal(3)
+
 
 class TimestampedFrame(Protocol):
     """Minimal frame contract required for window grouping."""
@@ -17,11 +18,8 @@ class TimestampedFrame(Protocol):
     timestamp: Decimal
 
 
-FrameT = TypeVar("FrameT", bound=TimestampedFrame)
-
-
 @dataclass(frozen=True)
-class AnalysisWindow(Generic[FrameT]):
+class AnalysisWindow[FrameT: TimestampedFrame]:
     """A time-bounded group of sampled frames for one analysis request."""
 
     index: int
@@ -39,7 +37,7 @@ class AnalysisWindow(Generic[FrameT]):
         return self.time_range.end
 
 
-def iter_analysis_windows(
+def iter_analysis_windows[FrameT: TimestampedFrame](
     frames: Iterable[FrameT],
     movie_duration: str | float | Decimal,
     window_seconds: str | float | Decimal = DEFAULT_WINDOW_SECONDS,

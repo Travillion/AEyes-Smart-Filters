@@ -1,5 +1,6 @@
-import pytest
 from decimal import Decimal
+
+import pytest
 
 from aeyes.analysis.artifacts import (
     MovieIdentity,
@@ -33,7 +34,7 @@ def _movie():
         source_path="E:/Movies/Test.mkv",
         file_size_bytes=123,
         modified_time_ns=456,
-        duration_seconds=Decimal("60"),
+        duration_seconds=Decimal(60),
     )
 
 
@@ -62,11 +63,11 @@ def _manifest(output):
         run_id="resume-boundary",
         movie=_movie(),
         processing=_processing(),
-        analysis_range=TimeRange(Decimal("0"), Decimal("30")),
+        analysis_range=TimeRange(Decimal(0), Decimal(30)),
         expected_windows=[
-            (Decimal("0"), Decimal("15")),
-            (Decimal("12"), Decimal("27")),
-            (Decimal("24"), Decimal("30")),
+            (Decimal(0), Decimal(15)),
+            (Decimal(12), Decimal(27)),
+            (Decimal(24), Decimal(30)),
         ],
         configuration={"cutsheet_enabled": False},
     )
@@ -80,7 +81,7 @@ def test_resume_boundary_rewinds_to_start_of_unfinished_successor_overlap(tmp_pa
 
     # Window 1 owns 12–27s. Its failure leaves the 12–15s overlap
     # outstanding even though window 0 completed successfully.
-    assert movie_run_resume_boundary(manifest) == Decimal("12")
+    assert movie_run_resume_boundary(manifest) == Decimal(12)
 
 
 def test_resume_boundary_uses_first_unfinished_window_after_completed_prefix(tmp_path):
@@ -90,7 +91,7 @@ def test_resume_boundary_uses_first_unfinished_window_after_completed_prefix(tmp
     _complete_window(output, manifest, index=0, start="0", end="15")
     _complete_window(output, manifest, index=1, start="12", end="27")
 
-    assert movie_run_resume_boundary(manifest) == Decimal("24")
+    assert movie_run_resume_boundary(manifest) == Decimal(24)
 
 
 def test_resume_boundary_is_original_range_start_when_nothing_completed(tmp_path):
@@ -98,7 +99,7 @@ def test_resume_boundary_is_original_range_start_when_nothing_completed(tmp_path
     output.mkdir()
     manifest = _manifest(output)
 
-    assert movie_run_resume_boundary(manifest) == Decimal("0")
+    assert movie_run_resume_boundary(manifest) == Decimal(0)
 
 
 def test_resume_boundary_rejects_fully_completed_run(tmp_path):

@@ -8,15 +8,16 @@ Run from the repository root with the project virtual environment active:
 The script is diagnostic only. It never modifies the source media and stores
 its temporary NUT file in the operating system's temporary directory.
 """
+
 from __future__ import annotations
 
 import argparse
-from fractions import Fraction
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +27,13 @@ import av
 def run_command(command: list[str], timeout: int = 30) -> dict[str, Any]:
     try:
         result = subprocess.run(
-            command, capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=timeout, check=False,
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
         )
         return {
             "returncode": result.returncode,
@@ -87,8 +93,7 @@ def ffmpeg_diagnostics() -> dict[str, Any]:
         "demuxers": {"returncode": demuxers.get("returncode"), "error": demuxers.get("error")},
     }
     report["filters"] = {
-        name: name in filter_names
-        for name in ("scale", "zscale", "tonemap", "format", "sidedata")
+        name: name in filter_names for name in ("scale", "zscale", "tonemap", "format", "sidedata")
     }
     report["ffv1_encoder"] = "ffv1" in encoder_names
     report["nut_muxer"] = "nut" in muxer_names
@@ -105,7 +110,7 @@ def pyav_diagnostics() -> dict[str, Any]:
         ffv1 = av.codec.Codec("ffv1", "w")
         ffv1_formats = sorted(fmt.name for fmt in (ffv1.video_formats or []))
         ffv1_error = None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 -- codec availability is diagnostic information.
         ffv1_formats = []
         ffv1_error = str(exc)
 
@@ -178,17 +183,17 @@ def select_frames(
                     f"Reached end of video before requested timestamp {float(requested):.6f}s."
                 )
             frames.append(selected)
-            selections.append({
-                "requested_seconds": float(requested),
-                "actual_seconds": float(actual),
-                "source": frame_metadata(selected),
-            })
+            selections.append(
+                {
+                    "requested_seconds": float(requested),
+                    "actual_seconds": float(actual),
+                    "source": frame_metadata(selected),
+                }
+            )
     return frames, selections
 
 
-def nut_transport_test(
-    media_path: Path, timestamps: list[Fraction]
-) -> dict[str, Any]:
+def nut_transport_test(media_path: Path, timestamps: list[Fraction]) -> dict[str, Any]:
     frames, selections = select_frames(media_path, timestamps)
     first = frames[0]
     pixel_format = first.format.name
@@ -200,7 +205,8 @@ def nut_transport_test(
             f"No conversion was attempted. Supported formats: {sorted(supported)}"
         )
     if any(
-        frame.width != first.width or frame.height != first.height
+        frame.width != first.width
+        or frame.height != first.height
         or frame.format.name != pixel_format
         for frame in frames
     ):
@@ -239,24 +245,26 @@ def nut_transport_test(
         for index, (before, after) in enumerate(zip(frames, roundtrip)):
             source_time = Fraction(before.pts) * Fraction(before.time_base)
             output_time = Fraction(after["pts"]) * Fraction(after["time_base"])
-            comparisons.append({
-                "index": index,
-                "timestamp_exact": source_time == output_time,
-                "source_timestamp": str(source_time),
-                "nut_timestamp": str(output_time),
-                "pixel_format_preserved": before.format.name == after["pixel_format"],
-                "dimensions_preserved": (
-                    before.width == after["width"] and before.height == after["height"]
-                ),
-                "color_metadata_before": {
-                    key: selections[index]["source"][key]
-                    for key in ("color_range", "colorspace", "color_primaries", "color_trc")
-                },
-                "color_metadata_after": {
-                    key: after[key]
-                    for key in ("color_range", "colorspace", "color_primaries", "color_trc")
-                },
-            })
+            comparisons.append(
+                {
+                    "index": index,
+                    "timestamp_exact": source_time == output_time,
+                    "source_timestamp": str(source_time),
+                    "nut_timestamp": str(output_time),
+                    "pixel_format_preserved": before.format.name == after["pixel_format"],
+                    "dimensions_preserved": (
+                        before.width == after["width"] and before.height == after["height"]
+                    ),
+                    "color_metadata_before": {
+                        key: selections[index]["source"][key]
+                        for key in ("color_range", "colorspace", "color_primaries", "color_trc")
+                    },
+                    "color_metadata_after": {
+                        key: after[key]
+                        for key in ("color_range", "colorspace", "color_primaries", "color_trc")
+                    },
+                }
+            )
 
         return {
             "media": str(media_path),
@@ -267,9 +275,7 @@ def nut_transport_test(
             "all_pixel_formats_preserved": all(
                 item["pixel_format_preserved"] for item in comparisons
             ),
-            "all_dimensions_preserved": all(
-                item["dimensions_preserved"] for item in comparisons
-            ),
+            "all_dimensions_preserved": all(item["dimensions_preserved"] for item in comparisons),
             "all_color_metadata_preserved": all(
                 item["color_metadata_before"] == item["color_metadata_after"]
                 for item in comparisons
@@ -294,7 +300,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--media", type=Path, help="Optional SDR or HDR test movie.")
     parser.add_argument(
-        "--timestamps", type=parse_timestamps, default=parse_timestamps("10,20,30"),
+        "--timestamps",
+        type=parse_timestamps,
+        default=parse_timestamps("10,20,30"),
         help="Comma-separated movie-relative seconds, e.g. 120,121.5,300 (default: 10,20,30).",
     )
     args = parser.parse_args()
@@ -310,10 +318,8 @@ def main() -> int:
             parser.error(f"Media file does not exist: {media}")
         try:
             report["nut_transport"] = nut_transport_test(media, args.timestamps)
-        except Exception as exc:
-            report["nut_transport"] = {
-                "passed": False, "error": f"{type(exc).__name__}: {exc}"
-            }
+        except Exception as exc:  # noqa: BLE001 -- record transport-test failures and continue.
+            report["nut_transport"] = {"passed": False, "error": f"{type(exc).__name__}: {exc}"}
     else:
         report["nut_transport"] = {
             "status": "not run",

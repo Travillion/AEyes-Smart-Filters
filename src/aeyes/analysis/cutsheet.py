@@ -35,36 +35,42 @@ def write_window_cutsheet(
     for interaction in interactions:
         frames = interaction.window.frames
         assessments = interaction.payload.get("frame_assessments", [])
-        by_index = {
-            item.get("frame_index"): item
-            for item in assessments
-            if isinstance(item, dict) and isinstance(item.get("frame_index"), int)
-        } if isinstance(assessments, list) else {}
+        by_index = (
+            {
+                item.get("frame_index"): item
+                for item in assessments
+                if isinstance(item, dict) and isinstance(item.get("frame_index"), int)
+            }
+            if isinstance(assessments, list)
+            else {}
+        )
         for index, frame in enumerate(frames):
             assessment = by_index.get(index, {})
             status = assessment.get("assessment")
             is_followup = (
-                interaction.context.request_round > 0
-                and frame.timestamp not in baseline_timestamps
+                interaction.context.request_round > 0 and frame.timestamp not in baseline_timestamps
             )
             if not (is_followup or status in {"suspicious", "qualifying"}):
                 continue
 
-            entry = entries.setdefault(frame.timestamp, {
-                "timestamp_seconds": str(frame.timestamp),
-                "window_index": result.window_index,
-                "frame_number": frame.index,
-                "pts": frame.pts,
-                "time_base_numerator": Fraction(frame.time_base).numerator,
-                "time_base_denominator": Fraction(frame.time_base).denominator,
-                "requested_timestamp_seconds": str(frame.requested_timestamp),
-                "width": frame.width,
-                "height": frame.height,
-                "observation_ids": [],
-                "image": None,
-                "assessments": [],
-                "sample_reasons": [],
-            })
+            entry = entries.setdefault(
+                frame.timestamp,
+                {
+                    "timestamp_seconds": str(frame.timestamp),
+                    "window_index": result.window_index,
+                    "frame_number": frame.index,
+                    "pts": frame.pts,
+                    "time_base_numerator": Fraction(frame.time_base).numerator,
+                    "time_base_denominator": Fraction(frame.time_base).denominator,
+                    "requested_timestamp_seconds": str(frame.requested_timestamp),
+                    "width": frame.width,
+                    "height": frame.height,
+                    "observation_ids": [],
+                    "image": None,
+                    "assessments": [],
+                    "sample_reasons": [],
+                },
+            )
             if is_followup and "follow_up" not in entry["sample_reasons"]:
                 entry["sample_reasons"].append("follow_up")
             if status in {"suspicious", "qualifying"}:
@@ -118,14 +124,10 @@ def write_window_cutsheet(
         previous = existing.get("frames", [])
         completed_windows = existing.get("windows", [])
     # Retrying after a partial cutsheet write must not duplicate frame entries.
-    merged = {
-        (item["window_index"], item["timestamp_seconds"]): item
-        for item in previous
-    }
-    merged.update({
-        (item["window_index"], item["timestamp_seconds"]): item
-        for item in entries.values()
-    })
+    merged = {(item["window_index"], item["timestamp_seconds"]): item for item in previous}
+    merged.update(
+        {(item["window_index"], item["timestamp_seconds"]): item for item in entries.values()}
+    )
     previous = sorted(
         merged.values(),
         key=lambda item: (item["window_index"], Decimal(item["timestamp_seconds"])),
@@ -136,20 +138,22 @@ def write_window_cutsheet(
     for item in previous:
         labels = ", ".join(item["sample_reasons"])
         details = "; ".join(
-            f'{a["assessment"]}: {a.get("category") or "uncategorized"} — {a.get("reason") or ""}'
+            f"{a['assessment']}: {a.get('category') or 'uncategorized'} — {a.get('reason') or ''}"
             for a in item["assessments"]
         )
         cards.append(
             f'<figure><img src="{html.escape(item["image"])}" loading="lazy">'
-            f'<figcaption><b>{html.escape(item["image"].split("/")[-1])}</b><br>'
-            f'{html.escape(labels)}<br>{html.escape(details)}</figcaption></figure>'
+            f"<figcaption><b>{html.escape(item['image'].split('/')[-1])}</b><br>"
+            f"{html.escape(labels)}<br>{html.escape(details)}</figcaption></figure>"
         )
-    page = ("<!doctype html><meta charset=\"utf-8\"><title>AEyes cutsheet</title>"
-            "<style>body{font:14px sans-serif;background:#181818;color:#eee}"
-            "main{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}"
-            "figure{margin:0;background:#292929;padding:8px}img{width:100%;height:auto}"
-            "figcaption{overflow-wrap:anywhere;padding-top:8px}</style><h1>Pass 1 evidence cutsheet</h1>"
-            f"<main>{''.join(cards)}</main>")
+    page = (
+        '<!doctype html><meta charset="utf-8"><title>AEyes cutsheet</title>'
+        "<style>body{font:14px sans-serif;background:#181818;color:#eee}"
+        "main{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}"
+        "figure{margin:0;background:#292929;padding:8px}img{width:100%;height:auto}"
+        "figcaption{overflow-wrap:anywhere;padding-top:8px}</style><h1>Pass 1 evidence cutsheet</h1>"
+        f"<main>{''.join(cards)}</main>"
+    )
     _atomic_write_text(root / "index.html", page)
     # Publish the window marker last: it certifies that its images and the
     # aggregate HTML/JSON cutsheet outputs are present.

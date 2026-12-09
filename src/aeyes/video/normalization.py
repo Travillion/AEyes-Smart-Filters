@@ -49,8 +49,7 @@ class FrameNormalizer:
             filters = (
                 (
                     "scale",
-                    "in_color_matrix=bt709:out_color_matrix=bt709:"
-                    "in_range=auto:out_range=pc",
+                    ("in_color_matrix=bt709:out_color_matrix=bt709:in_range=auto:out_range=pc"),
                 ),
                 ("format", "pix_fmts=rgb24"),
             )
@@ -86,7 +85,5 @@ class FrameNormalizer:
             raise RuntimeError("Decoded frame normalization failed.") from exc
 
         if normalized.format.name != "rgb24":
-            raise RuntimeError(
-                f"Frame normalization produced {normalized.format.name}, not rgb24."
-            )
+            raise RuntimeError(f"Frame normalization produced {normalized.format.name}, not rgb24.")
         return normalized
