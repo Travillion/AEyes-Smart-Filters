@@ -7,8 +7,8 @@ import pytest
 
 from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
 from aeyes.analysis.movie_run_manifest import read_movie_run_manifest
-from aeyes.analysis.pass1_manifest_v3 import build_pass1_input_manifest
 from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
+from aeyes.analysis.pass1_manifest_v3 import build_pass1_input_manifest
 from aeyes.analysis.pass1_v3_movie_orchestrator import run_pass1_v3_movie
 from aeyes.analysis.pass1_v3_window_processor import Pass1V3WindowProcessor
 from aeyes.analysis.selection_planner import SelectionRate, SelectionSchedule
