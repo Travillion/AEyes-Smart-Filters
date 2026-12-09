@@ -105,7 +105,7 @@ def pyav_diagnostics() -> dict[str, Any]:
         ffv1 = av.codec.Codec("ffv1", "w")
         ffv1_formats = sorted(fmt.name for fmt in (ffv1.video_formats or []))
         ffv1_error = None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 -- codec availability is diagnostic information.
         ffv1_formats = []
         ffv1_error = str(exc)
 
@@ -310,7 +310,7 @@ def main() -> int:
             parser.error(f"Media file does not exist: {media}")
         try:
             report["nut_transport"] = nut_transport_test(media, args.timestamps)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- record transport-test failures and continue.
             report["nut_transport"] = {
                 "passed": False, "error": f"{type(exc).__name__}: {exc}"
             }
