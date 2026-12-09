@@ -7,7 +7,10 @@ from pathlib import Path
 from typing import Protocol
 
 from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
-from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
+from aeyes.analysis.ollama_pass1_v3 import (
+    PASS1_V3_MAX_IMAGES,
+    Pass1V3AnalyzerResult,
+)
 from aeyes.analysis.pass1_artifacts_v3 import (
     Pass1V3WindowArtifact,
     build_pass1_v3_window_artifact,
@@ -83,6 +86,11 @@ class Pass1V3WindowProcessor:
             raise ValueError("run_id cannot be empty.")
         if decoder not in {"software", "d3d11va"}:
             raise ValueError("decoder must be 'software' or 'd3d11va'.")
+        if budget.initial_image_budget > PASS1_V3_MAX_IMAGES:
+            raise ValueError(
+                "Configured initial image budget exceeds the v3 analyzer limit: "
+                f"{budget.initial_image_budget} > {PASS1_V3_MAX_IMAGES}."
+            )
         self.media_path = Path(media_path).expanduser().resolve()
         self.analyzer = analyzer
         self.movie = movie
@@ -147,10 +155,31 @@ class Pass1V3WindowProcessor:
                 f"{len(decoded)} of {len(analysis_indices)} frames."
             )
 
-        frames = tuple(
-            replace(frame, index=global_index)
-            for frame, global_index in zip(decoded, analysis_indices, strict=True)
-        )
+        requested_timestamps = window_schedule.requested_timestamps
+        previous_timestamp: Decimal | None = None
+        validated_frames = []
+        for frame, requested, global_index in zip(
+            decoded,
+            requested_timestamps,
+            analysis_indices,
+            strict=True,
+        ):
+            if frame.requested_timestamp != requested:
+                raise ValueError(
+                    "Window decoder returned a frame for an unexpected requested timestamp."
+                )
+            if (
+                frame.timestamp < requested
+                or frame.timestamp >= planned_window.analysis_range.end
+            ):
+                raise ValueError(
+                    "Window decoder returned an actual timestamp outside its requested range."
+                )
+            if previous_timestamp is not None and frame.timestamp < previous_timestamp:
+                raise ValueError("Window decoder timestamps must be non-decreasing.")
+            previous_timestamp = frame.timestamp
+            validated_frames.append(replace(frame, index=global_index))
+        frames = tuple(validated_frames)
         if len(frames) > self.budget.initial_image_budget:
             raise ValueError(
                 "Planned window exceeds the initial image budget: "
