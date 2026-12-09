@@ -77,7 +77,7 @@ class Pass1V3WindowProcessor:
         run_id: str,
         output_directory: str | Path,
         decoder: str = "d3d11va",
-        budget: Pass1WindowBudget = Pass1WindowBudget(),
+        budget: Pass1WindowBudget | None = None,
         frame_loader: FrameLoader = iter_scheduled_frames,
     ) -> None:
         if processing.stage != "pass1":
@@ -97,6 +97,10 @@ class Pass1V3WindowProcessor:
         self.processing = processing
         self.run_id = run_id
         self.output_directory = Path(output_directory)
+        if budget is None:
+            budget = Pass1WindowBudget()
+        elif not isinstance(budget, Pass1WindowBudget):
+            raise TypeError("budget must be a Pass1WindowBudget.")
         self.decoder = decoder
         self.budget = budget
         self.frame_loader = frame_loader
