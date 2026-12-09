@@ -9,6 +9,7 @@ import argparse
 import json
 from decimal import Decimal
 from fractions import Fraction
+from itertools import pairwise
 from pathlib import Path
 
 import av
@@ -26,7 +27,7 @@ def parse_timestamps(value: str) -> tuple[Decimal, ...]:
         raise argparse.ArgumentTypeError(str(exc)) from exc
     if not timestamps:
         raise argparse.ArgumentTypeError("At least one timestamp is required.")
-    if any(right <= left for left, right in zip(timestamps, timestamps[1:])):
+    if any(right <= left for left, right in pairwise(timestamps)):
         raise argparse.ArgumentTypeError("Timestamps must be strictly increasing.")
     return timestamps
 
