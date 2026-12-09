@@ -225,7 +225,7 @@ def test_v3_movie_orchestrator_rejects_changed_resume_configuration_without_muta
             movie=movie,
             processing=processing,
             output_directory=output,
-            configuration={"decoder": "d3d11va"},
+            configuration={"decoder": "software", "extra": "changed"},
             resume=True,
         )
     assert manifest_path.read_text(encoding="utf-8") == before
