@@ -79,7 +79,6 @@ def test_new_run_cli_wires_local_v3_components_and_rational_plan(tmp_path, monke
             window_plan=SimpleNamespace(manifest_window_indices=(0, 1)),
             previously_completed_window_count=0,
             completed_window_count=2,
-            window_results=(object(), object()),
         )
 
     monkeypatch.setattr(cli, "run_pass1_v3_movie", fake_run)
