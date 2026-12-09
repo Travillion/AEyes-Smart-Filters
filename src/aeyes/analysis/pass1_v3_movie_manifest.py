@@ -145,7 +145,9 @@ def read_pass1_v3_movie_window_plan(
     try:
         planned_windows = tuple(by_plan_index[index] for index in planned_indexes)
     except KeyError as exc:
-        raise ValueError(f"Manifest references unknown planned window index: {exc.args[0]}.") from exc
+        raise ValueError(
+            f"Manifest references unknown planned window index: {exc.args[0]}."
+        ) from exc
 
     for manifest_window, planned_window in zip(
         revision_windows,
