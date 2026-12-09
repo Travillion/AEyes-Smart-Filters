@@ -1,6 +1,7 @@
 import shutil
 import subprocess
 from decimal import Decimal
+from itertools import pairwise
 
 import pytest
 
@@ -214,5 +215,5 @@ def test_initial_sample_timestamps_preserve_23976_frame_cadence(short_sdr_video)
 
     assert all(
         earlier.timestamp < later.timestamp
-        for earlier, later in zip(frames, frames[1:])
+        for earlier, later in pairwise(frames)
     )
