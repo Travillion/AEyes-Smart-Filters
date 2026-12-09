@@ -314,7 +314,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.resume:
             if args.output is None:
-                raise ValueError("--resume requires --output pointing to the existing run directory.")
+                raise ValueError(
+                    "--resume requires --output pointing to the existing run directory."
+                )
             output = args.output.expanduser().resolve()
             (
                 run_id,
@@ -424,8 +426,7 @@ def main(argv: list[str] | None = None) -> int:
             "previously_completed_window_count": result.previously_completed_window_count,
             "completed_window_count": result.completed_window_count,
             "windows_processed_this_invocation": (
-                result.completed_window_count
-                - result.previously_completed_window_count
+                result.completed_window_count - result.previously_completed_window_count
             ),
             "output_directory": str(result.output_directory),
             "manifest_path": str(result.manifest_path),

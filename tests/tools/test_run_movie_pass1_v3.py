@@ -277,7 +277,6 @@ def test_resume_settings_rejects_changed_selection_rate(tmp_path, monkeypatch):
         cli._resume_settings(tmp_path / "run", media, args)
 
 
-
 def test_resume_of_completed_run_is_successful_noop(
     tmp_path,
     monkeypatch,
@@ -341,9 +340,7 @@ def test_resume_of_completed_run_is_successful_noop(
     monkeypatch.setattr(cli, "LocalOllamaPass1V3Analyzer", unexpected_call)
     monkeypatch.setattr(cli, "run_pass1_v3_movie", unexpected_call)
 
-    exit_code = cli.main(
-        ["--media", str(media), "--output", str(output), "--resume"]
-    )
+    exit_code = cli.main(["--media", str(media), "--output", str(output), "--resume"])
 
     captured = capsys.readouterr().out
     assert exit_code == 0

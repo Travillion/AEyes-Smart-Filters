@@ -139,9 +139,9 @@ def test_v3_movie_orchestrator_processes_and_completes_windows_sequentially(tmp_
     ]
     assert manifest["status"] == "completed"
     assert manifest["completed_window_count"] == len(plan.windows)
-    assert [
-        window["attempts"][-1]["status"] for window in manifest["windows"]
-    ] == ["completed"] * len(plan.windows)
+    assert [window["attempts"][-1]["status"] for window in manifest["windows"]] == [
+        "completed"
+    ] * len(plan.windows)
 
 
 def test_v3_movie_orchestrator_resumes_after_failure_without_reprocessing_completed_windows(
@@ -237,7 +237,6 @@ def test_v3_movie_orchestrator_rejects_changed_resume_configuration_without_muta
     assert manifest_path.read_text(encoding="utf-8") == before
 
 
-
 def test_v3_movie_orchestrator_recovers_artifact_published_before_manifest_completion(
     tmp_path,
 ):
@@ -279,6 +278,7 @@ def test_v3_movie_orchestrator_recovers_artifact_published_before_manifest_compl
     assert resumed.completed_window_count - resumed.previously_completed_window_count == 1
     assert manifest["status"] == "completed"
     assert manifest["windows"][1]["status"] == "completed"
-    assert [
-        attempt["status"] for attempt in manifest["windows"][1]["attempts"]
-    ] == ["failed", "completed"]
+    assert [attempt["status"] for attempt in manifest["windows"][1]["attempts"]] == [
+        "failed",
+        "completed",
+    ]
