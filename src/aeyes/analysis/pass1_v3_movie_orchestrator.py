@@ -135,6 +135,14 @@ def run_pass1_v3_movie(
         if plan is not None and plan != restored.plan:
             raise ValueError("Supplied selection plan differs from the saved immutable plan.")
         active_plan = restored.plan
+        _validate_run_inputs(
+            processor,
+            run_id=run_id,
+            movie=movie,
+            processing=processing,
+            output_directory=output,
+            plan=active_plan,
+        )
         expected_configuration = _manifest_configuration(
             configuration,
             active_plan,
@@ -198,9 +206,6 @@ def run_pass1_v3_movie(
         previous_completed_count = len(completed_indexes)
 
     results: list[Pass1V3WindowProcessResult] = []
-    completed_this_run = 0
-    active_window_index: int | None = None
-
     try:
         for manifest_index, planned_window in zip(
             window_plan.manifest_window_indices,
@@ -210,7 +215,6 @@ def run_pass1_v3_movie(
             if manifest_index in completed_indexes:
                 continue
 
-            active_window_index = manifest_index
             start_movie_window_attempt(manifest_path, window_index=manifest_index)
             try:
                 result = processor.process(
@@ -238,7 +242,6 @@ def run_pass1_v3_movie(
                 raise
 
             results.append(result)
-            completed_this_run += 1
             completed_indexes.add(manifest_index)
             if progress_callback is not None:
                 progress_callback(
@@ -247,8 +250,6 @@ def run_pass1_v3_movie(
                     manifest_index,
                     result,
                 )
-            active_window_index = None
-
         finish_movie_run_manifest(manifest_path, status="completed")
     except Exception as exc:
         finish_movie_run_manifest(
