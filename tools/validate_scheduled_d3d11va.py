@@ -184,7 +184,7 @@ def main() -> int:
                     iter_scheduled_frames(media_path, schedule, decoder="d3d11va")
                 )
                 result = compare_frames(software_frames, d3d11va_frames)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 -- report each decoder comparison independently.
                 result = {
                     "status": "ERROR",
                     "error_type": type(exc).__name__,
