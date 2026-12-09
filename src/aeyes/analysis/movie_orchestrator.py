@@ -483,7 +483,8 @@ def _record_terminal_state_after_error(
             status=status,
             error=f"{type(original_error).__name__}: {original_error}",
         )
-    except Exception as manifest_error:
+    except Exception as manifest_error:  # noqa: BLE001
+        # Preserve the original failure if recording its terminal state fails.
         original_error.add_note(
             "Additionally, the movie run manifest could not be updated: "
             f"{type(manifest_error).__name__}: {manifest_error}"
