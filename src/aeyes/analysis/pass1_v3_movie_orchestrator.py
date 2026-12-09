@@ -21,8 +21,8 @@ from aeyes.analysis.pass1_v3_movie_manifest import (
     read_pass1_v3_movie_window_plan,
 )
 from aeyes.analysis.pass1_v3_window_processor import (
-    Pass1V3WindowProcessResult,
     Pass1V3WindowProcessor,
+    Pass1V3WindowProcessResult,
 )
 from aeyes.analysis.selection_planner import SelectionWindowPlan
 from aeyes.analysis.window_budget import serialize_pass1_window_plan
