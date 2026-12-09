@@ -20,13 +20,13 @@ from __future__ import annotations
 
 import argparse
 import json
-from itertools import pairwise
 import re
 import shutil
 import statistics
 import subprocess
 import sys
 from decimal import Decimal, InvalidOperation
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
