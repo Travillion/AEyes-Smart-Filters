@@ -1,3 +1,4 @@
+import json
 from decimal import Decimal
 from fractions import Fraction
 
@@ -50,8 +51,6 @@ class FakeV3Analyzer:
             {"frame_id": frame_id, "category_assessments": []}
             for frame_id in manifest.target_frame_ids
         ]
-        import json
-
         return Pass1V3AnalyzerResult(
             raw_response=json.dumps({"frame_assessments": assessments}),
             manifest=manifest,
