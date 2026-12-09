@@ -278,8 +278,12 @@ class WindowPlanConfig:
             raise ValueError("Serialized window-plan configuration is invalid.")
         try:
             return cls(
-                window_seconds=_parse_serialized_decimal(value["window_seconds"], "window duration"),
-                overlap_seconds=_parse_serialized_decimal(value["overlap_seconds"], "window overlap"),
+                window_seconds=_parse_serialized_decimal(
+                    value["window_seconds"], "window duration"
+                ),
+                overlap_seconds=_parse_serialized_decimal(
+                    value["overlap_seconds"], "window overlap"
+                ),
                 algorithm_version=value["algorithm_version"],
             )
         except (InvalidOperation, TypeError, ValueError) as exc:
