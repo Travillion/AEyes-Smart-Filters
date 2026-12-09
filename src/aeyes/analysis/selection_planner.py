@@ -40,6 +40,15 @@ def _fraction_to_decimal(value: Fraction) -> Decimal:
     return Decimal(f"{scaled}e-{scale}") if scale else Decimal(scaled)
 
 
+def _parse_serialized_decimal(value: Any, name: str) -> Decimal:
+    if not isinstance(value, str):
+        raise TypeError(f"Serialized {name} must be a decimal string.")
+    try:
+        return Decimal(value)
+    except InvalidOperation as exc:
+        raise ValueError(f"Serialized {name} is not a valid Decimal.") from exc
+
+
 def _parse_exact_seconds(value: str | int | Decimal, name: str) -> Decimal:
     if isinstance(value, (bool, float)):
         raise TypeError(f"{name} must not be a boolean or float.")
@@ -216,8 +225,8 @@ class SelectionSchedule:
             }:
                 raise ValueError("Serialized selection time range is invalid.")
             time_range = TimeRange(
-                Decimal(range_data["start_seconds"]),
-                Decimal(range_data["end_seconds"]),
+                _parse_serialized_decimal(range_data["start_seconds"], "range start"),
+                _parse_serialized_decimal(range_data["end_seconds"], "range end"),
             )
         except (InvalidOperation, KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
             raise ValueError(f"Invalid serialized selection schedule: {exc}") from exc
@@ -269,8 +278,8 @@ class WindowPlanConfig:
             raise ValueError("Serialized window-plan configuration is invalid.")
         try:
             return cls(
-                window_seconds=Decimal(value["window_seconds"]),
-                overlap_seconds=Decimal(value["overlap_seconds"]),
+                window_seconds=_parse_serialized_decimal(value["window_seconds"], "window duration"),
+                overlap_seconds=_parse_serialized_decimal(value["overlap_seconds"], "window overlap"),
                 algorithm_version=value["algorithm_version"],
             )
         except (InvalidOperation, TypeError, ValueError) as exc:
