@@ -120,7 +120,13 @@ def test_v3_movie_orchestrator_processes_and_completes_windows_sequentially(tmp_
         output_directory=output,
         configuration={"decoder": "software"},
         progress_callback=lambda completed, total, index, window: progress.append(
-            (completed, total, index, window.status)
+            (
+                completed,
+                total,
+                index,
+                window.status,
+                window.analysis_window is not None and bool(window.analysis_window.frames),
+            )
         ),
     )
 
@@ -128,9 +134,11 @@ def test_v3_movie_orchestrator_processes_and_completes_windows_sequentially(tmp_
     assert result.completed_window_count == len(plan.windows)
     assert len(result.window_results) == len(plan.windows)
     assert progress == [
-        (index, len(plan.windows), index - 1, "completed")
+        (index, len(plan.windows), index - 1, "completed", True)
         for index in range(1, len(plan.windows) + 1)
     ]
+    assert all(window.analysis_window is None for window in result.window_results)
+    assert all(window.artifact is not None for window in result.window_results)
     assert manifest["status"] == "completed"
     assert manifest["completed_window_count"] == len(plan.windows)
     assert [
