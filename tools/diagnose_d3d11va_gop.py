@@ -349,6 +349,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 -- report any top-level diagnostic failure.
         print(f"D3D11VA GOP DIAGNOSTIC ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
         raise SystemExit(1)
