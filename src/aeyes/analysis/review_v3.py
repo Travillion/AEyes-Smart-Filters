@@ -6,16 +6,15 @@ import os
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from PIL import Image
 
 from aeyes.analysis.movie_run_manifest import read_movie_run_manifest
 from aeyes.analysis.pass1_artifacts_v3 import read_pass1_v3_window_artifact
-from aeyes.video.sampler import iter_frames_at_timestamps
-
 from aeyes.analysis.review import ReviewDataError
+from aeyes.video.sampler import iter_frames_at_timestamps
 
 
 @dataclass(frozen=True)
@@ -128,8 +127,13 @@ def load_review_session_v3(
                 f"{artifact_relative!r}: {exc}"
             ) from exc
 
-        expected_start = Decimal(str(window_record.get("start_seconds")))
-        expected_end = Decimal(str(window_record.get("end_seconds")))
+        try:
+            expected_start = Decimal(str(window_record.get("start_seconds")))
+            expected_end = Decimal(str(window_record.get("end_seconds")))
+        except InvalidOperation:
+            raise ReviewDataError(
+                f"Pass 1 v3 manifest window {window_index} has invalid time bounds."
+            ) from None
         if (
             artifact.run_id != run_id
             or artifact.window_index != window_index
