@@ -7,7 +7,6 @@ from typing import Any
 
 from aeyes.analysis.selection_planner import (
     PlannedSelectionWindow,
-    SelectionRate,
     SelectionSchedule,
     SelectionWindowPlan,
     WindowPlanConfig,
@@ -246,7 +245,12 @@ def restore_pass1_window_plan(value: dict[str, Any]) -> SelectionWindowPlan:
         raise ValueError("Serialized selection plan must be an object.")
     schedule = SelectionSchedule.from_dict(plan_data["schedule"])
     config = WindowPlanConfig.from_dict(plan_data["config"])
-    if plan_data.get("algorithm_version") != 1:
+    algorithm_version = plan_data.get("algorithm_version")
+    if (
+        isinstance(algorithm_version, bool)
+        or not isinstance(algorithm_version, int)
+        or algorithm_version != 1
+    ):
         raise ValueError("Unsupported selection window plan algorithm version.")
 
     raw_windows = value["windows"]
