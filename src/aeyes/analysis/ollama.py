@@ -17,7 +17,7 @@ from aeyes.analysis.response import AnalyzerResponseError, parse_analyzer_respon
 from aeyes.analysis.windows import AnalysisWindow
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
-DEFAULT_MODEL = "qwen3-vl:8b-instruct"
+DEFAULT_MODEL = "gemma4:12b"
 DEFAULT_MAX_IMAGES = 12
 DEFAULT_IMAGE_MAX_SIDE = 1280
 DEFAULT_JPEG_QUALITY = 90
