@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -25,7 +26,7 @@ def test_selection_rate_parser_normalizes_ratio():
 
 @pytest.mark.parametrize("value", ["1", "1:0", "0:1", "-1:2", "one:second", "1:2:3"])
 def test_selection_rate_parser_rejects_invalid_values(value):
-    with pytest.raises(Exception):
+    with pytest.raises(argparse.ArgumentTypeError):
         cli._selection_rate(value)
 
 
