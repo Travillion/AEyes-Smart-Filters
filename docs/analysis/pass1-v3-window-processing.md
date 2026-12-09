@@ -111,3 +111,36 @@ For targeted scans, requested categories should guide what the model looks for,
 not restrict the artifact schema from representing other observations. The
 policy for retaining or suppressing out-of-scope observations can be decided
 when that feature is implemented.
+
+
+## Sequential movie orchestration
+
+`run_pass1_v3_movie` coordinates the saved plan and single-window processor
+without changing the v2 movie orchestrator.
+
+For a new run, it validates that the processor, movie identity, processing
+metadata, output directory, and plan agree, then creates the movie manifest
+before processing any window. It processes only plan entries with primary
+selection targets, in manifest order. Each window attempt is durably started
+before decoding; the processor publishes its immutable artifact; and the
+manifest marks the window complete only after validating that artifact. The
+movie run is marked completed only after every active window is complete.
+
+On resume, the manifest's serialized plan is authoritative. The caller may omit
+the plan; if supplied, it must exactly match the saved plan. Movie identity,
+processing metadata, configuration, and window layout must remain unchanged in
+this initial orchestration version. The manifest is reconciled against canonical
+artifacts before pending work is selected, so an artifact published just before
+a process interruption can recover the corresponding window without repeating
+inference. Completed windows are skipped and attempt history is retained.
+
+The progress callback runs only after a window's completion is durable and
+receives completed count, total active windows, manifest window index, and the
+window result. The result reports only windows processed during the current
+invocation, along with the number already completed before this invocation.
+
+This milestone intentionally remains sequential. It does not add automatic
+retries, parallel processing, overlap-frame caching, flexible configuration
+revisions, cutsheet generation, review-interface integration, or EDL output.
+Those remain separate follow-up decisions. The v2 production path remains
+untouched until the v3 path has local end-to-end validation.
