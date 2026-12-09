@@ -115,7 +115,7 @@ def run_decoder(media: Path, time_range: TimeRange, sample_rate: int, decoder: s
             "frame_count": len(frames),
             "frames": frames,
         }
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 -- include unexpected decoder failures in the report.
         return {
             "status": "ERROR",
             "error_type": type(exc).__name__,
