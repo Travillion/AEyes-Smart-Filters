@@ -219,7 +219,7 @@ class SelectionSchedule:
                 Decimal(range_data["start_seconds"]),
                 Decimal(range_data["end_seconds"]),
             )
-        except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
+        except (InvalidOperation, KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
             raise ValueError(f"Invalid serialized selection schedule: {exc}") from exc
         return cls(time_range=time_range, rate=rate, origin_seconds=origin)
 
