@@ -69,9 +69,9 @@ Pass1V3WindowProcessor owns one planned window lifecycle:
 7. Persist the immutable v3 window artifact.
 
 A planned window with no primary target selections is skipped without model
-inference. The processor enforces the 12-image initial budget even though the
-current analyzer adapter retains a broader 16-image defensive ceiling for
-compatibility with the follow-up budget.
+inference. The processor and current v3 analyzer adapter both enforce the 12-image
+initial-request budget. The four follow-up images are reserved for a separate
+request and are not attached to the initial window.
 
 The processor does not yet implement the independent malformed-response retry.
 Attempt-history persistence must be extended before that retry is added, so
