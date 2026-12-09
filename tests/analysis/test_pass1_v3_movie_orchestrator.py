@@ -6,7 +6,10 @@ import numpy as np
 import pytest
 
 from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
-from aeyes.analysis.movie_run_manifest import read_movie_run_manifest
+from aeyes.analysis.movie_run_manifest import (
+    read_movie_run_manifest,
+    start_movie_window_attempt,
+)
 from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
 from aeyes.analysis.pass1_manifest_v3 import build_pass1_input_manifest
 from aeyes.analysis.pass1_v3_movie_orchestrator import run_pass1_v3_movie
@@ -226,3 +229,51 @@ def test_v3_movie_orchestrator_rejects_changed_resume_configuration_without_muta
             resume=True,
         )
     assert manifest_path.read_text(encoding="utf-8") == before
+
+
+
+def test_v3_movie_orchestrator_recovers_artifact_published_before_manifest_completion(
+    tmp_path,
+):
+    analyzer = FakeV3Analyzer(fail_on_calls={2})
+    _, movie, processing, plan, output, processor = _run_context(
+        tmp_path,
+        analyzer=analyzer,
+    )
+    with pytest.raises(RuntimeError, match="simulated v3 window failure"):
+        run_pass1_v3_movie(
+            processor=processor,
+            plan=plan,
+            run_id=processor.run_id,
+            movie=movie,
+            processing=processing,
+            output_directory=output,
+            configuration={"decoder": "software"},
+        )
+
+    # Simulate a hard interruption after the second window's immutable
+    # artifact is published but before the manifest records completion.
+    analyzer.fail_on_calls.clear()
+    start_movie_window_attempt(output / "run-manifest.json", window_index=1)
+    processor.process(plan, plan.windows[1], window_index=1)
+
+    resumed = run_pass1_v3_movie(
+        processor=processor,
+        plan=None,
+        run_id=processor.run_id,
+        movie=movie,
+        processing=processing,
+        output_directory=output,
+        configuration={"decoder": "software"},
+        resume=True,
+    )
+
+    manifest = read_movie_run_manifest(resumed.manifest_path)
+    assert resumed.previously_completed_window_count == 2
+    assert len(resumed.window_results) == 1
+    assert resumed.window_results[0].window_index == 2
+    assert manifest["status"] == "completed"
+    assert manifest["windows"][1]["status"] == "completed"
+    assert [
+        attempt["status"] for attempt in manifest["windows"][1]["attempts"]
+    ] == ["failed", "completed"]
