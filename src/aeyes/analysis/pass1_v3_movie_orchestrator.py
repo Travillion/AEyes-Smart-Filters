@@ -202,7 +202,7 @@ def run_pass1_v3_movie(
 
     # Reconcile once before selecting work. A canonical artifact published
     # before a crash is promoted to completed by the manifest layer.
-    recovered = reconcile_movie_run_manifest(manifest_path)
+    reconcile_movie_run_manifest(manifest_path)
     manifest = read_movie_run_manifest(manifest_path)
     completed_indexes = {
         window["index"]
@@ -212,10 +212,8 @@ def run_pass1_v3_movie(
     }
     total_windows = len(window_plan.manifest_window_indices)
     previous_completed_count = len(completed_indexes)
-    if resume and set(completed_before).issubset(completed_indexes) is False:
+    if resume and not set(completed_before).issubset(completed_indexes):
         raise RuntimeError("Resume reconciliation lost previously completed window state.")
-    if recovered:
-        previous_completed_count = len(completed_indexes)
 
     results: list[Pass1V3WindowProcessResult] = []
     try:
