@@ -195,7 +195,9 @@ def run_ffmpeg(
         "-vf", filter_chain(mode, source_frame), "-fps_mode", "passthrough",
         "-start_number", "0", str(pattern),
     ]
-    result = subprocess.run(command, capture_output=True, text=True, errors="replace")
+    result = subprocess.run(
+        command, capture_output=True, text=True, errors="replace", check=False
+    )
     if result.returncode:
         raise RuntimeError(
             f"FFmpeg normalization failed ({result.returncode}):\n"
