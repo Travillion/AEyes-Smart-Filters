@@ -262,7 +262,8 @@ def run_pass1_v3_movie(
 
             # The callback may inspect the decoded frames, but movie-level
             # results must not keep those full-resolution image arrays alive.
-            results.append(replace(result, analysis_window=None))
+            result = replace(result, analysis_window=None)
+            results.append(result)
         finish_movie_run_manifest(manifest_path, status="completed")
     except Exception as exc:
         finish_movie_run_manifest(
