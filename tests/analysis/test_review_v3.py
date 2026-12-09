@@ -4,6 +4,7 @@ import urllib.error
 import urllib.request
 from decimal import Decimal
 from fractions import Fraction
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -13,7 +14,12 @@ from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
 from aeyes.analysis.pass1_manifest_v3 import build_pass1_input_manifest
 from aeyes.analysis.pass1_v3_movie_orchestrator import run_pass1_v3_movie
 from aeyes.analysis.pass1_v3_window_processor import Pass1V3WindowProcessor
-from aeyes.analysis.review import load_review_decisions, load_review_session, save_review_decision
+from aeyes.analysis.review import (
+    load_review_decisions,
+    load_review_session,
+    rebuild_review_evidence,
+    save_review_decision,
+)
 from aeyes.analysis.review_server import create_review_server
 from aeyes.analysis.selection_planner import SelectionRate, SelectionSchedule
 from aeyes.analysis.window_budget import derive_pass1_window_plan
@@ -167,6 +173,35 @@ def test_v3_review_items_are_category_scoped_and_decisions_are_persisted(tmp_pat
     decision = save_review_decision(session, same_frame[0].observation_id, "keep")
     assert decision.outcome.value == "keep"
     assert load_review_decisions(session)[same_frame[0].observation_id] == decision
+
+
+def test_v3_review_snapshot_rebuild_verifies_the_source_frame(tmp_path, monkeypatch):
+    analyzer = _Analyzer()
+    context = _run_context(tmp_path, analyzer=analyzer)
+    _run_pass1(context)
+    session = load_review_session(context[3])
+    item = session.items[0]
+    metadata = item.frame_metadata
+    frame = SimpleNamespace(
+        timestamp=item.timestamp,
+        pts=metadata["pts"],
+        time_base=Fraction(
+            metadata["time_base_numerator"],
+            metadata["time_base_denominator"],
+        ),
+        width=metadata["width"],
+        height=metadata["height"],
+        image=np.zeros((metadata["height"], metadata["width"], 3), dtype=np.uint8),
+    )
+    monkeypatch.setattr(
+        "aeyes.analysis.review_v3.iter_frames_at_timestamps",
+        lambda *args, **kwargs: iter((frame,)),
+    )
+
+    rebuilt = rebuild_review_evidence(session, item.observation_id)
+
+    assert rebuilt.is_file()
+    assert rebuilt.parent == context[3] / "review" / "evidence"
 
 
 def test_review_server_refreshes_newly_completed_v3_windows(tmp_path):
