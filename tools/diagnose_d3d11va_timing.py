@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from itertools import pairwise
 import re
 import shutil
 import statistics
@@ -126,7 +127,7 @@ def first_at_or_after(records: list[dict], target: Decimal) -> dict | None:
 
 def gap_stats(records: list[dict]) -> dict[str, Any]:
     times = sorted(Decimal(x["movie_seconds"]) for x in records if x.get("movie_seconds") is not None)
-    gaps = [b - a for a, b in zip(times, times[1:])]
+    gaps = [b - a for a, b in pairwise(times)]
     if not gaps:
         return {"gap_count": 0, "min_seconds": None, "max_seconds": None, "mean_seconds": None}
     return {
@@ -361,6 +362,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 -- report any top-level diagnostic failure.
         print(f"D3D11VA TIMING DIAGNOSTIC ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
         raise SystemExit(1)
