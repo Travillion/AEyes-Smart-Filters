@@ -423,7 +423,10 @@ def main(argv: list[str] | None = None) -> int:
             "planned_window_count": len(result.window_plan.manifest_window_indices),
             "previously_completed_window_count": result.previously_completed_window_count,
             "completed_window_count": result.completed_window_count,
-            "windows_processed_this_invocation": len(result.window_results),
+            "windows_processed_this_invocation": (
+                result.completed_window_count
+                - result.previously_completed_window_count
+            ),
             "output_directory": str(result.output_directory),
             "manifest_path": str(result.manifest_path),
         }
