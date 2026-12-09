@@ -49,8 +49,10 @@ class FrameNormalizer:
             filters = (
                 (
                     "scale",
-                    "in_color_matrix=bt709:out_color_matrix=bt709:"
-                    "in_range=auto:out_range=pc",
+                    (
+                        "in_color_matrix=bt709:out_color_matrix=bt709:"
+                        "in_range=auto:out_range=pc"
+                    ),
                 ),
                 ("format", "pix_fmts=rgb24"),
             )
