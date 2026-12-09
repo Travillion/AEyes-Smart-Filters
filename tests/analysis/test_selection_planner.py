@@ -76,6 +76,18 @@ def test_selection_schedule_serialization_reconstructs_identical_cadence():
     assert restored.timestamps == original.timestamps
 
 
+def test_selection_schedule_rejects_non_string_serialized_time_values():
+    schedule = SelectionSchedule(
+        time_range=TimeRange(Decimal(0), Decimal(5)),
+        rate=SelectionRate(frames=1, seconds=1),
+    )
+    record = schedule.to_dict()
+    record["time_range"]["start_seconds"] = 0.1
+
+    with pytest.raises(ValueError, match="decimal string"):
+        SelectionSchedule.from_dict(record)
+
+
 def test_selection_schedule_rejects_unsupported_serialization_version():
     schedule = SelectionSchedule(
         time_range=TimeRange(Decimal(0), Decimal(5)),
@@ -178,6 +190,22 @@ def test_window_plan_serialization_recreates_identical_boundaries_and_targets():
 
     assert restored == original
     assert restored.to_dict() == original.to_dict()
+
+
+def test_window_plan_rejects_non_string_serialized_durations():
+    plan = plan_selection_windows(
+        SelectionSchedule(
+            time_range=TimeRange(Decimal(0), Decimal(10)),
+            rate=SelectionRate(frames=1, seconds=1),
+        ),
+        window_seconds=10,
+        overlap_seconds=2,
+    )
+    record = plan.to_dict()
+    record["config"]["window_seconds"] = 10.0
+
+    with pytest.raises(ValueError, match="decimal string"):
+        SelectionWindowPlan.from_dict(record)
 
 
 def test_window_plan_rejects_unsupported_algorithm_version():
