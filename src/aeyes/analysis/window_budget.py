@@ -113,7 +113,12 @@ class Pass1WindowBudget:
         }
         if not isinstance(value, dict) or set(value) != expected:
             raise ValueError("Serialized Pass 1 window budget is invalid.")
-        if value["policy_version"] != PASS1_WINDOW_BUDGET_POLICY_VERSION:
+        version = value["policy_version"]
+        if (
+            isinstance(version, bool)
+            or not isinstance(version, int)
+            or version != PASS1_WINDOW_BUDGET_POLICY_VERSION
+        ):
             raise ValueError("Unsupported Pass 1 window budget policy version.")
         if value["boundary_precision_seconds"] != str(_WINDOW_BOUNDARY_QUANTUM):
             raise ValueError("Unsupported Pass 1 window boundary precision.")
@@ -231,7 +236,8 @@ def restore_pass1_window_plan(value: dict[str, Any]) -> SelectionWindowPlan:
     expected_keys = {"schema_version", "budget", "plan", "windows"}
     if not isinstance(value, dict) or set(value) != expected_keys:
         raise ValueError("Serialized Pass 1 window plan is invalid.")
-    if value["schema_version"] != 1:
+    version = value["schema_version"]
+    if isinstance(version, bool) or not isinstance(version, int) or version != 1:
         raise ValueError("Unsupported serialized Pass 1 window plan version.")
 
     budget = Pass1WindowBudget.from_dict(value["budget"])
@@ -257,7 +263,11 @@ def restore_pass1_window_plan(value: dict[str, Any]) -> SelectionWindowPlan:
             "target_timestamps",
         }:
             raise ValueError("Serialized Pass 1 window record is invalid.")
-        if raw["index"] != expected_index:
+        if (
+            isinstance(raw["index"], bool)
+            or not isinstance(raw["index"], int)
+            or raw["index"] != expected_index
+        ):
             raise ValueError("Serialized Pass 1 window indexes must be contiguous.")
         ranges = []
         for range_name in ("analysis_range", "primary_range"):
