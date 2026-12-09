@@ -8,6 +8,8 @@ from aeyes.analysis.window_budget import (
     DEFAULT_INITIAL_IMAGE_BUDGET,
     Pass1WindowBudget,
     derive_pass1_window_plan,
+    restore_pass1_window_plan,
+    serialize_pass1_window_plan,
 )
 from aeyes.video.timestamps import TimeRange
 
@@ -110,3 +112,33 @@ def test_window_budget_rejects_invalid_policy_values(
             overlap_fraction=overlap_fraction,
             max_overlap_seconds=max_overlap_seconds,
         )
+
+
+
+def test_serialized_plan_persists_explicit_windows_and_restores_without_movie_scan():
+    schedule = SelectionSchedule(
+        time_range=TimeRange(Decimal("0.1"), Decimal("123.4")),
+        rate=SelectionRate(frames=3, seconds=2),
+        origin_seconds=Fraction(1, 10),
+    )
+    original = derive_pass1_window_plan(schedule)
+    saved = serialize_pass1_window_plan(original)
+
+    assert len(saved["windows"]) == len(original.windows)
+    assert saved["windows"][0]["analysis_range"]["start_seconds"] == "0.1"
+    assert saved["windows"][0]["selection_indices"] == list(
+        original.windows[0].selection_indices
+    )
+    assert restore_pass1_window_plan(saved) == original
+
+
+def test_restored_plan_rejects_modified_persisted_window_boundaries():
+    schedule = SelectionSchedule(
+        time_range=TimeRange(Decimal(0), Decimal(100)),
+        rate=SelectionRate(frames=1, seconds=1),
+    )
+    saved = serialize_pass1_window_plan(derive_pass1_window_plan(schedule))
+    saved["windows"][0]["analysis_range"]["end_seconds"] = "999"
+
+    with pytest.raises(ValueError):
+        restore_pass1_window_plan(saved)
