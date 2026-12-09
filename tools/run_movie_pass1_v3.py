@@ -129,7 +129,17 @@ def _resume_settings(
     output: Path,
     media: Path,
     args: argparse.Namespace,
-) -> tuple[str, MovieIdentity, ProcessingMetadata, SelectionRate, Pass1WindowBudget, str, dict[str, Any], Decimal, Decimal]:
+) -> tuple[
+    str,
+    MovieIdentity,
+    ProcessingMetadata,
+    SelectionRate,
+    Pass1WindowBudget,
+    str,
+    dict[str, Any],
+    Decimal,
+    Decimal,
+]:
     manifest = read_movie_run_manifest(output / "run-manifest.json")
     run_id = manifest.get("run_id")
     if not isinstance(run_id, str) or not run_id:
@@ -198,7 +208,17 @@ def _new_run_settings(
     media: Path,
     output_arg: Path | None,
     args: argparse.Namespace,
-) -> tuple[str, Path, MovieIdentity, ProcessingMetadata, SelectionRate, Pass1WindowBudget, str, SelectionSchedule, dict[str, Any]]:
+) -> tuple[
+    str,
+    Path,
+    MovieIdentity,
+    ProcessingMetadata,
+    SelectionRate,
+    Pass1WindowBudget,
+    str,
+    SelectionSchedule,
+    dict[str, Any],
+]:
     media_info = probe_media(media)
     if media_info.primary_video is None:
         raise ValueError("The media file does not contain a video stream.")
@@ -214,6 +234,8 @@ def _new_run_settings(
     )
     rate = args.selection_rate or SelectionRate(frames=1, seconds=1)
     budget_size = args.initial_image_budget if args.initial_image_budget is not None else 12
+    if not 1 <= budget_size <= 12:
+        raise ValueError("--initial-image-budget must be between 1 and 12.")
     budget = Pass1WindowBudget(initial_image_budget=budget_size)
     decoder = args.decoder or "d3d11va"
     model = args.model or DEFAULT_MODEL
@@ -245,7 +267,7 @@ def _new_run_settings(
         preprocessing_version=PREPROCESSING_VERSION,
         algorithm_version=ALGORITHM_VERSION,
     )
-    run_id = args.run_id or datetime.now(UTC).strftime("pass1-v3-%Y%m%dT%H%M%SZ")
+    run_id = args.run_id or datetime.now(UTC).strftime("pass1-v3-%Y%m%dT%H%M%S.%fZ")
     output = (
         output_arg.expanduser().resolve()
         if output_arg is not None
@@ -340,7 +362,7 @@ def main(argv: list[str] | None = None) -> int:
         print("AEyes Smart Filters — Pass 1 v3")
         print(f"Media: {media}")
         print(f"Model: {model}")
-        print(f"Selection frequency: {rate} frames per seconds")
+        print(f"Selection frequency: {rate} frames per movie-second ratio")
         print(f"Decoder: {decoder}")
         print(f"Initial image budget: {budget.initial_image_budget}")
         print(f"Requested range: {start}s to {end}s")
