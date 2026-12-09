@@ -14,14 +14,13 @@ Example:
 from __future__ import annotations
 
 import argparse
-from decimal import Decimal
-from fractions import Fraction
 import json
-from pathlib import Path
 import re
 import shutil
 import subprocess
-import tempfile
+from decimal import Decimal
+from fractions import Fraction
+from pathlib import Path
 
 import av
 
@@ -29,10 +28,9 @@ from aeyes.video.probe import probe_media
 from aeyes.video.sampler import _normalization_filter, _timeline_origin
 from aeyes.video.timestamps import TimeRange
 
-
 MEDIA = Path(r"E:\Movies\Ant-Man\Marvel's Ant-Man - Lossless.mkv")
 START = Decimal("166.007")
-DURATION = Decimal("15")
+DURATION = Decimal(15)
 SAMPLE_RATE = 6
 
 

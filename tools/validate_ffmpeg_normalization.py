@@ -12,13 +12,13 @@ not a movie-wide scan.
 from __future__ import annotations
 
 import argparse
-from fractions import Fraction
 import html
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import time
+from fractions import Fraction
+from pathlib import Path
 from typing import Any
 
 import av

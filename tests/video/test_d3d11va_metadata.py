@@ -11,7 +11,7 @@ from aeyes.video.timestamps import TimeRange
 def _schedule():
     return ExplicitTimestampPolicy(
         (Decimal("1.1"), Decimal("1.7"), Decimal("2.35"))
-    ).build_schedule(TimeRange(Decimal("1"), Decimal("3")))
+    ).build_schedule(TimeRange(Decimal(1), Decimal(3)))
 
 
 def test_parse_showinfo_metadata_preserves_pts_and_schedule_targets():
@@ -21,7 +21,7 @@ def test_parse_showinfo_metadata_preserves_pts_and_schedule_targets():
 [Parsed_showinfo_1] n: 1 pts: 40800 pts_time:1.7 fmt:d3d11 sar:1/1 s:1920x1080
 [Parsed_showinfo_1] n: 2 pts: 56400 pts_time:2.35 fmt:d3d11 sar:1/1 s:1920x1080
 """
-    frames = parse_showinfo_metadata(stderr, _schedule(), Decimal("0"))
+    frames = parse_showinfo_metadata(stderr, _schedule(), Decimal(0))
 
     assert [frame.index for frame in frames] == [0, 1, 2]
     assert [frame.requested_timestamp for frame in frames] == [
@@ -44,9 +44,9 @@ def test_parse_showinfo_metadata_applies_nonzero_timeline_origin():
     frames = parse_showinfo_metadata(
         stderr,
         ExplicitTimestampPolicy((Decimal("1.1"),)).build_schedule(
-            TimeRange(Decimal("1"), Decimal("2"))
+            TimeRange(Decimal(1), Decimal(2))
         ),
-        Decimal("5"),
+        Decimal(5),
     )
 
     assert frames[0].timestamp == Decimal("1.1")
@@ -67,7 +67,7 @@ def test_parse_showinfo_metadata_applies_nonzero_timeline_origin():
 )
 def test_parse_showinfo_metadata_rejects_missing_or_invalid_time_base(stderr, message):
     with pytest.raises(RuntimeError, match=message):
-        parse_showinfo_metadata(stderr, _schedule(), Decimal("0"))
+        parse_showinfo_metadata(stderr, _schedule(), Decimal(0))
 
 
 def test_parse_showinfo_metadata_rejects_more_frames_than_schedule():
@@ -79,14 +79,14 @@ def test_parse_showinfo_metadata_rejects_more_frames_than_schedule():
 [Parsed_showinfo_1] n: 3 pts: 2400 pts_time:2.4 fmt:d3d11 sar:1/1 s:10x10
 """
     with pytest.raises(RuntimeError, match="more frames"):
-        parse_showinfo_metadata(stderr, _schedule(), Decimal("0"))
+        parse_showinfo_metadata(stderr, _schedule(), Decimal(0))
 
 
 def test_d3d11va_metadata_pass_uses_showinfo_without_hwdownload(
     tmp_path, monkeypatch
 ):
-    from types import SimpleNamespace
     import subprocess
+    from types import SimpleNamespace
 
     from aeyes.video.d3d11va_metadata import iter_d3d11va_scheduled_frame_metadata
 
@@ -114,7 +114,7 @@ def test_d3d11va_metadata_pass_uses_showinfo_without_hwdownload(
     )
     monkeypatch.setattr(
         "aeyes.video.sampler._timeline_origin",
-        lambda *args: Decimal("0"),
+        lambda *args: Decimal(0),
     )
     monkeypatch.setattr(
         "aeyes.video.sampler._schedule_selection_expression",
@@ -147,7 +147,7 @@ def test_d3d11va_metadata_pass_uses_showinfo_without_hwdownload(
         iter_d3d11va_scheduled_frame_metadata(
             media,
             ExplicitTimestampPolicy((Decimal("1.1"),)).build_schedule(
-                TimeRange(Decimal("1"), Decimal("2"))
+                TimeRange(Decimal(1), Decimal(2))
             ),
         )
     )

@@ -18,13 +18,13 @@ def make_frame(index: int, timestamp: str) -> SampledFrame:
 
 @pytest.fixture
 def window():
-    return AnalysisWindow(0, TimeRange(Decimal("0"), Decimal("15")),
+    return AnalysisWindow(0, TimeRange(Decimal(0), Decimal(15)),
                           tuple(make_frame(i, str(i + 1)) for i in range(12)))
 
 
 def parse(payload, window, **kwargs):
     return parse_iterative_analyzer_response(payload, window,
-        primary_region_end=Decimal("12"), has_successor=True, **kwargs)
+        primary_region_end=Decimal(12), has_successor=True, **kwargs)
 
 
 def test_complete_accepts_empty_findings(window):
@@ -41,7 +41,7 @@ def test_complete_resolves_exact_frame_evidence(window):
     }]}
     result = parse(payload, window)
     assert [x.sample_index for x in result.findings[0].evidence_frames] == [2, 4]
-    assert [x.timestamp for x in result.findings[0].evidence_frames] == [Decimal("3"), Decimal("5")]
+    assert [x.timestamp for x in result.findings[0].evidence_frames] == [Decimal(3), Decimal(5)]
 
 
 def test_finding_rejects_interval_fields(window):

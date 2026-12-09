@@ -10,7 +10,10 @@ from typing import Any
 from aeyes.analysis.models import EvidenceFrame
 from aeyes.analysis.response import AnalyzerResponseError, _decimal_number
 from aeyes.analysis.taxonomy import (
-    FindingCategory, FindingSubcategory, normalize_category, normalize_subcategory,
+    FindingCategory,
+    FindingSubcategory,
+    normalize_category,
+    normalize_subcategory,
 )
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.timestamps import TimeRange

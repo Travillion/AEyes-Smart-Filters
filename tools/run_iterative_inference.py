@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-import sys
 from typing import Any
 
 from PIL import Image, ImageDraw
@@ -12,18 +12,17 @@ from PIL import Image, ImageDraw
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from aeyes.analysis.frame_provider import PyAVAdditionalFrameProvider  # noqa: E402
-from aeyes.analysis.iterative import AnalysisDecision  # noqa: E402
-from aeyes.analysis.iterative_pipeline import (  # noqa: E402
+from aeyes.analysis.frame_provider import PyAVAdditionalFrameProvider
+from aeyes.analysis.iterative import AnalysisDecision
+from aeyes.analysis.iterative_pipeline import (
     IterativePipelineResult,
     analyze_windows_iteratively,
 )
-from aeyes.analysis.iterative_protocol import IterativeAnalysisContext  # noqa: E402
-from aeyes.analysis.ollama_iterative import LocalOllamaIterativeAnalyzer  # noqa: E402
-from aeyes.analysis.windows import AnalysisWindow  # noqa: E402
-from aeyes.video.sampler import SampledFrame, iter_sampled_frames  # noqa: E402
-from aeyes.video.timestamps import TimeRange  # noqa: E402
-
+from aeyes.analysis.iterative_protocol import IterativeAnalysisContext
+from aeyes.analysis.ollama_iterative import LocalOllamaIterativeAnalyzer
+from aeyes.analysis.windows import AnalysisWindow
+from aeyes.video.sampler import SampledFrame, iter_sampled_frames
+from aeyes.video.timestamps import TimeRange
 
 DEFAULT_MODEL = "gemma4:12b"
 CONTACT_SHEET_THUMBNAIL_WIDTH = 480
@@ -383,7 +382,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--duration",
         type=decimal_argument,
-        default=Decimal("15"),
+        default=Decimal(15),
         help="Window duration in seconds (default: 15).",
     )
     parser.add_argument(
@@ -428,7 +427,7 @@ def main() -> int:
         raise SystemExit(f"Media file not found: {media}")
     if args.start < 0:
         raise SystemExit("--start must be non-negative.")
-    if args.duration <= 0 or args.duration > Decimal("15"):
+    if args.duration <= 0 or args.duration > Decimal(15):
         raise SystemExit("--duration must be greater than zero and no more than 15 seconds.")
 
     end = args.start + args.duration

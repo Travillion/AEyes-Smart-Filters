@@ -15,25 +15,24 @@ different implementations.
 from __future__ import annotations
 
 import argparse
-from decimal import Decimal
 import hashlib
 import json
 import platform
-from pathlib import Path
 import subprocess
 import traceback
+from decimal import Decimal
+from pathlib import Path
 
-from aeyes.video.sampling import ExplicitTimestampPolicy, UniformFpsPolicy
 from aeyes.video.sampler import iter_scheduled_frames
+from aeyes.video.sampling import ExplicitTimestampPolicy, UniformFpsPolicy
 from aeyes.video.timestamps import TimeRange
-
 
 CASES = {
     "ant-man": Path(r"E:\Movies\Ant-Man\Marvel's Ant-Man - Lossless.mkv"),
     "jaws": Path(r"E:\Movies\Jaws\Jaws.mkv"),
 }
 START = Decimal("166.007")
-DURATION = Decimal("15")
+DURATION = Decimal(15)
 SAMPLE_RATE = 6
 EXPLICIT_OFFSETS = (
     Decimal("0.1"),

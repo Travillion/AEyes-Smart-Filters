@@ -6,13 +6,13 @@ transferring or normalizing image pixels.
 """
 from __future__ import annotations
 
-from decimal import Decimal
-from fractions import Fraction
-from pathlib import Path
 import re
 import shutil
 import subprocess
-from typing import Iterator
+from collections.abc import Iterator
+from decimal import Decimal
+from fractions import Fraction
+from pathlib import Path
 
 import av
 

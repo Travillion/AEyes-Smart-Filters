@@ -6,8 +6,8 @@ from decimal import Decimal
 from fractions import Fraction
 
 from aeyes.analysis.windows import AnalysisWindow
-from aeyes.video.sampling import SamplingSchedule
 from aeyes.video.sampler import SampledFrameMetadata
+from aeyes.video.sampling import SamplingSchedule
 from aeyes.video.timestamps import TimeRange
 
 

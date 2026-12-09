@@ -1,21 +1,21 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
-from decimal import Decimal
 import json
+from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
 from aeyes.analysis.artifacts import ProcessingMetadata
-from aeyes.analysis.movie_run_manifest import read_movie_run_manifest
 from aeyes.analysis.frame_provider import PyAVAdditionalFrameProvider
 from aeyes.analysis.movie_orchestrator import (
     MovieAnalysisConfig,
     analyze_movie_pass1,
     movie_analysis_summary,
 )
-from aeyes.analysis.ollama_iterative import LocalOllamaIterativeAnalyzer
+from aeyes.analysis.movie_run_manifest import read_movie_run_manifest
 from aeyes.analysis.ollama import DEFAULT_MODEL, DEFAULT_OLLAMA_URL
+from aeyes.analysis.ollama_iterative import LocalOllamaIterativeAnalyzer
 from aeyes.video.sampler import SUPPORTED_SAMPLE_RATES
 from aeyes.video.timestamps import parse_timestamp
 
@@ -172,7 +172,7 @@ def main() -> int:
         })
         processing = ProcessingMetadata(
             stage=processing_data["stage"],
-            created_at=datetime.now(timezone.utc).isoformat(),
+            created_at=datetime.now(UTC).isoformat(),
             model_id=model,
             prompt_version=processing_data["prompt_version"],
             response_schema_version=processing_data["response_schema_version"],
@@ -183,7 +183,7 @@ def main() -> int:
     else:
         if args.end is not None and args.start is not None and args.end <= args.start:
             raise SystemExit("--end must be greater than --start.")
-        run_id = args.run_id or datetime.now(timezone.utc).strftime("pass1-%Y%m%dT%H%M%SZ")
+        run_id = args.run_id or datetime.now(UTC).strftime("pass1-%Y%m%dT%H%M%SZ")
         output = (
             args.output.expanduser().resolve()
             if args.output
@@ -192,8 +192,8 @@ def main() -> int:
         model = args.model or DEFAULT_MODEL
         sample_rate = args.sample_rate or 6
         decoder = args.decoder or "d3d11va"
-        window_seconds = args.window_seconds if args.window_seconds is not None else Decimal("15")
-        overlap_seconds = args.overlap_seconds if args.overlap_seconds is not None else Decimal("3")
+        window_seconds = args.window_seconds if args.window_seconds is not None else Decimal(15)
+        overlap_seconds = args.overlap_seconds if args.overlap_seconds is not None else Decimal(3)
         start_seconds = args.start if args.start is not None else Decimal(0)
         end_seconds = args.end
         cutsheet = args.cutsheet if args.cutsheet is not None else True
@@ -213,7 +213,7 @@ def main() -> int:
         }
         processing = ProcessingMetadata(
             stage="pass1",
-            created_at=datetime.now(timezone.utc).isoformat(),
+            created_at=datetime.now(UTC).isoformat(),
             model_id=model,
             prompt_version="iterative-v3",
             response_schema_version="iterative-response-v3",

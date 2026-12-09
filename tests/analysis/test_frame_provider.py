@@ -28,7 +28,7 @@ def make_frame(index: int, requested: str, actual: str) -> SampledFrame:
 def make_window() -> AnalysisWindow:
     return AnalysisWindow(
         index=0,
-        time_range=TimeRange(Decimal("10"), Decimal("25")),
+        time_range=TimeRange(Decimal(10), Decimal(25)),
         frames=(),
     )
 
@@ -71,7 +71,7 @@ def test_range_request_uses_evenly_spaced_targets(monkeypatch):
     monkeypatch.setattr(frame_provider, "iter_frames_at_timestamps", fake_extract)
     provider = PyAVAdditionalFrameProvider("movie.mkv")
     request = FrameRequest(
-        time_range=TimeRange(Decimal("14"), Decimal("15.5")),
+        time_range=TimeRange(Decimal(14), Decimal("15.5")),
         frame_count=3,
         reason="Inspect the movement across this interval.",
     )
@@ -79,9 +79,9 @@ def test_range_request_uses_evenly_spaced_targets(monkeypatch):
     frames = provider.extract(make_window(), request)
 
     assert captured == [
-        Decimal("14"),
+        Decimal(14),
         Decimal("14.5"),
-        Decimal("15"),
+        Decimal(15),
     ]
     assert len(frames) == 3
 
@@ -94,7 +94,7 @@ def test_provider_rejects_frame_count_mismatch(monkeypatch):
     )
     provider = PyAVAdditionalFrameProvider("movie.mkv")
     request = FrameRequest(
-        time_range=TimeRange(Decimal("14"), Decimal("15")),
+        time_range=TimeRange(Decimal(14), Decimal(15)),
         frame_count=2,
         reason="Need two frames.",
     )
@@ -111,7 +111,7 @@ def test_provider_rejects_decoded_frame_outside_requested_range(monkeypatch):
     )
     provider = PyAVAdditionalFrameProvider("movie.mkv")
     request = FrameRequest(
-        time_range=TimeRange(Decimal("14"), Decimal("15")),
+        time_range=TimeRange(Decimal(14), Decimal(15)),
         frame_count=1,
         reason="Inspect this interval.",
     )

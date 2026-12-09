@@ -1,17 +1,15 @@
-from decimal import Decimal
 import shutil
 import subprocess
+from decimal import Decimal
 
 import pytest
 
 from aeyes.analysis.frame_provider import PyAVAdditionalFrameProvider
 from aeyes.analysis.iterative import AnalysisDecision
 from aeyes.analysis.iterative_pipeline import analyze_windows_iteratively
-from aeyes.analysis.response import AnalyzerResponseError
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import MediaSamplingError, iter_sampled_frames
 from aeyes.video.timestamps import TimeRange
-
 
 FRAME_RATE_NUMERATOR = 24_000
 FRAME_RATE_DENOMINATOR = 1_001
@@ -54,11 +52,11 @@ def short_sdr_video(tmp_path_factory):
 
 
 def make_window(video_path, end="6"):
-    time_range = TimeRange(Decimal("0"), Decimal(end))
+    time_range = TimeRange(Decimal(0), Decimal(end))
     frames = tuple(
         iter_sampled_frames(
             video_path,
-            TimeRange(Decimal("0"), Decimal("6")),
+            TimeRange(Decimal(0), Decimal(6)),
             sample_rate=2,
             decoder="software",
         )
@@ -200,7 +198,7 @@ def test_initial_sample_timestamps_preserve_23976_frame_cadence(short_sdr_video)
     frames = tuple(
         iter_sampled_frames(
             short_sdr_video,
-            TimeRange(Decimal("0"), Decimal("6")),
+            TimeRange(Decimal(0), Decimal(6)),
             sample_rate=2,
             decoder="software",
         )

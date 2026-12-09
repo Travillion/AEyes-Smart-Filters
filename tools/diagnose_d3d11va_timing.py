@@ -19,21 +19,20 @@ hardware select-filter mismatches, and decoder frame-gap statistics.
 from __future__ import annotations
 
 import argparse
-from decimal import Decimal, InvalidOperation
 import json
-from pathlib import Path
 import re
 import shutil
 import statistics
 import subprocess
 import sys
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 
 import av
 
 from aeyes.video.probe import probe_media
 from aeyes.video.sampler import _normalization_filter, _timeline_origin
-
 
 SHOWINFO = re.compile(
     r"\bn:\s*(?P<n>\d+)\s+pts:\s*(?P<pts>-?\d+|NOPTS)"

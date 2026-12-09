@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from fractions import Fraction
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from fractions import Fraction
+from pathlib import Path
 
 import av
 

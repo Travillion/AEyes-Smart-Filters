@@ -9,14 +9,14 @@ from aeyes.analysis.artifacts import (
 )
 from aeyes.analysis.movie_run_manifest import (
     append_movie_run_configuration_revision,
-    migrate_movie_run_manifest_revisions,
     create_movie_run_manifest,
+    fail_movie_window_attempt,
     finish_movie_run_manifest,
     mark_movie_window_completed,
+    migrate_movie_run_manifest_revisions,
     reconcile_movie_run_manifest,
-    start_movie_window_attempt,
-    fail_movie_window_attempt,
     resume_movie_run_manifest,
+    start_movie_window_attempt,
 )
 from aeyes.video.timestamps import TimeRange
 
@@ -39,7 +39,7 @@ def _movie():
         source_path="E:/Movies/Test.mkv",
         file_size_bytes=123,
         modified_time_ns=456,
-        duration_seconds=Decimal("60"),
+        duration_seconds=Decimal(60),
     )
 
 
@@ -64,8 +64,8 @@ def _reconciliation_manifest(output, *, run_id="reconcile-run"):
         run_id=run_id,
         movie=_movie(),
         processing=_processing(),
-        analysis_range=TimeRange(Decimal("0"), Decimal("10")),
-        expected_windows=[(Decimal("0"), Decimal("10"))],
+        analysis_range=TimeRange(Decimal(0), Decimal(10)),
+        expected_windows=[(Decimal(0), Decimal(10))],
         configuration={"sample_rate": 6},
     )
 
@@ -80,14 +80,14 @@ def test_movie_manifest_tracks_expected_and_completed_windows(tmp_path):
             source_path="E:/Movies/Test.mkv",
             file_size_bytes=123,
             modified_time_ns=456,
-            duration_seconds=Decimal("60"),
+            duration_seconds=Decimal(60),
         ),
         processing=_processing(),
-        analysis_range=TimeRange(Decimal("10"), Decimal("40")),
+        analysis_range=TimeRange(Decimal(10), Decimal(40)),
         expected_windows=[
-            (Decimal("10"), Decimal("25")),
-            (Decimal("22"), Decimal("37")),
-            (Decimal("34"), Decimal("40")),
+            (Decimal(10), Decimal(25)),
+            (Decimal(22), Decimal(37)),
+            (Decimal(34), Decimal(40)),
         ],
         configuration={"sample_rate": 6, "cutsheet_enabled": True},
     )
@@ -214,7 +214,7 @@ def test_reconciliation_closes_missing_artifact_attempt_before_revision_supersed
 
     # A single-window manifest is fully unfinished, so the resume boundary is
     # still the original start and the attempt history is nevertheless closed.
-    assert movie_run_resume_boundary(manifest) == Decimal("0")
+    assert movie_run_resume_boundary(manifest) == Decimal(0)
     data = json.loads(manifest.read_text(encoding="utf-8"))
     attempt = data["windows"][0]["attempts"][0]
     assert attempt["status"] == "interrupted"
@@ -253,6 +253,7 @@ def test_reconciliation_revalidates_manifest_entries_already_marked_completed(tm
 
 def test_initial_manifest_publication_failure_never_leaves_partial_manifest(tmp_path, monkeypatch):
     import pytest
+
     import aeyes.analysis.movie_run_manifest as manifest_module
     output = tmp_path / "run"
     manifest_path = output / "run-manifest.json"
@@ -316,6 +317,7 @@ def test_manifest_update_publication_failure_preserves_previous_valid_manifest(
     tmp_path, monkeypatch
 ):
     import pytest
+
     import aeyes.analysis.movie_run_manifest as manifest_module
 
     path = create_movie_run_manifest(
@@ -398,15 +400,15 @@ def test_resume_reconciles_and_returns_only_unfinished_window_indexes(tmp_path):
     output.mkdir()
     configuration = {"sample_rate": 6, "cutsheet_enabled": False}
     expected = [
-        (Decimal("0"), Decimal("10")),
-        (Decimal("10"), Decimal("20")),
+        (Decimal(0), Decimal(10)),
+        (Decimal(10), Decimal(20)),
     ]
     path = create_movie_run_manifest(
         output / "run-manifest.json",
         run_id="resume-run",
         movie=_movie(),
         processing=_processing(),
-        analysis_range=TimeRange(Decimal("0"), Decimal("20")),
+        analysis_range=TimeRange(Decimal(0), Decimal(20)),
         expected_windows=expected,
         configuration=configuration,
     )
@@ -421,7 +423,7 @@ def test_resume_reconciles_and_returns_only_unfinished_window_indexes(tmp_path):
         run_id="resume-run",
         movie=_movie(),
         processing=_processing(),
-        analysis_range=TimeRange(Decimal("0"), Decimal("20")),
+        analysis_range=TimeRange(Decimal(0), Decimal(20)),
         expected_windows=expected,
         configuration=configuration,
     )
@@ -443,8 +445,8 @@ def test_resume_rejects_different_movie_without_mutating_manifest(tmp_path):
             run_id="reconcile-run",
             movie=MovieIdentity(source_path="different-movie.mkv"),
             processing=_processing(),
-            analysis_range=TimeRange(Decimal("0"), Decimal("10")),
-            expected_windows=[(Decimal("0"), Decimal("10"))],
+            analysis_range=TimeRange(Decimal(0), Decimal(10)),
+            expected_windows=[(Decimal(0), Decimal(10))],
             configuration={"sample_rate": 6},
         )
     assert path.read_bytes() == before
@@ -460,8 +462,8 @@ def test_reconciliation_requires_configured_cutsheet_before_recovering_orphan_ar
         run_id="reconcile-run",
         movie=_movie(),
         processing=_processing(),
-        analysis_range=TimeRange(Decimal("0"), Decimal("10")),
-        expected_windows=[(Decimal("0"), Decimal("10"))],
+        analysis_range=TimeRange(Decimal(0), Decimal(10)),
+        expected_windows=[(Decimal(0), Decimal(10))],
         configuration={"sample_rate": 6, "cutsheet_enabled": True},
     )
     _write_matching_artifact(output)
@@ -504,11 +506,11 @@ def test_manifest_starts_with_revision_one_and_stable_window_ids(tmp_path):
         run_id="revision-run",
         movie=_movie(),
         processing=_processing(),
-        analysis_range=TimeRange(Decimal("0"), Decimal("30")),
+        analysis_range=TimeRange(Decimal(0), Decimal(30)),
         expected_windows=[
-            (Decimal("0"), Decimal("15")),
-            (Decimal("12"), Decimal("27")),
-            (Decimal("24"), Decimal("30")),
+            (Decimal(0), Decimal(15)),
+            (Decimal(12), Decimal(27)),
+            (Decimal(24), Decimal(30)),
         ],
         configuration={"sample_rate": 6},
     )
@@ -528,11 +530,11 @@ def test_new_configuration_revision_allocates_indexes_without_reusing_old_ids(tm
         run_id="revision-run",
         movie=_movie(),
         processing=_processing(),
-        analysis_range=TimeRange(Decimal("0"), Decimal("30")),
+        analysis_range=TimeRange(Decimal(0), Decimal(30)),
         expected_windows=[
-            (Decimal("0"), Decimal("15")),
-            (Decimal("12"), Decimal("27")),
-            (Decimal("24"), Decimal("30")),
+            (Decimal(0), Decimal(15)),
+            (Decimal(12), Decimal(27)),
+            (Decimal(24), Decimal(30)),
         ],
         configuration={"sample_rate": 6},
     )
@@ -542,11 +544,11 @@ def test_new_configuration_revision_allocates_indexes_without_reusing_old_ids(tm
         path,
         processing=_processing(),
         configuration={"sample_rate": 12, "decoder": "software"},
-        resume_boundary=Decimal("12"),
+        resume_boundary=Decimal(12),
         new_windows=[
-            (Decimal("12"), Decimal("20")),
-            (Decimal("18"), Decimal("26")),
-            (Decimal("24"), Decimal("30")),
+            (Decimal(12), Decimal(20)),
+            (Decimal(18), Decimal(26)),
+            (Decimal(24), Decimal(30)),
         ],
         reason="resume with revised sampling and window layout",
         overrides={"sample_rate": 12, "decoder": "software"},
@@ -576,11 +578,11 @@ def test_legacy_manifest_migration_adds_revision_metadata_without_changing_artif
         run_id="legacy-run",
         movie=_movie(),
         processing=_processing(),
-        analysis_range=TimeRange(Decimal("0"), Decimal("30")),
+        analysis_range=TimeRange(Decimal(0), Decimal(30)),
         expected_windows=[
-            (Decimal("0"), Decimal("15")),
-            (Decimal("12"), Decimal("27")),
-            (Decimal("24"), Decimal("30")),
+            (Decimal(0), Decimal(15)),
+            (Decimal(12), Decimal(27)),
+            (Decimal(24), Decimal(30)),
         ],
         configuration={"sample_rate": 6},
     )
@@ -615,10 +617,10 @@ def test_reconciliation_validates_each_window_against_its_own_configuration_revi
         run_id="revision-validation",
         movie=_movie(),
         processing=_processing(),
-        analysis_range=TimeRange(Decimal("0"), Decimal("10")),
+        analysis_range=TimeRange(Decimal(0), Decimal(10)),
         expected_windows=[
-            (Decimal("0"), Decimal("6")),
-            (Decimal("5"), Decimal("10")),
+            (Decimal(0), Decimal(6)),
+            (Decimal(5), Decimal(10)),
         ],
         configuration={"cutsheet_enabled": False, "sample_rate": 6},
     )
@@ -651,8 +653,8 @@ def test_reconciliation_validates_each_window_against_its_own_configuration_revi
         manifest_path,
         processing=revised_processing,
         configuration={"cutsheet_enabled": False, "sample_rate": 8},
-        resume_boundary=Decimal("5"),
-        new_windows=[(Decimal("5"), Decimal("10"))],
+        resume_boundary=Decimal(5),
+        new_windows=[(Decimal(5), Decimal(10))],
         reason="test revised model and sampling",
         overrides={"model": "qwen3-vl:8b-instruct", "sample_rate": 8},
     )

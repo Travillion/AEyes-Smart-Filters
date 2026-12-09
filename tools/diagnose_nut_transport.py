@@ -11,12 +11,12 @@ its temporary NUT file in the operating system's temporary directory.
 from __future__ import annotations
 
 import argparse
-from fractions import Fraction
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 

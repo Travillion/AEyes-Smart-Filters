@@ -5,7 +5,7 @@ import os
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from time import perf_counter
@@ -23,14 +23,14 @@ from aeyes.analysis.iterative import INITIAL_IMAGE_BUDGET
 from aeyes.analysis.iterative_pipeline import IterativePipelineResult
 from aeyes.analysis.iterative_protocol import AdditionalFrameProvider, IterativeAnalyzer
 from aeyes.analysis.movie_run_manifest import (
+    append_movie_run_configuration_revision,
     create_movie_run_manifest,
+    fail_movie_window_attempt,
     finish_movie_run_manifest,
     mark_movie_window_completed,
-    start_movie_window_attempt,
-    fail_movie_window_attempt,
-    append_movie_run_configuration_revision,
     movie_run_resume_boundary,
     read_movie_run_manifest,
+    start_movie_window_attempt,
 )
 from aeyes.analysis.selective_transfer import (
     DEFAULT_MAX_INITIAL_IMAGES_PER_BATCH,
@@ -123,7 +123,7 @@ def analyze_movie_pass1(
     progress_callback: ProgressCallback | None = None,
 ) -> MovieAnalysisResult:
     """Run Pass 1 and maintain a durable movie-level manifest as windows finish."""
-    run_started_at = datetime.now(timezone.utc).isoformat()
+    run_started_at = datetime.now(UTC).isoformat()
     run_started_clock = perf_counter()
     source = Path(media_path).expanduser().resolve()
     media = probe_media(source, ffprobe_path=config.ffprobe_path)
@@ -374,7 +374,7 @@ def analyze_movie_pass1(
             on_attempt_failure=on_attempt_failure,
         )
         window_processing_seconds = perf_counter() - window_processing_started
-        analysis_finished_at = datetime.now(timezone.utc).isoformat()
+        analysis_finished_at = datetime.now(UTC).isoformat()
         total_elapsed_seconds = perf_counter() - run_started_clock
         result = MovieAnalysisResult(
             media=media,

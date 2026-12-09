@@ -4,8 +4,8 @@ from fractions import Fraction
 from types import SimpleNamespace
 
 import numpy as np
-from PIL import Image
 import pytest
+from PIL import Image
 
 from aeyes.analysis.artifacts import (
     FrameObservation,

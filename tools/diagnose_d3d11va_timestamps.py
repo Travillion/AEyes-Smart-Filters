@@ -15,20 +15,19 @@ report are retained under artifacts/d3d11va-diagnostics by default.
 from __future__ import annotations
 
 import argparse
-from decimal import Decimal, InvalidOperation
 import json
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 
 import av
 
 from aeyes.video.probe import probe_media
 from aeyes.video.sampler import _normalization_filter, _timeline_origin
-
 
 _SHOWINFO = re.compile(
     r"\bn:\s*(?P<n>\d+)\s+pts:\s*(?P<pts>-?\d+|NOPTS)"

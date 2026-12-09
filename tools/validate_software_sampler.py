@@ -6,9 +6,9 @@ Example:
 from __future__ import annotations
 
 import argparse
+import json
 from decimal import Decimal
 from fractions import Fraction
-import json
 from pathlib import Path
 
 import av

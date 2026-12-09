@@ -1,6 +1,6 @@
-from decimal import Decimal
-from dataclasses import replace
 import json
+from dataclasses import replace
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -32,7 +32,7 @@ def _processing():
     )
 
 
-def _media(path, duration=Decimal("30")):
+def _media(path, duration=Decimal(30)):
     return MediaInfo(
         path=path,
         duration=duration,
@@ -173,7 +173,7 @@ def test_movie_orchestrator_defaults_to_full_movie_range(tmp_path, monkeypatch):
     sampled_path, schedule, decoder = captured["metadata_sampler"]
     assert sampled_path == source.resolve()
     assert schedule.time_range.start == Decimal(0)
-    assert schedule.time_range.end == Decimal("30")
+    assert schedule.time_range.end == Decimal(30)
     assert len(schedule.targets) == 180
     assert decoder == "d3d11va"
     selective_path, metadata_windows, selective_decoder, image_budget, batch_limit = (
@@ -185,12 +185,12 @@ def test_movie_orchestrator_defaults_to_full_movie_range(tmp_path, monkeypatch):
     assert image_budget == 12
     assert batch_limit == 32
     _, duration, window_seconds, overlap_seconds, bounds = captured["windows"]
-    assert duration == Decimal("30")
-    assert window_seconds == Decimal("15")
-    assert overlap_seconds == Decimal("3")
-    assert bounds == {"start_seconds": Decimal(0), "end_seconds": Decimal("30")}
+    assert duration == Decimal(30)
+    assert window_seconds == Decimal(15)
+    assert overlap_seconds == Decimal(3)
+    assert bounds == {"start_seconds": Decimal(0), "end_seconds": Decimal(30)}
     assert result.analysis_range.start == Decimal(0)
-    assert result.analysis_range.end == Decimal("30")
+    assert result.analysis_range.end == Decimal(30)
     assert result.completed_window_count == 3
     manifest = json.loads(
         (result.output_directory / "run-manifest.json").read_text(encoding="utf-8")
@@ -223,15 +223,15 @@ def test_movie_orchestrator_defaults_to_full_movie_range(tmp_path, monkeypatch):
     ("range_end", "expected_ranges"),
     [
         (
-            Decimal("87"),
-            [(Decimal("60"), Decimal("75")), (Decimal("72"), Decimal("87"))],
+            Decimal(87),
+            [(Decimal(60), Decimal(75)), (Decimal(72), Decimal(87))],
         ),
         (
-            Decimal("88"),
+            Decimal(88),
             [
-                (Decimal("60"), Decimal("75")),
-                (Decimal("72"), Decimal("87")),
-                (Decimal("84"), Decimal("88")),
+                (Decimal(60), Decimal(75)),
+                (Decimal(72), Decimal(87)),
+                (Decimal(84), Decimal(88)),
             ],
         ),
     ],
@@ -241,7 +241,7 @@ def test_movie_orchestrator_manifest_matches_final_window_ownership(
 ):
     source = tmp_path / "movie.mkv"
     source.write_bytes(b"local movie placeholder")
-    media = _media(source, duration=Decimal("100"))
+    media = _media(source, duration=Decimal(100))
     captured = {}
     monkeypatch.setattr(
         "aeyes.analysis.movie_orchestrator.probe_media",
@@ -256,7 +256,7 @@ def test_movie_orchestrator_manifest_matches_final_window_ownership(
         object(),
         _config(
             tmp_path,
-            start_seconds=Decimal("60"),
+            start_seconds=Decimal(60),
             end_seconds=range_end,
         ),
         progress_callback=lambda *args: progress.append(args),
@@ -293,7 +293,7 @@ def test_movie_orchestrator_samples_only_selected_range_without_rebasing(
 ):
     source = tmp_path / "movie.mkv"
     source.write_bytes(b"local movie placeholder")
-    media = _media(source, duration=Decimal("7200"))
+    media = _media(source, duration=Decimal(7200))
     captured = {}
     monkeypatch.setattr(
         "aeyes.analysis.movie_orchestrator.probe_media",
@@ -308,25 +308,25 @@ def test_movie_orchestrator_samples_only_selected_range_without_rebasing(
         object(),
         _config(
             tmp_path,
-            start_seconds=Decimal("2380"),
-            end_seconds=Decimal("2410"),
+            start_seconds=Decimal(2380),
+            end_seconds=Decimal(2410),
         ),
         progress_callback=lambda *args: progress.append(args),
     )
 
     _, sampled_schedule, _ = captured["metadata_sampler"]
     assert (sampled_schedule.time_range.start, sampled_schedule.time_range.end) == (
-        Decimal("2380"), Decimal("2410")
+        Decimal(2380), Decimal(2410)
     )
     _, _, _, _, bounds = captured["windows"]
-    assert bounds == {"start_seconds": Decimal("2380"), "end_seconds": Decimal("2410")}
-    assert result.analysis_range.start == Decimal("2380")
-    assert result.analysis_range.end == Decimal("2410")
-    assert result.media.duration == Decimal("7200")
+    assert bounds == {"start_seconds": Decimal(2380), "end_seconds": Decimal(2410)}
+    assert result.analysis_range.start == Decimal(2380)
+    assert result.analysis_range.end == Decimal(2410)
+    assert result.media.duration == Decimal(7200)
     assert progress == [
-        (1, 3, Decimal("2392"), Decimal("2410")),
-        (2, 3, Decimal("2404"), Decimal("2410")),
-        (3, 3, Decimal("2410"), Decimal("2410")),
+        (1, 3, Decimal(2392), Decimal(2410)),
+        (2, 3, Decimal(2404), Decimal(2410)),
+        (3, 3, Decimal(2410), Decimal(2410)),
     ]
 
 
@@ -335,11 +335,11 @@ def test_movie_orchestrator_samples_only_selected_range_without_rebasing(
     [
         {"sample_rate": 3},
         {"decoder": "cuda"},
-        {"window_seconds": Decimal("0")},
-        {"window_seconds": Decimal("15"), "overlap_seconds": Decimal("15")},
-        {"overlap_seconds": Decimal("-1")},
-        {"start_seconds": Decimal("-1")},
-        {"start_seconds": Decimal("10"), "end_seconds": Decimal("10")},
+        {"window_seconds": Decimal(0)},
+        {"window_seconds": Decimal(15), "overlap_seconds": Decimal(15)},
+        {"overlap_seconds": Decimal(-1)},
+        {"start_seconds": Decimal(-1)},
+        {"start_seconds": Decimal(10), "end_seconds": Decimal(10)},
     ],
 )
 def test_movie_config_rejects_invalid_sampling_window_and_range_settings(
@@ -352,9 +352,9 @@ def test_movie_config_rejects_invalid_sampling_window_and_range_settings(
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        ({"start_seconds": Decimal("30")}, "before the end of the movie"),
-        ({"start_seconds": Decimal("20"), "end_seconds": Decimal("31")}, "cannot exceed"),
-        ({"start_seconds": Decimal("20"), "end_seconds": Decimal("19")}, "greater than"),
+        ({"start_seconds": Decimal(30)}, "before the end of the movie"),
+        ({"start_seconds": Decimal(20), "end_seconds": Decimal(31)}, "cannot exceed"),
+        ({"start_seconds": Decimal(20), "end_seconds": Decimal(19)}, "greater than"),
     ],
 )
 def test_movie_orchestrator_rejects_range_outside_movie(
@@ -423,7 +423,7 @@ def test_movie_orchestrator_preserves_completed_windows_when_later_window_fails(
             movie=artifact_config.movie,
             window_index=0,
             start_seconds=Decimal(0),
-            end_seconds=Decimal("15"),
+            end_seconds=Decimal(15),
             processing=artifact_config.processing,
             interactions=(),
             observations=(),
@@ -589,7 +589,7 @@ def test_software_decoder_keeps_the_existing_single_pass_sampling_path(
 
     sampled_path, time_range, sample_rate, decoder = captured["sampler"]
     assert sampled_path == source.resolve()
-    assert (time_range.start, time_range.end) == (Decimal(0), Decimal("30"))
+    assert (time_range.start, time_range.end) == (Decimal(0), Decimal(30))
     assert sample_rate == 6
     assert decoder == "software"
     assert "metadata_sampler" not in captured
@@ -613,8 +613,8 @@ def test_movie_orchestrator_resume_skips_completed_windows(tmp_path, monkeypatch
             run_id=artifact_config.run_id,
             movie=artifact_config.movie,
             window_index=0,
-            start_seconds=Decimal("0"),
-            end_seconds=Decimal("15"),
+            start_seconds=Decimal(0),
+            end_seconds=Decimal(15),
             processing=artifact_config.processing,
             interactions=(),
             observations=(),
@@ -637,8 +637,8 @@ def test_movie_orchestrator_resume_skips_completed_windows(tmp_path, monkeypatch
         analyze_movie_pass1(source, object(), object(), config)
 
     generated_windows = [
-        AnalysisWindow(index=0, time_range=TimeRange(Decimal("12"), Decimal("22")), frames=()),
-        AnalysisWindow(index=1, time_range=TimeRange(Decimal("20"), Decimal("30")), frames=()),
+        AnalysisWindow(index=0, time_range=TimeRange(Decimal(12), Decimal(22)), frames=()),
+        AnalysisWindow(index=1, time_range=TimeRange(Decimal(20), Decimal(30)), frames=()),
     ]
     monkeypatch.setattr(
         "aeyes.analysis.movie_orchestrator.iter_analysis_windows",
@@ -683,8 +683,8 @@ def test_movie_orchestrator_resume_skips_completed_windows(tmp_path, monkeypatch
             resume=True,
             sample_rate=4,
             decoder="software",
-            window_seconds=Decimal("10"),
-            overlap_seconds=Decimal("2"),
+            window_seconds=Decimal(10),
+            overlap_seconds=Decimal(2),
             processing=replace(_processing(), model_id="qwen3-vl:8b-instruct"),
         )
     )
@@ -692,7 +692,7 @@ def test_movie_orchestrator_resume_skips_completed_windows(tmp_path, monkeypatch
     assert captured["indexes"] == [3, 4]
     sampled_path, sampled_range, sampled_rate, sampled_decoder = initial_capture["sampler"]
     assert sampled_path == source.resolve()
-    assert (sampled_range.start, sampled_range.end) == (Decimal("12"), Decimal("30"))
+    assert (sampled_range.start, sampled_range.end) == (Decimal(12), Decimal(30))
     assert sampled_rate == 4
     assert sampled_decoder == "software"
     assert resumed.completed_window_count == 3

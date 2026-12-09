@@ -4,11 +4,11 @@ from decimal import Decimal
 from fractions import Fraction
 
 import av
-
 import pytest
 
 from aeyes.analysis.sampling_plan import plan_initial_frame_transfer
 from aeyes.analysis.windows import iter_analysis_windows
+from aeyes.video.normalization import FrameNormalizer
 from aeyes.video.sampler import (
     SUPPORTED_SAMPLE_RATES,
     _d3d11va_decoder_options,
@@ -20,7 +20,6 @@ from aeyes.video.sampler import (
     iter_scheduled_frame_metadata,
     iter_scheduled_frames,
 )
-from aeyes.video.normalization import FrameNormalizer
 from aeyes.video.sampling import ExplicitTimestampPolicy, UniformFpsPolicy
 from aeyes.video.timestamps import TimeRange
 
@@ -161,8 +160,8 @@ def test_d3d11va_filter_normalizes_hdr_and_removes_metadata():
     filters = _normalization_filter(
         "yuv420p10le",
         True,
-        Decimal("10"),
-        Decimal("12"),
+        Decimal(10),
+        Decimal(12),
         2,
     )
 
@@ -180,8 +179,8 @@ def test_d3d11va_filter_converts_sdr_without_tone_mapping():
     filters = _normalization_filter(
         "yuv420p",
         False,
-        Decimal("0"),
-        Decimal("5"),
+        Decimal(0),
+        Decimal(5),
         4,
     )
 
@@ -244,7 +243,7 @@ def test_exact_timestamp_sampling_rejects_non_increasing_targets():
         list(
             iter_frames_at_timestamps(
                 "unused.mp4",
-                [Decimal("1"), Decimal("1")],
+                [Decimal(1), Decimal(1)],
             )
         )
 
@@ -256,7 +255,7 @@ def test_exact_timestamp_sampling_rejects_hardware_decoder():
         list(
             iter_frames_at_timestamps(
                 "unused.mp4",
-                [Decimal("1")],
+                [Decimal(1)],
                 decoder="d3d11va",
             )
         )
@@ -268,7 +267,7 @@ def test_exact_timestamp_sampling_rejects_hardware_decoder():
 def test_explicit_schedule_is_consumed_by_software_sampler(sample_video):
     schedule = ExplicitTimestampPolicy(
         (Decimal("1.1"), Decimal("1.7"), Decimal("2.35"))
-    ).build_schedule(TimeRange(Decimal("1"), Decimal("3")))
+    ).build_schedule(TimeRange(Decimal(1), Decimal(3)))
 
     frames = list(
         iter_scheduled_frames(sample_video, schedule, decoder="software")
@@ -287,7 +286,7 @@ def test_explicit_schedule_is_consumed_by_software_sampler(sample_video):
 def test_d3d11va_filter_maps_explicit_schedule_targets_in_order():
     schedule = ExplicitTimestampPolicy(
         (Decimal("1.1"), Decimal("4.25"), Decimal("8.753"))
-    ).build_schedule(TimeRange(Decimal("1"), Decimal("9")))
+    ).build_schedule(TimeRange(Decimal(1), Decimal(9)))
 
     filters = _normalization_filter_for_schedule(
         "yuv420p", False, schedule, Decimal("0.5")
@@ -305,8 +304,8 @@ def test_d3d11va_filter_maps_explicit_schedule_targets_in_order():
 def test_explicit_schedule_ffmpeg_expression_matches_software_pts(sample_video, tmp_path):
     schedule = ExplicitTimestampPolicy(
         (Decimal("1.1"), Decimal("1.7"), Decimal("2.35"))
-    ).build_schedule(TimeRange(Decimal("1"), Decimal("3")))
-    selection = _schedule_selection_expression(schedule, Decimal("0"))
+    ).build_schedule(TimeRange(Decimal(1), Decimal(3)))
+    selection = _schedule_selection_expression(schedule, Decimal(0))
     output = tmp_path / "selected_frames.nut"
     ffmpeg = shutil.which("ffmpeg")
     assert ffmpeg is not None
@@ -353,13 +352,13 @@ def test_explicit_schedule_ffmpeg_expression_matches_software_pts(sample_video, 
 
 def test_large_explicit_schedule_expression_parses_in_ffmpeg(sample_video):
     timestamps = tuple(
-        Decimal("1") + Decimal(index) / Decimal("100")
+        Decimal(1) + Decimal(index) / Decimal(100)
         for index in range(103)
     )
     schedule = ExplicitTimestampPolicy(timestamps).build_schedule(
-        TimeRange(Decimal("1"), Decimal("3"))
+        TimeRange(Decimal(1), Decimal(3))
     )
-    selection = _schedule_selection_expression(schedule, Decimal("0"))
+    selection = _schedule_selection_expression(schedule, Decimal(0))
     ffmpeg = shutil.which("ffmpeg")
     assert ffmpeg is not None
 
@@ -388,11 +387,11 @@ def test_large_explicit_schedule_expression_parses_in_ffmpeg(sample_video):
 def test_d3d11va_filter_bounds_large_irregular_schedules():
     schedule = ExplicitTimestampPolicy(
         tuple(Decimal("0.01") * index for index in range(1, 130))
-    ).build_schedule(TimeRange(Decimal("0"), Decimal("2")))
+    ).build_schedule(TimeRange(Decimal(0), Decimal(2)))
 
     with pytest.raises(ValueError, match="limited to 128 timestamps"):
         _normalization_filter_for_schedule(
-            "yuv420p", False, schedule, Decimal("0")
+            "yuv420p", False, schedule, Decimal(0)
         )
 
 
@@ -400,7 +399,7 @@ def test_software_sampling_uses_shared_ffmpeg_normalization(sample_video):
     frames = list(
         iter_sampled_frames(
             sample_video,
-            TimeRange(Decimal("1"), Decimal("2")),
+            TimeRange(Decimal(1), Decimal(2)),
             sample_rate=2,
             decoder="software",
         )
@@ -514,7 +513,7 @@ def test_metadata_prepass_matches_software_sampling_without_normalization(
 
 
 def test_metadata_prepass_feeds_exact_window_transfer_plan(sample_video):
-    time_range = TimeRange(Decimal("0"), Decimal("5"))
+    time_range = TimeRange(Decimal(0), Decimal(5))
     schedule = UniformFpsPolicy(6).build_schedule(time_range)
     metadata = tuple(
         iter_scheduled_frame_metadata(
@@ -524,9 +523,9 @@ def test_metadata_prepass_feeds_exact_window_transfer_plan(sample_video):
     windows = tuple(
         iter_analysis_windows(
             metadata,
-            movie_duration=Decimal("5"),
-            window_seconds=Decimal("3"),
-            overlap_seconds=Decimal("1"),
+            movie_duration=Decimal(5),
+            window_seconds=Decimal(3),
+            overlap_seconds=Decimal(1),
         )
     )
 
@@ -555,7 +554,7 @@ def test_scheduled_metadata_dispatches_to_d3d11va_without_image_sampling(
     media.write_bytes(b"fixture")
     schedule = ExplicitTimestampPolicy(
         (Decimal("1.1"),)
-    ).build_schedule(TimeRange(Decimal("1"), Decimal("2")))
+    ).build_schedule(TimeRange(Decimal(1), Decimal(2)))
     expected = SampledFrameMetadata(
         index=0,
         requested_timestamp=Decimal("1.1"),
@@ -588,7 +587,7 @@ def test_d3d11va_metadata_requires_complete_schedule():
 
     schedule = ExplicitTimestampPolicy(
         (Decimal("1.1"), Decimal("1.7"))
-    ).build_schedule(TimeRange(Decimal("1"), Decimal("2")))
+    ).build_schedule(TimeRange(Decimal(1), Decimal(2)))
     stderr = (
         "config in time_base: 1/1000, frame_rate: 24/1\n"
         "showinfo n: 0 pts: 1600 pts_time:1.6 s: 640x360\n"
@@ -603,7 +602,7 @@ def test_d3d11va_metadata_preserves_origin_and_validates_selected_timestamps():
 
     schedule = ExplicitTimestampPolicy(
         (Decimal("1.1"), Decimal("1.7"))
-    ).build_schedule(TimeRange(Decimal("1"), Decimal("2")))
+    ).build_schedule(TimeRange(Decimal(1), Decimal(2)))
     stderr = (
         "config in time_base: 1/1000, frame_rate: 24/1\n"
         "showinfo n: 0 pts: 1600 pts_time:1.6 s: 640x360\n"
@@ -639,7 +638,7 @@ def test_d3d11va_metadata_rejects_invalid_timestamp_sequence(pts_values, message
         else (Decimal("1.1"), Decimal("1.7"))
     )
     schedule = ExplicitTimestampPolicy(targets).build_schedule(
-        TimeRange(Decimal("1"), Decimal("2"))
+        TimeRange(Decimal(1), Decimal(2))
     )
     stderr = (
         "config in time_base: 1/1000, frame_rate: 24/1\n"
@@ -655,7 +654,7 @@ def test_software_sampler_rejects_schedule_past_end_of_media(sample_video):
     from aeyes.video.sampler import MediaSamplingError
 
     schedule = UniformFpsPolicy(2).build_schedule(
-        TimeRange(Decimal("4"), Decimal("6"))
+        TimeRange(Decimal(4), Decimal(6))
     )
 
     with pytest.raises(

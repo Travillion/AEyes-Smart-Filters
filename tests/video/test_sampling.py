@@ -42,7 +42,7 @@ def test_uniform_fps_policy_rejects_unsupported_rates():
 
 
 def test_explicit_timestamp_policy_accepts_irregular_timestamps():
-    time_range = TimeRange(Decimal("10"), Decimal("20"))
+    time_range = TimeRange(Decimal(10), Decimal(20))
     policy = ExplicitTimestampPolicy((Decimal("10.1"), Decimal("11.75"), Decimal("18.003")))
 
     schedule = policy.build_schedule(time_range)
@@ -56,10 +56,10 @@ def test_explicit_timestamp_policy_accepts_irregular_timestamps():
 @pytest.mark.parametrize(
     "timestamps",
     (
-        (Decimal("11"), Decimal("11")),
-        (Decimal("12"), Decimal("11")),
-        (Decimal("9"),),
-        (Decimal("20"),),
+        (Decimal(11), Decimal(11)),
+        (Decimal(12), Decimal(11)),
+        (Decimal(9),),
+        (Decimal(20),),
         (Decimal("NaN"),),
         (11,),
     ),
@@ -68,11 +68,11 @@ def test_explicit_timestamp_policy_rejects_invalid_requests(timestamps):
     policy = ExplicitTimestampPolicy(timestamps)
 
     with pytest.raises(ValueError):
-        policy.build_schedule(TimeRange(Decimal("10"), Decimal("20")))
+        policy.build_schedule(TimeRange(Decimal(10), Decimal(20)))
 
 
 def test_sampling_schedule_rejects_empty_or_non_monotonic_targets():
-    time_range = TimeRange(Decimal("0"), Decimal("5"))
+    time_range = TimeRange(Decimal(0), Decimal(5))
 
     with pytest.raises(ValueError, match="at least one"):
         SamplingSchedule(time_range, (), "test")

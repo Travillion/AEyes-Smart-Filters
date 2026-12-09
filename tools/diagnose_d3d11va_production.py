@@ -23,12 +23,11 @@ The Deja Vu case exercises the unmodified production default. It does not add
 from __future__ import annotations
 
 import argparse
+import json
+import traceback
 from decimal import Decimal
 from fractions import Fraction
-import json
 from pathlib import Path
-import sys
-import traceback
 
 import av
 
@@ -36,12 +35,11 @@ from aeyes.video.probe import probe_media
 from aeyes.video.sampler import iter_sampled_frames
 from aeyes.video.timestamps import TimeRange
 
-
 CASES = {
     "deja-vu": {
         "media": r"E:\Movies\Deja Vu\Deja Vu.mkv",
         "start": Decimal("2379.0505"),
-        "duration": Decimal("15"),
+        "duration": Decimal(15),
         "sample_rate": 6,
         "expected_codec_family": "VC-1",
         "expected_dynamic_range": "SDR",
@@ -49,7 +47,7 @@ CASES = {
     "jaws": {
         "media": r"E:\Movies\Jaws\Jaws.mkv",
         "start": Decimal("166.007"),
-        "duration": Decimal("15"),
+        "duration": Decimal(15),
         "sample_rate": 6,
         "expected_codec_family": "HEVC",
         "expected_dynamic_range": "Dolby Vision (HDR)",
@@ -57,7 +55,7 @@ CASES = {
     "ant-man": {
         "media": r"E:\Movies\Ant-Man\Marvel's Ant-Man - Lossless.mkv",
         "start": Decimal("166.007"),
-        "duration": Decimal("15"),
+        "duration": Decimal(15),
         "sample_rate": 6,
         "expected_codec_family": "H.264/AVC",
         "expected_dynamic_range": "SDR",
@@ -65,7 +63,7 @@ CASES = {
     "dunkirk": {
         "media": r"E:\Movies\Dunkirk\Dunkirk.mkv",
         "start": Decimal("166.007"),
-        "duration": Decimal("15"),
+        "duration": Decimal(15),
         "sample_rate": 6,
         "expected_codec_family": "HEVC (verify from probe)",
         "expected_dynamic_range": "HDR10",

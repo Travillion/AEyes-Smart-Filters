@@ -39,9 +39,9 @@ def test_windows_cover_movie_with_configured_overlap():
         (Decimal(24), Decimal(30)),
     ]
     assert [[frame.timestamp for frame in window.frames] for window in windows] == [
-        [Decimal("0"), Decimal("3"), Decimal("6"), Decimal("9"), Decimal("12")],
-        [Decimal("12"), Decimal("15"), Decimal("18"), Decimal("21"), Decimal("24")],
-        [Decimal("24"), Decimal("27")],
+        [Decimal(0), Decimal(3), Decimal(6), Decimal(9), Decimal(12)],
+        [Decimal(12), Decimal(15), Decimal(18), Decimal(21), Decimal(24)],
+        [Decimal(24), Decimal(27)],
     ]
 
 
@@ -50,14 +50,14 @@ def test_windows_cover_movie_with_configured_overlap():
     [
         (
             "87",
-            [(Decimal("60"), Decimal("75")), (Decimal("72"), Decimal("87"))],
+            [(Decimal(60), Decimal(75)), (Decimal(72), Decimal(87))],
         ),
         (
             "88",
             [
-                (Decimal("60"), Decimal("75")),
-                (Decimal("72"), Decimal("87")),
-                (Decimal("84"), Decimal("88")),
+                (Decimal(60), Decimal(75)),
+                (Decimal(72), Decimal(87)),
+                (Decimal(84), Decimal(88)),
             ],
         ),
     ],
@@ -94,14 +94,14 @@ def test_selected_range_windows_keep_original_movie_timestamps():
     )
 
     assert [(window.start, window.end) for window in windows] == [
-        (Decimal("2400"), Decimal("2415")),
-        (Decimal("2412"), Decimal("2427")),
-        (Decimal("2424"), Decimal("2430")),
+        (Decimal(2400), Decimal(2415)),
+        (Decimal(2412), Decimal(2427)),
+        (Decimal(2424), Decimal(2430)),
     ]
     assert [[frame.timestamp for frame in window.frames] for window in windows] == [
-        [Decimal("2400"), Decimal("2403"), Decimal("2406"), Decimal("2409"), Decimal("2412")],
-        [Decimal("2412"), Decimal("2415"), Decimal("2418"), Decimal("2421"), Decimal("2424")],
-        [Decimal("2424"), Decimal("2427")],
+        [Decimal(2400), Decimal(2403), Decimal(2406), Decimal(2409), Decimal(2412)],
+        [Decimal(2412), Decimal(2415), Decimal(2418), Decimal(2421), Decimal(2424)],
+        [Decimal(2424), Decimal(2427)],
     ]
 
 
@@ -158,9 +158,9 @@ def test_frames_at_window_end_are_excluded_from_that_window():
         )
     )
 
-    assert [frame.timestamp for frame in windows[0].frames] == [Decimal("0")]
-    assert [frame.timestamp for frame in windows[1].frames] == [Decimal("15")]
-    assert [frame.timestamp for frame in windows[2].frames] == [Decimal("27")]
+    assert [frame.timestamp for frame in windows[0].frames] == [Decimal(0)]
+    assert [frame.timestamp for frame in windows[1].frames] == [Decimal(15)]
+    assert [frame.timestamp for frame in windows[2].frames] == [Decimal(27)]
 
 
 @pytest.mark.parametrize(

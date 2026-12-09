@@ -12,12 +12,12 @@ path uses the same batch helper as the production D3D11VA Pass 1 orchestrator.
 from __future__ import annotations
 
 import argparse
-from decimal import Decimal
 import json
-from pathlib import Path
 import platform
 import time
 import traceback
+from decimal import Decimal
+from pathlib import Path
 
 from aeyes.analysis.sampling_plan import (
     FrameKey,
@@ -47,10 +47,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("media", type=Path, help="Local SDR or HDR movie file")
     parser.add_argument("--start", type=Decimal, default=Decimal("166.007"))
-    parser.add_argument("--duration", type=Decimal, default=Decimal("15"))
+    parser.add_argument("--duration", type=Decimal, default=Decimal(15))
     parser.add_argument("--sample-rate", type=int, choices=(2, 4, 6, 12), default=6)
-    parser.add_argument("--window-seconds", type=Decimal, default=Decimal("15"))
-    parser.add_argument("--overlap-seconds", type=Decimal, default=Decimal("3"))
+    parser.add_argument("--window-seconds", type=Decimal, default=Decimal(15))
+    parser.add_argument("--overlap-seconds", type=Decimal, default=Decimal(3))
     parser.add_argument("--image-budget", type=int, default=12)
     parser.add_argument(
         "--max-initial-images-per-batch",

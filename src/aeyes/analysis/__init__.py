@@ -4,20 +4,12 @@ from aeyes.analysis.iterative import (
     INITIAL_IMAGE_BUDGET,
     MAX_ADDITIONAL_ROUNDS,
     AnalysisDecision,
-    FrameFinding,
     DeferredObservation,
+    FrameFinding,
     FrameRequest,
     IterativeAnalysisResponse,
     UncertainCandidate,
     parse_iterative_analyzer_response,
-)
-from aeyes.analysis.models import EvidenceFrame, Finding
-from aeyes.analysis.ollama import LocalOllamaAnalyzer, LocalOllamaError
-from aeyes.analysis.ollama_iterative import LocalOllamaIterativeAnalyzer
-from aeyes.analysis.movie_orchestrator import (
-    MovieAnalysisConfig,
-    MovieAnalysisResult,
-    analyze_movie_pass1,
 )
 from aeyes.analysis.iterative_pipeline import (
     IterativePipelineResult,
@@ -29,6 +21,14 @@ from aeyes.analysis.iterative_protocol import (
     IterativeAnalysisContext,
     IterativeAnalyzer,
 )
+from aeyes.analysis.models import EvidenceFrame, Finding
+from aeyes.analysis.movie_orchestrator import (
+    MovieAnalysisConfig,
+    MovieAnalysisResult,
+    analyze_movie_pass1,
+)
+from aeyes.analysis.ollama import LocalOllamaAnalyzer, LocalOllamaError
+from aeyes.analysis.ollama_iterative import LocalOllamaIterativeAnalyzer
 from aeyes.analysis.pipeline import analyze_windows
 from aeyes.analysis.protocol import Analyzer
 from aeyes.analysis.response import AnalyzerResponseError, parse_analyzer_response
@@ -45,34 +45,34 @@ from aeyes.analysis.windows import (
 
 __all__ = [
     "ADDITIONAL_IMAGE_BUDGET",
-    "PyAVAdditionalFrameProvider",
+    "INITIAL_IMAGE_BUDGET",
+    "MAX_ADDITIONAL_ROUNDS",
+    "TAXONOMY_ID",
+    "TAXONOMY_VERSION",
     "AdditionalFrameProvider",
     "AnalysisDecision",
     "AnalysisWindow",
-    "AnalyzerResponseError",
     "Analyzer",
+    "AnalyzerResponseError",
+    "DeferredObservation",
     "EvidenceFrame",
     "Finding",
-    "FrameRequest",
-    "FrameFinding",
-    "INITIAL_IMAGE_BUDGET",
-    "IterativeAnalysisResponse",
-    "IterativeAnalysisContext",
-    "IterativeAnalyzer",
-    "IterativePipelineResult",
-    "MAX_ADDITIONAL_ROUNDS",
-    "MovieAnalysisConfig",
-    "MovieAnalysisResult",
-    "DeferredObservation",
-    "UncertainCandidate",
-    "WindowAnalysisResult",
-    "LocalOllamaAnalyzer",
-    "LocalOllamaIterativeAnalyzer",
-    "LocalOllamaError",
     "FindingCategory",
     "FindingSubcategory",
-    "TAXONOMY_ID",
-    "TAXONOMY_VERSION",
+    "FrameFinding",
+    "FrameRequest",
+    "IterativeAnalysisContext",
+    "IterativeAnalysisResponse",
+    "IterativeAnalyzer",
+    "IterativePipelineResult",
+    "LocalOllamaAnalyzer",
+    "LocalOllamaError",
+    "LocalOllamaIterativeAnalyzer",
+    "MovieAnalysisConfig",
+    "MovieAnalysisResult",
+    "PyAVAdditionalFrameProvider",
+    "UncertainCandidate",
+    "WindowAnalysisResult",
     "analyze_movie_pass1",
     "analyze_windows",
     "analyze_windows_iteratively",

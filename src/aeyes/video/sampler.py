@@ -1,13 +1,13 @@
 from __future__ import annotations
 
+import shutil
+import subprocess
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
-import shutil
-import subprocess
-import tempfile
 
 import av
 import numpy as np

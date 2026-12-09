@@ -11,11 +11,11 @@ configured Intel D3D11VA adapter (vendor_id=0x8086), not NVIDIA NVDEC.
 from __future__ import annotations
 
 import argparse
-from decimal import Decimal
 import json
-from pathlib import Path
 import platform
 import time
+from decimal import Decimal
+from pathlib import Path
 
 from aeyes.video.d3d11va_metadata import iter_d3d11va_scheduled_frame_metadata
 from aeyes.video.sampler import iter_scheduled_frame_metadata, iter_scheduled_frames
@@ -37,7 +37,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("media", type=Path, help="Local SDR or HDR test clip")
     parser.add_argument("--start", type=Decimal, default=Decimal("166.007"))
-    parser.add_argument("--duration", type=Decimal, default=Decimal("15"))
+    parser.add_argument("--duration", type=Decimal, default=Decimal(15))
     parser.add_argument("--sample-rate", type=int, choices=(2, 4, 6, 12), default=6)
     parser.add_argument(
         "--output",
