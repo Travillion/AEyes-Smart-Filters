@@ -109,6 +109,8 @@ class SelectionSchedule:
             raise TypeError("Selection schedule rate must be a SelectionRate.")
         start = self.time_range.start
         end = self.time_range.end
+        if not isinstance(start, Decimal) or not isinstance(end, Decimal):
+            raise TypeError("Selection schedule range bounds must be Decimals.")
         if not start.is_finite() or not end.is_finite() or end <= start:
             raise ValueError("Selection schedule range must be finite and non-empty.")
         origin = _as_fraction(self.origin_seconds)
@@ -177,10 +179,19 @@ class SelectionSchedule:
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> SelectionSchedule:
-        if not isinstance(value, dict):
-            raise TypeError("Serialized selection schedule must be an object.")
-        version = value.get("algorithm_version")
-        if isinstance(version, bool) or version != SELECTION_SCHEDULE_ALGORITHM_VERSION:
+        if not isinstance(value, dict) or set(value) != {
+            "algorithm_version",
+            "rate",
+            "origin",
+            "time_range",
+        }:
+            raise ValueError("Serialized selection schedule is invalid.")
+        version = value["algorithm_version"]
+        if (
+            isinstance(version, bool)
+            or not isinstance(version, int)
+            or version != SELECTION_SCHEDULE_ALGORITHM_VERSION
+        ):
             raise ValueError("Unsupported selection schedule algorithm version.")
         try:
             rate = SelectionRate.from_dict(value["rate"])
@@ -232,6 +243,7 @@ class WindowPlanConfig:
             raise ValueError("Window overlap must be non-negative and less than window duration.")
         if (
             isinstance(self.algorithm_version, bool)
+            or not isinstance(self.algorithm_version, int)
             or self.algorithm_version != SELECTION_WINDOW_PLAN_ALGORITHM_VERSION
         ):
             raise ValueError("Unsupported window-plan algorithm version.")
@@ -291,6 +303,10 @@ class PlannedSelectionWindow:
             or self.primary_range.end <= self.primary_range.start
         ):
             raise ValueError("Primary ownership must be non-empty and inside the analysis window.")
+        if not isinstance(self.selection_indices, tuple) or not isinstance(
+            self.target_timestamps, tuple
+        ):
+            raise TypeError("Window selections and timestamps must be immutable tuples.")
         if len(self.selection_indices) != len(self.target_timestamps):
             raise ValueError("Selection indexes and target timestamps must align.")
         if any(
@@ -326,6 +342,8 @@ class SelectionWindowPlan:
             raise TypeError("Window plan schedule must be a SelectionSchedule.")
         if not isinstance(self.config, WindowPlanConfig):
             raise TypeError("Window plan config must be a WindowPlanConfig.")
+        if not isinstance(self.windows, tuple):
+            raise TypeError("Window plan windows must be an immutable tuple.")
         if not self.windows:
             raise ValueError("Window plan must contain at least one window.")
 
@@ -402,7 +420,11 @@ class SelectionWindowPlan:
         }:
             raise ValueError("Serialized selection window plan is invalid.")
         version = value["algorithm_version"]
-        if isinstance(version, bool) or version != SELECTION_WINDOW_PLAN_ALGORITHM_VERSION:
+        if (
+            isinstance(version, bool)
+            or not isinstance(version, int)
+            or version != SELECTION_WINDOW_PLAN_ALGORITHM_VERSION
+        ):
             raise ValueError("Unsupported selection window plan algorithm version.")
         schedule = SelectionSchedule.from_dict(value["schedule"])
         config = WindowPlanConfig.from_dict(value["config"])
