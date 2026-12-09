@@ -168,10 +168,7 @@ class Pass1V3WindowProcessor:
                 raise ValueError(
                     "Window decoder returned a frame for an unexpected requested timestamp."
                 )
-            if (
-                frame.timestamp < requested
-                or frame.timestamp >= planned_window.analysis_range.end
-            ):
+            if frame.timestamp >= planned_window.analysis_range.end:
                 raise ValueError(
                     "Window decoder returned an actual timestamp outside its requested range."
                 )
@@ -192,16 +189,9 @@ class Pass1V3WindowProcessor:
             frames=frames,
         )
         if not any(frame.timestamp < planned_window.primary_range.end for frame in frames):
-            return Pass1V3WindowProcessResult(
-                window_index=artifact_index,
-                status="skipped_no_targets",
-                analysis_window=analysis_window,
-                artifact=None,
-                artifact_path=None,
-                reason=(
-                    "No decoded source frames fall inside the primary ownership region; "
-                    "the successor window owns the selected content."
-                ),
+            raise ValueError(
+                "The planned primary region had scheduled targets, but none of the "
+                "decoded source frames fall inside its ownership boundary."
             )
 
         analyzer_result = self.analyzer.analyze(
