@@ -1,0 +1,113 @@
+# Pass 1 v3 Window Processing Foundation
+
+## Scope
+
+This milestone establishes budget-driven planning and an isolated, single-window
+v3 processor. It does not replace the production v2 movie orchestrator. The v2
+runtime remains unchanged until v3 movie orchestration and end-to-end validation
+are complete.
+
+## Initial image budget and window sizing
+
+The initial model request is limited to 12 scheduled images. The four additional
+images remain reserved for a later follow-up request and do not increase the
+initial window size. The total initial-plus-follow-up allowance is therefore 16,
+but only 12 images are attached to the initial assessment.
+
+The default trailing-context policy is:
+
+- 20% of the primary ownership duration;
+- capped at 3 seconds;
+- counted against the same 12-image initial-request budget.
+
+For selection interval Δ and initial budget B=12, the planner chooses the
+largest primary duration P satisfying:
+
+    P + min(0.2P, 3) <= BΔ
+
+The analysis duration is the primary duration plus overlap. The exact global
+selection cadence remains anchored to the movie timeline and is never restarted
+at window boundaries.
+
+Selection timestamps remain rational values. The existing video timeline uses
+Decimal boundaries, so derived boundaries are conservatively rounded down to
+nanosecond precision. This can make a window fractionally shorter than its
+theoretical maximum, but cannot cause it to exceed the initial image budget.
+
+## Persisted plan
+
+The run manifest's configuration snapshot should include a
+selection_window_plan record produced by serialize_pass1_window_plan. The record stores:
+
+- the versioned selection schedule and window configuration;
+- the 12-image budget and overlap policy;
+- every planned window's analysis and primary ownership boundaries;
+- the global selection indexes and exact rational target timestamps assigned
+  to each primary region.
+
+restore_pass1_window_plan reconstructs the immutable plan from this record
+and validates the saved window records against the schedule and budget policy.
+It does not inspect or decode the movie. Each configuration revision should
+retain its own plan record so future mid-run setting changes can append a new
+immutable planning segment without rewriting completed work.
+
+The explicit window records are intentionally small metadata. No decoded image
+pixels are stored in the plan.
+
+## Single-window processing
+
+Pass1V3WindowProcessor owns one planned window lifecycle:
+
+1. Build a local extraction schedule from the saved global selection indexes.
+2. Decode only that window's analysis range.
+3. Restore global selection indexes on the decoded frames.
+4. Classify primary-owned frames and trailing context using the planned
+   ownership boundary.
+5. Submit the initial request to the v3 analyzer.
+6. Strictly validate the response and resolve frame IDs against that exact
+   request manifest.
+7. Persist the immutable v3 window artifact.
+
+A planned window with no primary target selections is skipped without model
+inference. The processor and current v3 analyzer adapter both enforce the 12-image
+initial-request budget. The four follow-up images are reserved for a separate
+request and are not attached to the initial window.
+
+The processor does not yet implement the independent malformed-response retry.
+Attempt-history persistence must be extended before that retry is added, so
+both raw responses and their validation diagnostics remain durable.
+
+## Resume performance
+
+The current v2 D3D11VA path performs a metadata-only pass over the full
+remaining analysis range before selective image transfer begins. That means
+inference cannot start until the prepass finishes.
+
+The v3 window processor deliberately avoids that architecture. It extracts one
+planned window at a time. The decoder can seek to the window's start, produce
+its bounded set of images, and then hand the window to the model. On resume, the
+orchestrator can load the saved plan, reconcile completed artifacts, identify
+the next unfinished window, and start extraction there.
+
+This first implementation accepts repeated decoding of shared overlap frames
+between adjacent windows. Reusing cached overlap images or batching multiple
+windows is a later optimization, to be guided by local measurements. A durable
+cache of all sampled images is not part of this milestone.
+
+## Future-compatible planning
+
+The manifest should continue to treat configuration revisions as immutable
+planning segments. Each segment owns its own selection schedule, budget policy,
+window plan, and window records. This supports a future settings change at a
+safe ownership boundary without altering completed artifacts.
+
+The same plan/processor abstractions should eventually accept a scan scope
+containing multiple requested time ranges and optional category filters. Full
+movie scanning remains the primary workflow; targeted scans should reuse the
+same extraction, window processing, evidence validation, and artifact
+persistence rather than introduce a separate pipeline.
+
+For targeted scans, requested categories should guide what the model looks for,
+not restrict the artifact schema from representing other observations. The
+policy for retaining or suppressing out-of-scope observations can be decided
+when that feature is implemented.
