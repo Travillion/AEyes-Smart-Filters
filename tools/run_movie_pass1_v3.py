@@ -368,7 +368,9 @@ def main(argv: list[str] | None = None) -> int:
                     "analysis_range": existing_manifest.get("analysis_range"),
                     "selection_rate": str(rate),
                     "decoder": decoder,
-                    "planned_window_count": sum(bool(window.selection_indices) for window in plan.windows),
+                    "planned_window_count": sum(
+                        bool(window.selection_indices) for window in plan.windows
+                    ),
                     "completed_window_count": existing_manifest.get("completed_window_count", 0),
                     "failed_window_count": existing_manifest.get("failed_window_count", 0),
                     "windows_processed_this_invocation": 0,
