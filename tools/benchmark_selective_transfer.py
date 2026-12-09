@@ -237,7 +237,7 @@ def main() -> int:
                 for row in routed_keys
             ],
         })
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 -- persist unexpected benchmark failures.
         report.update({
             "status": "ERROR",
             "error_type": type(exc).__name__,
