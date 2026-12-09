@@ -11,7 +11,6 @@ from pathlib import Path
 
 from PIL import Image
 
-from aeyes.analysis.artifacts import MovieIdentity
 from aeyes.analysis.movie_run_manifest import read_movie_run_manifest
 from aeyes.analysis.pass1_artifacts_v3 import read_pass1_v3_window_artifact
 from aeyes.video.sampler import iter_frames_at_timestamps
@@ -150,7 +149,6 @@ def load_review_session_v3(
         evidence_key = hashlib.sha256(
             f"{window_index}".encode("utf-8")
         ).hexdigest()[:12]
-        evidence_directory = root / "review" / "evidence"
 
         for frame_assessment in artifact.frame_assessments:
             frame_id = frame_assessment["frame_id"]
