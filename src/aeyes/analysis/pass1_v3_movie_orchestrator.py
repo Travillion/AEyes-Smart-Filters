@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -251,7 +251,6 @@ def run_pass1_v3_movie(
                 )
                 raise
 
-            results.append(result)
             completed_indexes.add(manifest_index)
             if progress_callback is not None:
                 progress_callback(
@@ -260,6 +259,10 @@ def run_pass1_v3_movie(
                     manifest_index,
                     result,
                 )
+
+            # The callback may inspect the decoded frames, but movie-level
+            # results must not keep those full-resolution image arrays alive.
+            results.append(replace(result, analysis_window=None))
         finish_movie_run_manifest(manifest_path, status="completed")
     except Exception as exc:
         finish_movie_run_manifest(
