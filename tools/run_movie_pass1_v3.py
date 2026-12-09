@@ -340,6 +340,41 @@ def main(argv: list[str] | None = None) -> int:
             model = processing.model_id
             start, end = schedule.time_range.start, schedule.time_range.end
 
+        print("AEyes Smart Filters — Pass 1 v3")
+        print(f"Media: {media}")
+        print(f"Model: {model}")
+        print(f"Selection ratio (frames:seconds): {rate}")
+        print(f"Analysis window: {plan.window_seconds}s")
+        print(f"Overlap: {plan.overlap_seconds}s")
+        print(f"Primary ownership duration: {plan.config.stride_seconds}s")
+        print(f"Decoder: {decoder}")
+        print(f"Initial image budget: {budget.initial_image_budget}")
+        print(f"Requested range: {start}s to {end}s")
+        print(f"Run ID: {run_id}")
+        print(f"Artifacts: {output}")
+        print("Local-only processing; movie frames are not uploaded to a remote service.")
+
+        if args.resume:
+            existing_manifest = read_movie_run_manifest(output / "run-manifest.json")
+            if existing_manifest.get("status") == "completed":
+                summary = {
+                    "run_id": run_id,
+                    "status": "completed",
+                    "analysis_range": existing_manifest.get("analysis_range"),
+                    "selection_rate": str(rate),
+                    "decoder": decoder,
+                    "planned_window_count": len(plan.windows),
+                    "completed_window_count": existing_manifest.get("completed_window_count", 0),
+                    "failed_window_count": existing_manifest.get("failed_window_count", 0),
+                    "windows_processed_this_invocation": 0,
+                    "output_directory": str(output),
+                    "manifest_path": str(output / "run-manifest.json"),
+                }
+                print("This run is already complete; nothing to resume.")
+                print(json.dumps(summary, indent=2))
+                print(f"Run manifest: {output / 'run-manifest.json'}")
+                return 0
+
         analyzer = LocalOllamaPass1V3Analyzer(
             base_url=args.ollama_url,
             model=model,
@@ -359,17 +394,6 @@ def main(argv: list[str] | None = None) -> int:
             decoder=decoder,
             budget=budget,
         )
-
-        print("AEyes Smart Filters — Pass 1 v3")
-        print(f"Media: {media}")
-        print(f"Model: {model}")
-        print(f"Selection ratio (frames:seconds): {rate}")
-        print(f"Decoder: {decoder}")
-        print(f"Initial image budget: {budget.initial_image_budget}")
-        print(f"Requested range: {start}s to {end}s")
-        print(f"Run ID: {run_id}")
-        print(f"Artifacts: {output}")
-        print("Local-only processing; movie frames are not uploaded to a remote service.")
 
         result: Pass1V3MovieRunResult = run_pass1_v3_movie(
             processor=processor,
