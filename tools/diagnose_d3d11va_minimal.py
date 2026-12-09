@@ -107,7 +107,6 @@ def observed_filter(production_filter: str) -> str:
         raise RuntimeError("Could not locate download format stage.")
     download_format = remainder[:first_comma]
     remainder = remainder[first_comma + 1:]
-    marker = ","
     # The select expression is the first filter after format=<download format>.
     if not remainder.startswith("select="):
         raise RuntimeError("Unexpected production filter: select is not after hwdownload.")
@@ -366,7 +365,7 @@ def main() -> int:
             media, args.start, args.duration, args.sample_rate,
             output, args.ffmpeg, args.timeout, args.extra_hw_frames,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 -- report any top-level diagnostic failure.
         print(f"D3D11VA MINIMAL DIAGNOSTIC ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     print("\nMINIMAL D3D11VA DIAGNOSTIC COMPLETE — inspect report.json and ffmpeg.log.")
