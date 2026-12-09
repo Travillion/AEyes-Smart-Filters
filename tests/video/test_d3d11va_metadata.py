@@ -59,8 +59,10 @@ def test_parse_showinfo_metadata_applies_nonzero_timeline_origin():
     [
         ("", "time base"),
         (
-            "[Parsed_showinfo_1] config in time_base: 0/1000\n"
-            "[Parsed_showinfo_1] n: 0 pts: 1 pts_time:0.001 fmt:d3d11 sar:1/1 s:1x1",
+            (
+                "[Parsed_showinfo_1] config in time_base: 0/1000\n"
+                "[Parsed_showinfo_1] n: 0 pts: 1 pts_time:0.001 fmt:d3d11 sar:1/1 s:1x1"
+            ),
             "invalid time base",
         ),
     ],
