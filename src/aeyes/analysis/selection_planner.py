@@ -19,17 +19,9 @@ class SelectionRate:
     seconds: int
 
     def __post_init__(self) -> None:
-        if (
-            isinstance(self.frames, bool)
-            or not isinstance(self.frames, int)
-            or self.frames <= 0
-        ):
+        if isinstance(self.frames, bool) or not isinstance(self.frames, int) or self.frames <= 0:
             raise ValueError("Selection-rate frames must be a positive integer.")
-        if (
-            isinstance(self.seconds, bool)
-            or not isinstance(self.seconds, int)
-            or self.seconds <= 0
-        ):
+        if isinstance(self.seconds, bool) or not isinstance(self.seconds, int) or self.seconds <= 0:
             raise ValueError("Selection-rate seconds must be a positive integer.")
 
         divisor = gcd(self.frames, self.seconds)
@@ -56,9 +48,7 @@ class SelectionRate:
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> SelectionRate:
         if not isinstance(value, dict) or set(value) != {"frames", "seconds"}:
-            raise ValueError(
-                "Serialized selection rate must contain frames and seconds."
-            )
+            raise ValueError("Serialized selection rate must contain frames and seconds.")
         return cls(frames=value["frames"], seconds=value["seconds"])
 
 
@@ -115,10 +105,7 @@ class SelectionSchedule:
 
     @property
     def timestamps(self) -> tuple[Fraction, ...]:
-        return tuple(
-            self.timestamp_at(index)
-            for index in range(self.first_index, self.stop_index)
-        )
+        return tuple(self.timestamp_at(index) for index in range(self.first_index, self.stop_index))
 
     def timestamp_at(self, index: int) -> Fraction:
         if isinstance(index, bool) or not isinstance(index, int):
@@ -129,10 +116,7 @@ class SelectionSchedule:
         """Return global cadence indexes owned by a contained half-open range."""
         if not isinstance(time_range, TimeRange):
             raise TypeError("Selection subrange must be a TimeRange.")
-        if (
-            time_range.start < self.time_range.start
-            or time_range.end > self.time_range.end
-        ):
+        if time_range.start < self.time_range.start or time_range.end > self.time_range.end:
             raise ValueError("Selection subrange must be inside the schedule range.")
         first = self._first_index_in(time_range)
         stop = self._stop_index_in(time_range)
@@ -173,10 +157,10 @@ class SelectionSchedule:
         try:
             rate = SelectionRate.from_dict(value["rate"])
             origin_data = value["origin"]
-            if (
-                not isinstance(origin_data, dict)
-                or set(origin_data) != {"numerator", "denominator"}
-            ):
+            if not isinstance(origin_data, dict) or set(origin_data) != {
+                "numerator",
+                "denominator",
+            }:
                 raise ValueError("Serialized selection origin is invalid.")
             origin = Fraction(
                 origin_data["numerator"],
@@ -203,38 +187,23 @@ class PlannedSelectionWindow:
     target_timestamps: tuple[Fraction, ...]
 
     def __post_init__(self) -> None:
-        if (
-            isinstance(self.index, bool)
-            or not isinstance(self.index, int)
-            or self.index < 0
-        ):
+        if isinstance(self.index, bool) or not isinstance(self.index, int) or self.index < 0:
             raise ValueError("Planned window index must be a non-negative integer.")
         if self.primary_range.start != self.analysis_range.start:
-            raise ValueError(
-                "Primary ownership must begin at the analysis-window start."
-            )
+            raise ValueError("Primary ownership must begin at the analysis-window start.")
         if self.primary_range.end > self.analysis_range.end:
-            raise ValueError(
-                "Primary ownership cannot extend beyond the analysis window."
-            )
+            raise ValueError("Primary ownership cannot extend beyond the analysis window.")
         if len(self.selection_indices) != len(self.target_timestamps):
             raise ValueError("Selection indexes and target timestamps must align.")
         if any(
-            left >= right
-            for left, right in zip(self.selection_indices, self.selection_indices[1:])
+            left >= right for left, right in zip(self.selection_indices, self.selection_indices[1:])
         ):
             raise ValueError("Window selection indexes must be strictly increasing.")
         if any(
-            not (
-                Fraction(self.primary_range.start)
-                <= timestamp
-                < Fraction(self.primary_range.end)
-            )
+            not (Fraction(self.primary_range.start) <= timestamp < Fraction(self.primary_range.end))
             for timestamp in self.target_timestamps
         ):
-            raise ValueError(
-                "Window targets must belong to its half-open primary region."
-            )
+            raise ValueError("Window targets must belong to its half-open primary region.")
 
 
 @dataclass(frozen=True)
@@ -272,9 +241,7 @@ def plan_selection_windows(
     if window_size <= 0:
         raise ValueError("Window duration must be positive.")
     if overlap < 0 or overlap >= window_size:
-        raise ValueError(
-            "Window overlap must be non-negative and less than window duration."
-        )
+        raise ValueError("Window overlap must be non-negative and less than window duration.")
 
     stride = window_size - overlap
     range_start = schedule.time_range.start
