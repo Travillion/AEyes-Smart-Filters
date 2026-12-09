@@ -280,6 +280,11 @@ def _new_run_settings(
     return run_id, output, movie, processing, rate, budget, decoder, schedule, configuration
 
 
+def _display_seconds(value: Decimal) -> str:
+    """Format planner-derived Decimal durations without insignificant zeroes."""
+    return format(value.normalize(), "f")
+
+
 def _report_progress(
     completed: int,
     total: int,
@@ -344,9 +349,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Media: {media}")
         print(f"Model: {model}")
         print(f"Selection ratio (frames:seconds): {rate}")
-        print(f"Analysis window: {plan.window_seconds}s")
-        print(f"Overlap: {plan.overlap_seconds}s")
-        print(f"Primary ownership duration: {plan.config.stride_seconds}s")
+        print(f"Analysis window: {_display_seconds(plan.window_seconds)}s")
+        print(f"Overlap: {_display_seconds(plan.overlap_seconds)}s")
+        print(f"Primary ownership duration: {_display_seconds(plan.config.stride_seconds)}s")
         print(f"Decoder: {decoder}")
         print(f"Initial image budget: {budget.initial_image_budget}")
         print(f"Requested range: {start}s to {end}s")
