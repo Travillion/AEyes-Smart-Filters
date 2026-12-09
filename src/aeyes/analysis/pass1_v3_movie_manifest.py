@@ -50,11 +50,15 @@ def create_pass1_v3_movie_run_manifest(
     processing: ProcessingMetadata,
     plan: SelectionWindowPlan,
     configuration: dict[str, Any],
-    budget: Pass1WindowBudget = Pass1WindowBudget(),
+    budget: Pass1WindowBudget | None = None,
 ) -> Path:
     """Create a movie manifest containing the exact v3 plan and active window map."""
     if not isinstance(plan, SelectionWindowPlan):
         raise TypeError("plan must be a SelectionWindowPlan.")
+    if budget is None:
+        budget = Pass1WindowBudget()
+    elif not isinstance(budget, Pass1WindowBudget):
+        raise TypeError("budget must be a Pass1WindowBudget.")
     if not isinstance(configuration, dict):
         raise TypeError("configuration must be a dictionary.")
     if "selection_window_plan" in configuration or "manifest_window_plan_indices" in configuration:
@@ -130,7 +134,7 @@ def read_pass1_v3_movie_window_plan(
 
     manifest_windows = manifest.get("windows")
     if not isinstance(manifest_windows, list):
-        raise ValueError("Movie manifest windows must be a list.")
+        raise TypeError("Movie manifest windows must be a list.")
     revision_windows = [
         window
         for window in manifest_windows
