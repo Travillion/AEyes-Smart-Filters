@@ -1,0 +1,228 @@
+import json
+from decimal import Decimal
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
+from aeyes.analysis.movie_run_manifest import read_movie_run_manifest
+from aeyes.analysis.pass1_manifest_v3 import build_pass1_input_manifest
+from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
+from aeyes.analysis.pass1_v3_movie_orchestrator import run_pass1_v3_movie
+from aeyes.analysis.pass1_v3_window_processor import Pass1V3WindowProcessor
+from aeyes.analysis.selection_planner import SelectionRate, SelectionSchedule
+from aeyes.analysis.window_budget import derive_pass1_window_plan
+from aeyes.analysis.windows import AnalysisWindow
+from aeyes.video.sampler import SampledFrame
+from aeyes.video.timestamps import TimeRange
+
+
+def _processing():
+    return ProcessingMetadata(
+        stage="pass1",
+        created_at="2026-12-09T12:00:00Z",
+        model_id="gemma4:12b",
+        prompt_version="pass1-assessment-v3",
+        response_schema_version="pass1-assessment-v3",
+        sampling={"selection_rate": "1:1", "decoder": "software"},
+        preprocessing_version="ffmpeg-normalization-v1",
+        algorithm_version="pass1-v3",
+    )
+
+
+class FakeV3Analyzer:
+    def __init__(self, fail_on_calls=()):
+        self.calls = 0
+        self.fail_on_calls = set(fail_on_calls)
+
+    def analyze(self, window: AnalysisWindow, *, primary_region_end: Decimal):
+        self.calls += 1
+        if self.calls in self.fail_on_calls:
+            raise RuntimeError("simulated v3 window failure")
+        manifest = build_pass1_input_manifest(
+            window,
+            primary_region_end=primary_region_end,
+        )
+        assessments = [
+            {"frame_id": frame_id, "category_assessments": []}
+            for frame_id in manifest.target_frame_ids
+        ]
+        return Pass1V3AnalyzerResult(
+            raw_response=json.dumps({"frame_assessments": assessments}),
+            manifest=manifest,
+        )
+
+
+def _frame_loader(media_path, schedule, decoder):
+    frames = []
+    for index, target in enumerate(schedule.targets):
+        timestamp = Decimal(target.numerator) / Decimal(target.denominator)
+        frames.append(
+            SampledFrame(
+                index=index,
+                requested_timestamp=timestamp,
+                timestamp=timestamp,
+                pts=index,
+                time_base=Fraction(1, 1000),
+                width=2,
+                height=2,
+                image=np.zeros((2, 2, 3), dtype=np.uint8),
+            )
+        )
+    return frames
+
+
+def _run_context(tmp_path, *, analyzer=None):
+    source = (tmp_path / "movie.mkv").resolve()
+    source.write_bytes(b"test movie bytes")
+    stat = source.stat()
+    movie = MovieIdentity(
+        source_path=str(source),
+        file_size_bytes=stat.st_size,
+        modified_time_ns=stat.st_mtime_ns,
+        duration_seconds=Decimal(30),
+    )
+    processing = _processing()
+    schedule = SelectionSchedule(
+        time_range=TimeRange(Decimal(0), Decimal(30)),
+        rate=SelectionRate(frames=1, seconds=1),
+    )
+    plan = derive_pass1_window_plan(schedule)
+    output = tmp_path / "run"
+    processor = Pass1V3WindowProcessor(
+        media_path=source,
+        analyzer=analyzer or FakeV3Analyzer(),
+        movie=movie,
+        processing=processing,
+        run_id="v3-movie-orchestrator-test",
+        output_directory=output,
+        decoder="software",
+        frame_loader=_frame_loader,
+    )
+    return source, movie, processing, plan, output, processor
+
+
+def test_v3_movie_orchestrator_processes_and_completes_windows_sequentially(tmp_path):
+    context = _run_context(tmp_path)
+    _, movie, processing, plan, output, processor = context
+    progress = []
+
+    result = run_pass1_v3_movie(
+        processor=processor,
+        plan=plan,
+        run_id=processor.run_id,
+        movie=movie,
+        processing=processing,
+        output_directory=output,
+        configuration={"decoder": "software"},
+        progress_callback=lambda completed, total, index, window: progress.append(
+            (completed, total, index, window.status)
+        ),
+    )
+
+    manifest = read_movie_run_manifest(result.manifest_path)
+    assert result.completed_window_count == len(plan.windows)
+    assert len(result.window_results) == len(plan.windows)
+    assert progress == [
+        (index, len(plan.windows), index - 1, "completed")
+        for index in range(1, len(plan.windows) + 1)
+    ]
+    assert manifest["status"] == "completed"
+    assert manifest["completed_window_count"] == len(plan.windows)
+    assert [
+        window["attempts"][-1]["status"] for window in manifest["windows"]
+    ] == ["completed"] * len(plan.windows)
+
+
+def test_v3_movie_orchestrator_resumes_after_failure_without_reprocessing_completed_windows(
+    tmp_path,
+):
+    analyzer = FakeV3Analyzer(fail_on_calls={2})
+    _, movie, processing, plan, output, processor = _run_context(
+        tmp_path,
+        analyzer=analyzer,
+    )
+
+    with pytest.raises(RuntimeError, match="simulated v3 window failure"):
+        run_pass1_v3_movie(
+            processor=processor,
+            plan=plan,
+            run_id=processor.run_id,
+            movie=movie,
+            processing=processing,
+            output_directory=output,
+            configuration={"decoder": "software"},
+        )
+
+    failed_manifest = read_movie_run_manifest(output / "run-manifest.json")
+    assert failed_manifest["status"] == "failed"
+    assert [window["status"] for window in failed_manifest["windows"]] == [
+        "completed",
+        "pending",
+        "pending",
+    ]
+    assert failed_manifest["windows"][1]["attempts"][-1]["status"] == "failed"
+
+    analyzer.fail_on_calls.clear()
+    resumed = run_pass1_v3_movie(
+        processor=processor,
+        plan=None,
+        run_id=processor.run_id,
+        movie=movie,
+        processing=processing,
+        output_directory=output,
+        configuration={"decoder": "software"},
+        resume=True,
+    )
+
+    manifest = read_movie_run_manifest(resumed.manifest_path)
+    assert resumed.previously_completed_window_count == 1
+    assert len(resumed.window_results) == 2
+    assert resumed.completed_window_count == len(plan.windows)
+    assert manifest["status"] == "completed"
+    assert [window["status"] for window in manifest["windows"]] == [
+        "completed",
+        "completed",
+        "completed",
+    ]
+    assert [window["attempts"][-1]["status"] for window in manifest["windows"]] == [
+        "completed",
+        "completed",
+        "completed",
+    ]
+
+
+def test_v3_movie_orchestrator_rejects_changed_resume_configuration_without_mutation(
+    tmp_path,
+):
+    analyzer = FakeV3Analyzer(fail_on_calls={2})
+    _, movie, processing, plan, output, processor = _run_context(
+        tmp_path,
+        analyzer=analyzer,
+    )
+    with pytest.raises(RuntimeError, match="simulated v3 window failure"):
+        run_pass1_v3_movie(
+            processor=processor,
+            plan=plan,
+            run_id=processor.run_id,
+            movie=movie,
+            processing=processing,
+            output_directory=output,
+            configuration={"decoder": "software"},
+        )
+
+    manifest_path = output / "run-manifest.json"
+    before = manifest_path.read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="configuration differs"):
+        run_pass1_v3_movie(
+            processor=processor,
+            plan=None,
+            run_id=processor.run_id,
+            movie=movie,
+            processing=processing,
+            output_directory=output,
+            configuration={"decoder": "d3d11va"},
+            resume=True,
+        )
+    assert manifest_path.read_text(encoding="utf-8") == before
