@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import TypeAlias
 
 from aeyes.analysis.taxonomy import (
     FindingCategory,
@@ -12,7 +11,7 @@ from aeyes.analysis.taxonomy import (
 )
 from aeyes.video.timestamps import TimeRange
 
-Confidence: TypeAlias = Decimal
+type Confidence = Decimal
 
 
 @dataclass(frozen=True)
