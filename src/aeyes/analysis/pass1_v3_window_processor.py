@@ -7,13 +7,13 @@ from pathlib import Path
 from typing import Protocol
 
 from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
+from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
 from aeyes.analysis.pass1_artifacts_v3 import (
     Pass1V3WindowArtifact,
     build_pass1_v3_window_artifact,
     write_pass1_v3_window_artifact,
 )
 from aeyes.analysis.pass1_evidence_v3 import parse_pass1_v3_analyzer_result
-from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
 from aeyes.analysis.selection_planner import (
     PlannedSelectionWindow,
     SelectionWindowPlan,
