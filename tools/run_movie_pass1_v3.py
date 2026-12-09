@@ -151,16 +151,16 @@ def _resume_settings(
     processing_data = manifest.get("processing")
     configuration = manifest.get("configuration")
     if not isinstance(movie_data, dict):
-        raise ValueError("Resume manifest has invalid movie identity data.")
+        raise TypeError("Resume manifest has invalid movie identity data.")
     if not isinstance(processing_data, dict) or not isinstance(configuration, dict):
-        raise ValueError("Resume manifest has invalid processing/configuration data.")
+        raise TypeError("Resume manifest has invalid processing/configuration data.")
 
     movie = _movie_from_manifest(movie_data, media)
     processing = ProcessingMetadata(**processing_data)
 
     plan_data = configuration.get("selection_window_plan")
     if not isinstance(plan_data, dict):
-        raise ValueError("Resume manifest does not contain a saved v3 selection plan.")
+        raise TypeError("Resume manifest does not contain a saved v3 selection plan.")
     plan = restore_pass1_window_plan(plan_data)
     budget = Pass1WindowBudget.from_dict(plan_data["budget"])
     rate = plan.schedule.rate
@@ -399,7 +399,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(summary, indent=2))
         print(f"Run manifest: {result.manifest_path}")
         return 0
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - CLI boundary reports operational failures cleanly.
         print(f"Pass 1 v3 failed: {type(exc).__name__}: {exc}")
         failure_output = output
         if failure_output is None and args.output is not None:
