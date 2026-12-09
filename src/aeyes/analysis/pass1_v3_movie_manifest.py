@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,6 @@ from aeyes.analysis.window_budget import (
     restore_pass1_window_plan,
     serialize_pass1_window_plan,
 )
-from aeyes.video.timestamps import TimeRange
 
 
 @dataclass(frozen=True)
@@ -137,7 +137,6 @@ def read_pass1_v3_movie_window_plan(
         for window in manifest_windows
         if isinstance(window, dict)
         and window.get("configuration_revision", 1) == selected_revision
-        and window.get("status") != "superseded"
     ]
     if len(revision_windows) != len(planned_indexes):
         raise ValueError("Manifest windows do not align with the saved plan-window mapping.")
