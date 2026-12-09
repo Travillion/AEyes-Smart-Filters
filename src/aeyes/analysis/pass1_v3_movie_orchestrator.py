@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +36,6 @@ class Pass1V3MovieRunResult:
     output_directory: Path
     manifest_path: Path
     window_plan: Pass1V3MovieWindowPlan
-    window_results: tuple[Pass1V3WindowProcessResult, ...]
     previously_completed_window_count: int
     completed_window_count: int
 
@@ -215,7 +214,6 @@ def run_pass1_v3_movie(
     if resume and not set(completed_before).issubset(completed_indexes):
         raise RuntimeError("Resume reconciliation lost previously completed window state.")
 
-    results: list[Pass1V3WindowProcessResult] = []
     try:
         for manifest_index, planned_window in zip(
             window_plan.manifest_window_indices,
@@ -260,10 +258,6 @@ def run_pass1_v3_movie(
                     result,
                 )
 
-            # The callback may inspect the decoded frames, but movie-level
-            # results must not keep those full-resolution image arrays alive.
-            result = replace(result, analysis_window=None)
-            results.append(result)
         finish_movie_run_manifest(manifest_path, status="completed")
     except Exception as exc:
         finish_movie_run_manifest(
@@ -286,7 +280,6 @@ def run_pass1_v3_movie(
         output_directory=output,
         manifest_path=manifest_path,
         window_plan=window_plan,
-        window_results=tuple(results),
         previously_completed_window_count=previous_completed_count,
         completed_window_count=final_manifest["completed_window_count"],
     )
