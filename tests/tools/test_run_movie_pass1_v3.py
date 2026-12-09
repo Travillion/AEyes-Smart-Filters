@@ -272,3 +272,80 @@ def test_resume_settings_rejects_changed_selection_rate(tmp_path, monkeypatch):
 
     with pytest.raises(ValueError, match="selection-rate cannot change"):
         cli._resume_settings(tmp_path / "run", media, args)
+
+
+
+def test_resume_of_completed_run_is_successful_noop(
+    tmp_path,
+    monkeypatch,
+    capsys,
+):
+    media = (tmp_path / "sample.mkv").resolve()
+    media.write_bytes(b"sample media")
+    output = tmp_path / "completed-run"
+    schedule = SelectionSchedule(
+        time_range=TimeRange(Decimal(0), Decimal(20)),
+        rate=SelectionRate(frames=1, seconds=1),
+        origin_seconds=Fraction(0),
+    )
+    budget = Pass1WindowBudget(initial_image_budget=12)
+    plan = derive_pass1_window_plan(schedule, budget=budget)
+    processing = ProcessingMetadata(
+        stage="pass1",
+        created_at="2026-12-09T12:00:00+00:00",
+        model_id="gemma4:12b",
+        prompt_version=cli.PROMPT_VERSION,
+        response_schema_version=cli.RESPONSE_SCHEMA_VERSION,
+        sampling={"selection_rate": "1:1", "decoder": "d3d11va"},
+        preprocessing_version=cli.PREPROCESSING_VERSION,
+        algorithm_version=cli.ALGORITHM_VERSION,
+    )
+    monkeypatch.setattr(
+        cli,
+        "_resume_settings",
+        lambda output, media, args: (
+            "completed-run-id",
+            SimpleNamespace(),
+            processing,
+            SelectionRate(frames=1, seconds=1),
+            budget,
+            "d3d11va",
+            {},
+            Decimal(0),
+            Decimal(20),
+        ),
+    )
+    monkeypatch.setattr(
+        cli,
+        "read_pass1_v3_movie_window_plan",
+        lambda path: SimpleNamespace(plan=plan),
+    )
+    monkeypatch.setattr(
+        cli,
+        "read_movie_run_manifest",
+        lambda path: {
+            "status": "completed",
+            "analysis_range": {"start_seconds": "0", "end_seconds": "20"},
+            "expected_window_count": 2,
+            "completed_window_count": 2,
+            "failed_window_count": 0,
+        },
+    )
+
+    def unexpected_call(**kwargs):
+        raise AssertionError("A completed run must not start processing again.")
+
+    monkeypatch.setattr(cli, "LocalOllamaPass1V3Analyzer", unexpected_call)
+    monkeypatch.setattr(cli, "run_pass1_v3_movie", unexpected_call)
+
+    exit_code = cli.main(
+        ["--media", str(media), "--output", str(output), "--resume"]
+    )
+
+    captured = capsys.readouterr().out
+    assert exit_code == 0
+    assert "already complete" in captured
+    assert "Analysis window: 12s" in captured
+    assert "Overlap: 2s" in captured
+    assert "Primary ownership duration: 10s" in captured
+    assert '"windows_processed_this_invocation": 0' in captured
