@@ -17,6 +17,8 @@ from aeyes.analysis.window_budget import (
     serialize_pass1_window_plan,
 )
 from aeyes.video.timestamps import TimeRange
+
+
 _CLI_PATH = Path(__file__).resolve().parents[2] / "tools" / "run_movie_pass1_v3.py"
 _CLI_SPEC = importlib.util.spec_from_file_location("run_movie_pass1_v3", _CLI_PATH)
 assert _CLI_SPEC is not None and _CLI_SPEC.loader is not None
