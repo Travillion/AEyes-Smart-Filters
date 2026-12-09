@@ -86,6 +86,10 @@ class Pass1V3WindowProcessor:
             raise ValueError("run_id cannot be empty.")
         if decoder not in {"software", "d3d11va"}:
             raise ValueError("decoder must be 'software' or 'd3d11va'.")
+        if budget is None:
+            budget = Pass1WindowBudget()
+        elif not isinstance(budget, Pass1WindowBudget):
+            raise TypeError("budget must be a Pass1WindowBudget.")
         if budget.initial_image_budget > PASS1_V3_MAX_IMAGES:
             raise ValueError(
                 "Configured initial image budget exceeds the v3 analyzer limit: "
@@ -97,10 +101,6 @@ class Pass1V3WindowProcessor:
         self.processing = processing
         self.run_id = run_id
         self.output_directory = Path(output_directory)
-        if budget is None:
-            budget = Pass1WindowBudget()
-        elif not isinstance(budget, Pass1WindowBudget):
-            raise TypeError("budget must be a Pass1WindowBudget.")
         self.decoder = decoder
         self.budget = budget
         self.frame_loader = frame_loader
