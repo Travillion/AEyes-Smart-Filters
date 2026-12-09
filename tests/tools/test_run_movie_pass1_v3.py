@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 from decimal import Decimal
 from fractions import Fraction
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
