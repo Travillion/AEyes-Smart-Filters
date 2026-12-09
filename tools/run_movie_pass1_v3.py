@@ -292,7 +292,7 @@ def _report_progress(
     else:
         detail = f"analysis range {window.start}s–{window.end}s"
     print(
-        f"[{completed}/{total}] v3 window {manifest_window_index} completed — {detail}",
+        f"[{completed}/{total}] v3 window {manifest_window_index + 1} completed — {detail}",
         flush=True,
     )
 
@@ -305,6 +305,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.timeout <= 0:
         raise SystemExit("--timeout must be positive.")
 
+    output: Path | None = None
     try:
         if args.resume:
             if args.output is None:
@@ -400,8 +401,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except Exception as exc:
         print(f"Pass 1 v3 failed: {type(exc).__name__}: {exc}")
-        if args.output is not None:
-            manifest_path = args.output.expanduser().resolve() / "run-manifest.json"
+        failure_output = output
+        if failure_output is None and args.output is not None:
+            failure_output = args.output.expanduser().resolve()
+        if failure_output is not None:
+            manifest_path = failure_output / "run-manifest.json"
             if manifest_path.is_file():
                 print(f"Run manifest: {manifest_path}")
         return 1
