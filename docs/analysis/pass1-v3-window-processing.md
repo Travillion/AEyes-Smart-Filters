@@ -150,6 +150,9 @@ untouched until the v3 path has local end-to-end validation.
 
 The v3 movie runner is available separately from the existing v2 command:
 
+The default Ollama model is `gemma4:12b`. Override it with `--model` when testing
+an alternative, such as `qwen3-vl:8b-instruct`.
+
 ```powershell
 python tools/run_movie_pass1_v3.py `
   --media "E:\Movies\Example\Example.mkv" `
