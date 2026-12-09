@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal, ROUND_FLOOR
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from typing import Any
 
 from aeyes.analysis.selection_planner import (
+    PlannedSelectionWindow,
+    SelectionRate,
     SelectionSchedule,
     SelectionWindowPlan,
+    WindowPlanConfig,
     plan_selection_windows,
 )
+from aeyes.video.timestamps import TimeRange
 
 PASS1_WINDOW_BUDGET_POLICY_VERSION = 1
 DEFAULT_INITIAL_IMAGE_BUDGET = 12
@@ -30,6 +34,34 @@ def _floor_fraction_to_decimal(value: Fraction) -> Decimal:
     scaled = value * 1_000_000_000
     whole_nanoseconds = scaled.numerator // scaled.denominator
     return Decimal(whole_nanoseconds) * _WINDOW_BOUNDARY_QUANTUM
+
+
+def _serialized_decimal(value: Any, name: str) -> Decimal:
+    if not isinstance(value, str):
+        raise ValueError(f"Serialized {name} must be a decimal string.")
+    try:
+        result = Decimal(value)
+    except InvalidOperation as exc:
+        raise ValueError(f"Serialized {name} is invalid.") from exc
+    if not result.is_finite():
+        raise ValueError(f"Serialized {name} must be finite.")
+    return result
+
+
+def _serialized_fraction(value: Any, name: str) -> Fraction:
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"numerator", "denominator"}
+        or any(
+            isinstance(part, bool) or not isinstance(part, int)
+            for part in value.values()
+        )
+    ):
+        raise ValueError(f"Serialized {name} must contain integer numerator/denominator.")
+    try:
+        return Fraction(value["numerator"], value["denominator"])
+    except (ValueError, ZeroDivisionError) as exc:
+        raise ValueError(f"Serialized {name} is invalid.") from exc
 
 
 @dataclass(frozen=True)
@@ -70,6 +102,31 @@ class Pass1WindowBudget:
             "boundary_precision_seconds": str(_WINDOW_BOUNDARY_QUANTUM),
         }
 
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> Pass1WindowBudget:
+        expected = {
+            "policy_version",
+            "initial_image_budget",
+            "overlap_fraction",
+            "max_overlap_seconds",
+            "boundary_precision_seconds",
+        }
+        if not isinstance(value, dict) or set(value) != expected:
+            raise ValueError("Serialized Pass 1 window budget is invalid.")
+        if value["policy_version"] != PASS1_WINDOW_BUDGET_POLICY_VERSION:
+            raise ValueError("Unsupported Pass 1 window budget policy version.")
+        if value["boundary_precision_seconds"] != str(_WINDOW_BOUNDARY_QUANTUM):
+            raise ValueError("Unsupported Pass 1 window boundary precision.")
+        return cls(
+            initial_image_budget=value["initial_image_budget"],
+            overlap_fraction=_serialized_fraction(
+                value["overlap_fraction"], "overlap fraction"
+            ),
+            max_overlap_seconds=_serialized_decimal(
+                value["max_overlap_seconds"], "maximum overlap"
+            ),
+        )
+
 
 def derive_pass1_window_plan(
     schedule: SelectionSchedule,
@@ -79,10 +136,9 @@ def derive_pass1_window_plan(
     """Build windows whose complete analysis ranges fit the initial image budget.
 
     The overlap is a fraction of the primary ownership duration, capped at a
-    fixed number of seconds. For the default 20% / 3-second policy, the
-    maximum primary duration is solved against the image budget and the exact
-    selection interval. The global selection cadence is never restarted at a
-    window boundary.
+    fixed number of seconds. The maximum primary duration is solved against
+    the image budget and the exact selection interval. The global selection
+    cadence is never restarted at a window boundary.
     """
     if not isinstance(schedule, SelectionSchedule):
         raise TypeError("schedule must be a SelectionSchedule.")
@@ -127,3 +183,122 @@ def derive_pass1_window_plan(
             )
 
     return plan
+
+
+def serialize_pass1_window_plan(
+    plan: SelectionWindowPlan,
+    *,
+    budget: Pass1WindowBudget = Pass1WindowBudget(),
+) -> dict[str, Any]:
+    """Persist both compact planning inputs and the explicit immutable windows."""
+    if not isinstance(plan, SelectionWindowPlan):
+        raise TypeError("plan must be a SelectionWindowPlan.")
+    expected = derive_pass1_window_plan(plan.schedule, budget=budget)
+    if plan != expected:
+        raise ValueError("Window plan does not match its declared budget policy.")
+
+    return {
+        "schema_version": 1,
+        "budget": budget.to_dict(),
+        "plan": plan.to_dict(),
+        "windows": [
+            {
+                "index": window.index,
+                "analysis_range": {
+                    "start_seconds": str(window.analysis_range.start),
+                    "end_seconds": str(window.analysis_range.end),
+                },
+                "primary_range": {
+                    "start_seconds": str(window.primary_range.start),
+                    "end_seconds": str(window.primary_range.end),
+                },
+                "selection_indices": list(window.selection_indices),
+                "target_timestamps": [
+                    {
+                        "numerator": timestamp.numerator,
+                        "denominator": timestamp.denominator,
+                    }
+                    for timestamp in window.target_timestamps
+                ],
+            }
+            for window in plan.windows
+        ],
+    }
+
+
+def restore_pass1_window_plan(value: dict[str, Any]) -> SelectionWindowPlan:
+    """Restore saved window records without scanning or replanning the movie."""
+    expected_keys = {"schema_version", "budget", "plan", "windows"}
+    if not isinstance(value, dict) or set(value) != expected_keys:
+        raise ValueError("Serialized Pass 1 window plan is invalid.")
+    if value["schema_version"] != 1:
+        raise ValueError("Unsupported serialized Pass 1 window plan version.")
+
+    budget = Pass1WindowBudget.from_dict(value["budget"])
+    plan_data = value["plan"]
+    if not isinstance(plan_data, dict):
+        raise ValueError("Serialized selection plan must be an object.")
+    schedule = SelectionSchedule.from_dict(plan_data["schedule"])
+    config = WindowPlanConfig.from_dict(plan_data["config"])
+    if plan_data.get("algorithm_version") != 1:
+        raise ValueError("Unsupported selection window plan algorithm version.")
+
+    raw_windows = value["windows"]
+    if not isinstance(raw_windows, list) or not raw_windows:
+        raise ValueError("Serialized Pass 1 window list must be non-empty.")
+
+    windows = []
+    for expected_index, raw in enumerate(raw_windows):
+        if not isinstance(raw, dict) or set(raw) != {
+            "index",
+            "analysis_range",
+            "primary_range",
+            "selection_indices",
+            "target_timestamps",
+        }:
+            raise ValueError("Serialized Pass 1 window record is invalid.")
+        if raw["index"] != expected_index:
+            raise ValueError("Serialized Pass 1 window indexes must be contiguous.")
+        ranges = []
+        for range_name in ("analysis_range", "primary_range"):
+            bounds = raw[range_name]
+            if not isinstance(bounds, dict) or set(bounds) != {
+                "start_seconds",
+                "end_seconds",
+            }:
+                raise ValueError(f"Serialized {range_name} is invalid.")
+            ranges.append(
+                TimeRange(
+                    _serialized_decimal(bounds["start_seconds"], f"{range_name} start"),
+                    _serialized_decimal(bounds["end_seconds"], f"{range_name} end"),
+                )
+            )
+        indices = raw["selection_indices"]
+        if not isinstance(indices, list) or any(
+            isinstance(index, bool) or not isinstance(index, int) for index in indices
+        ):
+            raise ValueError("Serialized window selection indexes are invalid.")
+        timestamps = raw["target_timestamps"]
+        if not isinstance(timestamps, list):
+            raise ValueError("Serialized window target timestamps must be a list.")
+        windows.append(
+            PlannedSelectionWindow(
+                index=expected_index,
+                analysis_range=ranges[0],
+                primary_range=ranges[1],
+                selection_indices=tuple(indices),
+                target_timestamps=tuple(
+                    _serialized_fraction(timestamp, "target timestamp")
+                    for timestamp in timestamps
+                ),
+            )
+        )
+
+    restored = SelectionWindowPlan(
+        schedule=schedule,
+        config=config,
+        windows=tuple(windows),
+    )
+    if restored != derive_pass1_window_plan(schedule, budget=budget):
+        raise ValueError("Persisted Pass 1 windows do not match their budget policy.")
+    return restored
