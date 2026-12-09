@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 from decimal import Decimal
 from fractions import Fraction
-import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 
