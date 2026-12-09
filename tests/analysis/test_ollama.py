@@ -44,8 +44,8 @@ def make_window(frame_count: int = 5) -> AnalysisWindow:
     )
 
 
-def test_default_model_is_qwen3_vl_instruct() -> None:
-    assert DEFAULT_MODEL == "qwen3-vl:8b-instruct"
+def test_default_model_is_gemma4_12b() -> None:
+    assert DEFAULT_MODEL == "gemma4:12b"
 
 
 @pytest.mark.parametrize(
