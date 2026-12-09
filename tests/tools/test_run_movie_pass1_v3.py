@@ -126,9 +126,9 @@ def test_new_run_cli_wires_local_v3_components_and_rational_plan(tmp_path, monke
     }
     output_text = capsys.readouterr().out
     assert "Local-only processing" in output_text
-    assert "Analysis window: 6.0s" in output_text
-    assert "Overlap: 1.0s" in output_text
-    assert "Primary ownership duration: 5.0s" in output_text
+    assert "Analysis window: 6s" in output_text
+    assert "Overlap: 1s" in output_text
+    assert "Primary ownership duration: 5s" in output_text
 
 
 def test_resume_settings_restores_plan_budget_and_immutable_configuration(
