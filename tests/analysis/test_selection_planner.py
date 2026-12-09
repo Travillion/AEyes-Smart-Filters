@@ -231,7 +231,7 @@ def test_sparse_final_window_may_have_no_targets():
 
 def test_window_planner_uses_exact_decimal_arithmetic_beyond_default_context_precision():
     schedule = SelectionSchedule(
-        time_range=TimeRange(Decimal("0.123456789012345678901234567890"), Decimal("2")),
+        time_range=TimeRange(Decimal("0.123456789012345678901234567890"), Decimal(2)),
         rate=SelectionRate(frames=1, seconds=1),
     )
 
@@ -241,12 +241,8 @@ def test_window_planner_uses_exact_decimal_arithmetic_beyond_default_context_pre
         overlap_seconds=Decimal("0.000000000000000000000000000001"),
     )
 
-    assert plan.windows[0].analysis_range.end == Decimal(
-        "1.123456789012345678901234567891"
-    )
-    assert plan.windows[0].primary_range.end == Decimal(
-        "1.123456789012345678901234567890"
-    )
+    assert plan.windows[0].analysis_range.end == Decimal("1.123456789012345678901234567891")
+    assert plan.windows[0].primary_range.end == Decimal("1.123456789012345678901234567890")
 
 
 @pytest.mark.parametrize(

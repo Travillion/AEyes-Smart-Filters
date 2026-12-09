@@ -250,9 +250,7 @@ class WindowPlanConfig:
 
     @property
     def stride_seconds(self) -> Decimal:
-        return _fraction_to_decimal(
-            Fraction(self.window_seconds) - Fraction(self.overlap_seconds)
-        )
+        return _fraction_to_decimal(Fraction(self.window_seconds) - Fraction(self.overlap_seconds))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -314,9 +312,7 @@ class PlannedSelectionWindow:
             for index in self.selection_indices
         ):
             raise ValueError("Window selection indexes must be non-negative integers.")
-        if any(
-            not isinstance(timestamp, Fraction) for timestamp in self.target_timestamps
-        ):
+        if any(not isinstance(timestamp, Fraction) for timestamp in self.target_timestamps):
             raise TypeError("Window target timestamps must be Fractions.")
         if any(
             left >= right for left, right in zip(self.selection_indices, self.selection_indices[1:])
@@ -374,8 +370,7 @@ class SelectionWindowPlan:
 
             expected_window_indices = self.schedule.indices_in(window.primary_range)
             expected_timestamps = tuple(
-                self.schedule.timestamp_at(target_index)
-                for target_index in expected_window_indices
+                self.schedule.timestamp_at(target_index) for target_index in expected_window_indices
             )
             if window.selection_indices != expected_window_indices:
                 raise ValueError("Window selections do not match schedule ownership.")
