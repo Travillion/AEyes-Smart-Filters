@@ -73,6 +73,7 @@ def _validate_run_inputs(
     processing: ProcessingMetadata,
     output_directory: Path,
     plan: SelectionWindowPlan,
+    configuration: dict[str, Any],
 ) -> None:
     if not isinstance(processor, Pass1V3WindowProcessor):
         raise TypeError("processor must be a Pass1V3WindowProcessor.")
@@ -88,11 +89,18 @@ def _validate_run_inputs(
         raise ValueError("Processor output_directory must match the movie run directory.")
     if not isinstance(plan, SelectionWindowPlan):
         raise TypeError("plan must be a SelectionWindowPlan.")
+    if not isinstance(configuration, dict):
+        raise TypeError("configuration must be a dictionary.")
+    configured_decoder = configuration.get("decoder", processor.decoder)
+    if configured_decoder != processor.decoder:
+        raise ValueError("Configured decoder must match the window processor decoder.")
     if movie.duration_seconds is not None and plan.schedule.time_range.end > movie.duration_seconds:
         raise ValueError("Selection plan extends beyond the movie duration.")
     source = processor.media_path
     if movie.source_path != str(source):
-        raise ValueError("Movie identity source_path must match the processor's resolved media path.")
+        raise ValueError(
+            "Movie identity source_path must match the processor's resolved media path."
+        )
     stat = source.stat()
     if movie.file_size_bytes is not None and movie.file_size_bytes != stat.st_size:
         raise ValueError("Movie file size differs from the supplied movie identity.")
@@ -142,6 +150,7 @@ def run_pass1_v3_movie(
             processing=processing,
             output_directory=output,
             plan=active_plan,
+            configuration=configuration,
         )
         expected_configuration = _manifest_configuration(
             configuration,
@@ -149,7 +158,9 @@ def run_pass1_v3_movie(
             processor,
         )
         if manifest.get("configuration") != expected_configuration:
-            raise ValueError("Cannot resume: movie analysis configuration differs from the original run.")
+            raise ValueError(
+                "Cannot resume: movie analysis configuration differs from the original run."
+            )
         expected_windows = [
             (window.analysis_range.start, window.analysis_range.end)
             for window in restored.planned_windows
@@ -175,6 +186,7 @@ def run_pass1_v3_movie(
             processing=processing,
             output_directory=output,
             plan=active_plan,
+            configuration=configuration,
         )
         create_pass1_v3_movie_run_manifest(
             manifest_path,
