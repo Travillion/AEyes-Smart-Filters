@@ -169,6 +169,10 @@ not choose window duration independently.
 The default initial-image budget is 12. It may be lowered with
 `--initial-image-budget`, but cannot exceed the v3 analyzer's 12-image limit.
 The default selection frequency is `1:1`; the default decoder is `d3d11va`.
+At startup, the CLI prints the planner-derived analysis-window duration,
+trailing overlap, and primary ownership duration alongside the selection rate,
+image budget, and decoder. These values come directly from the persisted
+window plan rather than being independently recalculated for display.
 All analysis and frame processing remain local through the local Ollama
 endpoint.
 
@@ -186,6 +190,9 @@ python tools/run_movie_pass1_v3.py `
 The saved manifest supplies the original model, selection plan, image budget,
 decoder, range, and processing metadata. Explicitly supplied analysis settings
 must match the saved run. The Ollama URL and request timeout remain operational
-connection settings and may be adjusted when resuming. This CLI is an isolated
-v3 entry point; `tools/run_movie_pass1.py` and the v2 production workflow are
-unchanged.
+connection settings and may be adjusted when resuming. If the manifest already
+marks the run as `completed`, `--resume` reports the completed summary and
+exits successfully without contacting Ollama or invoking the orchestrator.
+Interrupted, failed, and running runs continue through the normal resume path.
+This CLI is an isolated v3 entry point; `tools/run_movie_pass1.py` and the v2
+production workflow are unchanged.
