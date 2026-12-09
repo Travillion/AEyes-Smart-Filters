@@ -37,7 +37,7 @@ def _floor_fraction_to_decimal(value: Fraction) -> Decimal:
 
 def _serialized_decimal(value: Any, name: str) -> Decimal:
     if not isinstance(value, str):
-        raise ValueError(f"Serialized {name} must be a decimal string.")
+        raise TypeError(f"Serialized {name} must be a decimal string.")
     try:
         result = Decimal(value)
     except InvalidOperation as exc:
@@ -237,7 +237,7 @@ def restore_pass1_window_plan(value: dict[str, Any]) -> SelectionWindowPlan:
     budget = Pass1WindowBudget.from_dict(value["budget"])
     plan_data = value["plan"]
     if not isinstance(plan_data, dict):
-        raise ValueError("Serialized selection plan must be an object.")
+        raise TypeError("Serialized selection plan must be an object.")
     schedule = SelectionSchedule.from_dict(plan_data["schedule"])
     config = WindowPlanConfig.from_dict(plan_data["config"])
     algorithm_version = plan_data.get("algorithm_version")
@@ -289,7 +289,7 @@ def restore_pass1_window_plan(value: dict[str, Any]) -> SelectionWindowPlan:
             raise ValueError("Serialized window selection indexes are invalid.")
         timestamps = raw["target_timestamps"]
         if not isinstance(timestamps, list):
-            raise ValueError("Serialized window target timestamps must be a list.")
+            raise TypeError("Serialized window target timestamps must be a list.")
         windows.append(
             PlannedSelectionWindow(
                 index=expected_index,
