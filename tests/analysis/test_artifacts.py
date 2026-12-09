@@ -119,9 +119,13 @@ def test_window_artifact_write_is_idempotent_but_refuses_mutation(tmp_path):
 
     changed = make_artifact((make_observation(),))
     changed = WindowArtifact(
-        run_id="different-run", movie=changed.movie, window_index=changed.window_index,
-        start_seconds=changed.start_seconds, end_seconds=changed.end_seconds,
-        processing=changed.processing, interactions=changed.interactions,
+        run_id="different-run",
+        movie=changed.movie,
+        window_index=changed.window_index,
+        start_seconds=changed.start_seconds,
+        end_seconds=changed.end_seconds,
+        processing=changed.processing,
+        interactions=changed.interactions,
         observations=changed.observations,
     )
     with pytest.raises(FileExistsError, match="immutable window artifact"):
@@ -176,19 +180,23 @@ def test_retained_image_requires_relative_path():
 
 def test_observation_must_belong_to_its_window():
     with pytest.raises(ArtifactValidationError, match="inside its source window"):
-        make_artifact((FrameObservation(
-            observation_id="outside",
-            timestamp=Decimal(48),
-            pts=1200,
-            time_base_numerator=1,
-            time_base_denominator=25,
-            status="clear",
-            reason="No objectionable content visible.",
-            source_window_index=3,
-            source_frame_index=0,
-            request_round=0,
-            model_id="test-model",
-        ),))
+        make_artifact(
+            (
+                FrameObservation(
+                    observation_id="outside",
+                    timestamp=Decimal(48),
+                    pts=1200,
+                    time_base_numerator=1,
+                    time_base_denominator=25,
+                    status="clear",
+                    reason="No objectionable content visible.",
+                    source_window_index=3,
+                    source_frame_index=0,
+                    request_round=0,
+                    model_id="test-model",
+                ),
+            )
+        )
 
 
 @pytest.mark.parametrize("confidence", [Decimal("-0.1"), Decimal("1.1")])
@@ -251,7 +259,6 @@ def test_non_finite_decimal_is_rejected():
             request_round=0,
             model_id="test-model",
         )
-
 
 
 def test_window_artifact_write_failure_never_publishes_partial_final_file(tmp_path, monkeypatch):

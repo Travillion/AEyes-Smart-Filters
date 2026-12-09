@@ -26,9 +26,7 @@ def test_uniform_fps_policy_preserves_range_anchored_schedule(sample_rate):
 
 
 def test_uniform_fps_policy_keeps_exact_fractional_targets_without_drift():
-    schedule = UniformFpsPolicy(6).build_schedule(
-        TimeRange(Decimal("166.007"), Decimal("181.007"))
-    )
+    schedule = UniformFpsPolicy(6).build_schedule(TimeRange(Decimal("166.007"), Decimal("181.007")))
 
     assert schedule.targets[45] == Fraction(173507, 1000)
 
@@ -48,9 +46,7 @@ def test_explicit_timestamp_policy_accepts_irregular_timestamps():
     schedule = policy.build_schedule(time_range)
 
     assert schedule.strategy == "explicit_timestamps"
-    assert schedule.requested_timestamps == (
-        Decimal("10.1"), Decimal("11.75"), Decimal("18.003")
-    )
+    assert schedule.requested_timestamps == (Decimal("10.1"), Decimal("11.75"), Decimal("18.003"))
 
 
 @pytest.mark.parametrize(

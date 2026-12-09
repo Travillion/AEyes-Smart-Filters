@@ -240,9 +240,7 @@ def test_cutsheet_evidence_is_joined_by_observation_id(tmp_path):
     assert by_id["obs-late"].evidence_path is None
 
 
-def test_missing_cutsheet_snapshot_can_be_rebuilt_from_verified_source_frame(
-    tmp_path, monkeypatch
-):
+def test_missing_cutsheet_snapshot_can_be_rebuilt_from_verified_source_frame(tmp_path, monkeypatch):
     movie_path = tmp_path / "source.mkv"
     movie_path.write_bytes(b"unchanged source movie")
     run_dir = _make_run(tmp_path, movie_path=movie_path)

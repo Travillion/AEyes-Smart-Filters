@@ -39,9 +39,7 @@ config = ArtifactRunConfig(
     ),
 )
 
-result = analyze_windows_iteratively_with_artifacts(
-    windows, analyzer, frame_provider, config
-)
+result = analyze_windows_iteratively_with_artifacts(windows, analyzer, frame_provider, config)
 ```
 
 The caller supplies provenance values that are specific to its run. The

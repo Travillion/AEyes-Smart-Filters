@@ -92,8 +92,7 @@ class RequestThenCompleteAnalyzer:
         evidence_frame = next(
             frame
             for frame in window.frames
-            if frame.timestamp > self.requested_timestamp
-            and frame.timestamp < Decimal("1.5")
+            if frame.timestamp > self.requested_timestamp and frame.timestamp < Decimal("1.5")
         )
         return {
             "decision": "complete",
@@ -118,10 +117,12 @@ class DuplicateRequestThenCompleteAnalyzer:
         if self.calls == 1:
             return {
                 "decision": "request_more",
-                "requests": [{
-                    "timestamp": self.timestamp,
-                    "reason": "Check the requested timestamp.",
-                }],
+                "requests": [
+                    {
+                        "timestamp": self.timestamp,
+                        "reason": "Check the requested timestamp.",
+                    }
+                ],
             }
         return {"decision": "complete", "findings": []}
 
@@ -151,9 +152,7 @@ def test_real_video_iterative_pipeline_extracts_and_resubmits_additional_evidenc
 
     # 1.27s falls between frames 30 and 31 at 24000/1001 fps.
     # The sampler must select frame 31, not round to a nominal 24-fps time.
-    expected_timestamp = (
-        Decimal(31 * FRAME_RATE_DENOMINATOR) / Decimal(FRAME_RATE_NUMERATOR)
-    )
+    expected_timestamp = Decimal(31 * FRAME_RATE_DENOMINATOR) / Decimal(FRAME_RATE_NUMERATOR)
     assert added_timestamp == expected_timestamp
 
     assert result.windows[0].response.decision is AnalysisDecision.COMPLETE
@@ -207,13 +206,9 @@ def test_initial_sample_timestamps_preserve_23976_frame_cadence(short_sdr_video)
 
     assert len(frames) == 12
     for frame in frames:
-        expected_timestamp = (
-            Decimal(frame.pts * frame.time_base.numerator)
-            / Decimal(frame.time_base.denominator)
+        expected_timestamp = Decimal(frame.pts * frame.time_base.numerator) / Decimal(
+            frame.time_base.denominator
         )
         assert frame.timestamp == expected_timestamp
 
-    assert all(
-        earlier.timestamp < later.timestamp
-        for earlier, later in pairwise(frames)
-    )
+    assert all(earlier.timestamp < later.timestamp for earlier, later in pairwise(frames))

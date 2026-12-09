@@ -25,12 +25,16 @@ def test_parse_showinfo_metadata_preserves_pts_and_schedule_targets():
 
     assert [frame.index for frame in frames] == [0, 1, 2]
     assert [frame.requested_timestamp for frame in frames] == [
-        Decimal("1.1"), Decimal("1.7"), Decimal("2.35")
+        Decimal("1.1"),
+        Decimal("1.7"),
+        Decimal("2.35"),
     ]
     assert [frame.pts for frame in frames] == [26400, 40800, 56400]
     assert all(frame.time_base == Fraction(1, 24000) for frame in frames)
     assert [frame.timestamp for frame in frames] == [
-        Decimal("1.1"), Decimal("1.7"), Decimal("2.35")
+        Decimal("1.1"),
+        Decimal("1.7"),
+        Decimal("2.35"),
     ]
     assert all((frame.width, frame.height) == (1920, 1080) for frame in frames)
     assert all(not hasattr(frame, "image") for frame in frames)
@@ -84,9 +88,7 @@ def test_parse_showinfo_metadata_rejects_more_frames_than_schedule():
         parse_showinfo_metadata(stderr, _schedule(), Decimal(0))
 
 
-def test_d3d11va_metadata_pass_uses_showinfo_without_hwdownload(
-    tmp_path, monkeypatch
-):
+def test_d3d11va_metadata_pass_uses_showinfo_without_hwdownload(tmp_path, monkeypatch):
     import subprocess
     from types import SimpleNamespace
 
@@ -95,6 +97,7 @@ def test_d3d11va_metadata_pass_uses_showinfo_without_hwdownload(
     media = tmp_path / "clip.mkv"
     media.write_bytes(b"fixture")
     stream = SimpleNamespace(time_base=Fraction(1, 1000))
+
     class Reference:
         streams = SimpleNamespace(video=[stream])
 
@@ -106,9 +109,7 @@ def test_d3d11va_metadata_pass_uses_showinfo_without_hwdownload(
 
     monkeypatch.setattr(
         "aeyes.video.probe.probe_media",
-        lambda source: SimpleNamespace(
-            primary_video=SimpleNamespace(index=0, codec="h264")
-        ),
+        lambda source: SimpleNamespace(primary_video=SimpleNamespace(index=0, codec="h264")),
     )
     monkeypatch.setattr(
         "aeyes.video.d3d11va_metadata.av.open",

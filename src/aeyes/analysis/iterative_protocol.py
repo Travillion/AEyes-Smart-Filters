@@ -27,8 +27,7 @@ class IterativeAnalyzer(Protocol):
         self,
         window: AnalysisWindow,
         context: IterativeAnalysisContext,
-    ) -> str | Mapping[str, Any]:
-        ...
+    ) -> str | Mapping[str, Any]: ...
 
 
 class AdditionalFrameProvider(Protocol):
@@ -38,5 +37,4 @@ class AdditionalFrameProvider(Protocol):
         self,
         window: AnalysisWindow,
         request: FrameRequest,
-    ) -> Iterable[SampledFrame]:
-        ...
+    ) -> Iterable[SampledFrame]: ...

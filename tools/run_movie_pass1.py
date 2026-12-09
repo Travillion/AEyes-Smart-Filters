@@ -53,7 +53,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Artifact directory (default: <movie directory>/aeyes-pass1/<run-id>).",
     )
     parser.add_argument("--run-id", help="Explicit run identifier (generated when omitted).")
-    parser.add_argument("--resume", action="store_true", help="Resume an existing incomplete run from its first unfinished window; requires --output. Processing settings may be overridden.")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume an existing incomplete run from its first unfinished window; requires --output. Processing settings may be overridden.",
+    )
     parser.add_argument("--model", default=None, help=f"Ollama model (default: {DEFAULT_MODEL}).")
     parser.add_argument("--ollama-url", default=DEFAULT_OLLAMA_URL)
     parser.add_argument("--timeout", type=float, default=900)
@@ -134,7 +138,9 @@ def main() -> int:
             revision_record["configuration"] if revision_record else manifest["configuration"]
         )
         model = args.model or processing_data["model_id"]
-        sample_rate = args.sample_rate if args.sample_rate is not None else int(configuration["sample_rate"])
+        sample_rate = (
+            args.sample_rate if args.sample_rate is not None else int(configuration["sample_rate"])
+        )
         decoder = args.decoder or configuration["decoder"]
         window_seconds = (
             args.window_seconds
@@ -160,16 +166,20 @@ def main() -> int:
         if window_seconds <= 0:
             raise SystemExit("--window-seconds must be positive.")
         if overlap_seconds < 0 or overlap_seconds >= window_seconds:
-            raise SystemExit("--overlap-seconds must be non-negative and less than window duration.")
+            raise SystemExit(
+                "--overlap-seconds must be non-negative and less than window duration."
+            )
         sampling_metadata = dict(processing_data.get("sampling", {}))
-        sampling_metadata.update({
-            "sample_rate": sample_rate,
-            "decoder": decoder,
-            "window_seconds": str(window_seconds),
-            "overlap_seconds": str(overlap_seconds),
-            "start_seconds": str(start_seconds),
-            "end_seconds": str(end_seconds),
-        })
+        sampling_metadata.update(
+            {
+                "sample_rate": sample_rate,
+                "decoder": decoder,
+                "window_seconds": str(window_seconds),
+                "overlap_seconds": str(overlap_seconds),
+                "start_seconds": str(start_seconds),
+                "end_seconds": str(end_seconds),
+            }
+        )
         processing = ProcessingMetadata(
             stage=processing_data["stage"],
             created_at=datetime.now(UTC).isoformat(),
@@ -200,7 +210,9 @@ def main() -> int:
         if window_seconds <= 0:
             raise SystemExit("--window-seconds must be positive.")
         if overlap_seconds < 0 or overlap_seconds >= window_seconds:
-            raise SystemExit("--overlap-seconds must be non-negative and less than window duration.")
+            raise SystemExit(
+                "--overlap-seconds must be non-negative and less than window duration."
+            )
         if end_seconds is not None and end_seconds <= start_seconds:
             raise SystemExit("--end must be greater than --start.")
         sampling_metadata = {
@@ -248,7 +260,9 @@ def main() -> int:
     print(f"Media: {media}")
     print(f"Model: {model}")
     print(f"Sampling: {sample_rate} fps, {decoder}")
-    print(f"Requested range: {start_seconds}s to {end_seconds if end_seconds is not None else 'movie end'}")
+    print(
+        f"Requested range: {start_seconds}s to {end_seconds if end_seconds is not None else 'movie end'}"
+    )
     print(f"Windows: {window_seconds}s with {overlap_seconds}s overlap")
     print(f"Run ID: {run_id}")
     print(f"Artifacts: {output}")

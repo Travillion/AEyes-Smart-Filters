@@ -76,7 +76,9 @@ def _assessments(count, suspicious=None):
             "frame_index": i,
             "assessment": "suspicious" if i == suspicious else "clear",
             "category": "nudity" if i == suspicious else None,
-            "reason": "Possible exposure is obscured." if i == suspicious else "No relevant content visible.",
+            "reason": "Possible exposure is obscured."
+            if i == suspicious
+            else "No relevant content visible.",
         }
         for i in range(count)
     ]
@@ -85,11 +87,15 @@ def _assessments(count, suspicious=None):
 def test_artifact_runner_persists_raw_interaction_and_frame_assessments(tmp_path):
     result = analyze_windows_iteratively_with_artifacts(
         [_window()],
-        _Analyzer([{
-            "decision": "complete",
-            "frame_assessments": _assessments(12),
-            "findings": [],
-        }]),
+        _Analyzer(
+            [
+                {
+                    "decision": "complete",
+                    "frame_assessments": _assessments(12),
+                    "findings": [],
+                }
+            ]
+        ),
         _Provider(),
         _config(tmp_path),
     )
@@ -113,18 +119,20 @@ def test_artifact_runner_persists_raw_interaction_and_frame_assessments(tmp_path
 
 
 def test_artifact_runner_records_follow_up_round_and_its_accumulated_frames(tmp_path):
-    analyzer = _Analyzer([
-        {
-            "decision": "request_more",
-            "frame_assessments": _assessments(12),
-            "requests": [{"timestamp": 1.35, "reason": "Inspect the ambiguous moment."}],
-        },
-        {
-            "decision": "complete",
-            "frame_assessments": _assessments(13),
-            "findings": [],
-        },
-    ])
+    analyzer = _Analyzer(
+        [
+            {
+                "decision": "request_more",
+                "frame_assessments": _assessments(12),
+                "requests": [{"timestamp": 1.35, "reason": "Inspect the ambiguous moment."}],
+            },
+            {
+                "decision": "complete",
+                "frame_assessments": _assessments(13),
+                "findings": [],
+            },
+        ]
+    )
     analyze_windows_iteratively_with_artifacts(
         [_window()], analyzer, _Provider(), _config(tmp_path)
     )
@@ -161,11 +169,15 @@ def test_cutsheet_failure_does_not_mark_window_complete(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="cutsheet image write failed"):
         analyze_windows_iteratively_with_artifacts(
             [_window()],
-            _Analyzer([{
-                "decision": "complete",
-                "frame_assessments": _assessments(12),
-                "findings": [],
-            }]),
+            _Analyzer(
+                [
+                    {
+                        "decision": "complete",
+                        "frame_assessments": _assessments(12),
+                        "findings": [],
+                    }
+                ]
+            ),
             _Provider(),
             _config(tmp_path),
             on_window_complete=lambda result: callback_calls.append(result.window_index),
@@ -173,7 +185,6 @@ def test_cutsheet_failure_does_not_mark_window_complete(tmp_path, monkeypatch):
 
     assert callback_calls == []
     assert list(tmp_path.glob("window-*.json")) == []
-
 
 
 def test_artifact_write_failure_does_not_mark_window_complete(tmp_path, monkeypatch):
@@ -190,11 +201,15 @@ def test_artifact_write_failure_does_not_mark_window_complete(tmp_path, monkeypa
     with pytest.raises(OSError, match="window artifact write failed"):
         analyze_windows_iteratively_with_artifacts(
             [_window()],
-            _Analyzer([{
-                "decision": "complete",
-                "frame_assessments": _assessments(12),
-                "findings": [],
-            }]),
+            _Analyzer(
+                [
+                    {
+                        "decision": "complete",
+                        "frame_assessments": _assessments(12),
+                        "findings": [],
+                    }
+                ]
+            ),
             _Provider(),
             _config(tmp_path),
             on_window_complete=lambda result: callback_calls.append(result.window_index),
@@ -204,20 +219,14 @@ def test_artifact_write_failure_does_not_mark_window_complete(tmp_path, monkeypa
     assert list(tmp_path.glob("window-*.json")) == []
 
 
-
-def test_artifact_runner_releases_captured_rgb_frames_after_each_window(
-    tmp_path, monkeypatch
-):
+def test_artifact_runner_releases_captured_rgb_frames_after_each_window(tmp_path, monkeypatch):
     from aeyes.analysis.artifact_pipeline import _RecordingAnalyzer
 
     first = _window()
     second_frames = tuple(
-        _frame(index + 12, str(Decimal("12.1") + Decimal(index) / 2))
-        for index in range(12)
+        _frame(index + 12, str(Decimal("12.1") + Decimal(index) / 2)) for index in range(12)
     )
-    second = AnalysisWindow(
-        1, TimeRange(Decimal(12), Decimal(27)), second_frames
-    )
+    second = AnalysisWindow(1, TimeRange(Decimal(12), Decimal(27)), second_frames)
     recordings = []
     original_analyze = _RecordingAnalyzer.analyze
 
@@ -249,16 +258,17 @@ def test_artifact_runner_releases_captured_rgb_frames_after_each_window(
     assert len(list(tmp_path.glob("window-*.json"))) == 2
 
 
-
 def test_artifact_runner_saves_raw_response_and_frame_context_on_validation_error(tmp_path):
     window = _window()
     assessments = _assessments(12)
     assessments[7]["assessment"] = "maybe"
-    raw_response = json.dumps({
-        "decision": "complete",
-        "frame_assessments": assessments,
-        "findings": [],
-    })
+    raw_response = json.dumps(
+        {
+            "decision": "complete",
+            "frame_assessments": assessments,
+            "findings": [],
+        }
+    )
     analyzer = _Analyzer([raw_response])
 
     with pytest.raises(AnalyzerResponseError, match="Frame 7 has invalid assessment value 'maybe'"):
@@ -266,10 +276,7 @@ def test_artifact_runner_saves_raw_response_and_frame_context_on_validation_erro
             [window], analyzer, _Provider(), _config(tmp_path)
         )
 
-    diagnostic_path = (
-        tmp_path / "diagnostics" /
-        "window-000000-round-00-response-error.json"
-    )
+    diagnostic_path = tmp_path / "diagnostics" / "window-000000-round-00-response-error.json"
     diagnostic = json.loads(diagnostic_path.read_text(encoding="utf-8"))
     assert diagnostic["run_id"] == "test-run"
     assert diagnostic["model_id"] == "gemma4:12b"
@@ -279,11 +286,8 @@ def test_artifact_runner_saves_raw_response_and_frame_context_on_validation_erro
     assert "Frame 7 has invalid assessment value 'maybe'" in diagnostic["error"]["message"]
     assert diagnostic["raw_model_response"] == raw_response
     assert diagnostic["submitted_frames"][7]["frame_index"] == 7
-    assert diagnostic["submitted_frames"][7]["actual_timestamp"] == str(
-        window.frames[7].timestamp
-    )
+    assert diagnostic["submitted_frames"][7]["actual_timestamp"] == str(window.frames[7].timestamp)
     assert not list(tmp_path.glob("window-*.json"))
-
 
 
 class _CorrectingAnalyzer(_Analyzer):
@@ -299,11 +303,13 @@ def test_artifact_persists_original_and_corrected_response_attempt(tmp_path):
     original = {"decision": "uncertain", "observations": []}
     corrected = {
         "decision": "uncertain",
-        "candidates": [{
-            "category": "nudity",
-            "reason": "Possible exposure remains inconclusive.",
-            "frame_indices": [0],
-        }],
+        "candidates": [
+            {
+                "category": "nudity",
+                "reason": "Possible exposure remains inconclusive.",
+                "frame_indices": [0],
+            }
+        ],
     }
     result = analyze_windows_iteratively_with_artifacts(
         [_window()],

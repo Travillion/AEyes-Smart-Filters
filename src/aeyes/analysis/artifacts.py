@@ -107,8 +107,13 @@ class ProcessingMetadata:
 
     def __post_init__(self) -> None:
         for name in (
-            "stage", "created_at", "model_id", "prompt_version",
-            "response_schema_version", "preprocessing_version", "algorithm_version",
+            "stage",
+            "created_at",
+            "model_id",
+            "prompt_version",
+            "response_schema_version",
+            "preprocessing_version",
+            "algorithm_version",
         ):
             _non_empty(getattr(self, name), f"ProcessingMetadata {name}")
         if not isinstance(self.sampling, Mapping):
@@ -117,7 +122,9 @@ class ProcessingMetadata:
         try:
             json.dumps(dict(self.sampling), allow_nan=False)
         except (TypeError, ValueError):
-            raise ArtifactValidationError("ProcessingMetadata sampling must contain JSON values.") from None
+            raise ArtifactValidationError(
+                "ProcessingMetadata sampling must contain JSON values."
+            ) from None
 
 
 @dataclass(frozen=True)
@@ -208,7 +215,9 @@ class FrameObservation:
             try:
                 category = normalize_category(self.category)
             except (TypeError, ValueError) as exc:
-                raise ArtifactValidationError(f"FrameObservation category is invalid: {exc}") from exc
+                raise ArtifactValidationError(
+                    f"FrameObservation category is invalid: {exc}"
+                ) from exc
             object.__setattr__(self, "category", category.value)
         if self.subcategory is not None:
             _non_empty(self.subcategory, "FrameObservation subcategory")
@@ -226,10 +235,14 @@ class FrameObservation:
         if self.confidence is not None:
             confidence = _decimal(self.confidence, "FrameObservation confidence")
             if not Decimal(0) <= confidence <= Decimal(1):
-                raise ArtifactValidationError("FrameObservation confidence must be between 0 and 1.")
+                raise ArtifactValidationError(
+                    "FrameObservation confidence must be between 0 and 1."
+                )
             object.__setattr__(self, "confidence", confidence)
         if self.image is not None and not isinstance(self.image, ImageReference):
-            raise ArtifactValidationError("FrameObservation image must be an ImageReference or null.")
+            raise ArtifactValidationError(
+                "FrameObservation image must be an ImageReference or null."
+            )
 
 
 @dataclass(frozen=True)
@@ -246,13 +259,17 @@ class ModelInteraction:
         _integer(self.request_round, "ModelInteraction request_round")
         _integer(self.remaining_image_budget, "ModelInteraction remaining_image_budget")
         if not isinstance(self.request, Mapping) or not isinstance(self.parsed_response, Mapping):
-            raise ArtifactValidationError("ModelInteraction request and parsed_response must be objects.")
+            raise ArtifactValidationError(
+                "ModelInteraction request and parsed_response must be objects."
+            )
         _non_empty(self.raw_response, "ModelInteraction raw_response")
         try:
             json.dumps(dict(self.request), allow_nan=False)
             json.dumps(dict(self.parsed_response), allow_nan=False)
         except (TypeError, ValueError):
-            raise ArtifactValidationError("ModelInteraction objects must contain JSON values.") from None
+            raise ArtifactValidationError(
+                "ModelInteraction objects must contain JSON values."
+            ) from None
 
 
 @dataclass(frozen=True)
@@ -280,7 +297,9 @@ class WindowArtifact:
         start = _decimal(self.start_seconds, "WindowArtifact start_seconds")
         end = _decimal(self.end_seconds, "WindowArtifact end_seconds")
         if start < 0 or end <= start:
-            raise ArtifactValidationError("WindowArtifact requires 0 <= start_seconds < end_seconds.")
+            raise ArtifactValidationError(
+                "WindowArtifact requires 0 <= start_seconds < end_seconds."
+            )
         object.__setattr__(self, "start_seconds", start)
         object.__setattr__(self, "end_seconds", end)
         if not isinstance(self.movie, MovieIdentity):
@@ -290,16 +309,24 @@ class WindowArtifact:
         if not isinstance(self.interactions, tuple) or not all(
             isinstance(item, ModelInteraction) for item in self.interactions
         ):
-            raise ArtifactValidationError("WindowArtifact interactions must be a tuple of ModelInteraction.")
+            raise ArtifactValidationError(
+                "WindowArtifact interactions must be a tuple of ModelInteraction."
+            )
         if not isinstance(self.observations, tuple) or not all(
             isinstance(item, FrameObservation) for item in self.observations
         ):
-            raise ArtifactValidationError("WindowArtifact observations must be a tuple of FrameObservation.")
+            raise ArtifactValidationError(
+                "WindowArtifact observations must be a tuple of FrameObservation."
+            )
         for observation in self.observations:
             if not start <= observation.timestamp < end:
-                raise ArtifactValidationError("Observation timestamp must fall inside its source window.")
+                raise ArtifactValidationError(
+                    "Observation timestamp must fall inside its source window."
+                )
             if observation.source_window_index != self.window_index:
-                raise ArtifactValidationError("Observation source_window_index must match its window artifact.")
+                raise ArtifactValidationError(
+                    "Observation source_window_index must match its window artifact."
+                )
 
 
 def window_artifact_filename(window_index: int, start_seconds: Decimal) -> str:
@@ -329,6 +356,7 @@ def _decimal_string(value: Decimal) -> str:
 
 def artifact_to_dict(artifact: WindowArtifact) -> dict[str, Any]:
     """Convert an artifact to JSON-compatible data with exact decimals as strings."""
+
     def image_dict(image: ImageReference | None) -> dict[str, Any] | None:
         if image is None:
             return None
@@ -357,7 +385,8 @@ def artifact_to_dict(artifact: WindowArtifact) -> dict[str, Any]:
             "fingerprint": artifact.movie.fingerprint,
             "duration_seconds": (
                 _decimal_string(artifact.movie.duration_seconds)
-                if artifact.movie.duration_seconds is not None else None
+                if artifact.movie.duration_seconds is not None
+                else None
             ),
         },
         "window": {
@@ -400,7 +429,9 @@ def artifact_to_dict(artifact: WindowArtifact) -> dict[str, Any]:
                 "model_id": item.model_id,
                 "category": item.category,
                 "subcategory": item.subcategory,
-                "confidence": _decimal_string(item.confidence) if item.confidence is not None else None,
+                "confidence": _decimal_string(item.confidence)
+                if item.confidence is not None
+                else None,
                 "image": image_dict(item.image),
             }
             for item in artifact.observations
@@ -416,7 +447,9 @@ def artifact_from_dict(data: Mapping[str, Any]) -> WindowArtifact:
         movie_data = data["movie"]
         window_data = data["window"]
         processing_data = data["processing"]
-        if not all(isinstance(value, Mapping) for value in (movie_data, window_data, processing_data)):
+        if not all(
+            isinstance(value, Mapping) for value in (movie_data, window_data, processing_data)
+        ):
             raise ArtifactValidationError("movie, window, and processing must be objects.")
         movie = MovieIdentity(
             source_path=movie_data["source_path"],
@@ -425,7 +458,8 @@ def artifact_from_dict(data: Mapping[str, Any]) -> WindowArtifact:
             fingerprint=movie_data.get("fingerprint"),
             duration_seconds=(
                 _decimal(movie_data["duration_seconds"], "movie.duration_seconds")
-                if movie_data.get("duration_seconds") is not None else None
+                if movie_data.get("duration_seconds") is not None
+                else None
             ),
         )
         processing = ProcessingMetadata(**processing_data)
@@ -434,26 +468,29 @@ def artifact_from_dict(data: Mapping[str, Any]) -> WindowArtifact:
         for item in data["observations"]:
             image_data = item.get("image")
             image = ImageReference(**image_data) if image_data is not None else None
-            observations.append(FrameObservation(
-                observation_id=item["observation_id"],
-                timestamp=_decimal(item["timestamp"], "observation.timestamp"),
-                pts=item["pts"],
-                time_base_numerator=item["time_base_numerator"],
-                time_base_denominator=item["time_base_denominator"],
-                status=item["status"],
-                reason=item["reason"],
-                source_window_index=item["source_window_index"],
-                source_frame_index=item["source_frame_index"],
-                request_round=item["request_round"],
-                model_id=item["model_id"],
-                category=item.get("category"),
-                subcategory=item.get("subcategory"),
-                confidence=(
-                    _decimal(item["confidence"], "observation.confidence")
-                    if item.get("confidence") is not None else None
-                ),
-                image=image,
-            ))
+            observations.append(
+                FrameObservation(
+                    observation_id=item["observation_id"],
+                    timestamp=_decimal(item["timestamp"], "observation.timestamp"),
+                    pts=item["pts"],
+                    time_base_numerator=item["time_base_numerator"],
+                    time_base_denominator=item["time_base_denominator"],
+                    status=item["status"],
+                    reason=item["reason"],
+                    source_window_index=item["source_window_index"],
+                    source_frame_index=item["source_frame_index"],
+                    request_round=item["request_round"],
+                    model_id=item["model_id"],
+                    category=item.get("category"),
+                    subcategory=item.get("subcategory"),
+                    confidence=(
+                        _decimal(item["confidence"], "observation.confidence")
+                        if item.get("confidence") is not None
+                        else None
+                    ),
+                    image=image,
+                )
+            )
         return WindowArtifact(
             schema_version=data["schema_version"],
             run_id=data["run_id"],

@@ -4,6 +4,7 @@ The Pass 1 prepass places showinfo after the schedule's select filter and
 before any hwdownload. It reports source-frame identity and geometry without
 transferring or normalizing image pixels.
 """
+
 from __future__ import annotations
 
 import re
@@ -127,30 +128,42 @@ def iter_d3d11va_scheduled_frame_metadata(
     selection = _schedule_selection_expression(schedule, origin)
     command = [
         ffmpeg_path,
-        "-hide_banner", "-loglevel", "info", "-nostdin",
-        "-init_hw_device", "d3d11va=igpu:,vendor_id=0x8086",
-        "-filter_hw_device", "igpu",
-        "-hwaccel", "d3d11va",
-        "-hwaccel_output_format", "d3d11",
+        "-hide_banner",
+        "-loglevel",
+        "info",
+        "-nostdin",
+        "-init_hw_device",
+        "d3d11va=igpu:,vendor_id=0x8086",
+        "-filter_hw_device",
+        "igpu",
+        "-hwaccel",
+        "d3d11va",
+        "-hwaccel_output_format",
+        "d3d11",
         *_d3d11va_decoder_options(info.codec),
-        "-ss", str(time_range.start),
-        "-t", str(time_range.end - time_range.start),
-        "-copyts", "-i", str(source),
-        "-map", f"0:{info.index}",
-        "-an", "-sn", "-dn",
-        "-vf", f"{selection},showinfo=checksum=0",
-        "-fps_mode", "passthrough",
-        "-f", "null", "-",
+        "-ss",
+        str(time_range.start),
+        "-t",
+        str(time_range.end - time_range.start),
+        "-copyts",
+        "-i",
+        str(source),
+        "-map",
+        f"0:{info.index}",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        f"{selection},showinfo=checksum=0",
+        "-fps_mode",
+        "passthrough",
+        "-f",
+        "null",
+        "-",
     ]
-    executable = (
-        shutil.which(ffmpeg_path)
-        if not Path(ffmpeg_path).is_file()
-        else ffmpeg_path
-    )
+    executable = shutil.which(ffmpeg_path) if not Path(ffmpeg_path).is_file() else ffmpeg_path
     if not executable:
-        raise MediaSamplingError(
-            "FFmpeg was not found. Install FFmpeg and ensure it is on PATH."
-        )
+        raise MediaSamplingError("FFmpeg was not found. Install FFmpeg and ensure it is on PATH.")
     command[0] = str(executable)
 
     result = subprocess.run(

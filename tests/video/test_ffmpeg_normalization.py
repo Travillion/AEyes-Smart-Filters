@@ -18,8 +18,7 @@ def test_sdr_filter_uses_bt709_auto_range_for_unspecified_metadata():
     )
 
     assert filters.startswith(
-        "scale=in_color_matrix=bt709:out_color_matrix=bt709:"
-        "in_range=auto:out_range=pc,format=rgb24"
+        "scale=in_color_matrix=bt709:out_color_matrix=bt709:in_range=auto:out_range=pc,format=rgb24"
     )
     assert "zscale=" not in filters
     assert "tonemap=" not in filters
@@ -39,8 +38,7 @@ def test_hdr_filter_restores_source_metadata_before_tone_mapping():
     )
 
     assert filters.startswith(
-        "setparams=range=limited:color_primaries=bt2020:"
-        "color_trc=smpte2084:colorspace=bt2020nc,"
+        "setparams=range=limited:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc,"
     )
     assert "zscale=transfer=linear:npl=100" in filters
     assert "tonemap=tonemap=hable:desat=0" in filters

@@ -130,8 +130,7 @@ class _RecordingAnalyzer:
                 correction_attempts=(*interaction.correction_attempts, attempt),
             )
             raise AnalyzerResponseError(
-                "The response-correction request failed: "
-                f"{type(exc).__name__}: {exc}"
+                f"The response-correction request failed: {type(exc).__name__}: {exc}"
             ) from exc
         if isinstance(corrected, str):
             corrected_raw = corrected
@@ -178,7 +177,8 @@ def analyze_windows_iteratively_with_artifacts(
 
     def persist_completed_window(window_result: WindowAnalysisResult) -> None:
         captured = [
-            item for item in recording.interactions
+            item
+            for item in recording.interactions
             if item.window.index == window_result.window_index
         ]
         if not captured:
@@ -242,7 +242,8 @@ def analyze_windows_iteratively_with_artifacts(
         # completion callback succeed, release those references before the next
         # bounded image batch is loaded.
         recording.interactions[:] = [
-            item for item in recording.interactions
+            item
+            for item in recording.interactions
             if item.window.index != window_result.window_index
         ]
         recording.active_window_index = None
@@ -257,9 +258,7 @@ def analyze_windows_iteratively_with_artifacts(
     except BaseException as exc:
         if isinstance(exc, AnalyzerResponseError) and recording.interactions:
             try:
-                _write_response_error_diagnostic(
-                    config, recording.interactions[-1], exc
-                )
+                _write_response_error_diagnostic(config, recording.interactions[-1], exc)
             except Exception as diagnostic_error:  # noqa: BLE001
                 # Diagnostic failures must never replace the original analysis error.
                 exc.add_note(
@@ -326,9 +325,7 @@ def _write_response_error_diagnostic(
     target = directory / (
         f"window-{window.index:06d}-round-{context.request_round:02d}-response-error.json"
     )
-    serialized = json.dumps(
-        diagnostic, indent=2, ensure_ascii=False, allow_nan=False
-    ) + "\n"
+    serialized = json.dumps(diagnostic, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{target.name}.", suffix=".tmp", dir=directory
     )
@@ -385,19 +382,21 @@ def _observations_for_window(
                 subcategory = None
             elif not isinstance(subcategory, str):
                 subcategory = None
-            observations.append(FrameObservation(
-                observation_id=f"w{window_index:06d}-r{interaction.context.request_round:02d}-f{frame_index:03d}",
-                timestamp=frame.timestamp,
-                pts=frame.pts,
-                time_base_numerator=time_base.numerator,
-                time_base_denominator=time_base.denominator,
-                status=status,
-                reason=reason,
-                source_window_index=window_index,
-                source_frame_index=frame.index,
-                request_round=interaction.context.request_round,
-                model_id=model_id,
-                category=category,
-                subcategory=subcategory,
-            ))
+            observations.append(
+                FrameObservation(
+                    observation_id=f"w{window_index:06d}-r{interaction.context.request_round:02d}-f{frame_index:03d}",
+                    timestamp=frame.timestamp,
+                    pts=frame.pts,
+                    time_base_numerator=time_base.numerator,
+                    time_base_denominator=time_base.denominator,
+                    status=status,
+                    reason=reason,
+                    source_window_index=window_index,
+                    source_frame_index=frame.index,
+                    request_round=interaction.context.request_round,
+                    model_id=model_id,
+                    category=category,
+                    subcategory=subcategory,
+                )
+            )
     return tuple(observations)

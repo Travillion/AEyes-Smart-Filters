@@ -8,6 +8,7 @@ The experiment uses D3D11VA select+showinfo with a null output. It does not
 download frames, normalize pixels, or allocate RGB images. It validates the
 configured Intel D3D11VA adapter (vendor_id=0x8086), not NVIDIA NVDEC.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -57,9 +58,7 @@ def main() -> int:
     software_seconds = time.perf_counter() - started
 
     started = time.perf_counter()
-    software_metadata = list(iter_scheduled_frame_metadata(
-        media, schedule, decoder="software"
-    ))
+    software_metadata = list(iter_scheduled_frame_metadata(media, schedule, decoder="software"))
     software_metadata_seconds = time.perf_counter() - started
 
     started = time.perf_counter()
@@ -71,24 +70,30 @@ def main() -> int:
     actual = [signature(frame) for frame in metadata]
     mismatches = []
     if software_metadata_signatures != expected:
-        mismatches.append({
-            "field": "software_metadata_vs_image_sampling",
-            "software_image_count": len(expected),
-            "software_metadata_count": len(software_metadata_signatures),
-        })
+        mismatches.append(
+            {
+                "field": "software_metadata_vs_image_sampling",
+                "software_image_count": len(expected),
+                "software_metadata_count": len(software_metadata_signatures),
+            }
+        )
     if len(expected) != len(actual):
-        mismatches.append({
-            "field": "frame_count",
-            "software": len(expected),
-            "d3d11va_metadata": len(actual),
-        })
+        mismatches.append(
+            {
+                "field": "frame_count",
+                "software": len(expected),
+                "d3d11va_metadata": len(actual),
+            }
+        )
     for index, (left, right) in enumerate(zip(expected, actual)):
         if left != right:
-            mismatches.append({
-                "index": index,
-                "software": [str(value) for value in left],
-                "d3d11va_metadata": [str(value) for value in right],
-            })
+            mismatches.append(
+                {
+                    "index": index,
+                    "software": [str(value) for value in left],
+                    "d3d11va_metadata": [str(value) for value in right],
+                }
+            )
 
     report = {
         "status": "PASS" if not mismatches else "MISMATCH",
@@ -127,10 +132,7 @@ def main() -> int:
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"Software image sampling: {len(software)} ({software_seconds:.3f}s)")
-    print(
-        f"Software metadata prepass: {len(software_metadata)} "
-        f"({software_metadata_seconds:.3f}s)"
-    )
+    print(f"Software metadata prepass: {len(software_metadata)} ({software_metadata_seconds:.3f}s)")
     print(f"D3D11VA metadata prepass: {len(metadata)} ({metadata_seconds:.3f}s)")
     print(f"Exact source-frame metadata parity: {'PASS' if not mismatches else 'FAIL'}")
     print(f"Report: {output}")

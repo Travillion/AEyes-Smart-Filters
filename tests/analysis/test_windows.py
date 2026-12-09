@@ -62,9 +62,7 @@ def test_windows_cover_movie_with_configured_overlap():
         ),
     ],
 )
-def test_window_reaching_range_end_is_final_without_redundant_successor(
-    range_end, expected
-):
+def test_window_reaching_range_end_is_final_without_redundant_successor(range_end, expected):
     windows = list(
         iter_analysis_windows(
             [],

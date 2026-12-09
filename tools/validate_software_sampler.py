@@ -3,6 +3,7 @@
 Example:
     python tools/validate_software_sampler.py --media "movie.mkv" --timestamps 120,121.5,123
 """
+
 from __future__ import annotations
 
 import argparse
@@ -100,29 +101,30 @@ def main() -> int:
         Image.fromarray(frame.image, mode="RGB").save(output_dir / image_name)
         pts_time = Fraction(frame.pts) * frame.time_base
         movie_relative_pts_time = (
-            Decimal(pts_time.numerator) / Decimal(pts_time.denominator)
-            - timeline_origin
+            Decimal(pts_time.numerator) / Decimal(pts_time.denominator) - timeline_origin
         )
         if movie_relative_pts_time != frame.timestamp:
             raise RuntimeError(
                 f"Frame {index}: source PTS/time base resolves to "
                 f"{movie_relative_pts_time}s, but sampler reports {frame.timestamp}s."
             )
-        records.append({
-            "index": frame.index,
-            "requested_seconds": str(frame.requested_timestamp),
-            "actual_seconds": str(frame.timestamp),
-            "timestamp_error_seconds": str(frame.timestamp_error),
-            "source_pts": frame.pts,
-            "source_time_base": str(frame.time_base),
-            "source_pts_time_seconds": str(pts_time),
-            "movie_relative_pts_time_seconds": str(movie_relative_pts_time),
-            "width": frame.width,
-            "height": frame.height,
-            "image_format": "RGB",
-            "image_dtype": str(frame.image.dtype),
-            "image": image_name,
-        })
+        records.append(
+            {
+                "index": frame.index,
+                "requested_seconds": str(frame.requested_timestamp),
+                "actual_seconds": str(frame.timestamp),
+                "timestamp_error_seconds": str(frame.timestamp_error),
+                "source_pts": frame.pts,
+                "source_time_base": str(frame.time_base),
+                "source_pts_time_seconds": str(pts_time),
+                "movie_relative_pts_time_seconds": str(movie_relative_pts_time),
+                "width": frame.width,
+                "height": frame.height,
+                "image_format": "RGB",
+                "image_dtype": str(frame.image.dtype),
+                "image": image_name,
+            }
+        )
 
     actual_times = [frame.timestamp for frame in frames]
     if actual_times != sorted(actual_times):
@@ -144,16 +146,21 @@ def main() -> int:
     }
     report_path = output_dir / "report.json"
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print(json.dumps({
-        "status": "PASS",
-        "media": str(media),
-        "detected_mode": report["detected_mode"],
-        "frame_count": len(records),
-        "output_directory": str(output_dir),
-        "report": str(report_path),
-        "images": [str(output_dir / item["image"]) for item in records],
-        "frames": records,
-    }, indent=2))
+    print(
+        json.dumps(
+            {
+                "status": "PASS",
+                "media": str(media),
+                "detected_mode": report["detected_mode"],
+                "frame_count": len(records),
+                "output_directory": str(output_dir),
+                "report": str(report_path),
+                "images": [str(output_dir / item["image"]) for item in records],
+                "frames": records,
+            },
+            indent=2,
+        )
+    )
     print("\nSOFTWARE SAMPLER RESULT: PASS")
     return 0
 

@@ -24,6 +24,5 @@ class MockAnalyzer:
         return tuple(
             finding
             for finding in self._findings
-            if finding.time_range.start < window.end
-            and finding.time_range.end > window.start
+            if finding.time_range.start < window.end and finding.time_range.end > window.start
         )

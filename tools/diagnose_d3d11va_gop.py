@@ -6,6 +6,7 @@ This is an isolated diagnostic. It does not modify the production sampler.
 Example:
   python tools/diagnose_d3d11va_gop.py --media "E:\\Movies\\Jaws\\Jaws.mkv" --start 166.007 --duration 15 --sample-rate 6
 """
+
 from __future__ import annotations
 
 import argparse
@@ -96,18 +97,22 @@ def software_frames(media: Path, start: Decimal, end: Decimal) -> tuple[list[dic
             if frame.pts is None:
                 continue
             frame_tb = frame.time_base or stream.time_base
-            absolute = Decimal(frame.pts) * Decimal(frame_tb.numerator) / Decimal(frame_tb.denominator)
+            absolute = (
+                Decimal(frame.pts) * Decimal(frame_tb.numerator) / Decimal(frame_tb.denominator)
+            )
             movie_time = absolute - origin
             if movie_time >= end:
                 break
-            records.append({
-                "index": len(records),
-                "pts": frame.pts,
-                "time_base": str(frame_tb),
-                "movie_seconds": dec(movie_time),
-                "key_frame": bool(frame.key_frame),
-                "picture_type": frame_kind(frame.pict_type),
-            })
+            records.append(
+                {
+                    "index": len(records),
+                    "pts": frame.pts,
+                    "time_base": str(frame_tb),
+                    "movie_seconds": dec(movie_time),
+                    "key_frame": bool(frame.key_frame),
+                    "picture_type": frame_kind(frame.pict_type),
+                }
+            )
     return records, origin, stream_time_base
 
 
@@ -119,7 +124,8 @@ TIMESTAMP_TOLERANCE_SECONDS = Decimal("0.000001")
 
 
 def first_at_or_after(
-    records: list[dict], target: Decimal,
+    records: list[dict],
+    target: Decimal,
     tolerance: Decimal = TIMESTAMP_TOLERANCE_SECONDS,
 ) -> dict | None:
     for record in records:
@@ -145,21 +151,25 @@ def build_target_comparison(
         sw = first_at_or_after(software, target)
         hw = first_at_or_after(decoded, target)
         chosen = selected[index] if index < len(selected) else None
-        rows.append({
-            "sample_index": index,
-            "target_movie_seconds": dec(target),
-            "software_first_at_or_after": sw,
-            "hardware_decoded_first_at_or_after": hw,
-            "hardware_selected": chosen,
-            "selected_matches_decoded_hardware_first_at_or_after": (
-                chosen is not None and hw is not None
-                and chosen["movie_seconds"] == hw["movie_seconds"]
-            ),
-            "selected_matches_software_first_at_or_after": (
-                chosen is not None and sw is not None
-                and chosen["movie_seconds"] == sw["movie_seconds"]
-            ),
-        })
+        rows.append(
+            {
+                "sample_index": index,
+                "target_movie_seconds": dec(target),
+                "software_first_at_or_after": sw,
+                "hardware_decoded_first_at_or_after": hw,
+                "hardware_selected": chosen,
+                "selected_matches_decoded_hardware_first_at_or_after": (
+                    chosen is not None
+                    and hw is not None
+                    and chosen["movie_seconds"] == hw["movie_seconds"]
+                ),
+                "selected_matches_software_first_at_or_after": (
+                    chosen is not None
+                    and sw is not None
+                    and chosen["movie_seconds"] == sw["movie_seconds"]
+                ),
+            }
+        )
         target += interval
         index += 1
     return rows
@@ -175,7 +185,8 @@ def main() -> int:
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument(
-        "--extra-hw-frames", type=int,
+        "--extra-hw-frames",
+        type=int,
         help="Optional D3D11VA decoder surface-pool increase; use 32 for the Deja Vu comparison.",
     )
     args = parser.parse_args()
@@ -183,7 +194,12 @@ def main() -> int:
     media = args.media.expanduser().resolve()
     if not media.is_file():
         parser.error(f"Media file does not exist: {media}")
-    if not args.start.is_finite() or args.start < 0 or not args.duration.is_finite() or args.duration <= 0:
+    if (
+        not args.start.is_finite()
+        or args.start < 0
+        or not args.duration.is_finite()
+        or args.duration <= 0
+    ):
         parser.error("Start must be non-negative and duration must be positive.")
     if args.timeout <= 0:
         parser.error("--timeout must be positive.")
@@ -212,24 +228,29 @@ def main() -> int:
     if download_index < 0:
         raise RuntimeError("Could not locate hwdownload in the production filter chain.")
     select_expr = production_filter[:download_index]
-    remainder = production_filter[download_index + len(download_marker):]
+    remainder = production_filter[download_index + len(download_marker) :]
     comma = remainder.find(",")
     if comma < 0:
         raise RuntimeError("Could not identify the hardware download pixel format.")
-    download_format, tail = remainder[:comma], remainder[comma + 1:]
+    download_format, tail = remainder[:comma], remainder[comma + 1 :]
     # Observe the complete hardware-decoded sequence before selection, then
     # the selected hardware surfaces, then the frames actually downloaded.
     # This keeps the GOP reference independent of the selection under test.
     observed = (
         f"showinfo@decoded,{select_expr},showinfo@selected,"
-        f"hwdownload,{download_format},showinfo@downloaded"
-        + (f",{tail}" if tail else "")
+        f"hwdownload,{download_format},showinfo@downloaded" + (f",{tail}" if tail else "")
     )
 
-    output = args.output_dir.expanduser().resolve() if args.output_dir else (
-        Path("artifacts/d3d11va-diagnostics") /
-        (f"{media.stem}-{dec(args.start)}s-{dec(args.duration)}s-{args.sample_rate}fps-gop"
-         + (f"-extra{args.extra_hw_frames}" if args.extra_hw_frames is not None else ""))
+    output = (
+        args.output_dir.expanduser().resolve()
+        if args.output_dir
+        else (
+            Path("artifacts/d3d11va-diagnostics")
+            / (
+                f"{media.stem}-{dec(args.start)}s-{dec(args.duration)}s-{args.sample_rate}fps-gop"
+                + (f"-extra{args.extra_hw_frames}" if args.extra_hw_frames is not None else "")
+            )
+        )
     )
     output.mkdir(parents=True, exist_ok=True)
     nut_path = output / "hardware-gop.nut"
@@ -237,23 +258,61 @@ def main() -> int:
     report_path = output / "report.json"
 
     command = [
-        str(ffmpeg), "-hide_banner", "-loglevel", "info", "-nostdin",
-        "-init_hw_device", "d3d11va=igpu:,vendor_id=0x8086",
-        "-filter_hw_device", "igpu", "-hwaccel", "d3d11va",
-        "-hwaccel_output_format", "d3d11",
+        str(ffmpeg),
+        "-hide_banner",
+        "-loglevel",
+        "info",
+        "-nostdin",
+        "-init_hw_device",
+        "d3d11va=igpu:,vendor_id=0x8086",
+        "-filter_hw_device",
+        "igpu",
+        "-hwaccel",
+        "d3d11va",
+        "-hwaccel_output_format",
+        "d3d11",
     ]
     if args.extra_hw_frames is not None:
         command += ["-extra_hw_frames", str(args.extra_hw_frames)]
     command += [
-        "-ss", dec(args.start), "-t", dec(args.duration), "-copyts", "-i", str(media),
-        "-map", f"0:{info.index}", "-an", "-sn", "-dn",
-        "-vf", observed, "-fps_mode", "passthrough", "-enc_time_base:v", "demux",
-        "-c:v", "ffv1", "-level", "3", "-pix_fmt", "rgb24",
-        "-f", "nut", "-y", str(nut_path),
+        "-ss",
+        dec(args.start),
+        "-t",
+        dec(args.duration),
+        "-copyts",
+        "-i",
+        str(media),
+        "-map",
+        f"0:{info.index}",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        observed,
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base:v",
+        "demux",
+        "-c:v",
+        "ffv1",
+        "-level",
+        "3",
+        "-pix_fmt",
+        "rgb24",
+        "-f",
+        "nut",
+        "-y",
+        str(nut_path),
     ]
     result = subprocess.run(
-        command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-        text=True, encoding="utf-8", errors="replace", timeout=args.timeout, check=False,
+        command,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=args.timeout,
+        check=False,
     )
     stderr = result.stderr or ""
     log_path.write_text(stderr, encoding="utf-8")
@@ -267,13 +326,19 @@ def main() -> int:
     nut_frames = []
     with av.open(str(nut_path), mode="r", format="nut") as container:
         for i, frame in enumerate(container.decode(video=0)):
-            absolute = Decimal(frame.pts) * Decimal(frame.time_base.numerator) / Decimal(frame.time_base.denominator)
-            nut_frames.append({
-                "index": i,
-                "movie_seconds": dec(absolute - origin),
-                "pts": frame.pts,
-                "time_base": str(frame.time_base),
-            })
+            absolute = (
+                Decimal(frame.pts)
+                * Decimal(frame.time_base.numerator)
+                / Decimal(frame.time_base.denominator)
+            )
+            nut_frames.append(
+                {
+                    "index": i,
+                    "movie_seconds": dec(absolute - origin),
+                    "pts": frame.pts,
+                    "time_base": str(frame.time_base),
+                }
+            )
 
     targets = build_target_comparison(
         args.start, end, args.sample_rate, software, decoded, selected
@@ -317,7 +382,8 @@ def main() -> int:
             "selected_count_matches_expected": len(selected) == len(targets),
             "nut_count_matches_selected": len(nut_frames) == len(selected),
             "selected_matches_first_decoded_hardware_frame_at_or_after_each_target": all(
-                row["selected_matches_decoded_hardware_first_at_or_after"] for row in targets
+                row["selected_matches_decoded_hardware_first_at_or_after"]
+                for row in targets
                 if row["hardware_selected"] is not None
             ),
             "selected_matches_software_first_at_or_after_each_target": all(
@@ -337,11 +403,21 @@ def main() -> int:
         "files": {"ffmpeg_log": log_path.name, "nut": nut_path.name, "report": report_path.name},
     }
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print(json.dumps({
-        "status": report["status"], "media": str(media), "range": report["range"],
-        "counts": report["counts"], "checks": report["checks"],
-        "output_directory": str(output), "report": str(report_path), "ffmpeg_log": str(log_path),
-    }, indent=2))
+    print(
+        json.dumps(
+            {
+                "status": report["status"],
+                "media": str(media),
+                "range": report["range"],
+                "counts": report["counts"],
+                "checks": report["checks"],
+                "output_directory": str(output),
+                "report": str(report_path),
+                "ffmpeg_log": str(log_path),
+            },
+            indent=2,
+        )
+    )
     print("\nGOP DIAGNOSTIC COMPLETE — inspect report.json and ffmpeg.log.")
     return 0
 

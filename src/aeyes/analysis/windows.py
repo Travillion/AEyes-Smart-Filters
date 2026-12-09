@@ -11,6 +11,7 @@ from aeyes.video.timestamps import TimeRange, parse_timestamp
 DEFAULT_WINDOW_SECONDS = Decimal(15)
 DEFAULT_OVERLAP_SECONDS = Decimal(3)
 
+
 class TimestampedFrame(Protocol):
     """Minimal frame contract required for window grouping."""
 

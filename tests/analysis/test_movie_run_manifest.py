@@ -43,8 +43,9 @@ def _movie():
     )
 
 
-def _write_matching_artifact(output, *, run_id="reconcile-run", index=0, start="0", end="10",
-                             movie=None, processing=None):
+def _write_matching_artifact(
+    output, *, run_id="reconcile-run", index=0, start="0", end="10", movie=None, processing=None
+):
     artifact = WindowArtifact(
         run_id=run_id,
         movie=movie or _movie(),
@@ -91,9 +92,7 @@ def test_movie_manifest_tracks_expected_and_completed_windows(tmp_path):
         ],
         configuration={"sample_rate": 6, "cutsheet_enabled": True},
     )
-    artifact = _write_matching_artifact(
-        output, run_id="run-001", index=0, start="10", end="25"
-    )
+    artifact = _write_matching_artifact(output, run_id="run-001", index=0, start="10", end="25")
     cutsheet = output / "cutsheet"
     cutsheet.mkdir()
     (cutsheet / "index.html").write_text("<html></html>", encoding="utf-8")
@@ -113,6 +112,7 @@ def test_movie_manifest_tracks_expected_and_completed_windows(tmp_path):
 
 def test_movie_manifest_refuses_completion_with_pending_windows(tmp_path):
     import pytest
+
     path = create_movie_run_manifest(
         tmp_path / "run-manifest.json",
         run_id="run-002",
@@ -145,6 +145,7 @@ def test_movie_manifest_records_failed_and_interrupted_terminal_states(tmp_path)
 
 def test_movie_manifest_refuses_to_complete_window_without_persisted_artifact(tmp_path):
     import pytest
+
     path = create_movie_run_manifest(
         tmp_path / "run-manifest.json",
         run_id="run-missing-artifact",
@@ -155,7 +156,9 @@ def test_movie_manifest_refuses_to_complete_window_without_persisted_artifact(tm
         configuration={},
     )
     with pytest.raises(FileNotFoundError, match="artifact does not exist"):
-        mark_movie_window_completed(path, window_index=0, artifact_path=tmp_path / "missing-window.json")
+        mark_movie_window_completed(
+            path, window_index=0, artifact_path=tmp_path / "missing-window.json"
+        )
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["completed_window_count"] == 0
     assert data["windows"][0]["status"] == "pending"
@@ -223,6 +226,7 @@ def test_reconciliation_closes_missing_artifact_attempt_before_revision_supersed
 
 def test_reconciliation_rejects_corrupt_or_mismatched_orphan_artifact(tmp_path):
     import pytest
+
     output = tmp_path / "run"
     output.mkdir()
     manifest = _reconciliation_manifest(output)
@@ -241,6 +245,7 @@ def test_reconciliation_rejects_corrupt_or_mismatched_orphan_artifact(tmp_path):
 
 def test_reconciliation_revalidates_manifest_entries_already_marked_completed(tmp_path):
     import pytest
+
     output = tmp_path / "run"
     output.mkdir()
     manifest = _reconciliation_manifest(output)
@@ -255,6 +260,7 @@ def test_initial_manifest_publication_failure_never_leaves_partial_manifest(tmp_
     import pytest
 
     import aeyes.analysis.movie_run_manifest as manifest_module
+
     output = tmp_path / "run"
     manifest_path = output / "run-manifest.json"
 
@@ -278,6 +284,7 @@ def test_initial_manifest_publication_failure_never_leaves_partial_manifest(tmp_
 
 def test_initial_manifest_creation_refuses_existing_manifest_without_replacing_it(tmp_path):
     import pytest
+
     path = tmp_path / "run-manifest.json"
     original = '{"existing": true}\\n'
     path.write_text(original, encoding="utf-8")
@@ -297,6 +304,7 @@ def test_initial_manifest_creation_refuses_existing_manifest_without_replacing_i
 
 def test_manifest_serialization_failure_does_not_create_manifest_or_temp_file(tmp_path):
     import pytest
+
     output = tmp_path / "run"
     path = output / "run-manifest.json"
     with pytest.raises(TypeError):
@@ -346,13 +354,10 @@ def test_manifest_update_publication_failure_preserves_previous_valid_manifest(
     assert data["error"] is None
 
 
-
 def test_movie_manifest_records_ordered_attempt_history_and_failure(tmp_path):
     path = _reconciliation_manifest(tmp_path / "attempt-history")
     first = start_movie_window_attempt(path, window_index=0)
-    fail_movie_window_attempt(
-        path, window_index=0, error="RuntimeError: model unavailable"
-    )
+    fail_movie_window_attempt(path, window_index=0, error="RuntimeError: model unavailable")
     second = start_movie_window_attempt(path, window_index=0)
     artifact = _write_matching_artifact(tmp_path / "attempt-history")
     mark_movie_window_completed(path, window_index=0, artifact_path=artifact)
@@ -370,6 +375,7 @@ def test_movie_manifest_records_ordered_attempt_history_and_failure(tmp_path):
 
 def test_movie_manifest_does_not_allow_concurrent_attempts_or_retry_completed_window(tmp_path):
     import pytest
+
     path = _reconciliation_manifest(tmp_path / "attempt-guards")
     start_movie_window_attempt(path, window_index=0)
     with pytest.raises(ValueError, match="already has a running attempt"):
@@ -394,7 +400,6 @@ def test_reconciliation_closes_running_attempt_when_orphan_artifact_exists(tmp_p
     assert attempt["ended_at"]
 
 
-
 def test_resume_reconciles_and_returns_only_unfinished_window_indexes(tmp_path):
     output = tmp_path / "resume-run"
     output.mkdir()
@@ -412,9 +417,7 @@ def test_resume_reconciles_and_returns_only_unfinished_window_indexes(tmp_path):
         expected_windows=expected,
         configuration=configuration,
     )
-    artifact = _write_matching_artifact(
-        output, run_id="resume-run", index=0, start="0", end="10"
-    )
+    artifact = _write_matching_artifact(output, run_id="resume-run", index=0, start="0", end="10")
     mark_movie_window_completed(path, window_index=0, artifact_path=artifact)
     finish_movie_run_manifest(path, status="interrupted", error="simulated stop")
 
@@ -437,6 +440,7 @@ def test_resume_reconciles_and_returns_only_unfinished_window_indexes(tmp_path):
 
 def test_resume_rejects_different_movie_without_mutating_manifest(tmp_path):
     import pytest
+
     path = _reconciliation_manifest(tmp_path / "resume-identity")
     before = path.read_bytes()
     with pytest.raises(ValueError, match="movie identity differs"):
@@ -452,9 +456,9 @@ def test_resume_rejects_different_movie_without_mutating_manifest(tmp_path):
     assert path.read_bytes() == before
 
 
-
 def test_reconciliation_requires_configured_cutsheet_before_recovering_orphan_artifact(tmp_path):
     import pytest
+
     output = tmp_path / "cutsheet-recovery"
     output.mkdir()
     manifest = create_movie_run_manifest(
@@ -478,7 +482,6 @@ def test_reconciliation_requires_configured_cutsheet_before_recovering_orphan_ar
         encoding="utf-8",
     )
     assert reconcile_movie_run_manifest(manifest) == [0]
-
 
 
 def test_reconciliation_recovers_artifact_after_manifest_callback_failure(tmp_path):
@@ -518,9 +521,7 @@ def test_manifest_starts_with_revision_one_and_stable_window_ids(tmp_path):
     assert data["active_configuration_revision"] == 1
     assert data["configuration_revisions"][0]["revision"] == 1
     assert [w["configuration_revision"] for w in data["windows"]] == [1, 1, 1]
-    assert [w["window_id"] for w in data["windows"]] == [
-        "r1:0:15", "r1:12:27", "r1:24:30"
-    ]
+    assert [w["window_id"] for w in data["windows"]] == ["r1:0:15", "r1:12:27", "r1:24:30"]
     assert data["next_window_index"] == 3
 
 
@@ -556,9 +557,7 @@ def test_new_configuration_revision_allocates_indexes_without_reusing_old_ids(tm
     after = json.loads(path.read_text(encoding="utf-8"))
     assert indexes == [3, 4, 5]
     assert [w["index"] for w in after["windows"]] == [0, 1, 2, 3, 4, 5]
-    assert [w["status"] for w in after["windows"][:3]] == [
-        "superseded", "superseded", "superseded"
-    ]
+    assert [w["status"] for w in after["windows"][:3]] == ["superseded", "superseded", "superseded"]
     assert [w["superseded_by_revision"] for w in after["windows"][:3]] == [2, 2, 2]
     assert [w["window_id"] for w in after["windows"][:3]] == [
         item["window_id"] for item in original_windows
@@ -571,8 +570,9 @@ def test_new_configuration_revision_allocates_indexes_without_reusing_old_ids(tm
     assert after["next_window_index"] == 6
 
 
-
-def test_legacy_manifest_migration_adds_revision_metadata_without_changing_artifact_history(tmp_path):
+def test_legacy_manifest_migration_adds_revision_metadata_without_changing_artifact_history(
+    tmp_path,
+):
     path = create_movie_run_manifest(
         tmp_path / "run-manifest.json",
         run_id="legacy-run",

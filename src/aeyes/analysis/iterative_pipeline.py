@@ -51,26 +51,18 @@ class IterativePipelineResult:
 
     @property
     def findings(self) -> tuple[FrameFinding, ...]:
-        return tuple(
-            finding
-            for result in self.windows
-            for finding in result.response.findings
-        )
+        return tuple(finding for result in self.windows for finding in result.response.findings)
 
     @property
     def candidates(self) -> tuple[UncertainCandidate, ...]:
         return tuple(
-            candidate
-            for result in self.windows
-            for candidate in result.response.candidates
+            candidate for result in self.windows for candidate in result.response.candidates
         )
 
     @property
     def observations(self) -> tuple[DeferredObservation, ...]:
         return tuple(
-            observation
-            for result in self.windows
-            for observation in result.response.observations
+            observation for result in self.windows for observation in result.response.observations
         )
 
 
@@ -90,9 +82,7 @@ def analyze_windows_iteratively(
     results: list[WindowAnalysisResult] = []
     for window, next_window in _with_successor(windows):
         if not window.frames:
-            raise ValueError(
-                f"Analysis window {window.index} has no sampled frames to analyze."
-            )
+            raise ValueError(f"Analysis window {window.index} has no sampled frames to analyze.")
         has_successor = next_window is not None
         primary_end = window.end
         if next_window is not None and next_window.start < window.end:
@@ -117,9 +107,7 @@ def analyze_windows_iteratively(
             raw_response = analyzer.analyze(submitted_window, context)
             preliminary_error = None
             try:
-                suspicious = _suspicious_assessments(
-                    raw_response, submitted_window, primary_end
-                )
+                suspicious = _suspicious_assessments(raw_response, submitted_window, primary_end)
             except AnalyzerResponseError as exc:
                 # Frame-assessment and JSON validation are part of the same
                 # correctable model-response contract as the decision payload.
@@ -137,9 +125,7 @@ def analyze_windows_iteratively(
             # clear/context_only (never qualifying or suspicious).
             try:
                 payload = (
-                    json.loads(raw_response)
-                    if isinstance(raw_response, str)
-                    else raw_response
+                    json.loads(raw_response) if isinstance(raw_response, str) else raw_response
                 )
             except json.JSONDecodeError:
                 # The strict parser below will report the malformed JSON and
@@ -175,15 +161,15 @@ def analyze_windows_iteratively(
                 # Repair frame ownership from the submitted timestamps, not by
                 # asking the vision model to reinterpret its own evidence. The
                 # strict parser validates every transformed response afterward.
-                ownership_error = (
-                    "outside the primary region" in str(validation_error)
-                    or "outside the handoff region" in str(validation_error)
-                )
+                ownership_error = "outside the primary region" in str(
+                    validation_error
+                ) or "outside the handoff region" in str(validation_error)
                 normalized = (
                     _normalize_evidence_ownership(
                         payload, submitted_window, primary_end, has_successor
                     )
-                    if ownership_error else None
+                    if ownership_error
+                    else None
                 )
                 if normalized is not None:
                     try:
@@ -194,9 +180,7 @@ def analyze_windows_iteratively(
                             has_successor=has_successor,
                             remaining_image_budget=remaining_budget,
                             request_round=request_round,
-                            already_sampled_timestamps=tuple(
-                                frame.timestamp for frame in frames
-                            ),
+                            already_sampled_timestamps=tuple(frame.timestamp for frame in frames),
                         )
                     except AnalyzerResponseError as normalization_error:
                         # Deterministic ownership repair can expose a second
@@ -247,10 +231,9 @@ def analyze_windows_iteratively(
                             # parser again. This preserves evidence without asking
                             # the model for another correction or changing the
                             # parser's contract.
-                            correction_ownership_error = (
-                                "outside the primary region" in str(correction_error)
-                                or "outside the handoff region" in str(correction_error)
-                            )
+                            correction_ownership_error = "outside the primary region" in str(
+                                correction_error
+                            ) or "outside the handoff region" in str(correction_error)
                             normalized_correction = (
                                 _normalize_evidence_ownership(
                                     corrected_payload,
@@ -301,7 +284,8 @@ def analyze_windows_iteratively(
                         if (
                             not suspicious
                             or not isinstance(payload, Mapping)
-                            or payload.get("decision") not in {
+                            or payload.get("decision")
+                            not in {
                                 AnalysisDecision.COMPLETE.value,
                                 AnalysisDecision.REQUEST_MORE.value,
                             }
@@ -314,9 +298,7 @@ def analyze_windows_iteratively(
                             has_successor=has_successor,
                             remaining_image_budget=remaining_budget,
                             request_round=request_round,
-                            already_sampled_timestamps=tuple(
-                                frame.timestamp for frame in frames
-                            ),
+                            already_sampled_timestamps=tuple(frame.timestamp for frame in frames),
                         )
             if unresolved_suspicious and parsed.decision is not AnalysisDecision.REQUEST_MORE:
                 if suspicious and remaining_budget > 0 and request_round < MAX_ADDITIONAL_ROUNDS:
@@ -324,7 +306,9 @@ def analyze_windows_iteratively(
                         suspicious, frames, window, remaining_budget
                     )
                     if requests:
-                        parsed = replace(parsed, decision=AnalysisDecision.REQUEST_MORE, requests=requests)
+                        parsed = replace(
+                            parsed, decision=AnalysisDecision.REQUEST_MORE, requests=requests
+                        )
                 if parsed.decision is not AnalysisDecision.REQUEST_MORE:
                     parsed = _preserve_suspicious_candidates(parsed, unresolved_suspicious, frames)
             if parsed.decision is not AnalysisDecision.REQUEST_MORE:
@@ -352,18 +336,22 @@ def analyze_windows_iteratively(
                     "Frame provider returned more images than the remaining evidence budget."
                 )
             if not new_frames:
-                raise AnalyzerResponseError("Frame provider returned no frames for a non-empty request.")
+                raise AnalyzerResponseError(
+                    "Frame provider returned no frames for a non-empty request."
+                )
 
-            frames = _reindex_frames(tuple(sorted(
-                (*frames, *new_frames),
-                key=lambda frame: frame.timestamp,
-            )))
+            frames = _reindex_frames(
+                tuple(
+                    sorted(
+                        (*frames, *new_frames),
+                        key=lambda frame: frame.timestamp,
+                    )
+                )
+            )
             remaining_budget -= len(new_frames)
             request_round += 1
 
     return IterativePipelineResult(tuple(results))
-
-
 
 
 def _normalize_evidence_ownership(payload, window, primary_end, has_successor):
@@ -395,15 +383,14 @@ def _normalize_evidence_ownership(payload, window, primary_end, has_successor):
         if not isinstance(indices, list) or not indices:
             return None
         if any(
-            isinstance(index, bool) or not isinstance(index, int)
-            or index < 0 or index >= len(window.frames)
+            isinstance(index, bool)
+            or not isinstance(index, int)
+            or index < 0
+            or index >= len(window.frames)
             for index in indices
         ) or len(set(indices)) != len(indices):
             return None
-        primary = [
-            index for index in indices
-            if window.frames[index].timestamp < primary_end
-        ]
+        primary = [index for index in indices if window.frames[index].timestamp < primary_end]
         handoff = [index for index in indices if index not in primary]
         return dict(record), primary, handoff
 
@@ -415,7 +402,9 @@ def _normalize_evidence_ownership(payload, window, primary_end, has_successor):
     raw_findings = payload.get("findings", [])
     raw_candidates = payload.get("candidates", [])
     raw_observations = payload.get("observations", [])
-    if not all(isinstance(items, list) for items in (raw_findings, raw_candidates, raw_observations)):
+    if not all(
+        isinstance(items, list) for items in (raw_findings, raw_candidates, raw_observations)
+    ):
         return None
 
     for record in raw_findings:
@@ -427,39 +416,39 @@ def _normalize_evidence_ownership(payload, window, primary_end, has_successor):
         item, primary, handoff = split
         if handoff:
             changed = True
-            observations_out.append({
-                "reason": item["description"],
-                "category": item["category"],
-                **({"subcategory": item["subcategory"]} if "subcategory" in item else {}),
-                "frame_indices": handoff,
-            })
+            observations_out.append(
+                {
+                    "reason": item["description"],
+                    "category": item["category"],
+                    **({"subcategory": item["subcategory"]} if "subcategory" in item else {}),
+                    "frame_indices": handoff,
+                }
+            )
         if primary:
             item["frame_indices"] = primary
             findings_out.append(item)
 
     for record in raw_candidates:
-        split = split_record(
-            record, {"category", "reason", "frame_indices"}, {"subcategory"}
-        )
+        split = split_record(record, {"category", "reason", "frame_indices"}, {"subcategory"})
         if split is None:
             return None
         item, primary, handoff = split
         if handoff:
             changed = True
-            observations_out.append({
-                "reason": item["reason"],
-                "category": item["category"],
-                **({"subcategory": item["subcategory"]} if "subcategory" in item else {}),
-                "frame_indices": handoff,
-            })
+            observations_out.append(
+                {
+                    "reason": item["reason"],
+                    "category": item["category"],
+                    **({"subcategory": item["subcategory"]} if "subcategory" in item else {}),
+                    "frame_indices": handoff,
+                }
+            )
         if primary:
             item["frame_indices"] = primary
             candidates_out.append(item)
 
     for record in raw_observations:
-        split = split_record(
-            record, {"reason", "frame_indices"}, {"category", "subcategory"}
-        )
+        split = split_record(record, {"reason", "frame_indices"}, {"category", "subcategory"})
         if split is None:
             return None
         item, primary, handoff = split
@@ -469,12 +458,14 @@ def _normalize_evidence_ownership(payload, window, primary_end, has_successor):
             if not isinstance(item.get("category"), str):
                 return None
             changed = True
-            candidates_out.append({
-                "category": item["category"],
-                "reason": item["reason"],
-                **({"subcategory": item["subcategory"]} if "subcategory" in item else {}),
-                "frame_indices": primary,
-            })
+            candidates_out.append(
+                {
+                    "category": item["category"],
+                    "reason": item["reason"],
+                    **({"subcategory": item["subcategory"]} if "subcategory" in item else {}),
+                    "frame_indices": primary,
+                }
+            )
         if handoff:
             item["frame_indices"] = handoff
             observations_out.append(item)
@@ -509,6 +500,7 @@ def _normalize_evidence_ownership(payload, window, primary_end, has_successor):
     if "frame_assessments" in payload:
         normalized["frame_assessments"] = payload["frame_assessments"]
     return normalized
+
 
 def _extract_request_with_duplicate_recovery(
     frame_provider: AdditionalFrameProvider,
@@ -579,7 +571,9 @@ def _suspicious_assessments(raw_response, window, primary_end):
             raise AnalyzerResponseError("Every frame assessment must be an object.")
         index = item.get("frame_index")
         if isinstance(index, bool) or not isinstance(index, int) or index < 0:
-            raise AnalyzerResponseError("Every frame assessment must have a non-negative integer frame_index.")
+            raise AnalyzerResponseError(
+                "Every frame assessment must have a non-negative integer frame_index."
+            )
         # Vision models occasionally invent an extra numbered frame after
         # correctly assessing every supplied image. Ignore only those
         # out-of-range entries; never let them shift or replace real evidence.
@@ -608,17 +602,25 @@ def _suspicious_assessments(raw_response, window, primary_end):
             raise AnalyzerResponseError(f"Frame {index} category must be a string or null.")
         if assessment == "suspicious":
             if not isinstance(category_raw, str):
-                raise AnalyzerResponseError(
-                    "Suspicious assessment requires a non-null category."
-                )
+                raise AnalyzerResponseError("Suspicious assessment requires a non-null category.")
             try:
                 category = normalize_category(category_raw)
                 subcategory = normalize_subcategory(category, item.get("subcategory"))
             except (TypeError, ValueError) as exc:
-                raise AnalyzerResponseError(f"Invalid suspicious assessment taxonomy: {exc}") from exc
+                raise AnalyzerResponseError(
+                    f"Invalid suspicious assessment taxonomy: {exc}"
+                ) from exc
             frame = window.frames[index]
             if frame.timestamp < primary_end:
-                found.append((index, category, subcategory, reason, EvidenceFrame(frame.index, frame.timestamp)))
+                found.append(
+                    (
+                        index,
+                        category,
+                        subcategory,
+                        reason,
+                        EvidenceFrame(frame.index, frame.timestamp),
+                    )
+                )
     if seen_indices != expected_indices:
         missing = sorted(expected_indices - seen_indices)
         raise AnalyzerResponseError(
@@ -628,23 +630,37 @@ def _suspicious_assessments(raw_response, window, primary_end):
     return tuple(found)
 
 
-
 def _reason_indicates_unresolved_exposure(reason):
     if not isinstance(reason, str):
         return False
     text = " ".join(reason.casefold().split())
     anatomy = (
-        "topless", "bare chest", "bare breast", "breast visibility",
-        "visible breast", "exposed breast", "chest appears bare", "genital", "buttock",
+        "topless",
+        "bare chest",
+        "bare breast",
+        "breast visibility",
+        "visible breast",
+        "exposed breast",
+        "chest appears bare",
+        "genital",
+        "buttock",
     )
     uncertainty = (
-        "difficult to confirm", "hard to confirm", "cannot confirm",
-        "can't confirm", "unclear", "blurry", "blurred", "obscured",
-        "appears to be", "appears bare", "possibly", "possible",
+        "difficult to confirm",
+        "hard to confirm",
+        "cannot confirm",
+        "can't confirm",
+        "unclear",
+        "blurry",
+        "blurred",
+        "obscured",
+        "appears to be",
+        "appears bare",
+        "possibly",
+        "possible",
     )
-    return any(term in text for term in anatomy) and any(
-        term in text for term in uncertainty
-    )
+    return any(term in text for term in anatomy) and any(term in text for term in uncertainty)
+
 
 def _requests_for_suspicious_frames(suspicious, frames, window, remaining_budget):
     sampled = {frame.timestamp for frame in frames}
@@ -665,10 +681,12 @@ def _requests_for_suspicious_frames(suspicious, frames, window, remaining_budget
                 for timestamp in sampled
             ):
                 continue
-            targets.append(FrameRequest(
-                reason=f"Investigate suspicious {category.value} frame at {center}s: {reason}",
-                timestamp=target,
-            ))
+            targets.append(
+                FrameRequest(
+                    reason=f"Investigate suspicious {category.value} frame at {center}s: {reason}",
+                    timestamp=target,
+                )
+            )
         if targets:
             by_center.setdefault(center, targets)
 
@@ -695,23 +713,29 @@ def _preserve_suspicious_candidates(response, suspicious, frames):
     candidates = list(response.candidates)
     existing = {
         (candidate.category, candidate.subcategory, frame.timestamp)
-        for candidate in candidates for frame in candidate.evidence_frames
+        for candidate in candidates
+        for frame in candidate.evidence_frames
     }
     timestamp_to_index = {frame.timestamp: frame.index for frame in frames}
     confirmed = {
         (finding.category, finding.subcategory, frame.timestamp)
-        for finding in response.findings for frame in finding.evidence_frames
+        for finding in response.findings
+        for frame in finding.evidence_frames
     }
     for _, category, subcategory, reason, evidence in suspicious:
         key = (category, subcategory, evidence.timestamp)
         if key in existing or key in confirmed or evidence.timestamp not in timestamp_to_index:
             continue
-        candidates.append(UncertainCandidate(
-            category=category,
-            subcategory=subcategory,
-            reason=f"Unresolved suspicious frame: {reason}",
-            evidence_frames=(EvidenceFrame(timestamp_to_index[evidence.timestamp], evidence.timestamp),),
-        ))
+        candidates.append(
+            UncertainCandidate(
+                category=category,
+                subcategory=subcategory,
+                reason=f"Unresolved suspicious frame: {reason}",
+                evidence_frames=(
+                    EvidenceFrame(timestamp_to_index[evidence.timestamp], evidence.timestamp),
+                ),
+            )
+        )
         existing.add(key)
     return replace(
         response,
@@ -751,8 +775,7 @@ def _validate_extracted_frames(
 ) -> None:
     if len(frames) != request.frame_count:
         raise AnalyzerResponseError(
-            f"Frame provider returned {len(frames)} images for a request of "
-            f"{request.frame_count}."
+            f"Frame provider returned {len(frames)} images for a request of {request.frame_count}."
         )
 
     seen = set(already_sampled)

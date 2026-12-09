@@ -12,6 +12,7 @@ Example (15-second range beginning at 120 seconds, sampled at 6 fps):
 The source movie is never modified. The selected NUT, FFmpeg log, and JSON
 report are retained under artifacts/d3d11va-diagnostics by default.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -81,18 +82,19 @@ def parse_nut_frames(path: Path) -> list[dict[str, Any]]:
                 timestamp = None
             else:
                 timestamp = Decimal(frame.pts) * (
-                    Decimal(frame.time_base.numerator)
-                    / Decimal(frame.time_base.denominator)
+                    Decimal(frame.time_base.numerator) / Decimal(frame.time_base.denominator)
                 )
-            records.append({
-                "index": index,
-                "pts": frame.pts,
-                "time_base": str(frame.time_base) if frame.time_base else None,
-                "timestamp": decimal_text(timestamp) if timestamp is not None else None,
-                "width": frame.width,
-                "height": frame.height,
-                "pixel_format": frame.format.name,
-            })
+            records.append(
+                {
+                    "index": index,
+                    "pts": frame.pts,
+                    "time_base": str(frame.time_base) if frame.time_base else None,
+                    "timestamp": decimal_text(timestamp) if timestamp is not None else None,
+                    "width": frame.width,
+                    "height": frame.height,
+                    "pixel_format": frame.format.name,
+                }
+            )
     return records
 
 
@@ -112,8 +114,8 @@ def make_filter_graph(
     end_index = tail.find(selection_end)
     if end_index < 0:
         raise RuntimeError("Could not parse production select expression.")
-    selection = "select=" + tail[:end_index + len(selection_end)]
-    color_and_metadata = tail[end_index + len(selection_end):].lstrip(",")
+    selection = "select=" + tail[: end_index + len(selection_end)]
+    color_and_metadata = tail[end_index + len(selection_end) :].lstrip(",")
     return (
         f"[0:{stream_index}]{download},split=2[pre][forselect];"
         f"[pre]showinfo@preselect,nullsink;"
@@ -122,9 +124,7 @@ def make_filter_graph(
     )
 
 
-def expected_targets(
-    start: Decimal, end: Decimal, sample_rate: int
-) -> list[Decimal]:
+def expected_targets(start: Decimal, end: Decimal, sample_rate: int) -> list[Decimal]:
     interval = Decimal(1) / Decimal(sample_rate)
     result: list[Decimal] = []
     target = start
@@ -170,10 +170,14 @@ def run_diagnostic(
         origin = _timeline_origin(reference, source_stream)
 
     ffmpeg = (
-        shutil.which(ffmpeg_override)
-        if ffmpeg_override and not Path(ffmpeg_override).is_file()
-        else ffmpeg_override
-    ) if ffmpeg_override else shutil.which("ffmpeg")
+        (
+            shutil.which(ffmpeg_override)
+            if ffmpeg_override and not Path(ffmpeg_override).is_file()
+            else ffmpeg_override
+        )
+        if ffmpeg_override
+        else shutil.which("ffmpeg")
+    )
     if not ffmpeg:
         raise RuntimeError("FFmpeg was not found. Install it or pass --ffmpeg.")
 
@@ -195,21 +199,47 @@ def run_diagnostic(
     # These arguments intentionally mirror _iter_d3d11va_sampled_frames().
     command = [
         str(ffmpeg),
-        "-hide_banner", "-loglevel", "info", "-debug_ts", "-nostdin",
-        "-init_hw_device", "d3d11va=igpu:,vendor_id=0x8086",
-        "-filter_hw_device", "igpu",
-        "-hwaccel", "d3d11va",
-        "-hwaccel_output_format", "d3d11",
-        "-ss", decimal_text(start),
-        "-t", decimal_text(duration),
-        "-copyts", "-i", str(media),
-        "-an", "-sn", "-dn",
-        "-filter_complex", graph,
-        "-map", "[out]",
-        "-fps_mode:v", "passthrough",
-        "-enc_time_base:v", "demux",
-        "-c:v", "ffv1", "-level", "3", "-pix_fmt", "rgb24",
-        "-f", "nut", "-y", str(nut_path),
+        "-hide_banner",
+        "-loglevel",
+        "info",
+        "-debug_ts",
+        "-nostdin",
+        "-init_hw_device",
+        "d3d11va=igpu:,vendor_id=0x8086",
+        "-filter_hw_device",
+        "igpu",
+        "-hwaccel",
+        "d3d11va",
+        "-hwaccel_output_format",
+        "d3d11",
+        "-ss",
+        decimal_text(start),
+        "-t",
+        decimal_text(duration),
+        "-copyts",
+        "-i",
+        str(media),
+        "-an",
+        "-sn",
+        "-dn",
+        "-filter_complex",
+        graph,
+        "-map",
+        "[out]",
+        "-fps_mode:v",
+        "passthrough",
+        "-enc_time_base:v",
+        "demux",
+        "-c:v",
+        "ffv1",
+        "-level",
+        "3",
+        "-pix_fmt",
+        "rgb24",
+        "-f",
+        "nut",
+        "-y",
+        str(nut_path),
     ]
 
     try:
@@ -228,9 +258,7 @@ def run_diagnostic(
         if isinstance(partial, bytes):
             partial = partial.decode("utf-8", errors="replace")
         log_path.write_text(partial, encoding="utf-8")
-        raise RuntimeError(
-            f"FFmpeg timed out after {timeout}s. Partial log: {log_path}"
-        ) from exc
+        raise RuntimeError(f"FFmpeg timed out after {timeout}s. Partial log: {log_path}") from exc
 
     stderr = result.stderr or ""
     log_path.write_text(stderr, encoding="utf-8")
@@ -253,12 +281,14 @@ def run_diagnostic(
             relative = absolute - origin
         except (InvalidOperation, TypeError):
             relative = None
-        preselect_relative.append({
-            **frame,
-            "movie_relative_seconds": (
-                decimal_text(relative) if relative is not None else None
-            ),
-        })
+        preselect_relative.append(
+            {
+                **frame,
+                "movie_relative_seconds": (
+                    decimal_text(relative) if relative is not None else None
+                ),
+            }
+        )
 
     selected_relative = []
     for frame in selected:
@@ -267,57 +297,52 @@ def run_diagnostic(
             relative = absolute - origin
         except (InvalidOperation, TypeError):
             relative = None
-        selected_relative.append({
-            **frame,
-            "movie_relative_seconds": (
-                decimal_text(relative) if relative is not None else None
-            ),
-        })
+        selected_relative.append(
+            {
+                **frame,
+                "movie_relative_seconds": (
+                    decimal_text(relative) if relative is not None else None
+                ),
+            }
+        )
 
     target_comparison = []
     for index, target in enumerate(targets):
         expected = first_frame_at_or_after(preselect, target, origin)
         actual = selected[index] if index < len(selected) else None
-        expected_time = (
-            Decimal(str(expected["pts_time"])) - origin if expected else None
+        expected_time = Decimal(str(expected["pts_time"])) - origin if expected else None
+        actual_time = Decimal(str(actual["pts_time"])) - origin if actual else None
+        target_comparison.append(
+            {
+                "target_index": index,
+                "requested_movie_seconds": decimal_text(target),
+                "first_preselect_frame_at_or_after_target": expected,
+                "expected_actual_movie_seconds": (
+                    decimal_text(expected_time) if expected_time is not None else None
+                ),
+                "select_filter_frame": actual,
+                "select_filter_movie_seconds": (
+                    decimal_text(actual_time) if actual_time is not None else None
+                ),
+                "matches_expected_preselect_frame": (
+                    expected is not None
+                    and actual is not None
+                    and expected["pts"] == actual["pts"]
+                    and expected["pts_time"] == actual["pts_time"]
+                ),
+            }
         )
-        actual_time = (
-            Decimal(str(actual["pts_time"])) - origin if actual else None
-        )
-        target_comparison.append({
-            "target_index": index,
-            "requested_movie_seconds": decimal_text(target),
-            "first_preselect_frame_at_or_after_target": expected,
-            "expected_actual_movie_seconds": (
-                decimal_text(expected_time) if expected_time is not None else None
-            ),
-            "select_filter_frame": actual,
-            "select_filter_movie_seconds": (
-                decimal_text(actual_time) if actual_time is not None else None
-            ),
-            "matches_expected_preselect_frame": (
-                expected is not None and actual is not None
-                and expected["pts"] == actual["pts"]
-                and expected["pts_time"] == actual["pts_time"]
-            ),
-        })
 
     packet_lines = [
-        line for line in stderr.splitlines()
-        if "demuxer ->" in line and "type:video" in line
+        line for line in stderr.splitlines() if "demuxer ->" in line and "type:video" in line
     ]
     decoder_lines = [
-        line for line in stderr.splitlines()
-        if "decoder ->" in line and "type:video" in line
+        line for line in stderr.splitlines() if "decoder ->" in line and "type:video" in line
     ]
     selected_times = [
-        Decimal(str(item["pts_time"]))
-        for item in selected if item["pts_time"] is not None
+        Decimal(str(item["pts_time"])) for item in selected if item["pts_time"] is not None
     ]
-    selected_deltas = [
-        decimal_text(right - left)
-        for left, right in pairwise(selected_times)
-    ]
+    selected_deltas = [decimal_text(right - left) for left, right in pairwise(selected_times)]
     expected_count = len(targets)
 
     report = {
@@ -367,9 +392,9 @@ def run_diagnostic(
         "select_count_matches_expected": len(selected) == expected_count,
         "nut_count_matches_select_count": len(nut_frames) == len(selected),
         "select_matches_preselect_candidates": all(
-            item["matches_expected_preselect_frame"]
-            for item in target_comparison
-        ) and len(selected) == expected_count,
+            item["matches_expected_preselect_frame"] for item in target_comparison
+        )
+        and len(selected) == expected_count,
         "files": {
             "nut": nut_path.name,
             "ffmpeg_log": log_path.name,
@@ -384,19 +409,26 @@ def run_diagnostic(
     }
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
-    print(json.dumps({
-        "status": report["status"],
-        "media": str(media),
-        "range": report["range"],
-        "counts": report["counts"],
-        "select_count_matches_expected": report["select_count_matches_expected"],
-        "nut_count_matches_select_count": report["nut_count_matches_select_count"],
-        "select_matches_preselect_candidates": report["select_matches_preselect_candidates"],
-        "output_directory": str(output_dir),
-        "report": str(report_path),
-        "ffmpeg_log": str(log_path),
-        "nut": str(nut_path),
-    }, indent=2))
+    print(
+        json.dumps(
+            {
+                "status": report["status"],
+                "media": str(media),
+                "range": report["range"],
+                "counts": report["counts"],
+                "select_count_matches_expected": report["select_count_matches_expected"],
+                "nut_count_matches_select_count": report["nut_count_matches_select_count"],
+                "select_matches_preselect_candidates": report[
+                    "select_matches_preselect_candidates"
+                ],
+                "output_directory": str(output_dir),
+                "report": str(report_path),
+                "ffmpeg_log": str(log_path),
+                "nut": str(nut_path),
+            },
+            indent=2,
+        )
+    )
     print("\nD3D11VA TIMESTAMP DIAGNOSTIC COMPLETE — inspect report.json and ffmpeg.log.")
     return report
 
@@ -404,12 +436,13 @@ def run_diagnostic(
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--media", type=Path, required=True)
-    parser.add_argument("--start", type=Decimal, required=True,
-                        help="Movie-relative start time in seconds.")
-    parser.add_argument("--duration", type=Decimal, required=True,
-                        help="Duration in seconds; must be positive.")
-    parser.add_argument("--sample-rate", type=int, default=6,
-                        choices=(2, 4, 6, 12))
+    parser.add_argument(
+        "--start", type=Decimal, required=True, help="Movie-relative start time in seconds."
+    )
+    parser.add_argument(
+        "--duration", type=Decimal, required=True, help="Duration in seconds; must be positive."
+    )
+    parser.add_argument("--sample-rate", type=int, default=6, choices=(2, 4, 6, 12))
     parser.add_argument("--ffmpeg", help="Optional FFmpeg executable path.")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--timeout", type=int, default=600)
@@ -437,8 +470,13 @@ def main() -> int:
     )
     try:
         run_diagnostic(
-            media, args.start, args.duration, args.sample_rate,
-            output_dir, args.ffmpeg, args.timeout,
+            media,
+            args.start,
+            args.duration,
+            args.sample_rate,
+            output_dir,
+            args.ffmpeg,
+            args.timeout,
         )
     except Exception as exc:  # noqa: BLE001 -- report any top-level diagnostic failure.
         print(f"D3D11VA DIAGNOSTIC ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)

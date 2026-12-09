@@ -228,7 +228,6 @@ def load_review_session(run_directory: str | Path) -> ReviewSession:
     )
 
 
-
 def rebuild_review_evidence(session: ReviewSession, observation_id: str) -> Path:
     """Recreate one missing cutsheet image from its exact source movie frame."""
     item = next(
@@ -302,6 +301,7 @@ def rebuild_review_evidence(session: ReviewSession, observation_id: str) -> Path
         if os.path.exists(temporary_name):
             os.unlink(temporary_name)
     return target
+
 
 def review_decisions_path(run_directory: str | Path) -> Path:
     return Path(run_directory).expanduser().resolve() / "review" / "decisions.json"

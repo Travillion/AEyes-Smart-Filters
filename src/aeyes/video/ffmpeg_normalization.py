@@ -106,9 +106,7 @@ def normalize_selected_frames(
     if source_time_base is None or source_time_base <= 0:
         raise FFmpegNormalizationError("Selected source frame has no usable time base.")
 
-    supported_formats = {
-        item.name for item in (av.codec.Codec("ffv1", "w").video_formats or [])
-    }
+    supported_formats = {item.name for item in (av.codec.Codec("ffv1", "w").video_formats or [])}
     if pixel_format not in supported_formats:
         raise FFmpegNormalizationError(
             f"FFV1 does not advertise source pixel format {pixel_format!r}; "
@@ -136,10 +134,7 @@ def normalize_selected_frames(
             )
 
     filter_description = build_normalization_filter(is_hdr, source_color)
-    source_times = [
-        Fraction(frame.pts) * Fraction(frame.time_base)
-        for frame in frames
-    ]
+    source_times = [Fraction(frame.pts) * Fraction(frame.time_base) for frame in frames]
     # PyAV's NUT muxer may rebase the first packet to PTS zero. The absolute
     # source timestamps are retained by the caller; this transport only needs
     # to preserve the exact spacing between selected frames.
@@ -169,14 +164,33 @@ def normalize_selected_frames(
 
         command = [
             str(executable),
-            "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-            "-i", str(source_nut),
-            "-map", "0:v:0", "-an", "-sn", "-dn",
-            "-vf", filter_description,
-            "-fps_mode", "passthrough",
-            "-enc_time_base:v", "demux",
-            "-c:v", "ffv1", "-level", "3", "-pix_fmt", "rgb24",
-            "-f", "nut", str(normalized_nut),
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-y",
+            "-i",
+            str(source_nut),
+            "-map",
+            "0:v:0",
+            "-an",
+            "-sn",
+            "-dn",
+            "-vf",
+            filter_description,
+            "-fps_mode",
+            "passthrough",
+            "-enc_time_base:v",
+            "demux",
+            "-c:v",
+            "ffv1",
+            "-level",
+            "3",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "nut",
+            str(normalized_nut),
         ]
         result = subprocess.run(
             command,
@@ -197,14 +211,10 @@ def normalize_selected_frames(
         try:
             with av.open(str(normalized_nut), mode="r", format="nut") as normalized:
                 if not normalized.streams.video:
-                    raise FFmpegNormalizationError(
-                        "FFmpeg produced no normalized video stream."
-                    )
+                    raise FFmpegNormalizationError("FFmpeg produced no normalized video stream.")
                 output_frames = list(normalized.decode(normalized.streams.video[0]))
         except (av.error.FFmpegError, ValueError) as exc:
-            raise FFmpegNormalizationError(
-                f"Unable to read normalized NUT output: {exc}"
-            ) from exc
+            raise FFmpegNormalizationError(f"Unable to read normalized NUT output: {exc}") from exc
 
         if len(output_frames) != len(frames):
             raise FFmpegNormalizationError(

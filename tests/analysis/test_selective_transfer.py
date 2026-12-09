@@ -54,11 +54,13 @@ def fixture():
         metadata(3, "3", "2.9"),
     )
     first = AnalysisWindow(
-        0, TimeRange(Decimal(0), Decimal(4)),
+        0,
+        TimeRange(Decimal(0), Decimal(4)),
         (metadata(0, "0"), metadata(1, "1"), *shared),
     )
     second = AnalysisWindow(
-        1, TimeRange(Decimal(2), Decimal(6)),
+        1,
+        TimeRange(Decimal(2), Decimal(6)),
         (*shared, metadata(4, "4"), metadata(5, "5")),
     )
     windows = (first, second)
@@ -73,10 +75,7 @@ def test_routes_unique_images_to_each_window_and_shares_overlap():
     routed = route_planned_frames(plan, windows, frames)
 
     assert [window.index for window in routed] == [0, 1]
-    assert [
-        [frame.pts for frame in window.frames]
-        for window in routed
-    ] == [
+    assert [[frame.pts for frame in window.frames] for window in routed] == [
         [0, 1, 2, 3],
         [2, 3, 4, 5],
     ]
@@ -129,21 +128,21 @@ def test_rejects_metadata_window_mismatch():
         route_planned_frames(plan, wrong, frames)
 
 
-
-def test_selective_window_batches_are_bounded_and_preserve_overlap(
-    tmp_path, monkeypatch
-):
+def test_selective_window_batches_are_bounded_and_preserve_overlap(tmp_path, monkeypatch):
     windows = (
         AnalysisWindow(
-            0, TimeRange(Decimal(0), Decimal(3)),
+            0,
+            TimeRange(Decimal(0), Decimal(3)),
             tuple(metadata(i, str(i)) for i in (0, 1, 2)),
         ),
         AnalysisWindow(
-            1, TimeRange(Decimal(2), Decimal(5)),
+            1,
+            TimeRange(Decimal(2), Decimal(5)),
             tuple(metadata(i, str(i)) for i in (2, 3, 4)),
         ),
         AnalysisWindow(
-            2, TimeRange(Decimal(4), Decimal(7)),
+            2,
+            TimeRange(Decimal(4), Decimal(7)),
             tuple(metadata(i, str(i)) for i in (4, 5, 6)),
         ),
     )
@@ -153,16 +152,15 @@ def test_selective_window_batches_are_bounded_and_preserve_overlap(
         calls.append((schedule, decoder))
         plan = plan_initial_frame_transfer(
             tuple(
-                window for window in windows
-                if any(
-                    Fraction(frame.timestamp) in schedule.targets
-                    for frame in window.frames
-                )
+                window
+                for window in windows
+                if any(Fraction(frame.timestamp) in schedule.targets for frame in window.frames)
             ),
             image_budget=2,
         )
         return iter(
-            image(item, index) for index, item in enumerate(plan.frames)
+            image(item, index)
+            for index, item in enumerate(plan.frames)
             if Fraction(item.timestamp) in schedule.targets
         )
 
@@ -171,13 +169,15 @@ def test_selective_window_batches_are_bounded_and_preserve_overlap(
         fake_sampler,
     )
 
-    routed = tuple(iter_selective_analysis_windows(
-        tmp_path / "movie.mkv",
-        windows,
-        decoder="software",
-        image_budget=2,
-        max_images_per_batch=3,
-    ))
+    routed = tuple(
+        iter_selective_analysis_windows(
+            tmp_path / "movie.mkv",
+            windows,
+            decoder="software",
+            image_budget=2,
+            max_images_per_batch=3,
+        )
+    )
 
     assert [window.index for window in routed] == [0, 1, 2]
     assert [len(schedule.targets) for schedule, _ in calls] == [3, 2]
@@ -189,31 +189,30 @@ def test_selective_window_batches_are_bounded_and_preserve_overlap(
     assert routed[1].frames[-1].image is not routed[2].frames[0].image
 
 
-
-def test_iterative_lookahead_is_preserved_across_image_batch_boundaries(
-    tmp_path, monkeypatch
-):
+def test_iterative_lookahead_is_preserved_across_image_batch_boundaries(tmp_path, monkeypatch):
     windows = (
         AnalysisWindow(
-            0, TimeRange(Decimal(0), Decimal(3)),
+            0,
+            TimeRange(Decimal(0), Decimal(3)),
             tuple(metadata(i, str(i)) for i in (0, 1, 2)),
         ),
         AnalysisWindow(
-            1, TimeRange(Decimal(2), Decimal(5)),
+            1,
+            TimeRange(Decimal(2), Decimal(5)),
             tuple(metadata(i, str(i)) for i in (2, 3, 4)),
         ),
         AnalysisWindow(
-            2, TimeRange(Decimal(4), Decimal(7)),
+            2,
+            TimeRange(Decimal(4), Decimal(7)),
             tuple(metadata(i, str(i)) for i in (4, 5, 6)),
         ),
     )
 
     def fake_sampler(media_path, schedule, decoder):
-        plan = plan_initial_frame_transfer(
-            windows, image_budget=2
-        )
+        plan = plan_initial_frame_transfer(windows, image_budget=2)
         return iter(
-            image(item, index) for index, item in enumerate(plan.frames)
+            image(item, index)
+            for index, item in enumerate(plan.frames)
             if Fraction(item.timestamp) in schedule.targets
         )
 
@@ -246,6 +245,8 @@ def test_iterative_lookahead_is_preserved_across_image_batch_boundaries(
 
     assert len(result.windows) == 3
     assert [(index, context.has_successor) for index, context in analyzer.contexts] == [
-        (0, True), (1, True), (2, False)
+        (0, True),
+        (1, True),
+        (2, False),
     ]
     assert analyzer.contexts[1][1].primary_region_end == Decimal(4)

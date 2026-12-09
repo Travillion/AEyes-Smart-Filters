@@ -20,6 +20,7 @@ The Deja Vu case exercises the unmodified production default. It does not add
 -extra_hw_frames; compare its result with diagnose_d3d11va_minimal.py
 --extra-hw-frames 32 to test the previously observed workaround separately.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -138,8 +139,10 @@ def main() -> int:
     parser.add_argument("--output-dir", type=Path)
     args = parser.parse_args()
 
-    root = args.output_dir.expanduser().resolve() if args.output_dir else (
-        Path("artifacts/d3d11va-production")
+    root = (
+        args.output_dir.expanduser().resolve()
+        if args.output_dir
+        else (Path("artifacts/d3d11va-production"))
     )
     root.mkdir(parents=True, exist_ok=True)
     summaries = []
@@ -157,9 +160,7 @@ def main() -> int:
                 "status": "INPUT_ERROR",
                 "error": "Media file does not exist.",
             }
-            (case_dir / "report.json").write_text(
-                json.dumps(summary, indent=2), encoding="utf-8"
-            )
+            (case_dir / "report.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
             summaries.append(summary)
             overall_status = "ERROR"
             continue
@@ -173,9 +174,7 @@ def main() -> int:
                 "status": "INPUT_ERROR",
                 "error": "No primary video stream was found.",
             }
-            (case_dir / "report.json").write_text(
-                json.dumps(summary, indent=2), encoding="utf-8"
-            )
+            (case_dir / "report.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
             summaries.append(summary)
             overall_status = "ERROR"
             continue
@@ -221,21 +220,20 @@ def main() -> int:
             pts_equal = None
             if sw is not None and hw is not None:
                 delta = hw.timestamp - sw.timestamp
-                pts_equal = (
-                    Fraction(hw.pts) * hw.time_base
-                    == Fraction(sw.pts) * sw.time_base
-                )
-            comparisons.append({
-                "sample_index": index,
-                "requested_seconds": str(target),
-                "software_actual_seconds": str(sw.timestamp) if sw else None,
-                "hardware_reported_requested_seconds": (
-                    str(hw.requested_timestamp) if hw else None
-                ),
-                "hardware_actual_seconds": str(hw.timestamp) if hw else None,
-                "hardware_minus_software_seconds": str(delta) if delta is not None else None,
-                "source_pts_exact_match": pts_equal,
-            })
+                pts_equal = Fraction(hw.pts) * hw.time_base == Fraction(sw.pts) * sw.time_base
+            comparisons.append(
+                {
+                    "sample_index": index,
+                    "requested_seconds": str(target),
+                    "software_actual_seconds": str(sw.timestamp) if sw else None,
+                    "hardware_reported_requested_seconds": (
+                        str(hw.requested_timestamp) if hw else None
+                    ),
+                    "hardware_actual_seconds": str(hw.timestamp) if hw else None,
+                    "hardware_minus_software_seconds": str(delta) if delta is not None else None,
+                    "source_pts_exact_match": pts_equal,
+                }
+            )
 
         checks = {
             "software_returned_expected_count": len(software_frames) == len(expected),
@@ -251,9 +249,7 @@ def main() -> int:
                 and len(hardware_frames) == len(expected)
                 and all(row["source_pts_exact_match"] for row in comparisons)
             ),
-            "hardware_rgb_uint8": all(
-                row["image_is_rgb_uint8"] for row in hardware_records
-            ),
+            "hardware_rgb_uint8": all(row["image_is_rgb_uint8"] for row in hardware_records),
         }
         case_status = (
             "PASS"

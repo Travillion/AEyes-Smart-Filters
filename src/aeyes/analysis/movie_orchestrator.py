@@ -133,7 +133,9 @@ def analyze_movie_pass1(
         raise ValueError(f"Could not determine a valid movie duration: {source}")
 
     requested_start = parse_timestamp(config.start_seconds)
-    requested_end = media.duration if config.end_seconds is None else parse_timestamp(config.end_seconds)
+    requested_end = (
+        media.duration if config.end_seconds is None else parse_timestamp(config.end_seconds)
+    )
 
     stat = source.stat()
     movie = MovieIdentity(
@@ -220,8 +222,7 @@ def analyze_movie_pass1(
     }
     if config.resume:
         previous_completed = sum(
-            window.get("status") == "completed"
-            for window in existing.get("windows", [])
+            window.get("status") == "completed" for window in existing.get("windows", [])
         )
         allocated_indexes = append_movie_run_configuration_revision(
             manifest_path,
@@ -270,13 +271,16 @@ def analyze_movie_pass1(
             candidate_schedule = UniformFpsPolicy(config.sample_rate).build_schedule(
                 generation_range
             )
-            metadata_frames = tuple(iter_scheduled_frame_metadata(
-                source,
-                candidate_schedule,
-                decoder=config.decoder,
-            ))
+            metadata_frames = tuple(
+                iter_scheduled_frame_metadata(
+                    source,
+                    candidate_schedule,
+                    decoder=config.decoder,
+                )
+            )
             metadata_windows = tuple(
-                window for window in iter_analysis_windows(
+                window
+                for window in iter_analysis_windows(
                     metadata_frames,
                     movie_duration=media.duration,
                     window_seconds=config.window_seconds,
@@ -353,6 +357,7 @@ def analyze_movie_pass1(
                 )
 
         window_processing_started = perf_counter()
+
         def on_attempt_start(index: int) -> None:
             start_movie_window_attempt(manifest_path, window_index=index)
 
@@ -449,12 +454,15 @@ def movie_analysis_summary(result: MovieAnalysisResult) -> dict[str, object]:
 def _write_movie_run_summary(result: MovieAnalysisResult) -> Path:
     """Atomically persist the final summary before returning a successful run."""
     target = result.output_directory / "run-summary.json"
-    serialized = json.dumps(
-        movie_analysis_summary(result),
-        indent=2,
-        ensure_ascii=False,
-        allow_nan=False,
-    ) + "\n"
+    serialized = (
+        json.dumps(
+            movie_analysis_summary(result),
+            indent=2,
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+        + "\n"
+    )
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
     )
@@ -468,7 +476,6 @@ def _write_movie_run_summary(result: MovieAnalysisResult) -> Path:
         if os.path.exists(temporary_name):
             os.unlink(temporary_name)
     return target
-
 
 
 def _record_terminal_state_after_error(

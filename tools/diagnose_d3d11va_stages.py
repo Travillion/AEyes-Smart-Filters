@@ -11,6 +11,7 @@ Example:
   python tools/diagnose_d3d11va_stages.py
   python tools/diagnose_d3d11va_stages.py --output-dir artifacts/d3d11va-stages/ant-man-rerun
 """
+
 from __future__ import annotations
 
 import argparse
@@ -55,12 +56,14 @@ def parse_showinfo(stderr: str) -> dict[str, list[dict]]:
         if not match:
             continue
         stage, number, pts, pts_time = match.groups()
-        stages[stage].append({
-            "stage_frame_number": int(number),
-            "pts": int(pts),
-            "pts_time": pts_time,
-            "log_line": line.strip(),
-        })
+        stages[stage].append(
+            {
+                "stage_frame_number": int(number),
+                "pts": int(pts),
+                "pts_time": pts_time,
+                "log_line": line.strip(),
+            }
+        )
     return stages
 
 
@@ -93,9 +96,7 @@ def main() -> int:
 
     # Insert showinfo without changing or rebuilding any production filter.
     source_format = (info.pixel_format or "").lower()
-    download_format = (
-        "p010le" if "10" in source_format or "12" in source_format else "nv12"
-    )
+    download_format = "p010le" if "10" in source_format or "12" in source_format else "nv12"
     download_prefix = f"hwdownload,format={download_format},"
     if not production_filter.startswith(download_prefix):
         raise SystemExit("Production filter layout changed; update diagnostic instrumentation.")
@@ -106,12 +107,11 @@ def main() -> int:
     )
 
     interval = Decimal(1) / Decimal(SAMPLE_RATE)
-    selection = (
-        f"select=gte(t\\,{absolute_start}+selected_n*{interval})"
-        f"*lt(t\\,{absolute_end})"
-    )
+    selection = f"select=gte(t\\,{absolute_start}+selected_n*{interval})*lt(t\\,{absolute_end})"
     if selection not in instrumented_filter:
-        raise SystemExit("Production selection expression changed; update diagnostic instrumentation.")
+        raise SystemExit(
+            "Production selection expression changed; update diagnostic instrumentation."
+        )
     instrumented_filter = instrumented_filter.replace(
         selection,
         f"{selection},showinfo@selected",
@@ -125,21 +125,44 @@ def main() -> int:
 
     command = [
         ffmpeg,
-        "-hide_banner", "-loglevel", "info", "-nostdin",
-        "-init_hw_device", "d3d11va=igpu:,vendor_id=0x8086",
-        "-filter_hw_device", "igpu",
-        "-hwaccel", "d3d11va",
-        "-hwaccel_output_format", "d3d11",
-        "-ss", str(time_range.start),
-        "-t", str(time_range.end - time_range.start),
-        "-copyts", "-i", str(source),
-        "-map", f"0:{info.index}",
-        "-an", "-sn", "-dn",
-        "-vf", instrumented_filter,
-        "-fps_mode", "passthrough",
-        "-enc_time_base:v", "demux",
-        "-c:v", "ffv1", "-level", "3", "-pix_fmt", "rgb24",
-        "-f", "nut",
+        "-hide_banner",
+        "-loglevel",
+        "info",
+        "-nostdin",
+        "-init_hw_device",
+        "d3d11va=igpu:,vendor_id=0x8086",
+        "-filter_hw_device",
+        "igpu",
+        "-hwaccel",
+        "d3d11va",
+        "-hwaccel_output_format",
+        "d3d11",
+        "-ss",
+        str(time_range.start),
+        "-t",
+        str(time_range.end - time_range.start),
+        "-copyts",
+        "-i",
+        str(source),
+        "-map",
+        f"0:{info.index}",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        instrumented_filter,
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base:v",
+        "demux",
+        "-c:v",
+        "ffv1",
+        "-level",
+        "3",
+        "-pix_fmt",
+        "rgb24",
+        "-f",
+        "nut",
     ]
 
     output_dir = args.output_dir.expanduser().resolve()
@@ -178,24 +201,24 @@ def main() -> int:
                 nut_frames.append({"index": index, "error": "missing PTS/time_base"})
                 continue
             pts_time = Fraction(frame.pts) * Fraction(frame.time_base)
-            movie_time = (
-                Decimal(pts_time.numerator) / Decimal(pts_time.denominator) - origin
-            )
+            movie_time = Decimal(pts_time.numerator) / Decimal(pts_time.denominator) - origin
             source_pts = pts_time / source_time_base
-            nut_frames.append({
-                "index": index,
-                "pts": frame.pts,
-                "time_base": str(frame.time_base),
-                "pts_seconds_absolute": decimal_fraction(pts_time),
-                "movie_timestamp_seconds": str(movie_time),
-                "source_pts_exact": (
-                    source_pts.numerator if source_pts.denominator == 1 else None
-                ),
-                "source_time_base": str(source_time_base),
-                "width": frame.width,
-                "height": frame.height,
-                "format": frame.format.name,
-            })
+            nut_frames.append(
+                {
+                    "index": index,
+                    "pts": frame.pts,
+                    "time_base": str(frame.time_base),
+                    "pts_seconds_absolute": decimal_fraction(pts_time),
+                    "movie_timestamp_seconds": str(movie_time),
+                    "source_pts_exact": (
+                        source_pts.numerator if source_pts.denominator == 1 else None
+                    ),
+                    "source_time_base": str(source_time_base),
+                    "width": frame.width,
+                    "height": frame.height,
+                    "format": frame.format.name,
+                }
+            )
 
     expected = []
     target = START
@@ -241,14 +264,19 @@ def main() -> int:
         ],
     }
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print(json.dumps({
-        "status": report["status"],
-        "stage_counts": report["stage_counts"],
-        "nut_frame_count": len(nut_frames),
-        "expected": len(expected),
-        "report": str(report_path),
-        "log": str(log_path),
-    }, indent=2))
+    print(
+        json.dumps(
+            {
+                "status": report["status"],
+                "stage_counts": report["stage_counts"],
+                "nut_frame_count": len(nut_frames),
+                "expected": len(expected),
+                "report": str(report_path),
+                "log": str(log_path),
+            },
+            indent=2,
+        )
+    )
     return 0 if report["status"] == "PASS" else 1
 
 

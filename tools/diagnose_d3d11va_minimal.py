@@ -16,6 +16,7 @@ Optional follow-up experiment:
 The optional setting is deliberately off by default. Compare the default run
 first; only test a larger pool if the minimal baseline still exhausts it.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -81,18 +82,22 @@ def read_nut(path: Path) -> list[dict[str, Any]]:
         for index, frame in enumerate(container.decode(stream)):
             timestamp = None
             if frame.pts is not None and frame.time_base is not None:
-                timestamp = Decimal(frame.pts) * Decimal(frame.time_base.numerator) / Decimal(
-                    frame.time_base.denominator
+                timestamp = (
+                    Decimal(frame.pts)
+                    * Decimal(frame.time_base.numerator)
+                    / Decimal(frame.time_base.denominator)
                 )
-            frames.append({
-                "index": index,
-                "pts": frame.pts,
-                "time_base": str(frame.time_base) if frame.time_base else None,
-                "timestamp": dtext(timestamp) if timestamp is not None else None,
-                "pixel_format": frame.format.name,
-                "width": frame.width,
-                "height": frame.height,
-            })
+            frames.append(
+                {
+                    "index": index,
+                    "pts": frame.pts,
+                    "time_base": str(frame.time_base) if frame.time_base else None,
+                    "timestamp": dtext(timestamp) if timestamp is not None else None,
+                    "pixel_format": frame.format.name,
+                    "width": frame.width,
+                    "height": frame.height,
+                }
+            )
     return frames
 
 
@@ -101,12 +106,12 @@ def observed_filter(production_filter: str) -> str:
     if not production_filter.startswith("hwdownload,"):
         raise RuntimeError("Unexpected production filter: missing hwdownload stage.")
     prefix = "hwdownload,"
-    remainder = production_filter[len(prefix):]
+    remainder = production_filter[len(prefix) :]
     first_comma = remainder.find(",")
     if first_comma < 0:
         raise RuntimeError("Could not locate download format stage.")
     download_format = remainder[:first_comma]
-    remainder = remainder[first_comma + 1:]
+    remainder = remainder[first_comma + 1 :]
     # The select expression is the first filter after format=<download format>.
     if not remainder.startswith("select="):
         raise RuntimeError("Unexpected production filter: select is not after hwdownload.")
@@ -116,12 +121,10 @@ def observed_filter(production_filter: str) -> str:
     close = remainder.find(")", select_end)
     if close < 0:
         raise RuntimeError("Could not parse production select expression.")
-    selection = remainder[:close + 1]
-    tail = remainder[close + 1:].lstrip(",")
-    return (
-        f"hwdownload,{download_format},showinfo@downloaded,"
-        f"{selection},showinfo@selected"
-        + (f",{tail}" if tail else "")
+    selection = remainder[: close + 1]
+    tail = remainder[close + 1 :].lstrip(",")
+    return f"hwdownload,{download_format},showinfo@downloaded,{selection},showinfo@selected" + (
+        f",{tail}" if tail else ""
     )
 
 
@@ -146,10 +149,14 @@ def run(
         origin = _timeline_origin(reference, stream)
 
     ffmpeg = (
-        shutil.which(ffmpeg_override)
-        if ffmpeg_override and not Path(ffmpeg_override).is_file()
-        else ffmpeg_override
-    ) if ffmpeg_override else shutil.which("ffmpeg")
+        (
+            shutil.which(ffmpeg_override)
+            if ffmpeg_override and not Path(ffmpeg_override).is_file()
+            else ffmpeg_override
+        )
+        if ffmpeg_override
+        else shutil.which("ffmpeg")
+    )
     if not ffmpeg:
         raise RuntimeError("FFmpeg not found; install it or pass --ffmpeg.")
 
@@ -166,32 +173,63 @@ def run(
 
     command = [
         str(ffmpeg),
-        "-hide_banner", "-loglevel", "info", "-debug_ts", "-nostdin",
-        "-init_hw_device", "d3d11va=igpu:,vendor_id=0x8086",
-        "-filter_hw_device", "igpu",
-        "-hwaccel", "d3d11va",
-        "-hwaccel_output_format", "d3d11",
+        "-hide_banner",
+        "-loglevel",
+        "info",
+        "-debug_ts",
+        "-nostdin",
+        "-init_hw_device",
+        "d3d11va=igpu:,vendor_id=0x8086",
+        "-filter_hw_device",
+        "igpu",
+        "-hwaccel",
+        "d3d11va",
+        "-hwaccel_output_format",
+        "d3d11",
     ]
     if extra_hw_frames is not None:
         command += ["-extra_hw_frames", str(extra_hw_frames)]
     command += [
-        "-ss", dtext(start),
-        "-t", dtext(duration),
-        "-copyts", "-i", str(media),
-        "-map", f"0:{info.index}",
-        "-an", "-sn", "-dn",
-        "-vf", vf,
-        "-fps_mode", "passthrough",
-        "-enc_time_base:v", "demux",
-        "-c:v", "ffv1", "-level", "3", "-pix_fmt", "rgb24",
-        "-f", "nut", "-y", str(nut_path),
+        "-ss",
+        dtext(start),
+        "-t",
+        dtext(duration),
+        "-copyts",
+        "-i",
+        str(media),
+        "-map",
+        f"0:{info.index}",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        vf,
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base:v",
+        "demux",
+        "-c:v",
+        "ffv1",
+        "-level",
+        "3",
+        "-pix_fmt",
+        "rgb24",
+        "-f",
+        "nut",
+        "-y",
+        str(nut_path),
     ]
 
     try:
         result = subprocess.run(
-            command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-            text=True, encoding="utf-8", errors="replace",
-            timeout=timeout, check=False,
+            command,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
         )
     except subprocess.TimeoutExpired as exc:
         partial = exc.stderr or ""
@@ -203,30 +241,22 @@ def run(
     stderr = result.stderr or ""
     log_path.write_text(stderr, encoding="utf-8")
     if result.returncode != 0:
-        raise RuntimeError(
-            f"FFmpeg failed ({result.returncode}); see {log_path}\n{stderr[-4000:]}"
-        )
+        raise RuntimeError(f"FFmpeg failed ({result.returncode}); see {log_path}\n{stderr[-4000:]}")
     if not nut_path.is_file() or nut_path.stat().st_size == 0:
         raise RuntimeError("FFmpeg completed without producing an output NUT.")
 
     downloaded, selected = parse_showinfo(stderr)
     nut_frames = read_nut(nut_path)
     packet_lines = [
-        line for line in stderr.splitlines()
-        if "demuxer ->" in line and "type:video" in line
+        line for line in stderr.splitlines() if "demuxer ->" in line and "type:video" in line
     ]
     decoder_lines = [
-        line for line in stderr.splitlines()
-        if "decoder ->" in line and "type:video" in line
+        line for line in stderr.splitlines() if "decoder ->" in line and "type:video" in line
     ]
     surface_errors = sum(
-        1 for line in stderr.splitlines()
-        if "Static surface pool size exceeded" in line
+        1 for line in stderr.splitlines() if "Static surface pool size exceeded" in line
     )
-    buffer_errors = sum(
-        1 for line in stderr.splitlines()
-        if "get_buffer() failed" in line
-    )
+    buffer_errors = sum(1 for line in stderr.splitlines() if "get_buffer() failed" in line)
     interval = Decimal(1) / Decimal(rate)
     expected = 0
     target = start
@@ -241,10 +271,12 @@ def run(
                 movie_time = Decimal(str(item["pts_time"])) - origin
             except (InvalidOperation, TypeError):
                 movie_time = None
-            result_records.append({
-                **item,
-                "movie_relative_seconds": dtext(movie_time) if movie_time is not None else None,
-            })
+            result_records.append(
+                {
+                    **item,
+                    "movie_relative_seconds": dtext(movie_time) if movie_time is not None else None,
+                }
+            )
         return result_records
 
     report = {
@@ -308,17 +340,22 @@ def run(
         ],
     }
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print(json.dumps({
-        "status": report["status"],
-        "media": str(media),
-        "range": report["range"],
-        "counts": report["counts"],
-        "checks": report["checks"],
-        "output_directory": str(output_dir),
-        "report": str(report_path),
-        "ffmpeg_log": str(log_path),
-        "nut": str(nut_path),
-    }, indent=2))
+    print(
+        json.dumps(
+            {
+                "status": report["status"],
+                "media": str(media),
+                "range": report["range"],
+                "counts": report["counts"],
+                "checks": report["checks"],
+                "output_directory": str(output_dir),
+                "report": str(report_path),
+                "ffmpeg_log": str(log_path),
+                "nut": str(nut_path),
+            },
+            indent=2,
+        )
+    )
     return report
 
 
@@ -332,7 +369,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument(
-        "--extra-hw-frames", type=int,
+        "--extra-hw-frames",
+        type=int,
         help="Optional FFmpeg decoder option; leave unset for the minimal baseline.",
     )
     args = parser.parse_args()
@@ -353,17 +391,24 @@ def main() -> int:
     if not media.is_file():
         print(f"Media file does not exist: {media}", file=sys.stderr)
         return 2
-    suffix = (
-        f"{media.stem}-{args.start}s-{args.duration}s-{args.sample_rate}fps-minimal"
-        + (f"-extra{args.extra_hw_frames}" if args.extra_hw_frames is not None else "")
+    suffix = f"{media.stem}-{args.start}s-{args.duration}s-{args.sample_rate}fps-minimal" + (
+        f"-extra{args.extra_hw_frames}" if args.extra_hw_frames is not None else ""
     )
-    output = args.output_dir.expanduser().resolve() if args.output_dir else (
-        Path("artifacts/d3d11va-diagnostics") / suffix
+    output = (
+        args.output_dir.expanduser().resolve()
+        if args.output_dir
+        else (Path("artifacts/d3d11va-diagnostics") / suffix)
     )
     try:
         run(
-            media, args.start, args.duration, args.sample_rate,
-            output, args.ffmpeg, args.timeout, args.extra_hw_frames,
+            media,
+            args.start,
+            args.duration,
+            args.sample_rate,
+            output,
+            args.ffmpeg,
+            args.timeout,
+            args.extra_hw_frames,
         )
     except Exception as exc:  # noqa: BLE001 -- report any top-level diagnostic failure.
         print(f"D3D11VA MINIMAL DIAGNOSTIC ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)

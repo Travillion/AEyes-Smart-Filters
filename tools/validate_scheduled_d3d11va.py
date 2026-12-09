@@ -12,6 +12,7 @@ RGB hashes are reported diagnostically, but are not required to match because
 the software (PyAV) and D3D11VA (FFmpeg filter) paths normalize colors through
 different implementations.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -59,28 +60,36 @@ def compare_frames(software: list, hardware: list) -> dict:
     software_rows = [frame_signature(frame) for frame in software]
     hardware_rows = [frame_signature(frame) for frame in hardware]
     selection_fields = (
-        "requested_timestamp", "pts", "time_base", "width", "height",
+        "requested_timestamp",
+        "pts",
+        "time_base",
+        "width",
+        "height",
     )
     selection_mismatches = []
     rgb_mismatch_count = 0
     timestamp_format_differences = 0
 
     if len(software_rows) != len(hardware_rows):
-        selection_mismatches.append({
-            "field": "frame_count",
-            "software": len(software_rows),
-            "d3d11va": len(hardware_rows),
-        })
+        selection_mismatches.append(
+            {
+                "field": "frame_count",
+                "software": len(software_rows),
+                "d3d11va": len(hardware_rows),
+            }
+        )
 
     for index, (left, right) in enumerate(zip(software_rows, hardware_rows)):
         for field in selection_fields:
             if left[field] != right[field]:
-                selection_mismatches.append({
-                    "index": index,
-                    "field": field,
-                    "software": left[field],
-                    "d3d11va": right[field],
-                })
+                selection_mismatches.append(
+                    {
+                        "index": index,
+                        "field": field,
+                        "software": left[field],
+                        "d3d11va": right[field],
+                    }
+                )
         if left["rgb_sha256"] != right["rgb_sha256"]:
             rgb_mismatch_count += 1
         if left["timestamp"] != right["timestamp"]:
@@ -107,8 +116,12 @@ def compare_frames(software: list, hardware: list) -> dict:
 def command_output(command: list[str]) -> str | None:
     try:
         result = subprocess.run(
-            command, capture_output=True, text=True, check=False,
-            encoding="utf-8", errors="replace",
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+            encoding="utf-8",
+            errors="replace",
         )
         return (result.stdout or result.stderr).strip()
     except (OSError, subprocess.SubprocessError):
@@ -118,7 +131,9 @@ def command_output(command: list[str]) -> str | None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--case", action="append", choices=tuple(CASES),
+        "--case",
+        action="append",
+        choices=tuple(CASES),
         help="Clip to test; repeat to select both. Defaults to both clips.",
     )
     parser.add_argument(
@@ -136,9 +151,7 @@ def main() -> int:
 
     schedules = {
         "uniform_6fps": UniformFpsPolicy(SAMPLE_RATE).build_schedule(time_range),
-        "irregular_explicit": ExplicitTimestampPolicy(
-            explicit_targets
-        ).build_schedule(time_range),
+        "irregular_explicit": ExplicitTimestampPolicy(explicit_targets).build_schedule(time_range),
     }
 
     report = {
@@ -197,10 +210,7 @@ def main() -> int:
 
         case_result["status"] = (
             "PASS"
-            if all(
-                row["status"] == "PASS"
-                for row in case_result["schedules"].values()
-            )
+            if all(row["status"] == "PASS" for row in case_result["schedules"].values())
             else "FAIL"
         )
 
