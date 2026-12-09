@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from itertools import pairwise
 import re
 import shutil
 import subprocess
@@ -315,7 +316,7 @@ def run_diagnostic(
     ]
     selected_deltas = [
         decimal_text(right - left)
-        for left, right in zip(selected_times, selected_times[1:])
+        for left, right in pairwise(selected_times)
     ]
     expected_count = len(targets)
 
@@ -439,7 +440,7 @@ def main() -> int:
             media, args.start, args.duration, args.sample_rate,
             output_dir, args.ffmpeg, args.timeout,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 -- report any top-level diagnostic failure.
         print(f"D3D11VA DIAGNOSTIC ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     return 0
