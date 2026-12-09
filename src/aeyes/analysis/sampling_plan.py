@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
+from itertools import pairwise
 
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrameMetadata
@@ -112,7 +113,7 @@ def plan_initial_frame_transfer(
 
     for window in window_items:
         if isinstance(window.index, bool) or not isinstance(window.index, int):
-            raise ValueError("Analysis window indices must be integers.")
+            raise TypeError("Analysis window indices must be integers.")
         if window.index in seen_window_indices:
             raise ValueError(f"Duplicate analysis window index: {window.index}.")
         seen_window_indices.add(window.index)
@@ -162,9 +163,7 @@ def plan_initial_frame_transfer(
         ),
     ))
 
-    for previous, current in zip(
-        ordered_planned_frames, ordered_planned_frames[1:]
-    ):
+    for previous, current in pairwise(ordered_planned_frames):
         if previous.timestamp == current.timestamp and previous.key != current.key:
             raise ValueError(
                 "Distinct selected source frames share a timestamp; "
