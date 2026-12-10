@@ -265,9 +265,11 @@ def test_v3_review_server_auto_builds_deduplicated_snapshots_and_reports_shared_
     session = load_review_session(context[3])
     expected_paths = {item.evidence_path for item in session.items}
     built = set()
+    batch_sizes = []
     built_lock = threading.Lock()
 
     def fake_rebuild_batch(active_session, observation_ids):
+        batch_sizes.append(len(observation_ids))
         for observation_id in observation_ids:
             item = next(
                 item for item in active_session.items
@@ -307,6 +309,7 @@ def test_v3_review_server_auto_builds_deduplicated_snapshots_and_reports_shared_
             time.sleep(0.01)
         with built_lock:
             assert built == expected_paths
+        assert batch_sizes == [len(expected_paths)]
 
         status, body = _request(server, "/api/session", token="review-v3-evidence")
         assert status == 200
