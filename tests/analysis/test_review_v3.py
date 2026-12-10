@@ -435,7 +435,8 @@ def test_v3_bulk_delete_removes_only_unique_evidence_cache_files(tmp_path, monke
         assert retained_item.observation_id not in result["deleted_observation_ids"]
         assert pending_item.observation_id not in result["deleted_observation_ids"]
         assert manifest_path.read_bytes() == manifest_before
-        assert (session.run_directory / "review" / "decisions.json").read_bytes() == decisions_before
+        decisions_path = session.run_directory / "review" / "decisions.json"
+        assert decisions_path.read_bytes() == decisions_before
         assert all(path.is_file() for path in artifact_paths)
     finally:
         server.shutdown()
