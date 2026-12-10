@@ -159,9 +159,7 @@ class _V3EvidenceManager:
             eligible_paths = {self._path(item) for item in eligible_items}
             with self._lock:
                 self._failed = {
-                    path: error
-                    for path, error in self._failed.items()
-                    if path in eligible_paths
+                    path: error for path, error in self._failed.items() if path in eligible_paths
                 }
                 self._enqueue(
                     eligible_items,
@@ -243,7 +241,8 @@ class _V3EvidenceManager:
                                 session,
                                 tuple(observation_id for _, observation_id in active),
                             )
-                        except Exception as exc:
+                        # Keep the worker alive for unexpected third-party decoder errors.
+                        except Exception as exc:  # noqa: BLE001
                             with self._lock:
                                 for path, _ in active:
                                     self._failed[path] = str(exc)
@@ -294,9 +293,7 @@ def _payload(session, decisions, evidence_manager=None):
                 or decisions[candidate.observation_id].outcome != ReviewOutcome.REJECT
             }
             for candidate in candidates:
-                shared_categories[candidate.observation_id] = sorted(
-                    active - {candidate.category}
-                )
+                shared_categories[candidate.observation_id] = sorted(active - {candidate.category})
 
     items = []
     for item in session.items:
@@ -347,9 +344,7 @@ def _payload(session, decisions, evidence_manager=None):
         "completed_window_count": getattr(session, "completed_window_count", 0),
         "total_window_count": getattr(session, "total_window_count", 0),
         "evidence_management": (
-            evidence_manager.status()
-            if evidence_manager is not None
-            else {"enabled": False}
+            evidence_manager.status() if evidence_manager is not None else {"enabled": False}
         ),
         "items": items,
     }
@@ -425,9 +420,7 @@ def create_review_server(session, *, token=None):
     manifest_signature = (initial_stat.st_mtime_ns, initial_stat.st_size)
     refresh_lock = threading.RLock()
     evidence_manager = (
-        _V3EvidenceManager(session)
-        if hasattr(session, "completed_window_indices")
-        else None
+        _V3EvidenceManager(session) if hasattr(session, "completed_window_indices") else None
     )
 
     def refresh_session():
