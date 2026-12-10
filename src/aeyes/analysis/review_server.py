@@ -72,6 +72,8 @@ class _V3EvidenceManager:
     def _enqueue(self, items, *, generation, retry_failed):
         queued = 0
         with self._lock:
+            if generation != self._generation:
+                return 0
             for item in items:
                 path = self._path(item)
                 if path.is_file() or path in self._pending or path in self._building:
