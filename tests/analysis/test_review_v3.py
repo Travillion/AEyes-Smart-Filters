@@ -257,9 +257,13 @@ def test_v3_batch_snapshot_rebuild_extracts_each_unique_timestamp_once(tmp_path,
         "aeyes.analysis.review_v3.iter_frames_at_timestamps",
         fake_extract,
     )
+    progress = []
     result = rebuild_review_evidence_v3_batch(
         session,
         tuple(item.observation_id for item in session.items),
+        progress_callback=lambda timestamp, completed, total: progress.append(
+            (timestamp, completed, total)
+        ),
     )
 
     assert len(calls) == 1
@@ -267,6 +271,9 @@ def test_v3_batch_snapshot_rebuild_extracts_each_unique_timestamp_once(tmp_path,
     assert calls[0][2] == "software"
     assert set(result.values()) == expected_paths
     assert all(path.is_file() for path in expected_paths)
+    assert [entry[0] for entry in progress] == sorted(by_timestamp)
+    assert [entry[1] for entry in progress] == list(range(1, len(by_timestamp) + 1))
+    assert all(entry[2] == len(by_timestamp) for entry in progress)
 
 
 def test_review_server_refreshes_newly_completed_v3_windows(tmp_path, monkeypatch):
@@ -368,7 +375,12 @@ def test_v3_review_server_auto_builds_deduplicated_snapshots_and_reports_shared_
         status, body = _request(server, "/api/session", token="review-v3-evidence")
         assert status == 200
         payload = json.loads(body)
-        assert payload["evidence_management"]["ready"] == len(expected_paths)
+        evidence_status = payload["evidence_management"]
+        assert evidence_status["ready"] == len(expected_paths)
+        assert evidence_status["worker_alive"] is True
+        assert evidence_status["worker_state"] == "idle"
+        assert evidence_status["current_batch"] is None
+        assert evidence_status["last_progress_seconds_ago"] >= 0
         items = {item["id"]: item for item in payload["items"]}
         assert items[nudity.observation_id]["shared_categories"] == ["gore"]
         assert items[gore.observation_id]["shared_categories"] == ["nudity"]
