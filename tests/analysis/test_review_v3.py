@@ -210,9 +210,7 @@ def test_v3_review_snapshot_rebuild_verifies_the_source_frame(tmp_path, monkeypa
     assert rebuilt.parent == context[3] / "review" / "evidence"
 
 
-def test_v3_batch_snapshot_rebuild_extracts_each_unique_timestamp_once(
-    tmp_path, monkeypatch
-):
+def test_v3_batch_snapshot_rebuild_extracts_each_unique_timestamp_once(tmp_path, monkeypatch):
     from aeyes.analysis.review_v3 import rebuild_review_evidence_v3_batch
 
     context = _run_context(tmp_path, analyzer=_Analyzer())
@@ -327,8 +325,7 @@ def test_v3_review_server_auto_builds_deduplicated_snapshots_and_reports_shared_
         batch_sizes.append(len(observation_ids))
         for observation_id in observation_ids:
             item = next(
-                item for item in active_session.items
-                if item.observation_id == observation_id
+                item for item in active_session.items if item.observation_id == observation_id
             )
             item.evidence_path.parent.mkdir(parents=True, exist_ok=True)
             item.evidence_path.write_bytes(b"fake png")
@@ -336,15 +333,14 @@ def test_v3_review_server_auto_builds_deduplicated_snapshots_and_reports_shared_
                 built.add(item.evidence_path)
         return {
             observation_id: next(
-                item.evidence_path for item in active_session.items
+                item.evidence_path
+                for item in active_session.items
                 if item.observation_id == observation_id
             )
             for observation_id in observation_ids
         }
 
-    monkeypatch.setattr(
-        server_module, "rebuild_review_evidence_v3_batch", fake_rebuild_batch
-    )
+    monkeypatch.setattr(server_module, "rebuild_review_evidence_v3_batch", fake_rebuild_batch)
     first_timestamp = session.items[0].timestamp
     same_frame = [item for item in session.items if item.timestamp == first_timestamp]
     nudity = next(item for item in same_frame if item.category == "nudity")
@@ -497,9 +493,7 @@ def test_v3_individual_snapshot_rebuild_uses_v3_extractor(tmp_path, monkeypatch)
         calls.append((active_session, observation_id))
         return item.evidence_path
 
-    monkeypatch.setattr(
-        server_module, "rebuild_review_evidence_v3", fake_rebuild
-    )
+    monkeypatch.setattr(server_module, "rebuild_review_evidence_v3", fake_rebuild)
     monkeypatch.setattr(
         server_module,
         "rebuild_review_evidence_v3_batch",
@@ -526,9 +520,8 @@ def test_v3_individual_snapshot_rebuild_uses_v3_extractor(tmp_path, monkeypatch)
         thread.join()
         server.evidence_manager.close()
 
-def test_v3_bulk_build_retries_failed_snapshots_and_reuses_existing_files(
-    tmp_path, monkeypatch
-):
+
+def test_v3_bulk_build_retries_failed_snapshots_and_reuses_existing_files(tmp_path, monkeypatch):
     import time
 
     import aeyes.analysis.review_server as server_module
@@ -546,8 +539,7 @@ def test_v3_bulk_build_retries_failed_snapshots_and_reuses_existing_files(
         result = {}
         for observation_id in observation_ids:
             item = next(
-                item for item in active_session.items
-                if item.observation_id == observation_id
+                item for item in active_session.items if item.observation_id == observation_id
             )
             item.evidence_path.parent.mkdir(parents=True, exist_ok=True)
             item.evidence_path.write_bytes(b"fake png")
@@ -555,9 +547,7 @@ def test_v3_bulk_build_retries_failed_snapshots_and_reuses_existing_files(
             result[observation_id] = item.evidence_path
         return result
 
-    monkeypatch.setattr(
-        server_module, "rebuild_review_evidence_v3_batch", fake_rebuild_batch
-    )
+    monkeypatch.setattr(server_module, "rebuild_review_evidence_v3_batch", fake_rebuild_batch)
     server = create_review_server(session, token="review-v3-build")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -565,9 +555,7 @@ def test_v3_bulk_build_retries_failed_snapshots_and_reuses_existing_files(
         deadline = time.monotonic() + 5
         failed_count = 0
         while time.monotonic() < deadline:
-            status, body = _request(
-                server, "/api/session", token="review-v3-build"
-            )
+            status, body = _request(server, "/api/session", token="review-v3-build")
             assert status == 200
             failed_count = json.loads(body)["evidence_management"]["failed"]
             if failed_count == len(expected_paths):
