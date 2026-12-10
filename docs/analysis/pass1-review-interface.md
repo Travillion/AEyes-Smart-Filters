@@ -24,7 +24,7 @@ The first version reviews individual frame-level observations, not scenes. A fra
 
 Only `qualifying` and `suspicious` observations enter the initial review queue. `clear` and `context_only` assessments remain available in the source artifacts but are not review tasks.
 
-This is intentionally a triage queue, not temporal scene consolidation. Several observations from the same scene may appear separately. Grouping them into candidate regions belongs to a later refinement milestone and must not be guessed from proximity in this interface.
+This is intentionally a triage queue, not temporal scene consolidation. Adjacent findings in the same category are grouped for review navigation only; a group is not a scene, and no temporal boundaries or EDL markers are inferred from it.
 
 ## Existing data sources
 
@@ -70,7 +70,13 @@ The absence of a decision is not approval, rejection, or a persisted third outco
 
 Use a small local browser interface served by Python's standard library; do not add a heavyweight web framework or external service. Bind only to loopback by default. The interface is generated from the selected run directory and reads evidence images from that run.
 
-The movie-wide queue is sorted by exact movie timestamp and supports practical filtering by review outcome and category. Each item shows its timestamp, assessment, category, explanation, evidence thumbnail when retained, and enough provenance to trace it to its source window and artifact. Review actions and notes are saved to the separate decision file. The reviewer can also clear a decision, removing its record so the observation returns to normal model-driven Pass 2 handling.
+The movie-wide queue is sorted by exact movie timestamp and supports filtering by review outcome and category. Consecutive findings in the same category form a navigation group. A rejected finding is omitted from the active groups and splits the sequence, so findings on either side cannot be silently joined. Rejected findings remain available through the Rejected filter so their decisions can be cleared.
+
+Selecting a group opens its first frame and displays a Frame overview directly below the snapshot. The overview lists every active finding in that group with its movie timestamp, frame and window identifiers, category, assessment, decision state, and complete original model explanation. The explanation is displayed verbatim, not summarized or regenerated. Selecting an overview row opens that individual finding and its snapshot. The overview remains available when snapshots are hidden, missing, or still being built.
+
+Group-level Keep and Reject actions apply only to currently unreviewed findings in the group. Existing individual decisions are preserved. Each action is persisted through the ordinary finding-level decision record; groups do not create synthetic finding IDs or replace individual review history. An individual decision can still be changed or cleared independently. Rejecting findings may split or remove the current group as the active queue refreshes. These groups are for review convenience only and do not represent consolidated scenes.
+
+Individual review actions and notes are saved to the separate decision file. The reviewer can clear a decision, removing its record so the observation returns to normal model-driven Pass 2 handling.
 
 Context clips are not generated automatically. A later on-demand clip feature may use the original local movie and the recorded timestamps; browser playback of the source MKV/HEVC is not assumed.
 
@@ -90,7 +96,7 @@ The server uses only the Python standard library for HTTP, listens on an ephemer
 
 - No EDL generation or export.
 - No Pass 2 analysis or temporal refinement.
-- No automatic merging of nearby observations into scenes.
+- No automatic merging of nearby observations into scenes; category groups are navigation-only.
 - No automatic creation of contextual video clips.
 - No mutation or deletion of immutable Pass 1 artifacts.
 - No cloud upload or remote review service.
@@ -111,9 +117,10 @@ recognized by its persisted `selection_window_plan`, and only windows marked
 manifest window identity before its assessments enter the queue.
 
 The v3 review unit is one category assessment for one target frame. A frame
-assessed under multiple categories therefore produces separate review items.
-Because v3 frame IDs are request-local and restart in each window, the stable
-review decision key includes the manifest window index, frame ID, and category:
+assessed under multiple categories therefore produces separate review items,
+each with its own stable finding ID and decision. Because v3 frame IDs are
+request-local and restart in each window, the stable review decision key
+includes the manifest window index, frame ID, and category:
 `v3:<window-index>:<frame-id>:<category>`. Context-only frames never enter the
 queue.
 
@@ -158,9 +165,11 @@ Multiple category findings for the same frame reference the same cache path.
 When another category finding that references the image is still unreviewed or
 kept, the snapshot view identifies that other category and explains that the
 image is retained because another finding still references it. A rejected
-finding does not by itself keep a shared image alive. Group-scoped build/delete
-controls will apply this same reference rule when category groups are added;
-the current bulk controls operate on the entire v3 review run.
+finding does not by itself keep a shared image alive. Category groups do not own evidence files. Snapshot visibility and the existing
+bulk build/delete controls continue to operate on the shared evidence cache
+using the same reference rule across the entire v3 review run. A group-level
+decision does not delete or rebuild snapshots; evidence management remains
+independent of review decisions.
 
 Show all and Hide all control snapshot visibility in the current review list
 and selected item only. They do not change findings, decisions, or evidence
