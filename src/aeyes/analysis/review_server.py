@@ -543,9 +543,10 @@ if(group){
   row.append(line,reason);overview.append(row);
   if(frame.id===x.id)selectedRow=row;
  }
- root.append(overview);if(selectedRow)scrollFrameRowToTop(overview,selectedRow,heading);
+ root.append(overview);if(selectedRow)scrollTarget={overview,row:selectedRow,heading};
 }
 let g=document.createElement('div');g.className='grid';g.append(field('Model explanation',x.reason,true),field('Model',x.model_id),field('Confidence',x.confidence??'Not supplied'),field('Source window','Window '+x.window_index+' · '+x.window_start+'s–'+x.window_end+'s'),field('Source frame',x.request_round===null?x.frame_index:x.frame_index+' · request round '+x.request_round),field('Artifact',x.artifact_path,true));root.append(g);
+let scrollTarget=null;
 let box=document.createElement('div');box.className='review';let title=document.createElement('h3');title.textContent='Human review';box.append(title);
 if(group&&!group.rejected_only){
  let pending=groupItems(group).filter(frame=>!frame.decision).length;
@@ -560,7 +561,7 @@ let rg=document.createElement('div');rg.className='reviewgrid';
 let nw=document.createElement('div'),nl=document.createElement('label'),note=document.createElement('textarea');nl.textContent='Reviewer note';note.id='note';note.placeholder='Optional context or reason…';note.value=x.decision?.note||'';nw.append(nl,note);
 let cw=document.createElement('div'),cl=document.createElement('label'),cat=document.createElement('select');cl.textContent='Corrected category (optional)';cat.id='corrected';let blank=document.createElement('option');blank.value='';blank.textContent='Keep model category';cat.append(blank);for(let c of ['nudity','sexual_activity','violence','gore']){let o=document.createElement('option');o.value=c;o.textContent=c;cat.append(o)}cat.value=x.decision?.corrected_category||'';cw.append(cl,cat);rg.append(nw,cw);box.append(rg);
 let actions=document.createElement('div');actions.className='actions';if(x.decision){let state=document.createElement('span');state.className='decision-state '+x.decision.outcome;state.textContent=x.decision.outcome==='keep'?'Kept finding':'Rejected finding';actions.append(state);let b=document.createElement('button');b.className='clear';b.textContent='Clear decision';b.onclick=clearDecision;actions.append(b)}else{for(let [outcome,label] of [['keep','Keep finding'],['reject','Reject finding']]){let b=document.createElement('button');b.className=outcome;b.textContent=label;b.onclick=()=>save(outcome);actions.append(b)}}
-let status=document.createElement('span');status.id='status';status.textContent=x.decision?'Saved '+new Date(x.decision.updated_at).toLocaleString():'Not yet reviewed';actions.append(status);box.append(actions);root.append(box);host.replaceChildren(root)}
+let status=document.createElement('span');status.id='status';status.textContent=x.decision?'Saved '+new Date(x.decision.updated_at).toLocaleString():'Not yet reviewed';actions.append(status);box.append(actions);root.append(box);host.replaceChildren(root);if(scrollTarget)scrollFrameRowToTop(scrollTarget.overview,scrollTarget.row,scrollTarget.heading)}
 function scrollFrameRowToTop(container,row,stickyHeading){
  if(!container||!row)return;
  const containerRect=container.getBoundingClientRect();
