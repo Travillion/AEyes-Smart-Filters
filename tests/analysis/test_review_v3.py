@@ -141,10 +141,16 @@ def _run_pass1(context, *, resume=False):
     )
 
 
-def _request(server, path, *, token):
+def _request(server, path, *, token, method="GET", body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    headers = {"X-AEyes-Token": token}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
     request = urllib.request.Request(
         f"http://127.0.0.1:{server.server_port}{path}",
-        headers={"X-AEyes-Token": token},
+        data=data,
+        headers=headers,
+        method=method,
     )
     try:
         with urllib.request.urlopen(request) as response:
@@ -204,7 +210,11 @@ def test_v3_review_snapshot_rebuild_verifies_the_source_frame(tmp_path, monkeypa
     assert rebuilt.parent == context[3] / "review" / "evidence"
 
 
-def test_review_server_refreshes_newly_completed_v3_windows(tmp_path):
+def test_review_server_refreshes_newly_completed_v3_windows(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "aeyes.analysis.review_server.rebuild_review_evidence",
+        lambda session, observation_id: (_ for _ in ()).throw(RuntimeError("skip test extraction")),
+    )
     analyzer = _Analyzer(fail_on_calls={2})
     context = _run_context(tmp_path, analyzer=analyzer)
     with pytest.raises(RuntimeError, match="simulated review integration interruption"):
@@ -237,3 +247,165 @@ def test_review_server_refreshes_newly_completed_v3_windows(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+
+def test_v3_review_server_auto_builds_deduplicated_snapshots_and_reports_shared_categories(
+    tmp_path, monkeypatch
+):
+    import time
+
+    import aeyes.analysis.review_server as server_module
+
+    context = _run_context(tmp_path, analyzer=_Analyzer())
+    _run_pass1(context)
+    session = load_review_session(context[3])
+    expected_paths = {item.evidence_path for item in session.items}
+    built = set()
+    built_lock = threading.Lock()
+
+    def fake_rebuild(active_session, observation_id):
+        item = next(item for item in active_session.items if item.observation_id == observation_id)
+        item.evidence_path.parent.mkdir(parents=True, exist_ok=True)
+        item.evidence_path.write_bytes(b"fake png")
+        with built_lock:
+            built.add(item.evidence_path)
+        return item.evidence_path
+
+    monkeypatch.setattr(server_module, "rebuild_review_evidence", fake_rebuild)
+    first_timestamp = session.items[0].timestamp
+    same_frame = [item for item in session.items if item.timestamp == first_timestamp]
+    nudity = next(item for item in same_frame if item.category == "nudity")
+    gore = next(item for item in same_frame if item.category == "gore")
+    save_review_decision(session, gore.observation_id, "reject")
+    save_review_decision(session, nudity.observation_id, "keep")
+
+    server = create_review_server(session, token="review-v3-evidence")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            with built_lock:
+                if built == expected_paths:
+                    break
+            time.sleep(0.01)
+        with built_lock:
+            assert built == expected_paths
+
+        status, body = _request(server, "/api/session", token="review-v3-evidence")
+        assert status == 200
+        payload = json.loads(body)
+        assert payload["evidence_management"]["ready"] == len(expected_paths)
+        items = {item["id"]: item for item in payload["items"]}
+        assert items[nudity.observation_id]["shared_categories"] == []
+        assert items[gore.observation_id]["shared_categories"] == ["nudity"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+        server.evidence_manager.close()
+
+
+def test_v3_bulk_delete_removes_only_unique_evidence_cache_files(tmp_path, monkeypatch):
+    import aeyes.analysis.review_server as server_module
+
+    monkeypatch.setattr(
+        server_module,
+        "rebuild_review_evidence",
+        lambda session, observation_id: (_ for _ in ()).throw(RuntimeError("unused")),
+    )
+    context = _run_context(tmp_path, analyzer=_Analyzer())
+    _run_pass1(context)
+    session = load_review_session(context[3])
+    unique_paths = {item.evidence_path for item in session.items}
+    for path in unique_paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"cached image")
+
+    item = session.items[0]
+    save_review_decision(session, item.observation_id, "keep")
+    manifest_path = session.run_directory / "run-manifest.json"
+    manifest_before = manifest_path.read_bytes()
+    decisions_before = (session.run_directory / "review" / "decisions.json").read_bytes()
+    artifact_paths = {session.run_directory / item.artifact_path for item in session.items}
+    assert all(path.is_file() for path in artifact_paths)
+
+    server = create_review_server(session, token="review-v3-delete")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _request(
+            server,
+            "/api/evidence/delete-all",
+            token="review-v3-delete",
+            method="POST",
+        )
+        assert status == 200
+        assert json.loads(body)["deleted"] == len(unique_paths)
+        assert all(not path.exists() for path in unique_paths)
+        assert manifest_path.read_bytes() == manifest_before
+        assert (session.run_directory / "review" / "decisions.json").read_bytes() == decisions_before
+        assert all(path.is_file() for path in artifact_paths)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+        server.evidence_manager.close()
+
+
+def test_v3_bulk_build_retries_missing_snapshots_after_delete(tmp_path, monkeypatch):
+    import time
+
+    import aeyes.analysis.review_server as server_module
+
+    context = _run_context(tmp_path, analyzer=_Analyzer())
+    _run_pass1(context)
+    session = load_review_session(context[3])
+    expected_paths = {item.evidence_path for item in session.items}
+    calls = []
+
+    def fake_rebuild(active_session, observation_id):
+        item = next(item for item in active_session.items if item.observation_id == observation_id)
+        item.evidence_path.parent.mkdir(parents=True, exist_ok=True)
+        item.evidence_path.write_bytes(b"fake png")
+        calls.append(item.evidence_path)
+        return item.evidence_path
+
+    monkeypatch.setattr(server_module, "rebuild_review_evidence", fake_rebuild)
+    server = create_review_server(session, token="review-v3-build")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and len({p for p in calls}) < len(expected_paths):
+            time.sleep(0.01)
+        assert {p for p in calls} == expected_paths
+
+        status, body = _request(
+            server,
+            "/api/evidence/delete-all",
+            token="review-v3-build",
+            method="POST",
+        )
+        assert status == 200
+        calls.clear()
+
+        status, body = _request(
+            server,
+            "/api/evidence/build-all",
+            token="review-v3-build",
+            method="POST",
+        )
+        assert status == 202
+        assert json.loads(body)["queued"] == len(expected_paths)
+
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and {p for p in calls} != expected_paths:
+            time.sleep(0.01)
+        assert {p for p in calls} == expected_paths
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+        server.evidence_manager.close()
