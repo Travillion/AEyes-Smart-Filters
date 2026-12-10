@@ -25,7 +25,7 @@ from aeyes.analysis.pass1_v3_window_processor import (
     Pass1V3WindowProcessResult,
 )
 from aeyes.analysis.selection_planner import SelectionWindowPlan
-from aeyes.analysis.window_budget import serialize_pass1_window_plan
+from aeyes.analysis.window_budget import serialize_non_overlapping_pass1_window_plan
 
 
 @dataclass(frozen=True)
@@ -54,7 +54,7 @@ def _manifest_configuration(
     if reserved.intersection(configuration):
         raise ValueError("Configuration contains reserved Pass 1 v3 plan fields.")
     result = dict(configuration)
-    result["selection_window_plan"] = serialize_pass1_window_plan(
+    result["selection_window_plan"] = serialize_non_overlapping_pass1_window_plan(
         plan,
         budget=processor.budget,
     )
