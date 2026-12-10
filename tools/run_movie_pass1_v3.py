@@ -217,6 +217,7 @@ def _new_run_settings(
     MovieIdentity,
     ProcessingMetadata,
     SelectionRate,
+    Pass1ImageBudget,
     str,
     SelectionSchedule,
     dict[str, Any],
