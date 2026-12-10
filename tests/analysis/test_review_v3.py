@@ -385,6 +385,15 @@ def test_v3_bulk_build_retries_missing_snapshots_after_delete(tmp_path, monkeypa
 
         status, body = _request(
             server,
+            "/api/evidence/build-all",
+            token="review-v3-build",
+            method="POST",
+        )
+        assert status == 202
+        assert json.loads(body)["queued"] == 0
+
+        status, body = _request(
+            server,
             "/api/evidence/delete-all",
             token="review-v3-build",
             method="POST",
