@@ -117,7 +117,7 @@ def test_window_processor_uses_manifest_index_for_revision_allocated_window(tmp_
         time_range=TimeRange(Decimal(0), Decimal(30)),
         rate=SelectionRate(frames=1, seconds=1),
     )
-    plan = derive_pass1_window_plan(schedule)
+    plan = derive_non_overlapping_pass1_window_plan(schedule)
     analyzer = FakeV3Analyzer()
     processor = Pass1V3WindowProcessor(
         media_path=tmp_path / "movie.mkv",
