@@ -15,7 +15,10 @@ from aeyes.analysis.pass1_manifest_v3 import build_pass1_input_manifest
 from aeyes.analysis.pass1_v3_movie_orchestrator import run_pass1_v3_movie
 from aeyes.analysis.pass1_v3_window_processor import Pass1V3WindowProcessor
 from aeyes.analysis.selection_planner import SelectionRate, SelectionSchedule
-from aeyes.analysis.window_budget import derive_non_overlapping_pass1_window_plan
+from aeyes.analysis.window_budget import (
+    Pass1ImageBudget,
+    derive_non_overlapping_pass1_window_plan,
+)
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
 from aeyes.video.timestamps import TimeRange
@@ -91,7 +94,10 @@ def _run_context(tmp_path, *, analyzer=None):
         time_range=TimeRange(Decimal(0), Decimal(30)),
         rate=SelectionRate(frames=1, seconds=1),
     )
-    plan = derive_non_overlapping_pass1_window_plan(schedule)
+    plan = derive_non_overlapping_pass1_window_plan(
+        schedule,
+        budget=Pass1ImageBudget(image_bucket_size=16, follow_up_reserve=4),
+    )
     output = tmp_path / "run"
     processor = Pass1V3WindowProcessor(
         media_path=source,
