@@ -431,7 +431,7 @@ def restore_non_overlapping_pass1_window_plan(
 ) -> tuple[SelectionWindowPlan, Pass1ImageBudget]:
     """Restore and validate a new-policy plan without reinterpreting legacy plans."""
     if not isinstance(value, dict):
-        raise ValueError("Serialized non-overlapping Pass 1 window plan is invalid.")
+        raise TypeError("Serialized non-overlapping Pass 1 window plan must be an object.")
     if "schema_version" in value:
         version = value["schema_version"]
         if isinstance(version, bool) or not isinstance(version, int) or version != 2:
