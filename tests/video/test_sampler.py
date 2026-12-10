@@ -220,7 +220,7 @@ def test_review_timestamp_clusters_split_only_at_large_gaps():
         (Decimal("1.1"), Decimal("1.7"), Decimal("3.7"), Decimal("3.9")),
         (Decimal("8.0"),),
     )
-    assert _cluster_requested_timestamps((), max_gap=Decimal("1")) == ()
+    assert _cluster_requested_timestamps((), max_gap=Decimal(1)) == ()
 
 
 def test_exact_timestamp_sampling_returns_distinct_frames_in_order(sample_video):
@@ -251,9 +251,7 @@ def test_exact_timestamp_sampling_seeks_again_after_large_timestamp_gap(sample_v
     from aeyes.video.sampler import iter_frames_at_timestamps
 
     requested = (Decimal("1.1"), Decimal("1.7"), Decimal("4.0"))
-    frames = list(
-        iter_frames_at_timestamps(sample_video, requested, decoder="software")
-    )
+    frames = list(iter_frames_at_timestamps(sample_video, requested, decoder="software"))
 
     assert [frame.requested_timestamp for frame in frames] == list(requested)
     assert [frame.timestamp for frame in frames] == sorted(frame.timestamp for frame in frames)
