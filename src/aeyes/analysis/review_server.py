@@ -19,6 +19,7 @@ from aeyes.analysis.review import (
     clear_review_decision,
     load_review_decisions,
     load_review_session,
+    rebuild_review_evidence,
     save_review_decision,
 )
 from aeyes.analysis.review_v3 import (
