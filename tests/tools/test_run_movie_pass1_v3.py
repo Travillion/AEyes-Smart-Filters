@@ -117,7 +117,9 @@ def test_new_run_cli_wires_local_v3_components_and_rational_plan(tmp_path, monke
     assert captured["analyzer"]["model"] == cli.DEFAULT_MODEL
     assert captured["analyzer"]["max_images"] == 10
     assert captured["processor"]["decoder"] == "software"
-    assert captured["processor"]["budget"] == Pass1ImageBudget(image_bucket_size=12, follow_up_reserve=2)
+    assert captured["processor"]["budget"] == Pass1ImageBudget(
+        image_bucket_size=12, follow_up_reserve=2
+    )
     assert captured["processor"]["output_directory"] == output
     run = captured["run"]
     assert run["resume"] is False
