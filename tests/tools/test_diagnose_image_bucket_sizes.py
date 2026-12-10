@@ -42,8 +42,8 @@ def test_budget_parser_rejects_invalid_configurations(value):
         diagnostic.parse_budgets(value)
 
 
-def test_default_budgets_match_current_pass1_policy():
-    assert diagnostic.DEFAULT_BUDGETS == ((16, 4), (12, 2), (8, 2))
+def test_default_budgets_compare_baseline_with_larger_buckets():
+    assert diagnostic.DEFAULT_BUDGETS == ((16, 4), (20, 4), (24, 4), (28, 4))
 
 
 def test_resource_peak_reports_deltas_without_inventing_missing_measurements():
