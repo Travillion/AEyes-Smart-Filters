@@ -41,6 +41,23 @@ def test_timestamp_parser_accepts_seconds_and_clock_format():
     assert cli._timestamp("01:30.5") == Decimal("90.5")
 
 
+
+def test_new_run_defaults_to_20_image_bucket_and_4_follow_up_reserve(tmp_path, monkeypatch):
+    media = (tmp_path / "sample.mkv").resolve()
+    media.write_bytes(b"sample media")
+    monkeypatch.setattr(
+        cli,
+        "probe_media",
+        lambda path: SimpleNamespace(duration=Decimal(30), primary_video=object()),
+    )
+    args = cli.build_parser().parse_args(["--media", str(media)])
+    settings = cli._new_run_settings(media, None, args)
+    budget = settings[5]
+
+    assert budget == Pass1ImageBudget(image_bucket_size=20, follow_up_reserve=4)
+    assert budget.initial_assessment_capacity == 16
+    assert budget.window_span(SelectionRate(frames=12, seconds=15)) == Decimal(20)
+
 def test_new_run_cli_wires_local_v3_components_and_rational_plan(tmp_path, monkeypatch, capsys):
     media = (tmp_path / "sample.mkv").resolve()
     media.write_bytes(b"sample media")
