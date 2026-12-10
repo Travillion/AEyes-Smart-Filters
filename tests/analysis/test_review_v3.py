@@ -514,7 +514,7 @@ def test_v3_individual_snapshot_rebuild_uses_v3_extractor(tmp_path, monkeypatch)
     monkeypatch.setattr(
         server_module,
         "rebuild_review_evidence_v3_batch",
-        lambda active_session, observation_ids: (_ for _ in ()).throw(
+        lambda active_session, observation_ids, **kwargs: (_ for _ in ()).throw(
             RuntimeError("skip automatic extraction")
         ),
     )
