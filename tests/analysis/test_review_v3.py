@@ -179,10 +179,7 @@ def test_v3_review_items_are_category_scoped_and_decisions_are_persisted(tmp_pat
     for item in session.items:
         sequence_by_timestamp.setdefault(item.timestamp, set()).add(item.frame_sequence_index)
     assert all(len(indices) == 1 for indices in sequence_by_timestamp.values())
-    ordered_sequence = [
-        next(iter(indices))
-        for _, indices in sorted(sequence_by_timestamp.items())
-    ]
+    ordered_sequence = [next(iter(indices)) for _, indices in sorted(sequence_by_timestamp.items())]
     assert ordered_sequence == list(range(len(ordered_sequence)))
 
     decision = save_review_decision(session, same_frame[0].observation_id, "keep")
