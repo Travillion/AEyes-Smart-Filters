@@ -258,14 +258,9 @@ class _V3EvidenceManager:
                             active.append((path, observation_id))
 
                     if active:
-                        active_items = {
-                            item.observation_id: item for item in session.items
-                        }
+                        active_items = {item.observation_id: item for item in session.items}
                         batch_total = len(
-                            {
-                                active_items[observation_id].timestamp
-                                for _, observation_id in active
-                            }
+                            {active_items[observation_id].timestamp for _, observation_id in active}
                         )
                         with self._lock:
                             self._worker_state = "building"
