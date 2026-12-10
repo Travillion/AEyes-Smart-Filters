@@ -75,16 +75,25 @@ def parse_sizes(value: str) -> tuple[int, ...]:
     return sizes
 
 
-def evenly_spaced(items: tuple, count: int) -> tuple:
+def nested_spaced(items: tuple, count: int) -> tuple:
+    """Select a temporally spread subset that is nested as bucket size grows."""
     if count < 1 or count > len(items):
         raise ValueError(f"Cannot select {count} frames from {len(items)} candidates.")
-    if count == len(items):
-        return items
     if count == 1:
         return (items[len(items) // 2],)
-    last = len(items) - 1
-    indices = tuple(index * last // (count - 1) for index in range(count))
-    return tuple(items[index] for index in indices)
+    selected = {0, len(items) - 1}
+    while len(selected) < count:
+        ordered = sorted(selected)
+        gaps = [
+            (right - left - 1, left, right)
+            for left, right in zip(ordered, ordered[1:])
+            if right - left > 1
+        ]
+        if not gaps:
+            break
+        _, left, right = max(gaps, key=lambda gap: (gap[0], -gap[1]))
+        selected.add((left + right) // 2)
+    return tuple(items[index] for index in sorted(selected))
 
 
 def save_contact_sheet(frames: tuple, destination: Path) -> None:
@@ -243,7 +252,7 @@ def main() -> int:
         for bucket_size in sizes:
             run_number += 1
             target_count = bucket_size - args.context_frames
-            targets = evenly_spaced(target_candidates, target_count)
+            targets = nested_spaced(target_candidates, target_count)
             selected_frames = tuple(
                 sorted((*targets, *context_frames), key=lambda frame: frame.timestamp)
             )
