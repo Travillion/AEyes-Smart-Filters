@@ -108,7 +108,9 @@ def parse_selection_rate(value: str) -> SelectionRate:
         frames_text, seconds_text = value.split(":", maxsplit=1)
         rate = SelectionRate(int(frames_text), int(seconds_text))
     except (ValueError, TypeError) as exc:
-        raise argparse.ArgumentTypeError("Use a selection rate such as 1:1, 2:1, or 12:15.") from exc
+        raise argparse.ArgumentTypeError(
+            "Use a selection rate such as 1:1, 2:1, or 12:15."
+        ) from exc
     return rate
 
 
@@ -229,7 +231,9 @@ class ResourceSampler:
             if gpu is not None:
                 current = gpu["memory_used_mb"]
                 previous = self.peak.gpu_memory_peak_mb
-                self.peak.gpu_memory_peak_mb = current if previous is None else max(previous, current)
+                self.peak.gpu_memory_peak_mb = (
+                    current if previous is None else max(previous, current)
+                )
                 utilization = gpu["utilization_percent"]
                 previous_utilization = self.peak.gpu_utilization_peak_percent
                 self.peak.gpu_utilization_peak_percent = (
@@ -340,7 +344,9 @@ def main() -> int:
     parser.add_argument("--media", required=True, type=Path, help="Local movie file.")
     parser.add_argument("--start", required=True, type=decimal_argument, help="Start in seconds.")
     parser.add_argument("--duration", type=decimal_argument, default=Decimal(15))
-    parser.add_argument("--selection-rate", type=parse_selection_rate, default=SelectionRate(12, 15))
+    parser.add_argument(
+        "--selection-rate", type=parse_selection_rate, default=SelectionRate(12, 15)
+    )
     parser.add_argument(
         "--budgets",
         type=parse_budgets,
@@ -350,7 +356,12 @@ def main() -> int:
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--ollama-url", default=DEFAULT_OLLAMA_URL)
     parser.add_argument("--timeout", type=float, default=900)
-    parser.add_argument("--num-ctx", type=positive_int, default=16384, help="Ollama context size (default: 16384).")
+    parser.add_argument(
+        "--num-ctx",
+        type=positive_int,
+        default=16384,
+        help="Ollama context size (default: 16384).",
+    )
     parser.add_argument("--repeats", type=positive_int, default=1)
     parser.add_argument("--output", type=Path, help="Output directory.")
     args = parser.parse_args()
@@ -376,7 +387,10 @@ def main() -> int:
     print(f"Model: {args.model}")
     print(f"Ollama context: {args.num_ctx} tokens")
     print(f"Requested range: [{time_range.start}, {time_range.end}) seconds")
-    print(f"Selection rate: {args.selection_rate} ({float(args.selection_rate.frames_per_second):.3f} fps)")
+    print(
+        f"Selection rate: {args.selection_rate} "
+        f"({float(args.selection_rate.frames_per_second):.3f} fps)"
+    )
     print("Decoder: software; explicit timestamps; non-overlapping windows")
     print("Manifest: every attached image is an assessment target")
     print("Local-only: requests go only to the loopback Ollama API")
@@ -399,7 +413,10 @@ def main() -> int:
         "media": str(media),
         "model": args.model,
         "num_ctx": args.num_ctx,
-        "requested_range": {"start_seconds": str(time_range.start), "end_seconds": str(time_range.end)},
+        "requested_range": {
+            "start_seconds": str(time_range.start),
+            "end_seconds": str(time_range.end),
+        },
         "selection_rate": args.selection_rate.to_dict(),
         "selection_rate_label": str(args.selection_rate),
         "decoder": "software",
