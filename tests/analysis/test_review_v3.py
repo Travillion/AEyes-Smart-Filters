@@ -443,6 +443,30 @@ def test_v3_bulk_delete_removes_only_unique_evidence_cache_files(tmp_path, monke
         thread.join()
         server.evidence_manager.close()
 
+    # Reopening must not regenerate snapshots whose only findings were rejected.
+    reopened_server = create_review_server(session, token="review-v3-reopen")
+    reopened_thread = threading.Thread(
+        target=reopened_server.serve_forever,
+        daemon=True,
+    )
+    reopened_thread.start()
+    try:
+        status, body = _request(
+            reopened_server,
+            "/api/session",
+            token="review-v3-reopen",
+        )
+        assert status == 200
+        evidence = json.loads(body)["evidence_management"]
+        assert evidence["total"] == 2
+        assert evidence["ready"] == 2
+        assert evidence["not_needed"] == len(expected_deleted)
+        assert all(not path.exists() for path in expected_deleted)
+    finally:
+        reopened_server.shutdown()
+        reopened_server.server_close()
+        reopened_thread.join()
+        reopened_server.evidence_manager.close()
 
 
 def test_v3_individual_snapshot_rebuild_uses_v3_extractor(tmp_path, monkeypatch):
