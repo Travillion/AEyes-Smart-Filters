@@ -116,8 +116,9 @@ class _V3EvidenceManager:
                 if path.parent != evidence_root or path.suffix.lower() != ".png":
                     continue
                 try:
-                    path.unlink(missing_ok=True)
-                    deleted += 1
+                    if path.is_file():
+                        path.unlink()
+                        deleted += 1
                 except OSError:
                     LOGGER.exception("Unable to delete review evidence snapshot %s", path)
                     raise
@@ -182,7 +183,18 @@ class _V3EvidenceManager:
                 self._queue.task_done()
 
     def close(self):
-        self._queue.put(None)
+        # Stop after any in-flight extraction and discard work that has not started.
+        with self._work_lock:
+            with self._lock:
+                self._generation += 1
+                self._pending.clear()
+            while True:
+                try:
+                    self._queue.get_nowait()
+                    self._queue.task_done()
+                except queue.Empty:
+                    break
+            self._queue.put(None)
 
 
 def _payload(session, decisions, evidence_manager=None):
@@ -567,6 +579,8 @@ def serve_review_session(run_directory, *, open_browser=True):
     finally:
         server.shutdown()
         server.server_close()
+        if server.evidence_manager is not None:
+            server.evidence_manager.close()
 
 
 def main():
