@@ -36,7 +36,6 @@ class Pass1V3MovieRunResult:
     output_directory: Path
     manifest_path: Path
     window_plan: Pass1V3MovieWindowPlan
-    window_results: tuple[Pass1V3WindowProcessResult, ...]
     previously_completed_window_count: int
     completed_window_count: int
 
@@ -136,9 +135,7 @@ def run_pass1_v3_movie(
         if manifest.get("run_id") != run_id:
             raise ValueError("Resume run_id does not match the existing manifest.")
         if manifest.get("status") not in {"running", "failed", "interrupted"}:
-            raise ValueError(
-                f"Cannot resume movie run with status {manifest.get('status')!r}."
-            )
+            raise ValueError(f"Cannot resume movie run with status {manifest.get('status')!r}.")
         restored = read_pass1_v3_movie_window_plan(manifest_path)
         if plan is not None and plan != restored.plan:
             raise ValueError("Supplied selection plan differs from the saved immutable plan.")
@@ -215,7 +212,6 @@ def run_pass1_v3_movie(
     if resume and not set(completed_before).issubset(completed_indexes):
         raise RuntimeError("Resume reconciliation lost previously completed window state.")
 
-    results: list[Pass1V3WindowProcessResult] = []
     try:
         for manifest_index, planned_window in zip(
             window_plan.manifest_window_indices,
@@ -251,7 +247,6 @@ def run_pass1_v3_movie(
                 )
                 raise
 
-            results.append(result)
             completed_indexes.add(manifest_index)
             if progress_callback is not None:
                 progress_callback(
@@ -260,6 +255,7 @@ def run_pass1_v3_movie(
                     manifest_index,
                     result,
                 )
+
         finish_movie_run_manifest(manifest_path, status="completed")
     except Exception as exc:
         finish_movie_run_manifest(
@@ -282,7 +278,6 @@ def run_pass1_v3_movie(
         output_directory=output,
         manifest_path=manifest_path,
         window_plan=window_plan,
-        window_results=tuple(results),
         previously_completed_window_count=previous_completed_count,
         completed_window_count=final_manifest["completed_window_count"],
     )

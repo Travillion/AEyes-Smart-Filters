@@ -144,3 +144,58 @@ retries, parallel processing, overlap-frame caching, flexible configuration
 revisions, cutsheet generation, review-interface integration, or EDL output.
 Those remain separate follow-up decisions. The v2 production path remains
 untouched until the v3 path has local end-to-end validation.
+
+
+## Pass 1 v3 command-line entry point
+
+The v3 movie runner is available separately from the existing v2 command:
+
+The default Ollama model is `gemma4:12b`. Override it with `--model` when testing
+an alternative, such as `qwen3-vl:8b-instruct`.
+
+```powershell
+python tools/run_movie_pass1_v3.py `
+  --media "E:\Movies\Example\Example.mkv" `
+  --model gemma4:12b `
+  --selection-rate 1:1 `
+  --decoder d3d11va `
+  --start 0 `
+  --end 120
+```
+
+Selection frequency is a rational `frames:seconds` ratio anchored to movie
+time zero. For example, `1:1` requests one target per second and `2:1`
+requests two targets per second. Window duration and trailing overlap are
+derived from the persisted initial-image budget and overlap policy; callers do
+not choose window duration independently.
+
+The default initial-image budget is 12. It may be lowered with
+`--initial-image-budget`, but cannot exceed the v3 analyzer's 12-image limit.
+The default selection frequency is `1:1`; the default decoder is `d3d11va`.
+At startup, the CLI prints the planner-derived analysis-window duration,
+trailing overlap, and primary ownership duration alongside the selection rate,
+image budget, and decoder. These values come directly from the persisted
+window plan rather than being independently recalculated for display.
+All analysis and frame processing remain local through the local Ollama
+endpoint.
+
+The run directory defaults to
+`<movie directory>/aeyes-pass1/<run-id>`. Resume using the same media path and
+run directory:
+
+```powershell
+python tools/run_movie_pass1_v3.py `
+  --media "E:\Movies\Example\Example.mkv" `
+  --output "E:\Movies\Example\aeyes-pass1\pass1-v3-..." `
+  --resume
+```
+
+The saved manifest supplies the original model, selection plan, image budget,
+decoder, range, and processing metadata. Explicitly supplied analysis settings
+must match the saved run. The Ollama URL and request timeout remain operational
+connection settings and may be adjusted when resuming. If the manifest already
+marks the run as `completed`, `--resume` reports the completed summary and
+exits successfully without contacting Ollama or invoking the orchestrator.
+Interrupted, failed, and running runs continue through the normal resume path.
+This CLI is an isolated v3 entry point; `tools/run_movie_pass1.py` and the v2
+production workflow are unchanged.

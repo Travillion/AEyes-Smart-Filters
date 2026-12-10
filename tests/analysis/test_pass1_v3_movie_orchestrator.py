@@ -120,22 +120,28 @@ def test_v3_movie_orchestrator_processes_and_completes_windows_sequentially(tmp_
         output_directory=output,
         configuration={"decoder": "software"},
         progress_callback=lambda completed, total, index, window: progress.append(
-            (completed, total, index, window.status)
+            (
+                completed,
+                total,
+                index,
+                window.status,
+                window.analysis_window is not None and bool(window.analysis_window.frames),
+                window.artifact is not None,
+            )
         ),
     )
 
     manifest = read_movie_run_manifest(result.manifest_path)
     assert result.completed_window_count == len(plan.windows)
-    assert len(result.window_results) == len(plan.windows)
     assert progress == [
-        (index, len(plan.windows), index - 1, "completed")
+        (index, len(plan.windows), index - 1, "completed", True, True)
         for index in range(1, len(plan.windows) + 1)
     ]
     assert manifest["status"] == "completed"
     assert manifest["completed_window_count"] == len(plan.windows)
-    assert [
-        window["attempts"][-1]["status"] for window in manifest["windows"]
-    ] == ["completed"] * len(plan.windows)
+    assert [window["attempts"][-1]["status"] for window in manifest["windows"]] == [
+        "completed"
+    ] * len(plan.windows)
 
 
 def test_v3_movie_orchestrator_resumes_after_failure_without_reprocessing_completed_windows(
@@ -181,7 +187,7 @@ def test_v3_movie_orchestrator_resumes_after_failure_without_reprocessing_comple
 
     manifest = read_movie_run_manifest(resumed.manifest_path)
     assert resumed.previously_completed_window_count == 1
-    assert len(resumed.window_results) == 2
+    assert resumed.completed_window_count - resumed.previously_completed_window_count == 2
     assert resumed.completed_window_count == len(plan.windows)
     assert manifest["status"] == "completed"
     assert [window["status"] for window in manifest["windows"]] == [
@@ -231,7 +237,6 @@ def test_v3_movie_orchestrator_rejects_changed_resume_configuration_without_muta
     assert manifest_path.read_text(encoding="utf-8") == before
 
 
-
 def test_v3_movie_orchestrator_recovers_artifact_published_before_manifest_completion(
     tmp_path,
 ):
@@ -270,10 +275,10 @@ def test_v3_movie_orchestrator_recovers_artifact_published_before_manifest_compl
 
     manifest = read_movie_run_manifest(resumed.manifest_path)
     assert resumed.previously_completed_window_count == 2
-    assert len(resumed.window_results) == 1
-    assert resumed.window_results[0].window_index == 2
+    assert resumed.completed_window_count - resumed.previously_completed_window_count == 1
     assert manifest["status"] == "completed"
     assert manifest["windows"][1]["status"] == "completed"
-    assert [
-        attempt["status"] for attempt in manifest["windows"][1]["attempts"]
-    ] == ["failed", "completed"]
+    assert [attempt["status"] for attempt in manifest["windows"][1]["attempts"]] == [
+        "failed",
+        "completed",
+    ]
