@@ -5,7 +5,7 @@ import json
 import os
 import tempfile
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -29,6 +29,7 @@ class Pass1V3ReviewItem:
     model_id: str
     window_index: int
     frame_index: int
+    frame_sequence_index: int
     window_start: Decimal
     window_end: Decimal
     artifact_path: str
@@ -52,6 +53,7 @@ class Pass1V3ReviewSession:
     completed_window_count: int
     total_window_count: int
     completed_window_indices: frozenset[int]
+    analyzed_frames: tuple[tuple[Decimal, int, int, int], ...]
 
 
 def _safe_child(root: Path, relative: str) -> Path:
@@ -104,6 +106,7 @@ def load_review_session_v3(
     )
     items = list(previous_session.items) if reuse else []
     completed_indexes = set(previous_session.completed_window_indices) if reuse else set()
+    analyzed_frames = list(previous_session.analyzed_frames) if reuse else []
     seen_ids = {item.observation_id for item in items}
 
     for window_record in windows:
@@ -150,6 +153,15 @@ def load_review_session_v3(
             if frame.get("role") == "target" and isinstance(frame.get("frame_id"), str)
         }
         evidence_key = hashlib.sha256(f"{window_index}".encode()).hexdigest()[:12]
+        for frame in target_frames.values():
+            analyzed_frames.append(
+                (
+                    Decimal(str(frame["actual_timestamp"])),
+                    frame["pts"],
+                    frame["time_base_numerator"],
+                    frame["time_base_denominator"],
+                )
+            )
 
         for frame_assessment in artifact.frame_assessments:
             frame_id = frame_assessment["frame_id"]
@@ -184,6 +196,7 @@ def load_review_session_v3(
                         model_id=artifact.processing.model_id,
                         window_index=window_index,
                         frame_index=frame["source_frame_index"],
+                        frame_sequence_index=-1,
                         window_start=artifact.start_seconds,
                         window_end=artifact.end_seconds,
                         artifact_path=artifact_relative.replace("\\", "/"),
@@ -193,6 +206,28 @@ def load_review_session_v3(
                 )
         completed_indexes.add(window_index)
 
+    unique_frames = {}
+    for timestamp, pts, time_base_numerator, time_base_denominator in analyzed_frames:
+        identity = (pts, time_base_numerator, time_base_denominator)
+        unique_frames.setdefault(identity, timestamp)
+    ordered_frames = sorted(
+        unique_frames.items(),
+        key=lambda entry: (entry[1], entry[0]),
+    )
+    sequence_indices = {identity: index for index, (identity, _) in enumerate(ordered_frames)}
+    items = [
+        replace(
+            item,
+            frame_sequence_index=sequence_indices[
+                (
+                    item.frame_metadata["pts"],
+                    item.frame_metadata["time_base_numerator"],
+                    item.frame_metadata["time_base_denominator"],
+                )
+            ],
+        )
+        for item in items
+    ]
     items.sort(
         key=lambda item: (
             item.timestamp,
@@ -217,6 +252,7 @@ def load_review_session_v3(
         ),
         total_window_count=len(windows),
         completed_window_indices=frozenset(completed_indexes),
+        analyzed_frames=tuple(analyzed_frames),
     )
 
 
