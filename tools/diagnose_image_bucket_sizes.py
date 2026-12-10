@@ -489,7 +489,7 @@ def main() -> int:
                     "format": "json",
                     "think": False,
                     "keep_alive": "10m",
-                    "options": {"temperature": 0},
+                    "options": {"temperature": 0, "num_ctx": args.num_ctx},
                     "messages": [
                         {"role": "system", "content": PASS1_V3_SYSTEM_PROMPT},
                         {
