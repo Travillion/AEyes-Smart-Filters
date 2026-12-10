@@ -60,16 +60,23 @@ class _V3EvidenceManager:
     def _path(item):
         return item.evidence_path.resolve()
 
+    @staticmethod
+    def _eligible_items(session):
+        decisions = load_review_decisions(session)
+        return tuple(
+            item
+            for item in session.items
+            if decisions.get(item.observation_id) is None
+            or decisions[item.observation_id].outcome != ReviewOutcome.REJECT
+        )
+
     def update_session(self, session):
+        eligible_items = self._eligible_items(session)
         with self._lock:
             self._session = session
-            new_items = [
-                item for item in session.items
-                if item.observation_id not in self._known_item_ids
-            ]
-            self._known_item_ids.update(item.observation_id for item in new_items)
+            self._known_item_ids.update(item.observation_id for item in session.items)
             generation = self._generation
-        self._enqueue(new_items, generation=generation, retry_failed=False)
+        self._enqueue(eligible_items, generation=generation, retry_failed=False)
 
     def _enqueue(self, items, *, generation, retry_failed):
         queued = 0
@@ -94,7 +101,7 @@ class _V3EvidenceManager:
             session = self._session
             generation = self._generation
         return self._enqueue(
-            session.items,
+            self._eligible_items(session),
             generation=generation,
             retry_failed=True,
         )
@@ -166,15 +173,18 @@ class _V3EvidenceManager:
     def status(self):
         with self._lock:
             session = self._session
-            paths = {self._path(item) for item in session.items}
-            ready = sum(path.is_file() for path in paths)
+            eligible_items = self._eligible_items(session)
+            eligible_paths = {self._path(item) for item in eligible_items}
+            all_paths = {self._path(item) for item in session.items}
+            ready = sum(path.is_file() for path in eligible_paths)
             return {
                 "enabled": True,
-                "total": len(paths),
+                "total": len(eligible_paths),
                 "ready": ready,
-                "pending": len(self._pending),
-                "building": len(self._building),
-                "failed": len(self._failed),
+                "pending": len(self._pending & eligible_paths),
+                "building": len(self._building & eligible_paths),
+                "failed": len(self._failed.keys() & eligible_paths),
+                "not_needed": len(all_paths - eligible_paths),
             }
 
     def _worker(self):
