@@ -123,8 +123,7 @@ def load_review_session_v3(
             artifact = read_pass1_v3_window_artifact(artifact_path)
         except (OSError, ValueError) as exc:
             raise ReviewDataError(
-                f"Unable to validate completed Pass 1 v3 artifact "
-                f"{artifact_relative!r}: {exc}"
+                f"Unable to validate completed Pass 1 v3 artifact {artifact_relative!r}: {exc}"
             ) from exc
 
         try:
@@ -150,9 +149,7 @@ def load_review_session_v3(
             for frame in artifact.submitted_frames
             if frame.get("role") == "target" and isinstance(frame.get("frame_id"), str)
         }
-        evidence_key = hashlib.sha256(
-            f"{window_index}".encode("utf-8")
-        ).hexdigest()[:12]
+        evidence_key = hashlib.sha256(f"{window_index}".encode()).hexdigest()[:12]
 
         for frame_assessment in artifact.frame_assessments:
             frame_id = frame_assessment["frame_id"]
@@ -260,9 +257,7 @@ def rebuild_review_evidence_v3(
         )
 
     try:
-        frames = tuple(
-            iter_frames_at_timestamps(source, (item.timestamp,), decoder="software")
-        )
+        frames = tuple(iter_frames_at_timestamps(source, (item.timestamp,), decoder="software"))
     except (OSError, RuntimeError, ValueError) as exc:
         raise ReviewDataError(f"Unable to extract the original frame: {exc}") from exc
     if len(frames) != 1:

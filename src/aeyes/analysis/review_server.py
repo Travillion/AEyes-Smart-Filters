@@ -49,9 +49,7 @@ def _payload(session, decisions):
                 "subcategory": None if is_v3 else obs.subcategory,
                 "reason": item.reason if is_v3 else obs.reason,
                 "confidence": (
-                    None
-                    if is_v3 or obs.confidence is None
-                    else format(obs.confidence, "f")
+                    None if is_v3 or obs.confidence is None else format(obs.confidence, "f")
                 ),
                 "model_id": item.model_id if is_v3 else obs.model_id,
                 "window_index": item.window_index if is_v3 else obs.source_window_index,
