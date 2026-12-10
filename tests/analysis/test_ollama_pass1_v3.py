@@ -81,7 +81,7 @@ def test_v3_analyzer_sends_manifest_and_images_in_the_same_order(monkeypatch):
     window = make_window()
     result = analyzer.analyze(
         window,
-        primary_region_end=Decimal(6),
+        primary_region_end=Decimal(15),
     )
 
     payload = captured["payload"]
@@ -151,4 +151,4 @@ def test_v3_analyzer_rejects_empty_model_content_with_metadata(monkeypatch):
             r"eval_count=4.*thinking_chars=18"
         ),
     ):
-        analyzer.analyze(make_window(1), primary_region_end=Decimal(12))
+        analyzer.analyze(make_window(1), primary_region_end=Decimal(15))
