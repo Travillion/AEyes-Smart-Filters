@@ -7,6 +7,7 @@ from typing import Any
 
 from aeyes.analysis.selection_planner import (
     PlannedSelectionWindow,
+    SelectionRate,
     SelectionSchedule,
     SelectionWindowPlan,
     WindowPlanConfig,
@@ -329,17 +330,17 @@ class Pass1ImageBudget:
         if self.image_bucket_size < 1:
             raise ValueError("Image bucket size must be positive.")
         if self.follow_up_reserve < 0 or self.follow_up_reserve >= self.image_bucket_size:
-            raise ValueError("Follow-up reserve must be non-negative and smaller than the image bucket.")
+            raise ValueError(
+                "Follow-up reserve must be non-negative and smaller than the image bucket."
+            )
 
     @property
     def initial_assessment_capacity(self) -> int:
         """Images available to the initial assessment before follow-up reserve."""
         return self.image_bucket_size - self.follow_up_reserve
 
-    def window_span(self, rate: Any) -> Decimal:
+    def window_span(self, rate: SelectionRate) -> Decimal:
         """Derive initial window coverage from the selection rate and image capacity."""
-        from aeyes.analysis.selection_planner import SelectionRate
-
         if not isinstance(rate, SelectionRate):
             raise TypeError("rate must be a SelectionRate.")
         span = rate.interval * self.initial_assessment_capacity
@@ -369,7 +370,9 @@ class Pass1ImageBudget:
             follow_up_reserve=value["follow_up_reserve"],
         )
         if value["initial_assessment_capacity"] != budget.initial_assessment_capacity:
-            raise ValueError("Serialized initial assessment capacity does not match its image budget.")
+            raise ValueError(
+                "Serialized initial assessment capacity does not match its image budget."
+            )
         return budget
 
 
