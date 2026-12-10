@@ -340,7 +340,10 @@ def test_review_html_exposes_frame_navigation_and_scrollable_overview():
     assert "Previous frame" in page
     assert "Next frame" in page
     assert "overflow-y:auto" in page
-    assert "selectedRow.scrollIntoView({block:'start'" in page
+    assert "scrollFrameRowToTop(overview,selectedRow,heading)" in page
+    assert "container.scrollTop+=rowRect.top-containerRect.top-headingHeight" in page
+    assert "scrollIntoView(" not in page
+    assert "scroll-behavior:smooth" not in page
 
 
 def test_review_grouping_preserves_input_order_for_equal_timestamps():
