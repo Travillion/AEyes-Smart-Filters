@@ -175,6 +175,15 @@ def test_v3_review_items_are_category_scoped_and_decisions_are_persisted(tmp_pat
     assert len({item.observation_id for item in same_frame}) == 2
     assert same_frame[0].evidence_path == same_frame[1].evidence_path
     assert all(item.observation_id.startswith("v3:") for item in session.items)
+    sequence_by_timestamp = {}
+    for item in session.items:
+        sequence_by_timestamp.setdefault(item.timestamp, set()).add(item.frame_sequence_index)
+    assert all(len(indices) == 1 for indices in sequence_by_timestamp.values())
+    ordered_sequence = [
+        next(iter(indices))
+        for _, indices in sorted(sequence_by_timestamp.items())
+    ]
+    assert ordered_sequence == list(range(len(ordered_sequence)))
 
     decision = save_review_decision(session, same_frame[0].observation_id, "keep")
     assert decision.outcome.value == "keep"
