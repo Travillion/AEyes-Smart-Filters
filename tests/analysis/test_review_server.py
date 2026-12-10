@@ -253,7 +253,6 @@ def test_review_groups_adjacent_categories_and_rejected_boundaries():
     assert all("n-rejected" not in group["item_ids"] for group in groups)
 
 
-
 def test_review_groups_split_on_missing_analyzed_target_frames():
     items = [
         {
