@@ -40,7 +40,6 @@ def make_result(raw_response: str) -> Pass1V3AnalyzerResult:
     frames = (
         make_frame(17, "1.25"),
         make_frame(23, "4.5"),
-        make_frame(31, "8.75"),
     )
     window = AnalysisWindow(
         index=2,
@@ -49,7 +48,7 @@ def make_result(raw_response: str) -> Pass1V3AnalyzerResult:
     )
     manifest = build_pass1_input_manifest(
         window,
-        primary_region_end=Decimal(6),
+        primary_region_end=Decimal(12),
     )
     return Pass1V3AnalyzerResult(raw_response=raw_response, manifest=manifest)
 
