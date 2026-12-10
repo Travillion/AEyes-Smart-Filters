@@ -439,6 +439,49 @@ def test_v3_bulk_delete_removes_only_unique_evidence_cache_files(tmp_path, monke
         server.evidence_manager.close()
 
 
+
+def test_v3_individual_snapshot_rebuild_uses_v3_extractor(tmp_path, monkeypatch):
+    import aeyes.analysis.review_server as server_module
+
+    context = _run_context(tmp_path, analyzer=_Analyzer())
+    _run_pass1(context)
+    session = load_review_session(context[3])
+    item = session.items[0]
+    calls = []
+
+    def fake_rebuild(active_session, observation_id):
+        calls.append((active_session, observation_id))
+        return item.evidence_path
+
+    monkeypatch.setattr(
+        server_module, "rebuild_review_evidence_v3", fake_rebuild
+    )
+    monkeypatch.setattr(
+        server_module,
+        "rebuild_review_evidence_v3_batch",
+        lambda active_session, observation_ids: (_ for _ in ()).throw(
+            RuntimeError("skip automatic extraction")
+        ),
+    )
+    server = create_review_server(session, token="review-v3-single-rebuild")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _request(
+            server,
+            f"/api/evidence/{item.observation_id}/rebuild",
+            token="review-v3-single-rebuild",
+            method="POST",
+        )
+        assert status == 200
+        assert json.loads(body)["rebuilt"] is True
+        assert calls == [(session, item.observation_id)]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+        server.evidence_manager.close()
+
 def test_v3_bulk_build_retries_missing_snapshots_after_delete(tmp_path, monkeypatch):
     import time
 
