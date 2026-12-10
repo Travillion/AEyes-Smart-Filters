@@ -333,6 +333,7 @@ def _group_items(items):
         group.pop("_last_window_index")
     return groups
 
+
 def _payload(session, decisions, evidence_manager=None):
     shared_categories = {}
     if hasattr(session, "completed_window_indices"):
