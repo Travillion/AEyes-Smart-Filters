@@ -46,12 +46,12 @@ def _artifact() -> Pass1V3WindowArtifact:
     )
     input_manifest = build_pass1_input_manifest(
         window,
-        primary_region_end=Decimal(6),
+        primary_region_end=Decimal(12),
     )
     result = Pass1V3AnalyzerResult(
         raw_response='{"frame_assessments":[{"frame_id":"F001","category_assessments":[]},'
         '{"frame_id":"F002","category_assessments":[{"category":"gore",'
-        '"assessment":"suspicious","reason":"Possible injury is partly obscured."}]}]}',
+        '"assessment":"suspicious","reason":"Possible injury is partly obscured."}]},{"frame_id":"F003","category_assessments":[]}]}',
         manifest=input_manifest,
     )
     evidence = parse_pass1_v3_analyzer_result(result)
@@ -89,7 +89,7 @@ def test_v3_artifact_round_trip_preserves_manifest_raw_response_and_empty_target
     assert restored.to_dict() == artifact.to_dict()
     assert restored.frame_assessments[0]["category_assessments"] == []
     assert restored.frame_assessments[1]["category_assessments"][0]["assessment"] == "suspicious"
-    assert restored.input_manifest["images"][-1] == {"role": "context"}
+    assert restored.input_manifest["images"][-1] == {"role": "target", "frame_id": "F003"}
     assert restored.submitted_frames[-1]["source_frame_index"] == 31
 
 
