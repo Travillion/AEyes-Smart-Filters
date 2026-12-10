@@ -445,7 +445,10 @@ function list(){
   tag.textContent=g.rejected_only?'rejected':(remaining?remaining+' pending':kept+' kept');
   top.append(t,tag);let meta=document.createElement('div');meta.className='meta';meta.textContent=(g.category||'Uncategorized')+' · '+members.length+' frame'+(members.length===1?'':'s');
   let count=document.createElement('div');count.className='group-count';count.textContent=kept+' kept · '+remaining+' unreviewed';
-  el.append(top,meta,count);host.append(el);
+  el.append(top,meta,count);
+  let preview=visible[0]||members[0];
+  if(showAllSnapshots&&preview?.has_evidence){let img=document.createElement('img');img.className='thumb';img.loading='lazy';img.alt='Evidence preview for '+g.category+' group';img.src='/api/evidence/'+encodeURIComponent(preview.id)+'?token='+encodeURIComponent(TOKEN);el.append(img)}
+  host.append(el);
  }}
 function field(label,value,wide=false){let d=document.createElement('div');d.className='field'+(wide?' wide':'');let l=document.createElement('label');l.textContent=label;let p=document.createElement('p');p.textContent=value??'—';d.append(l,p);return d}
 function detail(){let x=current(),host=$('detail');if(!x){host.innerHTML='<div class="empty">No observations match these filters.</div>';return}let root=document.createElement('div');
@@ -501,7 +504,7 @@ function updateSummary(){let kept=data.items.filter(x=>x.decision?.outcome==='ke
 function updateEvidenceStatus(){let e=data.evidence_management||{enabled:false};document.querySelector('.bulk-actions').hidden=!e.enabled;$('evidenceStatus').hidden=!e.enabled;if(!e.enabled)return;$('buildAll').disabled=false;$('deleteAll').disabled=false;$('showAll').disabled=false;$('hideAll').disabled=false;$('evidenceStatus').textContent=e.ready+'/'+e.total+' needed snapshots ready · '+e.pending+' queued · '+e.building+' building · '+e.failed+' failed · '+e.not_needed+' rejected-only not needed'}
 function updateCategories(){for(let c of [...new Set(data.items.map(x=>x.category).filter(Boolean))]){if(![...$('category').options].some(o=>o.value===c)){let o=document.createElement('option');o.value=c;o.textContent=c;$('category').append(o)}}}
 function updateHeader(){$('movie').textContent=data.movie_path+' · '+data.run_status}
-function init(){updateSummary();updateHeader();updateCategories();normalizeSelection();list();detail();for(let id of ['filter','category','statusfilter'])$(id).onchange=()=>{if(!filtered().some(x=>x.id===selected))selected=filtered()[0]?.id||null;list();detail()};$('buildAll').onclick=buildAllSnapshots;$('deleteAll').onclick=deleteAllSnapshots;$('showAll').onclick=()=>{showAllSnapshots=true;list();detail()};$('hideAll').onclick=()=>{showAllSnapshots=false;list();detail()}}
+function init(){updateSummary();updateHeader();updateCategories();normalizeSelection();list();detail();for(let id of ['filter','category','statusfilter'])$(id).onchange=()=>{normalizeSelection();list();detail()};$('buildAll').onclick=buildAllSnapshots;$('deleteAll').onclick=deleteAllSnapshots;$('showAll').onclick=()=>{showAllSnapshots=true;list();detail()};$('hideAll').onclick=()=>{showAllSnapshots=false;list();detail()}}
 async function refreshSession(){if(document.hidden||!data)return;try{let fresh=await api('/api/session');let previous=data;data=fresh;normalizeSelection();updateSummary();updateHeader();updateCategories();list();let oldItem=previous.items.find(x=>x.id===selected);if(!current()){detail()}else if(current().has_evidence&&!oldItem?.has_evidence||JSON.stringify(current().shared_categories)!==JSON.stringify(oldItem?.shared_categories)){detail()}}catch(e){console.warn('Review refresh failed:',e.message)}}
 async function start(){try{data=await api('/api/session');init();setInterval(refreshSession,5000)}catch(e){$('detail').textContent='Unable to load review session: '+e.message}}start();
 </script></body></html>"""
