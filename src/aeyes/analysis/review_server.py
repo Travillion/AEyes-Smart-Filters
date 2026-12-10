@@ -540,7 +540,10 @@ def create_review_server(session, *, token=None):
                     return
                 if path == "/api/evidence/delete-all":
                     if evidence_manager is None:
-                        self.send_json(409, {"error": "Bulk evidence management is available for Pass 1 v3 runs."})
+                        self.send_json(
+                            409,
+                            {"error": "Bulk evidence management is available for Pass 1 v3 runs."},
+                        )
                         return
                     refresh_session()
                     result = evidence_manager.delete_all()
