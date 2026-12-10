@@ -116,9 +116,9 @@ def build_pass1_input_manifest(
     if (
         not isinstance(primary_region_end, Decimal)
         or not primary_region_end.is_finite()
-        or not window.start < primary_region_end <= window.end
+        or primary_region_end != window.end
     ):
-        raise ValueError("Primary-region end must be finite and inside the window after its start.")
+        raise ValueError("All-target manifests require primary_region_end to equal window.end.")
     if not window.frames:
         raise ValueError(f"Analysis window {window.index} has no sampled frames to manifest.")
 
@@ -146,22 +146,13 @@ def build_pass1_input_manifest(
             raise ValueError("The same sampled frame object cannot be attached more than once.")
         seen_frame_objects.add(object_identity)
 
-        if timestamp < primary_region_end:
-            target_count += 1
-            entries.append(
-                Pass1ManifestEntry(
-                    role=ManifestFrameRole.TARGET,
-                    frame_id=f"F{target_count:03d}",
-                    frame=frame,
-                )
+        target_count += 1
+        entries.append(
+            Pass1ManifestEntry(
+                role=ManifestFrameRole.TARGET,
+                frame_id=f"F{target_count:03d}",
+                frame=frame,
             )
-        else:
-            entries.append(
-                Pass1ManifestEntry(
-                    role=ManifestFrameRole.CONTEXT,
-                    frame_id=None,
-                    frame=frame,
-                )
-            )
+        )
 
     return Pass1InputManifest(tuple(entries))
