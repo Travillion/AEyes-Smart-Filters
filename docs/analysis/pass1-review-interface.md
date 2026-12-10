@@ -24,7 +24,7 @@ The first version reviews individual frame-level observations, not scenes. A fra
 
 Only `qualifying` and `suspicious` observations enter the initial review queue. `clear` and `context_only` assessments remain available in the source artifacts but are not review tasks.
 
-This is intentionally a triage queue, not temporal scene consolidation. Adjacent findings in the same category are grouped for review navigation only; a group is not a scene, and no temporal boundaries or EDL markers are inferred from it.
+This is intentionally a triage queue, not temporal scene consolidation. Findings in the same category are grouped for review navigation only when they belong to consecutive analyzed target frames. Any intervening analyzed target frame without that category assessment splits the group, even when the timestamp gap is small. Target-frame identity is deduplicated across overlapping windows using source PTS/time-base metadata; missing window indices also split groups. A group is not a scene, and no temporal boundaries or EDL markers are inferred from it.
 
 ## Existing data sources
 
@@ -70,7 +70,7 @@ The absence of a decision is not approval, rejection, or a persisted third outco
 
 Use a small local browser interface served by Python's standard library; do not add a heavyweight web framework or external service. Bind only to loopback by default. The interface is generated from the selected run directory and reads evidence images from that run.
 
-The movie-wide queue is sorted by exact movie timestamp and supports filtering by review outcome and category. Consecutive findings in the same category form a navigation group. A rejected finding is omitted from the active groups and splits the sequence, so findings on either side cannot be silently joined. Rejected findings remain available through the Rejected filter so their decisions can be cleared.
+The movie-wide queue is sorted by exact movie timestamp and supports filtering by review outcome and category. Findings in the same category form a navigation group only when their analyzed target frames are consecutive. A missing analyzed target frame, a gap in completed window indices, a category change, or a rejected finding splits the sequence. Duplicate physical frames from overlapping windows share one sequence position. Rejected findings remain available through the Rejected filter so their decisions can be cleared.
 
 Selecting a group opens its first frame and displays a Frame overview directly below the snapshot. The overview lists every active finding in that group with its movie timestamp, frame and window identifiers, category, assessment, decision state, and complete original model explanation. The explanation is displayed verbatim, not summarized or regenerated. Selecting an overview row opens that individual finding and its snapshot. The overview remains available when snapshots are hidden, missing, or still being built.
 
@@ -125,7 +125,7 @@ includes the manifest window index, frame ID, and category:
 queue.
 
 V3 window artifacts do not include a cutsheet image cache. The interface can
-rebuild a requested snapshot on demand under `review/evidence/`. Reconstruction
+rebuild a requested snapshot on demand under `review/evidence/`. The frame overview has its own scroll area; previous/next controls beside the snapshot navigate within the selected group and keep the active frame's explanation in view. Reconstruction
 uses the original local movie and verifies its recorded file identity, exact
 timestamp, PTS, time base, and dimensions before writing the image. It does not
 rerun inference or modify the immutable window artifact.
