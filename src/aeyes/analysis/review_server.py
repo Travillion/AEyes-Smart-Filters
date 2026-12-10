@@ -406,7 +406,7 @@ h2{font-size:21px;margin:0}.sub{color:var(--muted);font-size:12px}.snapshot-togg
 @media(max-width:780px){main{grid-template-columns:1fr}aside{border-right:0;border-bottom:1px solid var(--line)}#items{max-height:32vh}.detail{padding:14px}.grid,.reviewgrid{grid-template-columns:1fr}.field.wide{grid-column:auto}}
 </style></head><body><header><h1>AEyes · Pass 1 Review</h1><p id="movie">Loading run…</p></header>
 <main><aside><div class="toolbar"><div class="counts"><span class="pill" id="total">0 observations</span><span class="pill" id="progress">0 reviewed</span></div>
-<select id="filter"><option value="all">All observations</option><option value="unreviewed">Unreviewed</option><option value="keep">Kept</option><option value="reject">Rejected</option></select>
+<select id="filter"><option value="all">All active groups</option><option value="unreviewed">Unreviewed</option><option value="keep">Kept</option><option value="reject">Rejected</option></select>
 <div class="filters"><select id="category"><option value="all">All categories</option></select><select id="statusfilter"><option value="all">All assessments</option><option>qualifying</option><option>suspicious</option></select></div><div class="bulk-actions"><button id="buildAll">Build all</button><button id="deleteAll" class="reject">Delete all</button><button id="showAll">Show all</button><button id="hideAll">Hide all</button></div><div class="bulk-status" id="evidenceStatus">Preparing evidence snapshots…</div></div><div id="items"></div></aside>
 <section class="detail" id="detail"><div class="empty">Select an observation to review.</div></section></main>
 <script>
