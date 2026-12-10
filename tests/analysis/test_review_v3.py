@@ -247,6 +247,7 @@ def test_review_server_refreshes_newly_completed_v3_windows(tmp_path, monkeypatc
         server.shutdown()
         server.server_close()
         thread.join()
+        server.evidence_manager.close()
 
 
 
