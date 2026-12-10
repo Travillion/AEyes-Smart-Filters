@@ -19,9 +19,9 @@ from aeyes.analysis.pass1_v3_movie_orchestrator import (
 )
 from aeyes.analysis.selection_planner import SelectionRate, SelectionSchedule
 from aeyes.analysis.window_budget import (
-    Pass1WindowBudget,
-    derive_pass1_window_plan,
-    restore_pass1_window_plan,
+    Pass1ImageBudget,
+    derive_non_overlapping_pass1_window_plan,
+    restore_non_overlapping_pass1_window_plan,
 )
 from aeyes.video.probe import probe_media
 from aeyes.video.timestamps import TimeRange, parse_timestamp
@@ -85,9 +85,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Target selection frequency as frames:seconds (new-run default: 1:1).",
     )
     parser.add_argument(
-        "--initial-image-budget",
+        "--image-bucket-size",
         type=int,
-        help="Maximum images in the initial request (new-run default: 12; hard limit: 12).",
+        help="Total per-window image allowance including follow-up reserve (default: 16).",
+    )
+    parser.add_argument(
+        "--follow-up-reserve",
+        type=int,
+        help="Images reserved within the bucket for optional follow-up assessment (default: 4).",
     )
     parser.add_argument(
         "--decoder",
@@ -134,7 +139,7 @@ def _resume_settings(
     MovieIdentity,
     ProcessingMetadata,
     SelectionRate,
-    Pass1WindowBudget,
+    Pass1ImageBudget,
     str,
     dict[str, Any],
     Decimal,
@@ -161,8 +166,7 @@ def _resume_settings(
     plan_data = configuration.get("selection_window_plan")
     if not isinstance(plan_data, dict):
         raise TypeError("Resume manifest does not contain a saved v3 selection plan.")
-    plan = restore_pass1_window_plan(plan_data)
-    budget = Pass1WindowBudget.from_dict(plan_data["budget"])
+    plan, budget = restore_non_overlapping_pass1_window_plan(plan_data)
     rate = plan.schedule.rate
     start = plan.schedule.time_range.start
     end = plan.schedule.time_range.end
@@ -176,11 +180,10 @@ def _resume_settings(
         raise ValueError("--model cannot change when resuming a v3 run.")
     if args.selection_rate is not None and args.selection_rate != rate:
         raise ValueError("--selection-rate cannot change when resuming a v3 run.")
-    if (
-        args.initial_image_budget is not None
-        and args.initial_image_budget != budget.initial_image_budget
-    ):
-        raise ValueError("--initial-image-budget cannot change when resuming a v3 run.")
+    if args.image_bucket_size is not None and args.image_bucket_size != budget.image_bucket_size:
+        raise ValueError("--image-bucket-size cannot change when resuming a v3 run.")
+    if args.follow_up_reserve is not None and args.follow_up_reserve != budget.follow_up_reserve:
+        raise ValueError("--follow-up-reserve cannot change when resuming a v3 run.")
     if args.start is not None and args.start != start:
         raise ValueError("--start cannot change the original analysis range when resuming.")
     if args.end is not None and args.end != end:
@@ -233,10 +236,12 @@ def _new_run_settings(
         duration_seconds=media_info.duration,
     )
     rate = args.selection_rate or SelectionRate(frames=1, seconds=1)
-    budget_size = args.initial_image_budget if args.initial_image_budget is not None else 12
-    if not 1 <= budget_size <= 12:
-        raise ValueError("--initial-image-budget must be between 1 and 12.")
-    budget = Pass1WindowBudget(initial_image_budget=budget_size)
+    bucket_size = args.image_bucket_size if args.image_bucket_size is not None else 16
+    follow_up_reserve = args.follow_up_reserve if args.follow_up_reserve is not None else 4
+    budget = Pass1ImageBudget(
+        image_bucket_size=bucket_size,
+        follow_up_reserve=follow_up_reserve,
+    )
     decoder = args.decoder or "d3d11va"
     model = args.model or DEFAULT_MODEL
     start = args.start if args.start is not None else Decimal(0)
@@ -343,7 +348,7 @@ def main(argv: list[str] | None = None) -> int:
                 schedule,
                 configuration,
             ) = _new_run_settings(media, args.output, args)
-            plan = derive_pass1_window_plan(schedule, budget=budget)
+            plan = derive_non_overlapping_pass1_window_plan(schedule, budget=budget)
             model = processing.model_id
             start, end = schedule.time_range.start, schedule.time_range.end
 
@@ -352,10 +357,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Model: {model}")
         print(f"Selection ratio (frames:seconds): {rate}")
         print(f"Analysis window: {_display_seconds(plan.window_seconds)}s")
-        print(f"Overlap: {_display_seconds(plan.overlap_seconds)}s")
-        print(f"Primary ownership duration: {_display_seconds(plan.config.stride_seconds)}s")
+        print("Overlap: 0s (non-overlapping windows)")
         print(f"Decoder: {decoder}")
-        print(f"Initial image budget: {budget.initial_image_budget}")
+        print(f"Total image bucket: {budget.image_bucket_size}")
+        print(f"Follow-up reserve: {budget.follow_up_reserve}")
+        print(f"Initial assessment capacity: {budget.initial_assessment_capacity}")
         print(f"Requested range: {start}s to {end}s")
         print(f"Run ID: {run_id}")
         print(f"Artifacts: {output}")
@@ -388,6 +394,7 @@ def main(argv: list[str] | None = None) -> int:
             base_url=args.ollama_url,
             model=model,
             timeout_seconds=args.timeout,
+            max_images=budget.initial_assessment_capacity,
         )
         analyzer.check_available()
 
