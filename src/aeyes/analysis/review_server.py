@@ -37,21 +37,24 @@ def _default(value):
 def _payload(session, decisions):
     items = []
     for item in session.items:
-        obs = item.observation
+        is_v3 = getattr(item, "frame_metadata", None) is not None
+        obs = None if is_v3 else item.observation
         decision = decisions.get(item.observation_id)
         items.append(
             {
                 "id": item.observation_id,
                 "timestamp": format(item.timestamp, "f"),
-                "status": obs.status.value,
-                "category": obs.category,
-                "subcategory": obs.subcategory,
-                "reason": obs.reason,
-                "confidence": format(obs.confidence, "f") if obs.confidence is not None else None,
-                "model_id": obs.model_id,
-                "window_index": obs.source_window_index,
-                "frame_index": obs.source_frame_index,
-                "request_round": obs.request_round,
+                "status": item.status if is_v3 else obs.status.value,
+                "category": item.category if is_v3 else obs.category,
+                "subcategory": None if is_v3 else obs.subcategory,
+                "reason": item.reason if is_v3 else obs.reason,
+                "confidence": (
+                    None if is_v3 or obs.confidence is None else format(obs.confidence, "f")
+                ),
+                "model_id": item.model_id if is_v3 else obs.model_id,
+                "window_index": item.window_index if is_v3 else obs.source_window_index,
+                "frame_index": item.frame_index if is_v3 else obs.source_frame_index,
+                "request_round": None if is_v3 else obs.request_round,
                 "window_start": format(item.window_start, "f"),
                 "window_end": format(item.window_end, "f"),
                 "artifact_path": item.artifact_path,
@@ -77,6 +80,8 @@ def _payload(session, decisions):
         if session.movie_duration is not None
         else None,
         "item_count": len(items),
+        "completed_window_count": getattr(session, "completed_window_count", 0),
+        "total_window_count": getattr(session, "total_window_count", 0),
         "items": items,
     }
 
@@ -119,7 +124,7 @@ function field(label,value,wide=false){let d=document.createElement('div');d.cla
 function detail(){let x=current(),host=$('detail');if(!x){host.innerHTML='<div class="empty">No observations match these filters.</div>';return}let root=document.createElement('div');
 let h=document.createElement('h2');h.textContent=time(x.timestamp);let sub=document.createElement('div');sub.className='sub';sub.textContent=(x.category||'Uncategorized')+(x.subcategory?' / '+x.subcategory:'')+' · '+x.status+' · '+x.id;root.append(h,sub);
 let reveal=document.createElement('button');reveal.className='snapshot-toggle';reveal.textContent='Show snapshot';reveal.setAttribute('aria-expanded','false');let ev=document.createElement('div');ev.className='evidence';ev.hidden=true;reveal.onclick=()=>{let opening=ev.hidden;ev.hidden=!opening;reveal.textContent=opening?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(opening));if(opening&&!ev.hasChildNodes()){if(x.has_evidence){let img=document.createElement('img');img.alt='Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);ev.append(img)}else{let m=document.createElement('div');m.className='missing';m.textContent='Evidence snapshot is missing.';ev.append(m);if(x.can_rebuild_evidence){let b=document.createElement('button');b.textContent='Rebuild snapshot';b.onclick=()=>rebuildSnapshot(x,b,ev);ev.append(b)}else{let note=document.createElement('div');note.className='missing';note.textContent='No cutsheet manifest record is available for individual reconstruction.';ev.append(note)}}}};root.append(reveal,ev);
-let g=document.createElement('div');g.className='grid';g.append(field('Model explanation',x.reason,true),field('Model',x.model_id),field('Confidence',x.confidence??'Not supplied'),field('Source window','Window '+x.window_index+' · '+x.window_start+'s–'+x.window_end+'s'),field('Source frame',x.frame_index+' · request round '+x.request_round),field('Artifact',x.artifact_path,true));root.append(g);
+let g=document.createElement('div');g.className='grid';g.append(field('Model explanation',x.reason,true),field('Model',x.model_id),field('Confidence',x.confidence??'Not supplied'),field('Source window','Window '+x.window_index+' · '+x.window_start+'s–'+x.window_end+'s'),field('Source frame',x.request_round===null?x.frame_index:x.frame_index+' · request round '+x.request_round),field('Artifact',x.artifact_path,true));root.append(g);
 let box=document.createElement('div');box.className='review';let title=document.createElement('h3');title.textContent='Human review';box.append(title);let rg=document.createElement('div');rg.className='reviewgrid';
 let nw=document.createElement('div'),nl=document.createElement('label'),note=document.createElement('textarea');nl.textContent='Reviewer note';note.id='note';note.placeholder='Optional context or reason…';note.value=x.decision?.note||'';nw.append(nl,note);
 let cw=document.createElement('div'),cl=document.createElement('label'),cat=document.createElement('select');cl.textContent='Corrected category (optional)';cat.id='corrected';let blank=document.createElement('option');blank.value='';blank.textContent='Keep model category';cat.append(blank);for(let c of ['nudity','sexual_activity','violence','gore']){let o=document.createElement('option');o.value=c;o.textContent=c;cat.append(o)}cat.value=x.decision?.corrected_category||'';cw.append(cl,cat);rg.append(nw,cw);box.append(rg);
@@ -128,9 +133,12 @@ let status=document.createElement('span');status.id='status';status.textContent=
 async function rebuildSnapshot(x,button,host){button.disabled=true;button.textContent='Rebuilding…';try{await api('/api/evidence/'+encodeURIComponent(x.id)+'/rebuild',{method:'POST'});x.has_evidence=true;host.replaceChildren();let img=document.createElement('img');img.alt='Rebuilt Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);host.append(img)}catch(e){button.disabled=false;button.textContent='Rebuild snapshot';alert('Could not rebuild snapshot: '+e.message)}}
 async function save(outcome){let x=current();try{let r=await api('/api/decisions/'+encodeURIComponent(x.id),{method:'PUT',body:JSON.stringify({outcome,note:$('note').value,corrected_category:$('corrected').value||null})});x.decision=r.decision;updateSummary();list();detail()}catch(e){alert('Could not save decision: '+e.message)}}
 async function clearDecision(){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'DELETE'});x.decision=null;updateSummary();list();detail()}catch(e){alert('Could not clear decision: '+e.message)}}
-function updateSummary(){let kept=data.items.filter(x=>x.decision?.outcome==='keep').length,rejected=data.items.filter(x=>x.decision?.outcome==='reject').length;$('total').textContent=data.item_count+' observations';$('progress').textContent=(kept+rejected)+' reviewed · '+(data.item_count-kept-rejected)+' remaining'}
-function init(){updateSummary();$('movie').textContent=data.movie_path+' · '+data.run_status;for(let c of [...new Set(data.items.map(x=>x.category).filter(Boolean))]){let o=document.createElement('option');o.value=c;o.textContent=c;$('category').append(o)}selected=data.items[0]?.id||null;list();detail();for(let id of ['filter','category','statusfilter'])$(id).onchange=()=>{if(!filtered().some(x=>x.id===selected))selected=filtered()[0]?.id||null;list();detail()}}
-async function start(){try{data=await api('/api/session');init()}catch(e){$('detail').textContent='Unable to load review session: '+e.message}}start();
+function updateSummary(){let kept=data.items.filter(x=>x.decision?.outcome==='keep').length,rejected=data.items.filter(x=>x.decision?.outcome==='reject').length;$('total').textContent=data.item_count+' observations';$('progress').textContent=(kept+rejected)+' reviewed · '+(data.item_count-kept-rejected)+' remaining · '+data.completed_window_count+'/'+data.total_window_count+' windows'}
+function updateCategories(){for(let c of [...new Set(data.items.map(x=>x.category).filter(Boolean))]){if(![...$('category').options].some(o=>o.value===c)){let o=document.createElement('option');o.value=c;o.textContent=c;$('category').append(o)}}}
+function updateHeader(){$('movie').textContent=data.movie_path+' · '+data.run_status}
+function init(){updateSummary();updateHeader();updateCategories();selected=data.items[0]?.id||null;list();detail();for(let id of ['filter','category','statusfilter'])$(id).onchange=()=>{if(!filtered().some(x=>x.id===selected))selected=filtered()[0]?.id||null;list();detail()}}
+async function refreshSession(){if(document.hidden||!data)return;try{let fresh=await api('/api/session');data=fresh;updateSummary();updateHeader();updateCategories();list();if(!current()){selected=filtered()[0]?.id||null;detail()}}catch(e){console.warn('Review refresh failed:',e.message)}}
+async function start(){try{data=await api('/api/session');init();setInterval(refreshSession,5000)}catch(e){$('detail').textContent='Unable to load review session: '+e.message}}start();
 </script></body></html>"""
     return page.replace("__TOKEN__", token_json).encode("utf-8")
 
@@ -138,7 +146,28 @@ async function start(){try{data=await api('/api/session');init()}catch(e){$('det
 def create_review_server(session, *, token=None):
     """Create a loopback-only server for one validated review session."""
     access_token = token or secrets.token_urlsafe(32)
+    session_state = {"value": session}
     known = {item.observation_id: item for item in session.items}
+    manifest_path = session.run_directory / "run-manifest.json"
+    initial_stat = manifest_path.stat()
+    manifest_signature = (initial_stat.st_mtime_ns, initial_stat.st_size)
+    refresh_lock = threading.RLock()
+
+    def refresh_session():
+        nonlocal manifest_signature
+        with refresh_lock:
+            stat = manifest_path.stat()
+            signature = (stat.st_mtime_ns, stat.st_size)
+            if signature != manifest_signature:
+                latest = load_review_session(
+                    session.run_directory,
+                    previous_session=session_state["value"],
+                )
+                session_state["value"] = latest
+                known.clear()
+                known.update({item.observation_id: item for item in latest.items})
+                manifest_signature = signature
+            return session_state["value"]
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "AEyesReview/1.0"
@@ -189,11 +218,20 @@ def create_review_server(session, *, token=None):
                 return
             if parsed.path == "/api/session":
                 try:
-                    self.send_json(200, _payload(session, load_review_decisions(session)))
-                except ReviewDataError as exc:
+                    active_session = refresh_session()
+                    self.send_json(
+                        200,
+                        _payload(active_session, load_review_decisions(active_session)),
+                    )
+                except (ReviewDataError, OSError) as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
             if parsed.path.startswith("/api/evidence/"):
+                try:
+                    refresh_session()
+                except (ReviewDataError, OSError) as exc:
+                    self.send_json(409, {"error": str(exc)})
+                    return
                 observation_id = unquote(parsed.path.removeprefix("/api/evidence/"))
                 item = known.get(observation_id)
                 path = item.evidence_path if item else None
@@ -222,7 +260,7 @@ def create_review_server(session, *, token=None):
                 return
             observation_id = unquote(path.removeprefix(prefix).removesuffix(suffix))
             try:
-                rebuilt = rebuild_review_evidence(session, observation_id)
+                rebuilt = rebuild_review_evidence(refresh_session(), observation_id)
                 self.send_json(200, {"rebuilt": True, "filename": rebuilt.name})
             except ReviewDataError as exc:
                 self.send_json(409, {"error": str(exc)})
@@ -249,7 +287,7 @@ def create_review_server(session, *, token=None):
                 if category is not None:
                     category = normalize_category(category).value
                 decision = save_review_decision(
-                    session,
+                    refresh_session(),
                     observation_id,
                     ReviewOutcome(body.get("outcome")),
                     note=body.get("note", ""),
@@ -281,7 +319,7 @@ def create_review_server(session, *, token=None):
                 return
             observation_id = unquote(urlparse(self.path).path.removeprefix(prefix))
             try:
-                clear_review_decision(session, observation_id)
+                clear_review_decision(refresh_session(), observation_id)
                 self.send_json(200, {"cleared": True})
             except ReviewDataError as exc:
                 self.send_json(400, {"error": str(exc)})
@@ -298,14 +336,19 @@ def create_review_server(session, *, token=None):
 def serve_review_session(run_directory, *, open_browser=True):
     """Launch the local browser review UI for a Pass 1 run."""
     session = load_review_session(run_directory)
-    if not session.items:
+    if not session.items and session.run_status == "completed":
         print("This Pass 1 run has no qualifying or suspicious observations to review.")
         return
     decisions = load_review_decisions(session)
     server = create_review_server(session)
     url = f"http://127.0.0.1:{server.server_port}/?token={quote(server.review_token)}"
     print(f"AEyes Pass 1 Review — {session.movie_path}")
-    print(f"Observations: {len(session.items)} | Already reviewed: {len(decisions)}")
+    print(
+        f"Observations: {len(session.items)} | Already reviewed: {len(decisions)} | "
+        f"Windows: {session.completed_window_count}/{session.total_window_count}"
+    )
+    if not session.items:
+        print("No reviewable observations yet; the page will refresh as windows complete.")
     print("Local-only server; only this computer can connect.")
     print(f"Open: {url}")
     print("Press Ctrl+C here to stop the review server.")

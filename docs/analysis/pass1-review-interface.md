@@ -102,3 +102,30 @@ The server uses only the Python standard library for HTTP, listens on an ephemer
 3. Add the loopback-only review server and browser UI with timestamp ordering, filters, evidence display, and the two explicit review outcomes (`keep` and `reject`), with unreviewed represented by no decision record.
 4. Add the `aeyes-review` CLI entry point and document how to launch/reopen a review session.
 5. Test against synthetic runs and an existing short local Pass 1 run before relying on the interface for a feature-length movie.
+
+## Pass 1 v3 integration
+
+The same review command also supports v3 movie runs. The v3 run manifest is
+recognized by its persisted `selection_window_plan`, and only windows marked
+`completed` are read. Each completed artifact is validated against its
+manifest window identity before its assessments enter the queue.
+
+The v3 review unit is one category assessment for one target frame. A frame
+assessed under multiple categories therefore produces separate review items.
+Because v3 frame IDs are request-local and restart in each window, the stable
+review decision key includes the manifest window index, frame ID, and category:
+`v3:<window-index>:<frame-id>:<category>`. Context-only frames never enter the
+queue.
+
+V3 window artifacts do not include a cutsheet image cache. The interface can
+rebuild a requested snapshot on demand under `review/evidence/`. Reconstruction
+uses the original local movie and verifies its recorded file identity, exact
+timestamp, PTS, time base, and dimensions before writing the image. It does not
+rerun inference or modify the immutable window artifact.
+
+A v3 review session may be opened while the movie run is still active. The
+server reloads the manifest when it changes and incrementally adds newly
+completed windows; the browser refreshes the queue every five seconds. Pending,
+failed, or interrupted windows are not treated as completed and do not expose
+partial artifacts. The review server remains loopback-only and does not
+participate in inference.

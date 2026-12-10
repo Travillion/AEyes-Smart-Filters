@@ -71,6 +71,8 @@ class ReviewSession:
     movie_path: str
     movie_duration: Decimal | None
     items: tuple[ReviewItem, ...]
+    completed_window_count: int = 0
+    total_window_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -130,7 +132,11 @@ def _load_cutsheet_evidence(run_directory: Path) -> dict[str, Path]:
     return result
 
 
-def load_review_session(run_directory: str | Path) -> ReviewSession:
+def load_review_session(
+    run_directory: str | Path,
+    *,
+    previous_session=None,
+) -> ReviewSession:
     """Load reviewable observations from completed windows in a Pass 1 run.
 
     The run manifest is authoritative for completion and artifact membership.
@@ -143,6 +149,16 @@ def load_review_session(run_directory: str | Path) -> ReviewSession:
         manifest = read_movie_run_manifest(manifest_path)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         raise ReviewDataError(f"Unable to read Pass 1 run manifest: {exc}") from exc
+
+    configuration = manifest.get("configuration")
+    if isinstance(configuration, Mapping) and "selection_window_plan" in configuration:
+        from aeyes.analysis.review_v3 import load_review_session_v3
+
+        return load_review_session_v3(
+            root,
+            manifest=manifest,
+            previous_session=previous_session,
+        )
 
     run_id = manifest.get("run_id")
     movie = manifest.get("movie")
@@ -225,6 +241,11 @@ def load_review_session(run_directory: str | Path) -> ReviewSession:
         movie_path=movie["source_path"],
         movie_duration=duration,
         items=tuple(items),
+        completed_window_count=sum(
+            isinstance(record, Mapping) and record.get("status") == "completed"
+            for record in windows
+        ),
+        total_window_count=len(windows),
     )
 
 
@@ -236,6 +257,10 @@ def rebuild_review_evidence(session: ReviewSession, observation_id: str) -> Path
     )
     if item is None:
         raise ReviewDataError(f"Unknown review observation ID: {observation_id!r}.")
+    if getattr(item, "frame_metadata", None) is not None:
+        from aeyes.analysis.review_v3 import rebuild_review_evidence_v3
+
+        return rebuild_review_evidence_v3(session, observation_id)
     target = item.evidence_path
     if target is None:
         raise ReviewDataError(
