@@ -129,3 +129,36 @@ completed windows; the browser refreshes the queue every five seconds. Pending,
 failed, or interrupted windows are not treated as completed and do not expose
 partial artifacts. The review server remains loopback-only and does not
 participate in inference.
+
+
+## V3 evidence snapshot lifecycle
+
+When a v3 review session opens, the server automatically queues snapshots for
+all flagged target-frame findings. Newly completed windows discovered during
+the five-second manifest refresh are queued as well. Snapshot generation runs
+in a background worker so the review page remains responsive. The worker
+deduplicates by evidence path, batches timestamps in ascending movie order, and
+extracts each unique source timestamp once. Existing cache files are reused.
+The Build all action queues only missing snapshots and can retry failed builds;
+the interface reports ready, queued, building, and failed counts.
+
+Snapshots are stored only under `review/evidence/`. Delete all removes the
+cached PNGs referenced by the run's v3 review findings. It does not modify the
+run manifest, immutable window artifacts, or review decisions. Deletion is
+serialized with snapshot generation so queued work cannot recreate files after
+the delete operation completes. The original movie identity and per-frame
+timestamp, PTS, time base, and dimensions are still verified before a
+reconstructed image is written.
+
+An evidence image is a shared resource, not owned by one category assessment.
+Multiple category findings for the same frame reference the same cache path.
+When another category finding that references the image is still unreviewed or
+kept, the snapshot view identifies that other category and explains that the
+image is retained because another finding still references it. A rejected
+finding does not by itself keep a shared image alive. Group-scoped build/delete
+controls will apply this same reference rule when category groups are added;
+the current bulk controls operate on the entire v3 review run.
+
+Show all and Hide all control snapshot visibility in the current review list
+and selected item only. They do not change findings, decisions, or evidence
+files. Individual snapshot visibility remains available independently.
