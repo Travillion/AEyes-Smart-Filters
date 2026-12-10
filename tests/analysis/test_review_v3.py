@@ -22,7 +22,7 @@ from aeyes.analysis.review import (
 )
 from aeyes.analysis.review_server import create_review_server
 from aeyes.analysis.selection_planner import SelectionRate, SelectionSchedule
-from aeyes.analysis.window_budget import derive_pass1_window_plan
+from aeyes.analysis.window_budget import derive_non_overlapping_pass1_window_plan
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
 from aeyes.video.timestamps import TimeRange
@@ -112,7 +112,7 @@ def _run_context(tmp_path, *, analyzer):
         time_range=TimeRange(Decimal(0), Decimal(25)),
         rate=SelectionRate(frames=1, seconds=1),
     )
-    plan = derive_pass1_window_plan(schedule)
+    plan = derive_non_overlapping_pass1_window_plan(schedule)
     output = tmp_path / "run"
     processor = Pass1V3WindowProcessor(
         media_path=source,
