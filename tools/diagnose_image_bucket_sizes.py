@@ -142,7 +142,7 @@ def main() -> int:
     parser.add_argument("--media", required=True, type=Path, help="Local movie file.")
     parser.add_argument("--start", required=True, type=decimal_argument, help="Window start in seconds.")
     parser.add_argument("--duration", type=decimal_argument, default=Decimal(15))
-    parser.add_argument("--sample-rate", type=positive_int, default=4)
+    parser.add_argument("--sample-rate", type=int, choices=(2, 4, 6, 12), default=4)
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--ollama-url", default=DEFAULT_OLLAMA_URL)
     parser.add_argument("--timeout", type=float, default=900)
