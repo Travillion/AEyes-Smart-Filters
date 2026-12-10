@@ -9,7 +9,10 @@ from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
 from aeyes.analysis.pass1_manifest_v3 import build_pass1_input_manifest
 from aeyes.analysis.pass1_v3_window_processor import Pass1V3WindowProcessor
 from aeyes.analysis.selection_planner import SelectionRate, SelectionSchedule
-from aeyes.analysis.window_budget import derive_non_overlapping_pass1_window_plan
+from aeyes.analysis.window_budget import (
+    Pass1ImageBudget,
+    derive_non_overlapping_pass1_window_plan,
+)
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
 from aeyes.video.timestamps import TimeRange
@@ -85,7 +88,10 @@ def test_window_processor_decodes_only_one_window_and_persists_v3_artifact(tmp_p
         time_range=TimeRange(Decimal(0), Decimal(30)),
         rate=SelectionRate(frames=1, seconds=1),
     )
-    plan = derive_non_overlapping_pass1_window_plan(schedule)
+    plan = derive_non_overlapping_pass1_window_plan(
+        schedule,
+        budget=Pass1ImageBudget(image_bucket_size=16, follow_up_reserve=4),
+    )
     analyzer = FakeV3Analyzer()
     loader_calls = []
     processor = Pass1V3WindowProcessor(
@@ -117,7 +123,10 @@ def test_window_processor_uses_manifest_index_for_revision_allocated_window(tmp_
         time_range=TimeRange(Decimal(0), Decimal(30)),
         rate=SelectionRate(frames=1, seconds=1),
     )
-    plan = derive_non_overlapping_pass1_window_plan(schedule)
+    plan = derive_non_overlapping_pass1_window_plan(
+        schedule,
+        budget=Pass1ImageBudget(image_bucket_size=16, follow_up_reserve=4),
+    )
     analyzer = FakeV3Analyzer()
     processor = Pass1V3WindowProcessor(
         media_path=tmp_path / "movie.mkv",
