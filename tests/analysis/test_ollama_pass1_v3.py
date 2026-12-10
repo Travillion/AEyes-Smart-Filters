@@ -44,14 +44,14 @@ def make_window(frame_count: int = 3) -> AnalysisWindow[SampledFrame]:
 def test_user_prompt_embeds_exact_request_manifest_in_attachment_order():
     manifest = build_pass1_input_manifest(
         make_window(),
-        primary_region_end=Decimal(6),
+        primary_region_end=Decimal(15),
     )
 
     prompt = build_pass1_v3_user_prompt(manifest)
 
     assert (
         'INPUT MANIFEST\n{"images":[{"role":"target","frame_id":"F001"},'
-        '{"role":"target","frame_id":"F002"},{"role":"context"}]}'
+        '{"role":"target","frame_id":"F002"},{"role":"target","frame_id":"F003"}]}'
     ) in prompt
     assert "Return exactly one frame_assessments record for each assessment target" in prompt
     assert "Reassess every target from the supplied images" in prompt
@@ -86,7 +86,7 @@ def test_v3_analyzer_sends_manifest_and_images_in_the_same_order(monkeypatch):
 
     payload = captured["payload"]
     assert result.raw_response == raw
-    assert result.manifest.target_frame_ids == ("F001", "F002")
+    assert result.manifest.target_frame_ids == ("F001", "F002", "F003")
     assert all(
         actual is expected
         for actual, expected in zip(result.manifest.frames, window.frames, strict=True)
@@ -118,14 +118,14 @@ def test_v3_analyzer_rejects_more_than_the_supported_image_budget():
     )
 
     with pytest.raises(LocalOllamaError, match="maximum of 12"):
-        analyzer.analyze(window, primary_region_end=Decimal(20))
+        analyzer.analyze(window, primary_region_end=Decimal(30))
 
 
 def test_v3_analyzer_rejects_missing_model_content(monkeypatch):
     analyzer = LocalOllamaPass1V3Analyzer()
     monkeypatch.setattr(analyzer, "_request_json", lambda *args, **kwargs: {})
     with pytest.raises(LocalOllamaError, match="missing message content"):
-        analyzer.analyze(make_window(1), primary_region_end=Decimal(12))
+        analyzer.analyze(make_window(1), primary_region_end=Decimal(15))
 
 
 def test_v3_analyzer_rejects_empty_model_content_with_metadata(monkeypatch):
