@@ -272,7 +272,7 @@ def test_v3_batch_snapshot_rebuild_extracts_each_unique_timestamp_once(tmp_path,
 def test_review_server_refreshes_newly_completed_v3_windows(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "aeyes.analysis.review_server.rebuild_review_evidence_v3_batch",
-        lambda session, observation_ids: (_ for _ in ()).throw(
+        lambda session, observation_ids, **kwargs: (_ for _ in ()).throw(
             RuntimeError("skip test extraction")
         ),
     )
@@ -326,7 +326,7 @@ def test_v3_review_server_auto_builds_deduplicated_snapshots_and_reports_shared_
     batch_sizes = []
     built_lock = threading.Lock()
 
-    def fake_rebuild_batch(active_session, observation_ids):
+    def fake_rebuild_batch(active_session, observation_ids, *, progress_callback=None):
         batch_sizes.append(len(observation_ids))
         for observation_id in observation_ids:
             item = next(
@@ -401,7 +401,7 @@ def test_v3_bulk_delete_removes_only_unique_evidence_cache_files(tmp_path, monke
     monkeypatch.setattr(
         server_module,
         "rebuild_review_evidence_v3_batch",
-        lambda session, observation_ids: (_ for _ in ()).throw(RuntimeError("unused")),
+        lambda session, observation_ids, **kwargs: (_ for _ in ()).throw(RuntimeError("unused")),
     )
     context = _run_context(tmp_path, analyzer=_Analyzer())
     _run_pass1(context)
@@ -538,7 +538,7 @@ def test_v3_bulk_build_retries_failed_snapshots_and_reuses_existing_files(tmp_pa
     calls = []
     retry_enabled = {"value": False}
 
-    def fake_rebuild_batch(active_session, observation_ids):
+    def fake_rebuild_batch(active_session, observation_ids, *, progress_callback=None):
         if not retry_enabled["value"]:
             raise RuntimeError("simulated transient extraction failure")
         result = {}
