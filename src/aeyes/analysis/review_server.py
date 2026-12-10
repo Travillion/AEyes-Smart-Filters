@@ -282,7 +282,7 @@ def _group_items(items):
     """Group adjacent active findings by category; rejected findings are hard boundaries."""
     groups = []
     current = None
-    for item in sorted(items, key=lambda value: (Decimal(value["timestamp"]), value["id"])):
+    for item in sorted(items, key=lambda value: Decimal(value["timestamp"])):
         decision = item.get("decision")
         if decision and decision.get("outcome") == ReviewOutcome.REJECT.value:
             if current is not None:
@@ -415,7 +415,7 @@ const time=s=>{let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(
 async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
 function current(){return data.items.find(x=>x.id===selected)}
 function groupItems(group){let byId=new Map(data.items.map(x=>[x.id,x]));return group.item_ids.map(id=>byId.get(id)).filter(Boolean)}
-function currentGroup(){return data.groups.find(g=>g.id===selectedGroup)||null}
+function currentGroup(){return filteredGroups().find(g=>g.id===selectedGroup)||null}
 function filteredGroups(){
  let f=$('filter').value,c=$('category').value,s=$('statusfilter').value;
  const matches=x=>(c==='all'||x.category===c)&&(s==='all'||x.status===s)&&
@@ -426,7 +426,9 @@ function filteredGroups(){
 function normalizeSelection(){
  const groups=filteredGroups();
  if(!groups.some(g=>g.id===selectedGroup)){
-  const next=groups[0]||null;selectedGroup=next?.id||null;selected=next?.visible_items?.[0]?.id||next?.item_ids?.[0]||null;
+  const containing=groups.find(g=>g.item_ids.includes(selected));
+  const next=containing||groups[0]||null;selectedGroup=next?.id||null;
+  selected=next?.visible_items?.some(x=>x.id===selected)?selected:(next?.visible_items?.[0]?.id||next?.item_ids?.[0]||null);
  }else if(!groupItems(currentGroup()||{item_ids:[]}).some(x=>x.id===selected)){
   const group=groups.find(g=>g.id===selectedGroup);selected=group?.visible_items?.[0]?.id||group?.item_ids?.[0]||null;
  }
