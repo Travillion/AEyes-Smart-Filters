@@ -19,10 +19,12 @@ from aeyes.analysis.review import (
     clear_review_decision,
     load_review_decisions,
     load_review_session,
-    rebuild_review_evidence,
     save_review_decision,
 )
-from aeyes.analysis.review_v3 import rebuild_review_evidence_v3_batch
+from aeyes.analysis.review_v3 import (
+    rebuild_review_evidence_v3,
+    rebuild_review_evidence_v3_batch,
+)
 from aeyes.analysis.taxonomy import normalize_category
 
 LOGGER = logging.getLogger(__name__)
@@ -98,7 +100,11 @@ class _V3EvidenceManager:
         )
 
     def delete_all(self):
-        # Serialize deletion with an in-flight extraction. Generation invalidates queued work.
+        """Delete only snapshots whose every finding has been rejected.
+
+        A snapshot is shared evidence, not owned by an individual category group.
+        Unreviewed and kept findings both retain their shared image.
+        """
         with self._work_lock:
             with self._lock:
                 self._generation += 1
@@ -106,32 +112,52 @@ class _V3EvidenceManager:
                 session = self._session
                 self._failed.clear()
                 self._known_item_ids.update(item.observation_id for item in session.items)
-                referenced = {self._path(item) for item in session.items}
             while True:
                 try:
                     self._queue.get_nowait()
                     self._queue.task_done()
                 except queue.Empty:
                     break
+
+            decisions = load_review_decisions(session)
+            by_path = {}
+            for item in session.items:
+                by_path.setdefault(self._path(item), []).append(item)
+
             evidence_root = (session.run_directory / "review" / "evidence").resolve()
             deleted = 0
-            for path in referenced:
+            deleted_observation_ids = []
+            preserved = 0
+            for path, items in by_path.items():
                 if path.parent != evidence_root or path.suffix.lower() != ".png":
+                    continue
+                # Pending/unreviewed findings are retained just like explicit keeps.
+                if any(
+                    decisions.get(item.observation_id) is None
+                    or decisions[item.observation_id].outcome != ReviewOutcome.REJECT
+                    for item in items
+                ):
+                    preserved += 1
                     continue
                 try:
                     if path.is_file():
                         path.unlink()
                         deleted += 1
+                        deleted_observation_ids.extend(item.observation_id for item in items)
                 except OSError:
                     LOGGER.exception("Unable to delete review evidence snapshot %s", path)
                     raise
-            return deleted
+            return {
+                "deleted": deleted,
+                "deleted_observation_ids": deleted_observation_ids,
+                "preserved": preserved,
+            }
 
     def rebuild(self, observation_id):
         with self._work_lock:
             with self._lock:
                 session = self._session
-            path = rebuild_review_evidence(session, observation_id)
+            path = rebuild_review_evidence_v3(session, observation_id)
             with self._lock:
                 self._failed.pop(path.resolve(), None)
                 self._pending.pop(path.resolve(), None)
@@ -344,7 +370,7 @@ let actions=document.createElement('div');actions.className='actions';if(x.decis
 let status=document.createElement('span');status.id='status';status.textContent=x.decision?'Saved '+new Date(x.decision.updated_at).toLocaleString():'Not yet reviewed';actions.append(status);box.append(actions);root.append(box);host.replaceChildren(root)}
 async function rebuildSnapshot(x,button,host){button.disabled=true;button.textContent='Rebuilding…';try{await api('/api/evidence/'+encodeURIComponent(x.id)+'/rebuild',{method:'POST'});x.has_evidence=true;host.replaceChildren();let img=document.createElement('img');img.alt='Rebuilt Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);host.append(img);if(x.shared_categories?.length){let note=document.createElement('div');note.className='shared-note';note.textContent='This image is also flagged for other content: '+x.shared_categories.join(', ')+'. It is retained because another finding still references it.';host.append(note)}}catch(e){button.disabled=false;button.textContent='Rebuild snapshot';alert('Could not rebuild snapshot: '+e.message)}}
 async function buildAllSnapshots(){try{let r=await api('/api/evidence/build-all',{method:'POST'});updateEvidenceStatus();$('evidenceStatus').textContent='Queued '+r.queued+' missing snapshots for building.'}catch(e){alert('Could not queue snapshots: '+e.message)}}
-async function deleteAllSnapshots(){if(!confirm('Delete all saved evidence snapshots for this Pass 1 run? Findings and review decisions will not be changed.'))return;try{let r=await api('/api/evidence/delete-all',{method:'POST'});for(let x of data.items)x.has_evidence=false;data.evidence_management=r.evidence_management;list();detail();updateEvidenceStatus();$('evidenceStatus').textContent='Deleted '+r.deleted+' evidence snapshots.'}catch(e){alert('Could not delete snapshots: '+e.message)}}
+async function deleteAllSnapshots(){if(!confirm('Delete all saved evidence snapshots for this Pass 1 run? Findings and review decisions will not be changed.'))return;try{let r=await api('/api/evidence/delete-all',{method:'POST'});for(let x of data.items){if(r.deleted_observation_ids.includes(x.id))x.has_evidence=false}data.evidence_management=r.evidence_management;list();detail();updateEvidenceStatus();$('evidenceStatus').textContent='Deleted '+r.deleted+' snapshots; preserved '+r.preserved+' still referenced by kept or unreviewed findings.'}catch(e){alert('Could not delete snapshots: '+e.message)}}
 async function save(outcome){let x=current();try{let r=await api('/api/decisions/'+encodeURIComponent(x.id),{method:'PUT',body:JSON.stringify({outcome,note:$('note').value,corrected_category:$('corrected').value||null})});x.decision=r.decision;updateSummary();list();detail()}catch(e){alert('Could not save decision: '+e.message)}}
 async function clearDecision(){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'DELETE'});x.decision=null;updateSummary();list();detail()}catch(e){alert('Could not clear decision: '+e.message)}}
 function updateSummary(){let kept=data.items.filter(x=>x.decision?.outcome==='keep').length,rejected=data.items.filter(x=>x.decision?.outcome==='reject').length;$('total').textContent=data.item_count+' observations';$('progress').textContent=(kept+rejected)+' reviewed · '+(data.item_count-kept-rejected)+' remaining · '+data.completed_window_count+'/'+data.total_window_count+' windows';updateEvidenceStatus()}
@@ -489,8 +515,11 @@ def create_review_server(session, *, token=None):
                         self.send_json(409, {"error": "Bulk evidence management is available for Pass 1 v3 runs."})
                         return
                     refresh_session()
-                    deleted = evidence_manager.delete_all()
-                    self.send_json(200, {"deleted": deleted, "evidence_management": evidence_manager.status()})
+                    result = evidence_manager.delete_all()
+                    self.send_json(
+                        200,
+                        {**result, "evidence_management": evidence_manager.status()},
+                    )
                     return
                 prefix = "/api/evidence/"
                 suffix = "/rebuild"
