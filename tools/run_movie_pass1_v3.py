@@ -87,7 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--image-bucket-size",
         type=int,
-        help="Total per-window image allowance including follow-up reserve (default: 16).",
+        help="Total per-window image allowance including follow-up reserve (default: 20).",
     )
     parser.add_argument(
         "--follow-up-reserve",
@@ -236,7 +236,7 @@ def _new_run_settings(
         duration_seconds=media_info.duration,
     )
     rate = args.selection_rate or SelectionRate(frames=1, seconds=1)
-    bucket_size = args.image_bucket_size if args.image_bucket_size is not None else 16
+    bucket_size = args.image_bucket_size if args.image_bucket_size is not None else 20
     follow_up_reserve = args.follow_up_reserve if args.follow_up_reserve is not None else 4
     budget = Pass1ImageBudget(
         image_bucket_size=bucket_size,
