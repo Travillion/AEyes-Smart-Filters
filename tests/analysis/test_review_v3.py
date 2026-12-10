@@ -372,10 +372,18 @@ def test_v3_review_server_auto_builds_deduplicated_snapshots_and_reports_shared_
         assert sum(batch_sizes) == len(expected_paths)
         assert all(0 < size <= 12 for size in batch_sizes)
 
-        status, body = _request(server, "/api/session", token="review-v3-evidence")
-        assert status == 200
-        payload = json.loads(body)
-        evidence_status = payload["evidence_management"]
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            status, body = _request(server, "/api/session", token="review-v3-evidence")
+            assert status == 200
+            payload = json.loads(body)
+            evidence_status = payload["evidence_management"]
+            if (
+                evidence_status["ready"] == len(expected_paths)
+                and evidence_status["worker_state"] == "idle"
+            ):
+                break
+            time.sleep(0.01)
         assert evidence_status["ready"] == len(expected_paths)
         assert evidence_status["worker_alive"] is True
         assert evidence_status["worker_state"] == "idle"
