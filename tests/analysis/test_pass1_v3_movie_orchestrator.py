@@ -108,6 +108,7 @@ def _run_context(tmp_path, *, analyzer=None):
         output_directory=output,
         decoder="software",
         frame_loader=_frame_loader,
+        budget=Pass1ImageBudget(image_bucket_size=16, follow_up_reserve=4),
     )
     return source, movie, processing, plan, output, processor
 
