@@ -278,6 +278,37 @@ class _V3EvidenceManager:
             self._queue.put(None)
 
 
+def _group_items(items):
+    """Group adjacent active findings by category; rejected findings are hard boundaries."""
+    groups = []
+    current = None
+    for item in sorted(items, key=lambda value: (Decimal(value["timestamp"]), value["id"])):
+        decision = item.get("decision")
+        if decision and decision.get("outcome") == ReviewOutcome.REJECT.value:
+            if current is not None:
+                groups.append(current)
+                current = None
+            continue
+        category = item.get("category")
+        if current is None or current["category"] != category:
+            if current is not None:
+                groups.append(current)
+            current = {
+                "id": item["id"],
+                "category": category,
+                "start_timestamp": item["timestamp"],
+                "end_timestamp": item["timestamp"],
+                "item_ids": [],
+            }
+        current["end_timestamp"] = item["timestamp"]
+        current["item_ids"].append(item["id"])
+    if current is not None:
+        groups.append(current)
+    for group in groups:
+        group["item_count"] = len(group["item_ids"])
+    return groups
+
+
 def _payload(session, decisions, evidence_manager=None):
     shared_categories = {}
     if hasattr(session, "completed_window_indices"):
@@ -347,6 +378,7 @@ def _payload(session, decisions, evidence_manager=None):
             evidence_manager.status() if evidence_manager is not None else {"enabled": False}
         ),
         "items": items,
+        "groups": _group_items(items),
     }
 
 
@@ -364,7 +396,7 @@ main{display:grid;grid-template-columns:minmax(280px,360px) 1fr;min-height:calc(
 select,input,textarea{background:#111720;border:1px solid var(--line);border-radius:7px;color:var(--text);padding:9px;font:inherit}select{width:100%}
 .filters{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:7px}#items{overflow:auto;max-height:calc(100vh - 200px)}
 .item{padding:11px 13px;border-bottom:1px solid var(--line);cursor:pointer;border-left:3px solid transparent}.item:hover{background:var(--panel)}.item.active{background:var(--panel2);border-left-color:#78aef7}
-.itemtop{display:flex;justify-content:space-between;gap:8px}.time{font-weight:650;font-variant-numeric:tabular-nums}.meta,.reason{font-size:12px;color:var(--muted);margin-top:4px}.reason{color:#c6d0dc}
+.itemtop{display:flex;justify-content:space-between;gap:8px}.time{font-weight:650;font-variant-numeric:tabular-nums}.meta,.reason{font-size:12px;color:var(--muted);margin-top:4px}.reason{color:#c6d0dc}.group-count{font-size:11px;color:var(--muted);margin-top:5px}.frame-overview{margin:14px 0 16px;border:1px solid var(--line);border-radius:8px;overflow:hidden}.frame-overview h3{font-size:14px;margin:0;padding:11px 13px;background:var(--panel)}.frame-row{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;background:transparent;padding:10px 13px;font-weight:400}.frame-row:hover,.frame-row.active{background:var(--panel2)}.frame-heading{display:flex;justify-content:space-between;gap:10px;font-size:12px}.frame-reason{white-space:pre-wrap;overflow-wrap:anywhere;color:#d1dae5;font-size:12px;margin-top:5px}.group-actions{padding:10px 0 0;color:var(--muted);font-size:11px}
 .tag.keep{color:#82dfb9;background:#173a30}.tag.reject{color:#ffaaaa;background:#48292d}
 .detail{padding:22px;max-width:1100px;width:100%;margin:auto}.empty{padding:50px 15px;text-align:center;color:var(--muted)}
 h2{font-size:21px;margin:0}.sub{color:var(--muted);font-size:12px}.snapshot-toggle{margin-top:14px}.bulk-actions{display:flex;gap:6px;flex-wrap:wrap}.bulk-actions button{font-size:11px;padding:6px 8px}.bulk-status{font-size:11px;color:var(--muted);margin-top:7px}.thumb{display:block;max-width:100%;max-height:110px;object-fit:contain;margin:8px auto 2px;border-radius:5px}.shared-note{margin:0 0 12px;padding:9px 11px;border:1px solid #465b75;border-radius:7px;color:#c7d9ef;background:#172333;font-size:12px}.evidence{margin:10px 0 16px;background:#090c10;border:1px solid var(--line);border-radius:9px;min-height:170px;max-height:52vh;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:auto}.evidence[hidden]{display:none}.evidence img{max-width:100%;max-height:52vh;object-fit:contain}.evidence .shared-note{width:100%;flex:none}.missing{color:var(--muted);padding:38px;text-align:center}.decision-state{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:7px;padding:9px 12px;font-weight:700}.decision-state.keep{color:#82dfb9;background:#173a30}.decision-state.reject{color:#ffaaaa;background:#48292d}
@@ -378,18 +410,72 @@ h2{font-size:21px;margin:0}.sub{color:var(--muted);font-size:12px}.snapshot-togg
 <div class="filters"><select id="category"><option value="all">All categories</option></select><select id="statusfilter"><option value="all">All assessments</option><option>qualifying</option><option>suspicious</option></select></div><div class="bulk-actions"><button id="buildAll">Build all</button><button id="deleteAll" class="reject">Delete all</button><button id="showAll">Show all</button><button id="hideAll">Hide all</button></div><div class="bulk-status" id="evidenceStatus">Preparing evidence snapshots…</div></div><div id="items"></div></aside>
 <section class="detail" id="detail"><div class="empty">Select an observation to review.</div></section></main>
 <script>
-const TOKEN=__TOKEN__;let data=null,selected=null,showAllSnapshots=false;const $=id=>document.getElementById(id);
+const TOKEN=__TOKEN__;let data=null,selected=null,selectedGroup=null,showAllSnapshots=false;const $=id=>document.getElementById(id);
 const time=s=>{let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(n/3600),m=Math.floor(n%3600/60),v=(n%60).toFixed(3);return [h,m,v].map((x,i)=>String(x).padStart(i===2?6:2,'0')).join(':')};
 async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
 function current(){return data.items.find(x=>x.id===selected)}
-function filtered(){let f=$('filter').value,c=$('category').value,s=$('statusfilter').value;return data.items.filter(x=>(f==='all'||(f==='unreviewed'&&!x.decision)||(x.decision&&x.decision.outcome===f))&&(c==='all'||x.category===c)&&(s==='all'||x.status===s))}
-function list(){let host=$('items');host.replaceChildren();for(let x of filtered()){let el=document.createElement('div');el.className='item'+(x.id===selected?' active':'');el.onclick=()=>{selected=x.id;list();detail()};let top=document.createElement('div');top.className='itemtop';let t=document.createElement('span');t.className='time';t.textContent=time(x.timestamp);let tag=document.createElement('span');tag.className='tag '+(x.decision?.outcome||'');tag.textContent=x.decision?.outcome||'unreviewed';top.append(t,tag);let meta=document.createElement('div');meta.className='meta';meta.textContent=(x.category||'Uncategorized')+' · '+x.status;let reason=document.createElement('div');reason.className='reason';reason.textContent=x.reason;el.append(top,meta,reason);if(showAllSnapshots&&x.has_evidence){let img=document.createElement('img');img.className='thumb';img.loading='lazy';img.alt='Evidence snapshot for '+x.category;img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);el.append(img)}host.append(el)}}
+function groupItems(group){let byId=new Map(data.items.map(x=>[x.id,x]));return group.item_ids.map(id=>byId.get(id)).filter(Boolean)}
+function currentGroup(){return data.groups.find(g=>g.id===selectedGroup)||null}
+function filteredGroups(){
+ let f=$('filter').value,c=$('category').value,s=$('statusfilter').value;
+ const matches=x=>(c==='all'||x.category===c)&&(s==='all'||x.status===s)&&
+  (f==='all'||(f==='unreviewed'&&!x.decision)||(x.decision&&x.decision.outcome===f));
+ if(f==='reject')return data.items.filter(x=>x.decision?.outcome==='reject'&&matches(x)).map(x=>({id:'rejected:'+x.id,category:x.category,start_timestamp:x.timestamp,end_timestamp:x.timestamp,item_ids:[x.id],item_count:1,rejected_only:true}));
+ return data.groups.map(g=>({...g,visible_items:groupItems(g).filter(matches)})).filter(g=>g.visible_items.length);
+}
+function normalizeSelection(){
+ const groups=filteredGroups();
+ if(!groups.some(g=>g.id===selectedGroup)){
+  const next=groups[0]||null;selectedGroup=next?.id||null;selected=next?.visible_items?.[0]?.id||next?.item_ids?.[0]||null;
+ }else if(!groupItems(currentGroup()||{item_ids:[]}).some(x=>x.id===selected)){
+  const group=groups.find(g=>g.id===selectedGroup);selected=group?.visible_items?.[0]?.id||group?.item_ids?.[0]||null;
+ }
+}
+function list(){
+ let host=$('items');host.replaceChildren();
+ for(let g of filteredGroups()){
+  let members=groupItems(g),visible=g.visible_items||members;
+  let el=document.createElement('div');el.className='item'+(g.id===selectedGroup?' active':'');
+  el.onclick=()=>{selectedGroup=g.id;selected=visible[0]?.id||members[0]?.id||null;list();detail()};
+  let top=document.createElement('div');top.className='itemtop';
+  let t=document.createElement('span');t.className='time';t.textContent=time(g.start_timestamp)+(g.end_timestamp!==g.start_timestamp?' – '+time(g.end_timestamp):'');
+  let tag=document.createElement('span');tag.className='tag';let kept=members.filter(x=>x.decision?.outcome==='keep').length,remaining=members.filter(x=>!x.decision).length;
+  tag.textContent=g.rejected_only?'rejected':(remaining?remaining+' pending':kept+' kept');
+  top.append(t,tag);let meta=document.createElement('div');meta.className='meta';meta.textContent=(g.category||'Uncategorized')+' · '+members.length+' frame'+(members.length===1?'':'s');
+  let count=document.createElement('div');count.className='group-count';count.textContent=kept+' kept · '+remaining+' unreviewed';
+  el.append(top,meta,count);host.append(el);
+ }}
 function field(label,value,wide=false){let d=document.createElement('div');d.className='field'+(wide?' wide':'');let l=document.createElement('label');l.textContent=label;let p=document.createElement('p');p.textContent=value??'—';d.append(l,p);return d}
 function detail(){let x=current(),host=$('detail');if(!x){host.innerHTML='<div class="empty">No observations match these filters.</div>';return}let root=document.createElement('div');
 let h=document.createElement('h2');h.textContent=time(x.timestamp);let sub=document.createElement('div');sub.className='sub';sub.textContent=(x.category||'Uncategorized')+(x.subcategory?' / '+x.subcategory:'')+' · '+x.status+' · '+x.id;root.append(h,sub);
 let reveal=document.createElement('button');reveal.className='snapshot-toggle';let ev=document.createElement('div');ev.className='evidence';let snapshotOpen=showAllSnapshots;ev.hidden=!snapshotOpen;reveal.textContent=snapshotOpen?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(snapshotOpen));const loadSnapshot=()=>{if(ev.hasChildNodes())return;if(x.has_evidence){let img=document.createElement('img');img.alt='Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);ev.append(img);if(x.shared_categories?.length){let note=document.createElement('div');note.className='shared-note';note.textContent='This image is also flagged for other content: '+x.shared_categories.join(', ')+'. It is retained because another finding still references it.';ev.append(note)}}else{let m=document.createElement('div');m.className='missing';m.textContent='Evidence snapshot is being prepared or is missing.';ev.append(m);if(x.can_rebuild_evidence){let b=document.createElement('button');b.textContent='Rebuild snapshot';b.onclick=()=>rebuildSnapshot(x,b,ev);ev.append(b)}}};reveal.onclick=()=>{snapshotOpen=ev.hidden;ev.hidden=!snapshotOpen;reveal.textContent=snapshotOpen?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(snapshotOpen));if(snapshotOpen)loadSnapshot()};if(snapshotOpen)loadSnapshot();root.append(reveal,ev);
+let group=currentGroup();
+if(group){
+ let overview=document.createElement('section');overview.className='frame-overview';
+ let heading=document.createElement('h3');heading.textContent='Frame overview · '+group.item_count+' frame'+(group.item_count===1?'':'s');overview.append(heading);
+ for(let frame of groupItems(group)){
+  let row=document.createElement('button');row.className='frame-row'+(frame.id===x.id?' active':'');row.type='button';
+  row.onclick=()=>{selected=frame.id;list();detail()};
+  let line=document.createElement('div');line.className='frame-heading';
+  let left=document.createElement('strong');left.textContent=time(frame.timestamp)+' · Frame '+(frame.frame_index??'—')+' · Window '+(frame.window_index??'—');
+  let right=document.createElement('span');right.textContent=(frame.category||'Uncategorized')+' · '+frame.status+(frame.decision?' · '+frame.decision.outcome:' · unreviewed');
+  line.append(left,right);let reason=document.createElement('div');reason.className='frame-reason';reason.textContent=frame.reason||'No model explanation supplied.';
+  row.append(line,reason);overview.append(row);
+ }
+ root.append(overview);
+}
 let g=document.createElement('div');g.className='grid';g.append(field('Model explanation',x.reason,true),field('Model',x.model_id),field('Confidence',x.confidence??'Not supplied'),field('Source window','Window '+x.window_index+' · '+x.window_start+'s–'+x.window_end+'s'),field('Source frame',x.request_round===null?x.frame_index:x.frame_index+' · request round '+x.request_round),field('Artifact',x.artifact_path,true));root.append(g);
-let box=document.createElement('div');box.className='review';let title=document.createElement('h3');title.textContent='Human review';box.append(title);let rg=document.createElement('div');rg.className='reviewgrid';
+let box=document.createElement('div');box.className='review';let title=document.createElement('h3');title.textContent='Human review';box.append(title);
+if(group&&!group.rejected_only){
+ let pending=groupItems(group).filter(frame=>!frame.decision).length;
+ let groupActions=document.createElement('div');groupActions.className='actions';
+ for(let [outcome,label] of [['keep','Keep remaining frames'],['reject','Reject remaining frames']]){
+  let b=document.createElement('button');b.className=outcome;b.textContent=label+' ('+pending+')';b.disabled=pending===0;b.onclick=()=>saveGroup(outcome);groupActions.append(b);
+ }
+ let hint=document.createElement('div');hint.className='group-actions';hint.textContent='Group actions affect only unreviewed frames; existing individual decisions are preserved.';
+ box.append(groupActions,hint);
+}
+let rg=document.createElement('div');rg.className='reviewgrid';
 let nw=document.createElement('div'),nl=document.createElement('label'),note=document.createElement('textarea');nl.textContent='Reviewer note';note.id='note';note.placeholder='Optional context or reason…';note.value=x.decision?.note||'';nw.append(nl,note);
 let cw=document.createElement('div'),cl=document.createElement('label'),cat=document.createElement('select');cl.textContent='Corrected category (optional)';cat.id='corrected';let blank=document.createElement('option');blank.value='';blank.textContent='Keep model category';cat.append(blank);for(let c of ['nudity','sexual_activity','violence','gore']){let o=document.createElement('option');o.value=c;o.textContent=c;cat.append(o)}cat.value=x.decision?.corrected_category||'';cw.append(cl,cat);rg.append(nw,cw);box.append(rg);
 let actions=document.createElement('div');actions.className='actions';if(x.decision){let state=document.createElement('span');state.className='decision-state '+x.decision.outcome;state.textContent=x.decision.outcome==='keep'?'Kept finding':'Rejected finding';actions.append(state);let b=document.createElement('button');b.className='clear';b.textContent='Clear decision';b.onclick=clearDecision;actions.append(b)}else{for(let [outcome,label] of [['keep','Keep finding'],['reject','Reject finding']]){let b=document.createElement('button');b.className=outcome;b.textContent=label;b.onclick=()=>save(outcome);actions.append(b)}}
@@ -397,14 +483,24 @@ let status=document.createElement('span');status.id='status';status.textContent=
 async function rebuildSnapshot(x,button,host){button.disabled=true;button.textContent='Rebuilding…';try{await api('/api/evidence/'+encodeURIComponent(x.id)+'/rebuild',{method:'POST'});x.has_evidence=true;host.replaceChildren();let img=document.createElement('img');img.alt='Rebuilt Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);host.append(img);if(x.shared_categories?.length){let note=document.createElement('div');note.className='shared-note';note.textContent='This image is also flagged for other content: '+x.shared_categories.join(', ')+'. It is retained because another finding still references it.';host.append(note)}}catch(e){button.disabled=false;button.textContent='Rebuild snapshot';alert('Could not rebuild snapshot: '+e.message)}}
 async function buildAllSnapshots(){try{let r=await api('/api/evidence/build-all',{method:'POST'});updateEvidenceStatus();$('evidenceStatus').textContent='Queued '+r.queued+' missing snapshots for building.'}catch(e){alert('Could not queue snapshots: '+e.message)}}
 async function deleteAllSnapshots(){if(!confirm('Delete saved snapshots only when every finding that references them has been rejected? Snapshots still needed by pending or kept findings will be preserved. Findings and decisions will not be changed.'))return;try{let r=await api('/api/evidence/delete-all',{method:'POST'});for(let x of data.items){if(r.deleted_observation_ids.includes(x.id))x.has_evidence=false}data.evidence_management=r.evidence_management;list();detail();updateEvidenceStatus();$('evidenceStatus').textContent='Deleted '+r.deleted+' snapshots; preserved '+r.preserved+' still referenced by kept or unreviewed findings.'}catch(e){alert('Could not delete snapshots: '+e.message)}}
-async function save(outcome){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'PUT',body:JSON.stringify({outcome,note:$('note').value,corrected_category:$('corrected').value||null})});data=await api('/api/session');updateSummary();updateHeader();updateCategories();list();detail()}catch(e){alert('Could not save decision: '+e.message)}}
-async function clearDecision(){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'DELETE'});data=await api('/api/session');updateSummary();updateHeader();updateCategories();list();detail()}catch(e){alert('Could not clear decision: '+e.message)}}
+async function saveGroup(outcome){
+ let group=currentGroup();if(!group)return;
+ let pending=groupItems(group).filter(frame=>!frame.decision);
+ if(!pending.length)return;
+ if(!confirm((outcome==='keep'?'Keep ':'Reject ')+pending.length+' unreviewed frame(s) in this '+group.category+' group? Existing individual decisions will be preserved.'))return;
+ try{
+  for(let frame of pending)await api('/api/decisions/'+encodeURIComponent(frame.id),{method:'PUT',body:JSON.stringify({outcome,note:'',corrected_category:null})});
+  data=await api('/api/session');normalizeSelection();updateSummary();updateHeader();updateCategories();list();detail();
+ }catch(e){data=await api('/api/session');normalizeSelection();list();detail();alert('Group review may be partially saved: '+e.message)}
+}
+async function save(outcome){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'PUT',body:JSON.stringify({outcome,note:$('note').value,corrected_category:$('corrected').value||null})});data=await api('/api/session');normalizeSelection();updateSummary();updateHeader();updateCategories();list();detail()}catch(e){alert('Could not save decision: '+e.message)}}
+async function clearDecision(){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'DELETE'});data=await api('/api/session');normalizeSelection();updateSummary();updateHeader();updateCategories();list();detail()}catch(e){alert('Could not clear decision: '+e.message)}}
 function updateSummary(){let kept=data.items.filter(x=>x.decision?.outcome==='keep').length,rejected=data.items.filter(x=>x.decision?.outcome==='reject').length;$('total').textContent=data.item_count+' observations';$('progress').textContent=(kept+rejected)+' reviewed · '+(data.item_count-kept-rejected)+' remaining · '+data.completed_window_count+'/'+data.total_window_count+' windows';updateEvidenceStatus()}
 function updateEvidenceStatus(){let e=data.evidence_management||{enabled:false};document.querySelector('.bulk-actions').hidden=!e.enabled;$('evidenceStatus').hidden=!e.enabled;if(!e.enabled)return;$('buildAll').disabled=false;$('deleteAll').disabled=false;$('showAll').disabled=false;$('hideAll').disabled=false;$('evidenceStatus').textContent=e.ready+'/'+e.total+' needed snapshots ready · '+e.pending+' queued · '+e.building+' building · '+e.failed+' failed · '+e.not_needed+' rejected-only not needed'}
 function updateCategories(){for(let c of [...new Set(data.items.map(x=>x.category).filter(Boolean))]){if(![...$('category').options].some(o=>o.value===c)){let o=document.createElement('option');o.value=c;o.textContent=c;$('category').append(o)}}}
 function updateHeader(){$('movie').textContent=data.movie_path+' · '+data.run_status}
-function init(){updateSummary();updateHeader();updateCategories();selected=data.items[0]?.id||null;list();detail();for(let id of ['filter','category','statusfilter'])$(id).onchange=()=>{if(!filtered().some(x=>x.id===selected))selected=filtered()[0]?.id||null;list();detail()};$('buildAll').onclick=buildAllSnapshots;$('deleteAll').onclick=deleteAllSnapshots;$('showAll').onclick=()=>{showAllSnapshots=true;list();detail()};$('hideAll').onclick=()=>{showAllSnapshots=false;list();detail()}}
-async function refreshSession(){if(document.hidden||!data)return;try{let fresh=await api('/api/session');let previous=data;data=fresh;updateSummary();updateHeader();updateCategories();list();let oldItem=previous.items.find(x=>x.id===selected);if(!current()){selected=filtered()[0]?.id||null;detail()}else if(current().has_evidence&&!oldItem?.has_evidence||JSON.stringify(current().shared_categories)!==JSON.stringify(oldItem?.shared_categories)){detail()}}catch(e){console.warn('Review refresh failed:',e.message)}}
+function init(){updateSummary();updateHeader();updateCategories();normalizeSelection();list();detail();for(let id of ['filter','category','statusfilter'])$(id).onchange=()=>{if(!filtered().some(x=>x.id===selected))selected=filtered()[0]?.id||null;list();detail()};$('buildAll').onclick=buildAllSnapshots;$('deleteAll').onclick=deleteAllSnapshots;$('showAll').onclick=()=>{showAllSnapshots=true;list();detail()};$('hideAll').onclick=()=>{showAllSnapshots=false;list();detail()}}
+async function refreshSession(){if(document.hidden||!data)return;try{let fresh=await api('/api/session');let previous=data;data=fresh;normalizeSelection();updateSummary();updateHeader();updateCategories();list();let oldItem=previous.items.find(x=>x.id===selected);if(!current()){detail()}else if(current().has_evidence&&!oldItem?.has_evidence||JSON.stringify(current().shared_categories)!==JSON.stringify(oldItem?.shared_categories)){detail()}}catch(e){console.warn('Review refresh failed:',e.message)}}
 async function start(){try{data=await api('/api/session');init();setInterval(refreshSession,5000)}catch(e){$('detail').textContent='Unable to load review session: '+e.message}}start();
 </script></body></html>"""
     return page.replace("__TOKEN__", token_json).encode("utf-8")
