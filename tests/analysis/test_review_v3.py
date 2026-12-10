@@ -210,6 +210,61 @@ def test_v3_review_snapshot_rebuild_verifies_the_source_frame(tmp_path, monkeypa
     assert rebuilt.parent == context[3] / "review" / "evidence"
 
 
+def test_v3_batch_snapshot_rebuild_extracts_each_unique_timestamp_once(
+    tmp_path, monkeypatch
+):
+    from aeyes.analysis.review_v3 import rebuild_review_evidence_v3_batch
+
+    context = _run_context(tmp_path, analyzer=_Analyzer())
+    _run_pass1(context)
+    session = load_review_session(context[3])
+    expected_paths = {item.evidence_path for item in session.items}
+    by_timestamp = {}
+    for item in session.items:
+        by_timestamp.setdefault(item.timestamp, item)
+
+    calls = []
+
+    def fake_extract(source, timestamps, decoder):
+        calls.append((source, timestamps, decoder))
+        frames = []
+        for timestamp in timestamps:
+            item = by_timestamp[timestamp]
+            metadata = item.frame_metadata
+            frames.append(
+                SimpleNamespace(
+                    timestamp=timestamp,
+                    pts=metadata["pts"],
+                    time_base=Fraction(
+                        metadata["time_base_numerator"],
+                        metadata["time_base_denominator"],
+                    ),
+                    width=metadata["width"],
+                    height=metadata["height"],
+                    image=np.zeros(
+                        (metadata["height"], metadata["width"], 3),
+                        dtype=np.uint8,
+                    ),
+                )
+            )
+        return iter(frames)
+
+    monkeypatch.setattr(
+        "aeyes.analysis.review_v3.iter_frames_at_timestamps",
+        fake_extract,
+    )
+    result = rebuild_review_evidence_v3_batch(
+        session,
+        tuple(item.observation_id for item in session.items),
+    )
+
+    assert len(calls) == 1
+    assert calls[0][1] == tuple(sorted(by_timestamp))
+    assert calls[0][2] == "software"
+    assert set(result.values()) == expected_paths
+    assert all(path.is_file() for path in expected_paths)
+
+
 def test_review_server_refreshes_newly_completed_v3_windows(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "aeyes.analysis.review_server.rebuild_review_evidence_v3_batch",
