@@ -74,8 +74,11 @@ class _V3EvidenceManager:
         eligible_items = self._eligible_items(session)
         with self._lock:
             self._session = session
-            generation = self._generation
-        self._enqueue(eligible_items, generation=generation, retry_failed=False)
+            self._enqueue(
+                eligible_items,
+                generation=self._generation,
+                retry_failed=False,
+            )
 
     def _enqueue(self, items, *, generation, retry_failed):
         queued = 0
