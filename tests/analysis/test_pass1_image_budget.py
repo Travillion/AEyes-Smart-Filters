@@ -107,3 +107,42 @@ def test_fractional_selection_rate_uses_exact_capacity_before_boundary_rounding(
 
     assert budget.window_span(SelectionRate(frames=10, seconds=12)) == Decimal("14.4")
     assert Fraction(budget.window_span(SelectionRate(frames=10, seconds=12))) == Fraction(72, 5)
+
+
+def test_non_overlapping_plan_round_trip_preserves_policy_and_exact_windows():
+    from aeyes.analysis.window_budget import (
+        restore_non_overlapping_pass1_window_plan,
+        serialize_non_overlapping_pass1_window_plan,
+    )
+
+    schedule = make_schedule("45", SelectionRate(frames=12, seconds=15))
+    budget = Pass1ImageBudget(image_bucket_size=20, follow_up_reserve=4)
+    plan = derive_non_overlapping_pass1_window_plan(schedule, budget=budget)
+
+    serialized = serialize_non_overlapping_pass1_window_plan(plan, budget=budget)
+    restored_plan, restored_budget = restore_non_overlapping_pass1_window_plan(serialized)
+
+    assert restored_plan == plan
+    assert restored_budget == budget
+
+
+def test_non_overlapping_plan_restore_rejects_policy_mismatch():
+    from aeyes.analysis.window_budget import (
+        restore_non_overlapping_pass1_window_plan,
+        serialize_non_overlapping_pass1_window_plan,
+    )
+
+    schedule = make_schedule("45", SelectionRate(frames=12, seconds=15))
+    plan = derive_non_overlapping_pass1_window_plan(schedule)
+    serialized = serialize_non_overlapping_pass1_window_plan(plan)
+    serialized["image_budget"]["follow_up_reserve"] = 3
+
+    with pytest.raises(ValueError, match="capacity|policy"):
+        restore_non_overlapping_pass1_window_plan(serialized)
+
+
+def test_non_overlapping_plan_restore_rejects_legacy_schema():
+    from aeyes.analysis.window_budget import restore_non_overlapping_pass1_window_plan
+
+    with pytest.raises(ValueError, match="schema version"):
+        restore_non_overlapping_pass1_window_plan({"schema_version": 1})
