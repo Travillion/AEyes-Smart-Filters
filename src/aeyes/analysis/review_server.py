@@ -141,7 +141,8 @@ class _V3EvidenceManager:
                     or decisions[item.observation_id].outcome != ReviewOutcome.REJECT
                     for item in items
                 ):
-                    preserved += 1
+                    if path.is_file():
+                        preserved += 1
                     continue
                 try:
                     if path.is_file():
@@ -204,14 +205,21 @@ class _V3EvidenceManager:
                                 break
 
                         active = []
+                        session = self._session
+                        eligible_paths = {
+                            self._path(item) for item in self._eligible_items(session)
+                        }
                         for generation, path, observation_id in tasks:
                             self._pending.pop(path, None)
-                            if generation != self._generation or path.is_file():
+                            if (
+                                generation != self._generation
+                                or path.is_file()
+                                or path not in eligible_paths
+                            ):
                                 self._failed.pop(path, None)
                                 continue
                             self._building.add(path)
                             active.append((path, observation_id))
-                        session = self._session
 
                     if active:
                         try:
