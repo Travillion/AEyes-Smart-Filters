@@ -46,7 +46,7 @@ from aeyes.video.sampler import iter_scheduled_frames
 from aeyes.video.sampling import SamplingSchedule
 from aeyes.video.timestamps import TimeRange
 
-DEFAULT_BUDGETS = ((16, 4), (12, 2), (8, 2))
+DEFAULT_BUDGETS = ((16, 4), (20, 4), (24, 4), (28, 4))
 CSV_FIELDS = (
     "image_bucket_size",
     "follow_up_reserve",
@@ -349,7 +349,7 @@ def main() -> int:
         "--budgets",
         type=parse_budgets,
         default=tuple(Pass1ImageBudget(*item) for item in DEFAULT_BUDGETS),
-        help="Comma-separated image-bucket:follow-up-reserve pairs (default: 16:4,12:2,8:2).",
+        help="Comma-separated image-bucket:follow-up-reserve pairs (default: 16:4,20:4,24:4,28:4).",
     )
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--ollama-url", default=DEFAULT_OLLAMA_URL)
