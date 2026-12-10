@@ -181,7 +181,7 @@ class _V3EvidenceManager:
                 "enabled": True,
                 "total": len(eligible_paths),
                 "ready": ready,
-                "pending": len(self._pending & eligible_paths),
+                "pending": len(self._pending.keys() & eligible_paths),
                 "building": len(self._building & eligible_paths),
                 "failed": len(self._failed.keys() & eligible_paths),
                 "not_needed": len(all_paths - eligible_paths),
