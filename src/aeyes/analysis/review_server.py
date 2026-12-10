@@ -39,7 +39,6 @@ def _default(value):
     raise TypeError(type(value).__name__)
 
 
-
 class _V3EvidenceManager:
     """Build and manage the v3 review evidence cache without changing Pass 1 artifacts."""
 
@@ -485,7 +484,11 @@ def create_review_server(session, *, token=None):
                     active_session = refresh_session()
                     self.send_json(
                         200,
-                        _payload(active_session, load_review_decisions(active_session), evidence_manager),
+                        _payload(
+                            active_session,
+                            load_review_decisions(active_session),
+                            evidence_manager,
+                        ),
                     )
                 except (ReviewDataError, OSError) as exc:
                     self.send_json(409, {"error": str(exc)})
@@ -520,11 +523,20 @@ def create_review_server(session, *, token=None):
             try:
                 if path == "/api/evidence/build-all":
                     if evidence_manager is None:
-                        self.send_json(409, {"error": "Bulk evidence management is available for Pass 1 v3 runs."})
+                        self.send_json(
+                            409,
+                            {"error": "Bulk evidence management is available for Pass 1 v3 runs."},
+                        )
                         return
                     refresh_session()
                     queued = evidence_manager.build_all()
-                    self.send_json(202, {"queued": queued, "evidence_management": evidence_manager.status()})
+                    self.send_json(
+                        202,
+                        {
+                            "queued": queued,
+                            "evidence_management": evidence_manager.status(),
+                        },
+                    )
                     return
                 if path == "/api/evidence/delete-all":
                     if evidence_manager is None:
