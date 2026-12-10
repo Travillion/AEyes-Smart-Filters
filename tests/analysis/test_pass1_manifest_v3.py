@@ -167,7 +167,7 @@ def test_manifest_rejects_out_of_order_frames():
 
 @pytest.mark.parametrize("primary_end", [Decimal(0), Decimal(-1), Decimal(16)])
 def test_manifest_rejects_invalid_primary_region_boundary(primary_end):
-    with pytest.raises(ValueError, match="Primary-region end"):
+    with pytest.raises(ValueError, match="primary_region_end"):
         build_pass1_input_manifest(
             make_window((make_frame(0, "0"),)),
             primary_region_end=primary_end,
@@ -183,7 +183,7 @@ def test_manifest_rejects_empty_window():
 
 
 def test_manifest_rejects_window_with_no_assessment_targets():
-    with pytest.raises(ValueError, match="Primary-region end"):
+    with pytest.raises(ValueError, match="primary_region_end"):
         build_pass1_input_manifest(
             make_window((make_frame(0, "0"),)),
             primary_region_end=Decimal(0),
