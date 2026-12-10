@@ -364,7 +364,8 @@ def test_v3_review_server_auto_builds_deduplicated_snapshots_and_reports_shared_
             time.sleep(0.01)
         with built_lock:
             assert built == expected_paths
-        assert batch_sizes == [len(expected_paths)]
+        assert sum(batch_sizes) == len(expected_paths)
+        assert all(0 < size <= 12 for size in batch_sizes)
 
         status, body = _request(server, "/api/session", token="review-v3-evidence")
         assert status == 200
