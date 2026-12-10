@@ -538,12 +538,10 @@ def test_v3_bulk_build_retries_failed_snapshots_and_reuses_existing_files(
     session = load_review_session(context[3])
     expected_paths = {item.evidence_path for item in session.items}
     calls = []
-    attempts = 0
+    retry_enabled = {"value": False}
 
     def fake_rebuild_batch(active_session, observation_ids):
-        nonlocal attempts
-        attempts += 1
-        if attempts == 1:
+        if not retry_enabled["value"]:
             raise RuntimeError("simulated transient extraction failure")
         result = {}
         for observation_id in observation_ids:
@@ -576,6 +574,7 @@ def test_v3_bulk_build_retries_failed_snapshots_and_reuses_existing_files(
                 break
             time.sleep(0.01)
         assert failed_count == len(expected_paths)
+        retry_enabled["value"] = True
 
         status, body = _request(
             server,
