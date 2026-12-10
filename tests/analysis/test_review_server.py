@@ -111,14 +111,16 @@ def test_review_server_requires_token(tmp_path):
         assert status == 200
         payload = json.loads(body)
         assert payload["items"][0]["id"] == "obs-one"
-        assert payload["groups"] == [{
-            "id": "obs-one",
-            "category": "nudity",
-            "start_timestamp": "2.5",
-            "end_timestamp": "2.5",
-            "item_ids": ["obs-one"],
-            "item_count": 1,
-        }]
+        assert payload["groups"] == [
+            {
+                "id": "obs-one",
+                "category": "nudity",
+                "start_timestamp": "2.5",
+                "end_timestamp": "2.5",
+                "item_ids": ["obs-one"],
+                "item_count": 1,
+            }
+        ]
     finally:
         server.shutdown()
         server.server_close()
