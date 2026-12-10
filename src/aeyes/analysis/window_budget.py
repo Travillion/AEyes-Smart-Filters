@@ -404,3 +404,54 @@ def derive_non_overlapping_pass1_window_plan(
                 f"{selected_count} > {budget.initial_assessment_capacity}."
             )
     return plan
+
+
+def serialize_non_overlapping_pass1_window_plan(
+    plan: SelectionWindowPlan,
+    *,
+    budget: Pass1ImageBudget = Pass1ImageBudget(),
+) -> dict[str, Any]:
+    """Persist the new all-target, non-overlapping plan under its own schema version."""
+    if not isinstance(plan, SelectionWindowPlan):
+        raise TypeError("plan must be a SelectionWindowPlan.")
+    if not isinstance(budget, Pass1ImageBudget):
+        raise TypeError("budget must be a Pass1ImageBudget.")
+    expected = derive_non_overlapping_pass1_window_plan(plan.schedule, budget=budget)
+    if plan != expected:
+        raise ValueError("Window plan does not match its declared image-budget policy.")
+    return {
+        "schema_version": 2,
+        "image_budget": budget.to_dict(),
+        "plan": plan.to_dict(),
+    }
+
+
+def restore_non_overlapping_pass1_window_plan(
+    value: dict[str, Any],
+) -> tuple[SelectionWindowPlan, Pass1ImageBudget]:
+    """Restore and validate a new-policy plan without reinterpreting legacy plans."""
+    if not isinstance(value, dict) or set(value) != {
+        "schema_version",
+        "image_budget",
+        "plan",
+    }:
+        raise ValueError("Serialized non-overlapping Pass 1 window plan is invalid.")
+    version = value["schema_version"]
+    if isinstance(version, bool) or not isinstance(version, int) or version != 2:
+        raise ValueError("Unsupported non-overlapping Pass 1 window plan schema version.")
+    budget = Pass1ImageBudget.from_dict(value["image_budget"])
+    plan_data = value["plan"]
+    if not isinstance(plan_data, dict):
+        raise TypeError("Serialized selection plan must be an object.")
+    plan = SelectionWindowPlan.from_dict(plan_data)
+    expected = derive_non_overlapping_pass1_window_plan(plan.schedule, budget=budget)
+    if plan != expected:
+        raise ValueError("Persisted windows do not match the non-overlapping image-budget policy.")
+    if plan.overlap_seconds != Decimal(0):
+        raise ValueError("Non-overlapping Pass 1 plans cannot contain overlap.")
+    for window in plan.windows:
+        if window.analysis_range != window.primary_range:
+            raise ValueError("Non-overlapping Pass 1 windows must have identical ranges.")
+        if len(window.selection_indices) > budget.initial_assessment_capacity:
+            raise ValueError("Persisted window exceeds its initial assessment capacity.")
+    return plan, budget
