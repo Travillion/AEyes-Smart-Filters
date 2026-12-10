@@ -22,6 +22,7 @@ from aeyes.analysis.review import (
     rebuild_review_evidence,
     save_review_decision,
 )
+from aeyes.analysis.review_v3 import rebuild_review_evidence_v3_batch
 from aeyes.analysis.taxonomy import normalize_category
 
 LOGGER = logging.getLogger(__name__)
@@ -150,37 +151,59 @@ class _V3EvidenceManager:
 
     def _worker(self):
         while True:
-            task = self._queue.get()
-            if task is None:
+            first_task = self._queue.get()
+            if first_task is None:
                 self._queue.task_done()
                 return
-            generation, path, observation_id = task
+            tasks = [first_task]
             try:
                 with self._work_lock:
                     with self._lock:
-                        if generation != self._generation:
+                        if first_task[0] != self._generation:
+                            self._pending.pop(first_task[1], None)
+                            continue
+                        while len(tasks) < 64:
+                            try:
+                                tasks.append(self._queue.get_nowait())
+                            except queue.Empty:
+                                break
+
+                        active = []
+                        for generation, path, observation_id in tasks:
                             self._pending.pop(path, None)
-                            continue
-                        self._pending.pop(path, None)
-                        if path.is_file():
-                            self._failed.pop(path, None)
-                            continue
-                        self._building.add(path)
+                            if generation != self._generation or path.is_file():
+                                self._failed.pop(path, None)
+                                continue
+                            self._building.add(path)
+                            active.append((path, observation_id))
                         session = self._session
-                    try:
-                        rebuild_review_evidence(session, observation_id)
-                    except Exception as exc:
-                        with self._lock:
-                            self._failed[path] = str(exc)
-                        LOGGER.warning("Unable to build review evidence %s: %s", path, exc)
-                    else:
-                        with self._lock:
-                            self._failed.pop(path, None)
-                    finally:
-                        with self._lock:
-                            self._building.discard(path)
+
+                    if active:
+                        try:
+                            rebuild_review_evidence_v3_batch(
+                                session,
+                                tuple(observation_id for _, observation_id in active),
+                            )
+                        except Exception as exc:
+                            with self._lock:
+                                for path, _ in active:
+                                    self._failed[path] = str(exc)
+                            LOGGER.warning(
+                                "Unable to build batch of %s review snapshots: %s",
+                                len(active),
+                                exc,
+                            )
+                        else:
+                            with self._lock:
+                                for path, _ in active:
+                                    self._failed.pop(path, None)
+                        finally:
+                            with self._lock:
+                                for path, _ in active:
+                                    self._building.discard(path)
             finally:
-                self._queue.task_done()
+                for _ in tasks:
+                    self._queue.task_done()
 
     def close(self):
         # Stop after any in-flight extraction and discard work that has not started.
