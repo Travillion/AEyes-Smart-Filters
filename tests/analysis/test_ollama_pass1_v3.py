@@ -105,7 +105,7 @@ def test_v3_analyzer_sends_manifest_and_images_in_the_same_order(monkeypatch):
     ]
     assert (
         '{"images":[{"role":"target","frame_id":"F001"},'
-        '{"role":"target","frame_id":"F002"},{"role":"context"}]}'
+        '{"role":"target","frame_id":"F002"},{"role":"target","frame_id":"F003"}]}'
     ) in payload["messages"][1]["content"]
 
 
