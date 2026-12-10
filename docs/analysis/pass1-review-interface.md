@@ -142,13 +142,16 @@ extracts each unique source timestamp once. Existing cache files are reused.
 The Build all action queues only missing snapshots and can retry failed builds;
 the interface reports ready, queued, building, and failed counts.
 
-Snapshots are stored only under `review/evidence/`. Delete all removes the
-cached PNGs referenced by the run's v3 review findings. It does not modify the
-run manifest, immutable window artifacts, or review decisions. Deletion is
-serialized with snapshot generation so queued work cannot recreate files after
-the delete operation completes. The original movie identity and per-frame
-timestamp, PTS, time base, and dimensions are still verified before a
-reconstructed image is written.
+Snapshots are stored only under `review/evidence/`. Delete all removes
+cached PNGs only when every finding that references the image has an explicit
+`reject` decision. A kept or unreviewed finding retains the shared image,
+including when another category's finding for the same frame was rejected.
+The action never changes findings or review decisions. It does not modify the
+run manifest or immutable window artifacts. Deletion is serialized with
+snapshot generation so queued work cannot recreate files after the delete
+operation completes. The original movie identity and per-frame timestamp, PTS,
+time base, and dimensions are still verified before a reconstructed image is
+written.
 
 An evidence image is a shared resource, not owned by one category assessment.
 Multiple category findings for the same frame reference the same cache path.
