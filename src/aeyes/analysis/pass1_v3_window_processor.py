@@ -8,7 +8,6 @@ from typing import Protocol
 
 from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
 from aeyes.analysis.ollama_pass1_v3 import (
-    PASS1_V3_MAX_IMAGES,
     Pass1V3AnalyzerResult,
 )
 from aeyes.analysis.pass1_artifacts_v3 import (
@@ -21,7 +20,7 @@ from aeyes.analysis.selection_planner import (
     PlannedSelectionWindow,
     SelectionWindowPlan,
 )
-from aeyes.analysis.window_budget import Pass1WindowBudget
+from aeyes.analysis.window_budget import Pass1ImageBudget
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame, iter_scheduled_frames
 from aeyes.video.sampling import SamplingSchedule
@@ -77,7 +76,7 @@ class Pass1V3WindowProcessor:
         run_id: str,
         output_directory: str | Path,
         decoder: str = "d3d11va",
-        budget: Pass1WindowBudget | None = None,
+        budget: Pass1ImageBudget | None = None,
         frame_loader: FrameLoader = iter_scheduled_frames,
     ) -> None:
         if processing.stage != "pass1":
@@ -87,14 +86,9 @@ class Pass1V3WindowProcessor:
         if decoder not in {"software", "d3d11va"}:
             raise ValueError("decoder must be 'software' or 'd3d11va'.")
         if budget is None:
-            budget = Pass1WindowBudget()
-        elif not isinstance(budget, Pass1WindowBudget):
-            raise TypeError("budget must be a Pass1WindowBudget.")
-        if budget.initial_image_budget > PASS1_V3_MAX_IMAGES:
-            raise ValueError(
-                "Configured initial image budget exceeds the v3 analyzer limit: "
-                f"{budget.initial_image_budget} > {PASS1_V3_MAX_IMAGES}."
-            )
+            budget = Pass1ImageBudget()
+        elif not isinstance(budget, Pass1ImageBudget):
+            raise TypeError("budget must be a Pass1ImageBudget.")
         self.media_path = Path(media_path).expanduser().resolve()
         self.analyzer = analyzer
         self.movie = movie
@@ -177,7 +171,7 @@ class Pass1V3WindowProcessor:
             previous_timestamp = frame.timestamp
             validated_frames.append(replace(frame, index=global_index))
         frames = tuple(validated_frames)
-        if len(frames) > self.budget.initial_image_budget:
+        if len(frames) > self.budget.initial_assessment_capacity:
             raise ValueError(
                 "Planned window exceeds the initial image budget: "
                 f"{len(frames)} > {self.budget.initial_image_budget}."
@@ -196,7 +190,7 @@ class Pass1V3WindowProcessor:
 
         analyzer_result = self.analyzer.analyze(
             analysis_window,
-            primary_region_end=planned_window.primary_range.end,
+            primary_region_end=planned_window.analysis_range.end,
         )
         if len(analyzer_result.manifest.frames) > self.budget.initial_image_budget:
             raise ValueError(
