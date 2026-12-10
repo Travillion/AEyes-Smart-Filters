@@ -253,6 +253,97 @@ def test_review_groups_adjacent_categories_and_rejected_boundaries():
     assert all("n-rejected" not in group["item_ids"] for group in groups)
 
 
+
+def test_review_groups_split_on_missing_analyzed_target_frames():
+    items = [
+        {
+            "id": "n1",
+            "timestamp": "1.0",
+            "category": "nudity",
+            "frame_sequence_index": 10,
+            "window_index": 0,
+            "decision": None,
+        },
+        {
+            "id": "n2",
+            "timestamp": "1.5",
+            "category": "nudity",
+            "frame_sequence_index": 11,
+            "window_index": 0,
+            "decision": None,
+        },
+        {
+            "id": "n3",
+            "timestamp": "2.5",
+            "category": "nudity",
+            "frame_sequence_index": 13,
+            "window_index": 0,
+            "decision": None,
+        },
+        {
+            "id": "n4",
+            "timestamp": "3.0",
+            "category": "nudity",
+            "frame_sequence_index": 14,
+            "window_index": 0,
+            "decision": None,
+        },
+        {
+            "id": "n5",
+            "timestamp": "3.5",
+            "category": "nudity",
+            "frame_sequence_index": 15,
+            "window_index": 2,
+            "decision": None,
+        },
+    ]
+
+    groups = _group_items(items)
+
+    assert [group["item_ids"] for group in groups] == [
+        ["n1", "n2"],
+        ["n3", "n4"],
+        ["n5"],
+    ]
+
+
+def test_review_grouping_keeps_duplicate_overlap_frame_together():
+    items = [
+        {
+            "id": "first-window",
+            "timestamp": "2.0",
+            "category": "nudity",
+            "frame_sequence_index": 20,
+            "window_index": 0,
+            "decision": None,
+        },
+        {
+            "id": "overlap-window",
+            "timestamp": "2.0",
+            "category": "nudity",
+            "frame_sequence_index": 20,
+            "window_index": 1,
+            "decision": None,
+        },
+    ]
+
+    groups = _group_items(items)
+
+    assert len(groups) == 1
+    assert groups[0]["item_ids"] == ["first-window", "overlap-window"]
+
+
+def test_review_html_exposes_frame_navigation_and_scrollable_overview():
+    from aeyes.analysis.review_server import _html
+
+    page = _html("test-secret").decode("utf-8")
+
+    assert "Previous frame" in page
+    assert "Next frame" in page
+    assert "overflow-y:auto" in page
+    assert "selectedRow.scrollIntoView({block:'start'" in page
+
+
 def test_review_grouping_preserves_input_order_for_equal_timestamps():
     items = [
         {"id": "first", "timestamp": "2.0", "category": "nudity", "decision": None},
