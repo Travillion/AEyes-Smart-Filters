@@ -64,8 +64,7 @@ def test_non_overlapping_plan_derives_fifteen_second_windows_for_12_of_16_images
     assert plan.window_seconds == Decimal(15)
     assert plan.overlap_seconds == Decimal(0)
     assert [
-        (window.analysis_range.start, window.analysis_range.end)
-        for window in plan.windows
+        (window.analysis_range.start, window.analysis_range.end) for window in plan.windows
     ] == [
         (Decimal(0), Decimal(15)),
         (Decimal(15), Decimal(30)),
@@ -86,20 +85,19 @@ def test_non_overlapping_plan_assigns_every_timestamp_once_without_duplicates():
     plan = derive_non_overlapping_pass1_window_plan(schedule, budget=budget)
 
     indices = tuple(
-        selection_index
-        for window in plan.windows
-        for selection_index in window.selection_indices
+        selection_index for window in plan.windows for selection_index in window.selection_indices
     )
     timestamps = tuple(
-        timestamp
-        for window in plan.windows
-        for timestamp in window.target_timestamps
+        timestamp for window in plan.windows for timestamp in window.target_timestamps
     )
 
     assert indices == tuple(range(schedule.first_index, schedule.stop_index))
     assert len(indices) == len(set(indices))
     assert len(timestamps) == len(set(timestamps))
-    assert all(len(window.selection_indices) <= budget.initial_assessment_capacity for window in plan.windows)
+    assert all(
+        len(window.selection_indices) <= budget.initial_assessment_capacity
+        for window in plan.windows
+    )
 
 
 def test_fractional_selection_rate_uses_exact_capacity_before_boundary_rounding():
