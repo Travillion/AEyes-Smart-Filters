@@ -217,6 +217,10 @@ class _V3EvidenceManager:
             first_task = self._queue.get()
             if first_task is None:
                 self._queue.task_done()
+                with self._lock:
+                    self._worker_state = "stopped"
+                    self._current_batch = None
+                    self._current_timestamp = None
                 return
             tasks = [first_task]
             try:
@@ -318,6 +322,7 @@ class _V3EvidenceManager:
             with self._lock:
                 self._generation += 1
                 self._pending.clear()
+                self._worker_state = "stopping"
             while True:
                 try:
                     self._queue.get_nowait()
