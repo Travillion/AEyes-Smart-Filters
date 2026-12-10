@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -275,6 +275,8 @@ def _write_evidence_image(target: Path, image) -> None:
 def rebuild_review_evidence_v3_batch(
     session: Pass1V3ReviewSession,
     observation_ids: tuple[str, ...] | list[str],
+    *,
+    progress_callback: Callable[[Decimal, int, int], None] | None = None,
 ) -> dict[str, Path]:
     """Rebuild missing v3 snapshots with one ordered decode of the source movie."""
     items_by_id = {item.observation_id: item for item in session.items}
@@ -320,14 +322,16 @@ def rebuild_review_evidence_v3_batch(
         )
 
     timestamps = tuple(sorted(missing_by_timestamp))
-    try:
-        frames = tuple(iter_frames_at_timestamps(source, timestamps, decoder="software"))
-    except (OSError, RuntimeError, ValueError) as exc:
-        raise ReviewDataError(f"Unable to extract original evidence frames: {exc}") from exc
-    if len(frames) != len(timestamps):
-        raise ReviewDataError("Frame extraction did not return every requested evidence frame.")
-
-    for timestamp, frame in zip(timestamps, frames, strict=True):
+    frames = iter(iter_frames_at_timestamps(source, timestamps, decoder="software"))
+    for timestamp_index, timestamp in enumerate(timestamps, start=1):
+        try:
+            frame = next(frames)
+        except StopIteration:
+            raise ReviewDataError(
+                "Frame extraction did not return every requested evidence frame."
+            ) from None
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise ReviewDataError(f"Unable to extract original evidence frames: {exc}") from exc
         targets_written = set()
         for item in missing_by_timestamp[timestamp]:
             metadata = item.frame_metadata
@@ -347,6 +351,15 @@ def rebuild_review_evidence_v3_batch(
             if target not in targets_written and not target.is_file():
                 _write_evidence_image(target, frame.image)
                 targets_written.add(target)
+        if progress_callback is not None:
+            progress_callback(timestamp, timestamp_index, len(timestamps))
+
+    try:
+        next(frames)
+    except StopIteration:
+        pass
+    else:
+        raise ReviewDataError("Frame extraction returned more frames than requested.")
 
     return result
 
