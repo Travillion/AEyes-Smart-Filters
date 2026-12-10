@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+from itertools import pairwise
 import sys
 import time
 from datetime import UTC, datetime
@@ -15,7 +16,7 @@ from PIL import Image, ImageDraw
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from aeyes.analysis.ollama import (  # noqa: E402
+from aeyes.analysis.ollama import (
     DEFAULT_IMAGE_MAX_SIDE,
     DEFAULT_JPEG_QUALITY,
     DEFAULT_MODEL,
@@ -23,16 +24,16 @@ from aeyes.analysis.ollama import (  # noqa: E402
     LocalOllamaAnalyzer,
     _encode_image,
 )
-from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult  # noqa: E402
-from aeyes.analysis.pass1_evidence_v3 import parse_pass1_v3_analyzer_result  # noqa: E402
-from aeyes.analysis.pass1_manifest_v3 import build_pass1_input_manifest  # noqa: E402
-from aeyes.analysis.pass1_prompts_v3 import (  # noqa: E402
+from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
+from aeyes.analysis.pass1_evidence_v3 import parse_pass1_v3_analyzer_result
+from aeyes.analysis.pass1_manifest_v3 import build_pass1_input_manifest
+from aeyes.analysis.pass1_prompts_v3 import (
     PASS1_V3_SYSTEM_PROMPT,
     build_pass1_v3_user_prompt,
 )
-from aeyes.analysis.windows import AnalysisWindow  # noqa: E402
-from aeyes.video.sampler import iter_sampled_frames  # noqa: E402
-from aeyes.video.timestamps import TimeRange  # noqa: E402
+from aeyes.analysis.windows import AnalysisWindow
+from aeyes.video.sampler import iter_sampled_frames
+from aeyes.video.timestamps import TimeRange
 
 DEFAULT_BUCKET_SIZES = (4, 8, 12, 16, 20, 24)
 CSV_FIELDS = (
@@ -86,7 +87,7 @@ def nested_spaced(items: tuple, count: int) -> tuple:
         ordered = sorted(selected)
         gaps = [
             (right - left - 1, left, right)
-            for left, right in zip(ordered, ordered[1:])
+            for left, right in pairwise(ordered)
             if right - left > 1
         ]
         if not gaps:
@@ -302,7 +303,7 @@ def main() -> int:
                 elapsed = time.perf_counter() - started
                 message = response.get("message")
                 if not isinstance(message, dict) or not isinstance(message.get("content"), str):
-                    raise RuntimeError("Ollama response is missing message.content.")
+                    raise TypeError("Ollama response is missing message.content.")
                 raw_content = message["content"]
                 parsed = parse_pass1_v3_analyzer_result(
                     Pass1V3AnalyzerResult(raw_response=raw_content, manifest=manifest)
