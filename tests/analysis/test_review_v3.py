@@ -349,9 +349,6 @@ def test_v3_review_server_auto_builds_deduplicated_snapshots_and_reports_shared_
     same_frame = [item for item in session.items if item.timestamp == first_timestamp]
     nudity = next(item for item in same_frame if item.category == "nudity")
     gore = next(item for item in same_frame if item.category == "gore")
-    save_review_decision(session, gore.observation_id, "reject")
-    save_review_decision(session, nudity.observation_id, "keep")
-
     server = create_review_server(session, token="review-v3-evidence")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -372,6 +369,22 @@ def test_v3_review_server_auto_builds_deduplicated_snapshots_and_reports_shared_
         payload = json.loads(body)
         assert payload["evidence_management"]["ready"] == len(expected_paths)
         items = {item["id"]: item for item in payload["items"]}
+        assert items[nudity.observation_id]["shared_categories"] == ["gore"]
+        assert items[gore.observation_id]["shared_categories"] == ["nudity"]
+
+        for item, outcome in ((gore, "reject"), (nudity, "keep")):
+            status, _ = _request(
+                server,
+                f"/api/decisions/{item.observation_id}",
+                token="review-v3-evidence",
+                method="PUT",
+                body={"outcome": outcome},
+            )
+            assert status == 200
+
+        status, body = _request(server, "/api/session", token="review-v3-evidence")
+        assert status == 200
+        items = {item["id"]: item for item in json.loads(body)["items"]}
         assert items[nudity.observation_id]["shared_categories"] == []
         assert items[gore.observation_id]["shared_categories"] == ["nudity"]
     finally:
