@@ -279,7 +279,7 @@ class _V3EvidenceManager:
 
 
 def _group_items(items):
-    """Group adjacent active findings by category; rejected findings are hard boundaries."""
+    """Group adjacent same-category findings with no missing analyzed target frames."""
     groups = []
     current = None
     for item in sorted(items, key=lambda value: Decimal(value["timestamp"])):
@@ -289,8 +289,24 @@ def _group_items(items):
                 groups.append(current)
                 current = None
             continue
+
         category = item.get("category")
-        if current is None or current["category"] != category:
+        sequence_index = item.get("frame_sequence_index")
+        window_index = item.get("window_index")
+        discontinuous = current is not None and (
+            current["category"] != category
+            or (
+                sequence_index is not None
+                and current["_last_sequence_index"] is not None
+                and sequence_index > current["_last_sequence_index"] + 1
+            )
+            or (
+                window_index is not None
+                and current["_last_window_index"] is not None
+                and window_index > current["_last_window_index"] + 1
+            )
+        )
+        if current is None or discontinuous:
             if current is not None:
                 groups.append(current)
             current = {
@@ -299,15 +315,23 @@ def _group_items(items):
                 "start_timestamp": item["timestamp"],
                 "end_timestamp": item["timestamp"],
                 "item_ids": [],
+                "_last_sequence_index": None,
+                "_last_window_index": None,
             }
         current["end_timestamp"] = item["timestamp"]
         current["item_ids"].append(item["id"])
+        if sequence_index is not None:
+            current["_last_sequence_index"] = sequence_index
+        if window_index is not None:
+            current["_last_window_index"] = window_index
+
     if current is not None:
         groups.append(current)
     for group in groups:
         group["item_count"] = len(group["item_ids"])
+        group.pop("_last_sequence_index")
+        group.pop("_last_window_index")
     return groups
-
 
 def _payload(session, decisions, evidence_manager=None):
     shared_categories = {}
@@ -345,6 +369,7 @@ def _payload(session, decisions, evidence_manager=None):
                 "model_id": item.model_id if is_v3 else obs.model_id,
                 "window_index": item.window_index if is_v3 else obs.source_window_index,
                 "frame_index": item.frame_index if is_v3 else obs.source_frame_index,
+                "frame_sequence_index": item.frame_sequence_index if is_v3 else None,
                 "request_round": None if is_v3 else obs.request_round,
                 "window_start": format(item.window_start, "f"),
                 "window_end": format(item.window_end, "f"),
