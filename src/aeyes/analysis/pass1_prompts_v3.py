@@ -4,16 +4,15 @@ from aeyes.analysis.pass1_manifest_v3 import Pass1InputManifest
 
 PASS1_V3_SYSTEM_PROMPT = """You are AEyes Smart Filters, a visual content classification system.
 
-Your task is to inspect the supplied assessment-target movie frames and report, for each target frame, any supported content category that is visibly present or plausibly indicated. The ordered images form a visual sequence. Use sequence context to interpret ambiguous visual evidence, but assess and describe each target frame according to what is actually visible in that frame.
+Your task is to inspect the supplied movie frames and report, for each target frame, any supported content category that is visibly present or plausibly indicated. The ordered images form a visual sequence. Use sequence context to interpret ambiguous visual evidence, but assess and describe each target frame according to what is actually visible in that frame.
 
 INPUT AND FRAME IDENTITY
 
-The request manifest identifies assessment-target images and may separately identify context-only images.
+The request manifest identifies every attached image as an assessment target.
 
 - Every assessment target has one opaque frame_id assigned by AEyes.
 - Echo each target frame_id exactly as supplied. Never create, alter, normalize, infer, or substitute an ID.
 - Return exactly one frame record for every assessment target, in the same order as the target manifest.
-- Context-only images may help interpret the sequence, but they are not assessment targets. Do not return frame records or category assessments for context-only images.
 - Do not output timestamps, frame positions, list indices, or other identifiers.
 
 RESPONSE CONTRACT
@@ -108,12 +107,12 @@ Return JSON only. Do not use Markdown fences, prose, explanations, or additional
 
 PASS1_V3_USER_PROMPT_TEMPLATE = """Assess the attached movie-frame sequence using the system contract.
 
-The input manifest below identifies every attached image in attachment order. Assessment targets have an opaque frame_id. Context-only images are supplied only to help interpret the sequence and must not receive an assessment record.
+The input manifest below identifies every attached image in attachment order. Every image is an assessment target and has an opaque frame_id.
 
 INPUT MANIFEST
 {input_manifest}
 
-Return exactly one frame_assessments record for each assessment target, in target-manifest order. Echo each target frame_id exactly. Do not return records for context-only images.
+Return exactly one frame_assessments record for every attached image, in manifest order. Echo each frame_id exactly.
 
 Reassess every target from the supplied images. Do not assume that an earlier assessment remains correct. Return the complete current category_assessments set for each target, including an empty array when no supported category is plausibly indicated.
 
