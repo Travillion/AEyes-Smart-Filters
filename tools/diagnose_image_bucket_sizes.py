@@ -37,12 +37,25 @@ from aeyes.video.timestamps import TimeRange
 
 DEFAULT_BUCKET_SIZES = (4, 8, 12, 16, 20, 24)
 CSV_FIELDS = (
-    "bucket_size", "repeat", "target_count", "context_count", "request_seconds",
-    "total_duration_ms", "load_duration_ms", "prompt_eval_count",
-    "prompt_eval_duration_ms", "eval_count", "eval_duration_ms",
-    "base64_image_characters", "response_characters", "validation",
-    "assessment_records", "qualifying_assessments", "suspicious_assessments",
-    "category_assessments", "error",
+    "bucket_size",
+    "repeat",
+    "target_count",
+    "context_count",
+    "request_seconds",
+    "total_duration_ms",
+    "load_duration_ms",
+    "prompt_eval_count",
+    "prompt_eval_duration_ms",
+    "eval_count",
+    "eval_duration_ms",
+    "base64_image_characters",
+    "response_characters",
+    "validation",
+    "assessment_records",
+    "qualifying_assessments",
+    "suspicious_assessments",
+    "category_assessments",
+    "error",
 )
 
 
@@ -111,8 +124,10 @@ def save_contact_sheet(frames: tuple, destination: Path) -> None:
         thumb.thumbnail((thumb_width, thumb_height), Image.Resampling.LANCZOS)
         sheet.paste(
             thumb,
-            (left + (thumb_width - thumb.width) // 2,
-             top + (thumb_height - thumb.height) // 2),
+            (
+                left + (thumb_width - thumb.width) // 2,
+                top + (thumb_height - thumb.height) // 2,
+            ),
         )
         draw.text(
             (left + 7, top + thumb_height + 7),
@@ -150,7 +165,9 @@ def main() -> int:
         )
     )
     parser.add_argument("--media", required=True, type=Path, help="Local movie file.")
-    parser.add_argument("--start", required=True, type=decimal_argument, help="Window start in seconds.")
+    parser.add_argument(
+        "--start", required=True, type=decimal_argument, help="Window start in seconds."
+    )
     parser.add_argument("--duration", type=decimal_argument, default=Decimal(15))
     parser.add_argument("--sample-rate", type=int, choices=(2, 4, 6, 12), default=4)
     parser.add_argument("--model", default=DEFAULT_MODEL)
@@ -193,8 +210,8 @@ def main() -> int:
             f"Only {len(candidates)} candidate frames were decoded; "
             f"need more than {args.context_frames}."
         )
-    target_candidates = candidates[:-args.context_frames]
-    context_frames = candidates[-args.context_frames:]
+    target_candidates = candidates[: -args.context_frames]
+    context_frames = candidates[-args.context_frames :]
     largest_target_count = max(args.bucket_sizes) - args.context_frames
     if largest_target_count > len(target_candidates):
         raise SystemExit(
@@ -206,7 +223,8 @@ def main() -> int:
     output = (
         args.output.expanduser().resolve()
         if args.output
-        else PROJECT_ROOT / "test-results"
+        else PROJECT_ROOT
+        / "test-results"
         / f"image-bucket-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
     )
     output.mkdir(parents=True, exist_ok=True)
