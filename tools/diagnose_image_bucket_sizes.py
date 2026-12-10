@@ -458,10 +458,10 @@ def main() -> int:
                 record.update(details)
                 record["decode_seconds"] = round(decode_seconds, 3)
                 manifest = build_pass1_input_manifest(window, primary_region_end=window.end)
-                if len(manifest.frames) != budget.initial_assessment_capacity:
+                if len(manifest.frames) > budget.initial_assessment_capacity:
                     raise RuntimeError(
-                        "First planned window did not fill its initial assessment capacity: "
-                        f"{len(manifest.frames)} != {budget.initial_assessment_capacity}."
+                        "First planned window exceeds its initial assessment capacity: "
+                        f"{len(manifest.frames)} > {budget.initial_assessment_capacity}."
                     )
 
                 sheet_path = output / (
@@ -511,25 +511,6 @@ def main() -> int:
                 if not isinstance(message, dict) or not isinstance(message.get("content"), str):
                     raise TypeError("Ollama response is missing message.content.")
                 raw_content = message["content"]
-                parsed = parse_pass1_v3_analyzer_result(
-                    Pass1V3AnalyzerResult(raw_response=raw_content, manifest=manifest)
-                )
-                record["validation"] = "valid"
-                record["assessment_records"] = len(parsed.frame_assessments)
-                categories: dict[str, int] = {}
-                qualifying = suspicious = 0
-                for frame_result in parsed.frame_assessments:
-                    for assessment in frame_result.category_assessments:
-                        categories[assessment.category.value] = (
-                            categories.get(assessment.category.value, 0) + 1
-                        )
-                        if assessment.assessment.value == "qualifying":
-                            qualifying += 1
-                        elif assessment.assessment.value == "suspicious":
-                            suspicious += 1
-                record["category_assessments"] = categories
-                record["qualifying_assessments"] = qualifying
-                record["suspicious_assessments"] = suspicious
                 raw_path = output / (
                     f"bucket-{budget.image_bucket_size:02d}-reserve-{budget.follow_up_reserve:02d}"
                     f"-repeat-{repeat:02d}-response.txt"
@@ -551,6 +532,25 @@ def main() -> int:
                     )
                 record["prompt_eval_count"] = response.get("prompt_eval_count")
                 record["eval_count"] = response.get("eval_count")
+                parsed = parse_pass1_v3_analyzer_result(
+                    Pass1V3AnalyzerResult(raw_response=raw_content, manifest=manifest)
+                )
+                record["validation"] = "valid"
+                record["assessment_records"] = len(parsed.frame_assessments)
+                categories: dict[str, int] = {}
+                qualifying = suspicious = 0
+                for frame_result in parsed.frame_assessments:
+                    for assessment in frame_result.category_assessments:
+                        categories[assessment.category.value] = (
+                            categories.get(assessment.category.value, 0) + 1
+                        )
+                        if assessment.assessment.value == "qualifying":
+                            qualifying += 1
+                        elif assessment.assessment.value == "suspicious":
+                            suspicious += 1
+                record["category_assessments"] = categories
+                record["qualifying_assessments"] = qualifying
+                record["suspicious_assessments"] = suspicious
             except Exception as exc:  # noqa: BLE001 - preserve each scenario and continue.
                 record["error"] = f"{type(exc).__name__}: {exc}"
                 print(f"  ERROR: {record['error']}", flush=True)
