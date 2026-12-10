@@ -51,7 +51,7 @@ def _artifact() -> Pass1V3WindowArtifact:
     result = Pass1V3AnalyzerResult(
         raw_response='{"frame_assessments":[{"frame_id":"F001","category_assessments":[]},'
         '{"frame_id":"F002","category_assessments":[{"category":"gore",'
-        '"assessment":"suspicious","reason":"Possible injury is partly obscured."}]},{"frame_id":"F003","category_assessments":[]}]}',
+        '"assessment":"suspicious","reason":"Possible injury is partly obscured."}]}]}',
         manifest=input_manifest,
     )
     evidence = parse_pass1_v3_analyzer_result(result)
