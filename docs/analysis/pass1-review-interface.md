@@ -146,8 +146,14 @@ the five-second manifest refresh are queued as well. Snapshot generation runs
 in a background worker so the review page remains responsive. The worker
 deduplicates by evidence path, batches timestamps in ascending movie order, and
 extracts each unique source timestamp once. Existing cache files are reused.
-The Build all action queues only missing snapshots and can retry failed builds;
-the interface reports ready, queued, building, and failed counts.
+Extraction progress is reported after each timestamp is validated and its
+snapshot files are atomically written, rather than only after the whole batch
+finishes. The interface reports completed/ready, queued, building, and failed
+counts, the current batch position and movie timestamp, worker liveness/state,
+time since the last progress update, and the most recent worker error. If a
+batch fails partway through, already-written snapshots remain completed and
+only missing snapshots are marked failed. The Build all action queues only
+missing snapshots and can retry failed builds.
 
 Snapshots are stored only under `review/evidence/`. Delete all removes
 cached PNGs only when every finding that references the image has an explicit
