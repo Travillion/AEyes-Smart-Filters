@@ -174,7 +174,7 @@ class Pass1V3WindowProcessor:
         if len(frames) > self.budget.initial_assessment_capacity:
             raise ValueError(
                 "Planned window exceeds the initial image budget: "
-                f"{len(frames)} > {self.budget.initial_image_budget}."
+                f"{len(frames)} > {self.budget.initial_assessment_capacity}."
             )
 
         analysis_window = AnalysisWindow(
