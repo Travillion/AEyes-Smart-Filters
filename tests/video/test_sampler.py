@@ -205,6 +205,24 @@ def test_unavailable_decoder_is_rejected():
         )
 
 
+def test_review_timestamp_clusters_split_only_at_large_gaps():
+    from aeyes.video.sampler import _cluster_requested_timestamps
+
+    timestamps = (
+        Decimal("1.1"),
+        Decimal("1.7"),
+        Decimal("3.7"),
+        Decimal("3.9"),
+        Decimal("8.0"),
+    )
+
+    assert _cluster_requested_timestamps(timestamps) == (
+        (Decimal("1.1"), Decimal("1.7"), Decimal("3.7"), Decimal("3.9")),
+        (Decimal("8.0"),),
+    )
+    assert _cluster_requested_timestamps((), max_gap=Decimal("1")) == ()
+
+
 def test_exact_timestamp_sampling_returns_distinct_frames_in_order(sample_video):
     from aeyes.video.sampler import iter_frames_at_timestamps
 
@@ -227,6 +245,20 @@ def test_exact_timestamp_sampling_returns_distinct_frames_in_order(sample_video)
     assert len({frame.timestamp for frame in frames}) == len(frames)
     assert all(frame.timestamp >= frame.requested_timestamp for frame in frames)
     assert all(frame.image.shape == (360, 640, 3) for frame in frames)
+
+
+def test_exact_timestamp_sampling_seeks_again_after_large_timestamp_gap(sample_video):
+    from aeyes.video.sampler import iter_frames_at_timestamps
+
+    requested = (Decimal("1.1"), Decimal("1.7"), Decimal("4.0"))
+    frames = list(
+        iter_frames_at_timestamps(sample_video, requested, decoder="software")
+    )
+
+    assert [frame.requested_timestamp for frame in frames] == list(requested)
+    assert [frame.timestamp for frame in frames] == sorted(frame.timestamp for frame in frames)
+    assert len({(frame.pts, frame.time_base) for frame in frames}) == len(requested)
+    assert all(frame.timestamp >= target for frame, target in zip(frames, requested, strict=True))
 
 
 def test_exact_timestamp_sampling_rejects_non_increasing_targets():
