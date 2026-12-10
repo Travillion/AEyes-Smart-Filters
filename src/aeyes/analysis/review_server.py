@@ -51,7 +51,6 @@ class _V3EvidenceManager:
         self._pending = {}
         self._building = set()
         self._failed = {}
-        self._known_item_ids = set()
         self._thread = threading.Thread(target=self._worker, daemon=True)
         self._thread.start()
         self.update_session(session)
@@ -74,7 +73,6 @@ class _V3EvidenceManager:
         eligible_items = self._eligible_items(session)
         with self._lock:
             self._session = session
-            self._known_item_ids.update(item.observation_id for item in session.items)
             generation = self._generation
         self._enqueue(eligible_items, generation=generation, retry_failed=False)
 
@@ -567,13 +565,16 @@ def create_review_server(session, *, token=None):
                 category = body.get("corrected_category")
                 if category is not None:
                     category = normalize_category(category).value
+                active_session = refresh_session()
                 decision = save_review_decision(
-                    refresh_session(),
+                    active_session,
                     observation_id,
                     ReviewOutcome(body.get("outcome")),
                     note=body.get("note", ""),
                     corrected_category=category,
                 )
+                if evidence_manager is not None:
+                    evidence_manager.update_session(active_session)
                 self.send_json(
                     200,
                     {
@@ -600,7 +601,10 @@ def create_review_server(session, *, token=None):
                 return
             observation_id = unquote(urlparse(self.path).path.removeprefix(prefix))
             try:
-                clear_review_decision(refresh_session(), observation_id)
+                active_session = refresh_session()
+                clear_review_decision(active_session, observation_id)
+                if evidence_manager is not None:
+                    evidence_manager.update_session(active_session)
                 self.send_json(200, {"cleared": True})
             except ReviewDataError as exc:
                 self.send_json(400, {"error": str(exc)})
