@@ -12,9 +12,9 @@ import pytest
 from aeyes.analysis.artifacts import ProcessingMetadata
 from aeyes.analysis.selection_planner import SelectionRate, SelectionSchedule
 from aeyes.analysis.window_budget import (
-    Pass1WindowBudget,
-    derive_pass1_window_plan,
-    serialize_pass1_window_plan,
+    Pass1ImageBudget,
+    derive_non_overlapping_pass1_window_plan,
+    serialize_non_overlapping_pass1_window_plan,
 )
 from aeyes.video.timestamps import TimeRange
 
@@ -126,8 +126,7 @@ def test_new_run_cli_wires_local_v3_components_and_rational_plan(tmp_path, monke
     output_text = capsys.readouterr().out
     assert "Local-only processing" in output_text
     assert "Analysis window: 6s" in output_text
-    assert "Overlap: 1s" in output_text
-    assert "Primary ownership duration: 5s" in output_text
+    assert "Overlap: 0s (non-overlapping windows)" in output_text
 
 
 def test_resume_settings_restores_plan_budget_and_immutable_configuration(
@@ -142,8 +141,8 @@ def test_resume_settings_restores_plan_budget_and_immutable_configuration(
         rate=SelectionRate(frames=2, seconds=1),
         origin_seconds=Fraction(0),
     )
-    budget = Pass1WindowBudget(initial_image_budget=10)
-    plan = derive_pass1_window_plan(schedule, budget=budget)
+    budget = Pass1ImageBudget(image_bucket_size=12, follow_up_reserve=2)
+    plan = derive_non_overlapping_pass1_window_plan(schedule, budget=budget)
     processing = ProcessingMetadata(
         stage="pass1",
         created_at="2026-12-09T12:00:00+00:00",
@@ -157,7 +156,7 @@ def test_resume_settings_restores_plan_budget_and_immutable_configuration(
     configuration = {
         "decoder": "software",
         "selection_rate": "2:1",
-        "selection_window_plan": serialize_pass1_window_plan(plan, budget=budget),
+        "selection_window_plan": serialize_non_overlapping_pass1_window_plan(plan, budget=budget),
         "manifest_window_plan_indices": [
             window.index for window in plan.windows if window.selection_indices
         ],
@@ -219,7 +218,7 @@ def test_resume_settings_rejects_changed_selection_rate(tmp_path, monkeypatch):
         time_range=TimeRange(Decimal(0), Decimal(10)),
         rate=SelectionRate(frames=1, seconds=1),
     )
-    plan = derive_pass1_window_plan(schedule)
+    plan = derive_non_overlapping_pass1_window_plan(schedule)
     processing = ProcessingMetadata(
         stage="pass1",
         created_at="2026-12-09T12:00:00+00:00",
@@ -254,7 +253,7 @@ def test_resume_settings_rejects_changed_selection_rate(tmp_path, monkeypatch):
             "configuration": {
                 "decoder": "software",
                 "selection_rate": "1:1",
-                "selection_window_plan": serialize_pass1_window_plan(plan),
+                "selection_window_plan": serialize_non_overlapping_pass1_window_plan(plan),
                 "manifest_window_plan_indices": [
                     window.index for window in plan.windows if window.selection_indices
                 ],
@@ -290,8 +289,8 @@ def test_resume_of_completed_run_is_successful_noop(
         rate=SelectionRate(frames=1, seconds=1),
         origin_seconds=Fraction(0),
     )
-    budget = Pass1WindowBudget(initial_image_budget=12)
-    plan = derive_pass1_window_plan(schedule, budget=budget)
+    budget = Pass1ImageBudget()
+    plan = derive_non_overlapping_pass1_window_plan(schedule, budget=budget)
     processing = ProcessingMetadata(
         stage="pass1",
         created_at="2026-12-09T12:00:00+00:00",
@@ -346,6 +345,5 @@ def test_resume_of_completed_run_is_successful_noop(
     assert exit_code == 0
     assert "already complete" in captured
     assert "Analysis window: 12s" in captured
-    assert "Overlap: 2s" in captured
-    assert "Primary ownership duration: 10s" in captured
+    assert "Overlap: 0s (non-overlapping windows)" in captured
     assert '"windows_processed_this_invocation": 0' in captured
