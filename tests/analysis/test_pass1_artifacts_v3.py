@@ -89,7 +89,7 @@ def test_v3_artifact_round_trip_preserves_manifest_raw_response_and_empty_target
     assert restored.to_dict() == artifact.to_dict()
     assert restored.frame_assessments[0]["category_assessments"] == []
     assert restored.frame_assessments[1]["category_assessments"][0]["assessment"] == "suspicious"
-    assert restored.input_manifest["images"][-1] == {"role": "target", "frame_id": "F003"}
+    assert restored.input_manifest["images"][-1] == {"role": "target", "frame_id": "F002"}
     assert restored.submitted_frames[-1]["source_frame_index"] == 23
 
 
