@@ -220,20 +220,47 @@ def load_review_session_v3(
     )
 
 
-def rebuild_review_evidence_v3(
-    session: Pass1V3ReviewSession,
-    observation_id: str,
-) -> Path:
-    """Recreate one v3 evidence image from the verified original source frame."""
-    item = next(
-        (candidate for candidate in session.items if candidate.observation_id == observation_id),
-        None,
+def _write_evidence_image(target: Path, image) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.stem}.", suffix=".png", dir=target.parent
     )
-    if item is None:
-        raise ReviewDataError(f"Unknown review observation ID: {observation_id!r}.")
-    target = item.evidence_path
-    if target.is_file():
-        return target
+    os.close(descriptor)
+    try:
+        Image.fromarray(image).save(temporary_name, format="PNG")
+        with open(temporary_name, "rb+") as stream:
+            os.fsync(stream.fileno())
+        os.replace(temporary_name, target)
+    finally:
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)
+
+
+def rebuild_review_evidence_v3_batch(
+    session: Pass1V3ReviewSession,
+    observation_ids: tuple[str, ...] | list[str],
+) -> dict[str, Path]:
+    """Rebuild missing v3 snapshots with one ordered decode of the source movie."""
+    items_by_id = {item.observation_id: item for item in session.items}
+    selected_items = []
+    for observation_id in observation_ids:
+        item = items_by_id.get(observation_id)
+        if item is None:
+            raise ReviewDataError(f"Unknown review observation ID: {observation_id!r}.")
+        selected_items.append(item)
+
+    result = {item.observation_id: item.evidence_path for item in selected_items}
+    missing_by_timestamp = {}
+    seen_paths = set()
+    for item in selected_items:
+        target = item.evidence_path
+        if target.is_file() or target in seen_paths:
+            continue
+        seen_paths.add(target)
+        missing_by_timestamp.setdefault(item.timestamp, []).append(item)
+
+    if not missing_by_timestamp:
+        return result
 
     source = Path(session.movie_path).expanduser().resolve()
     if not source.is_file():
@@ -256,38 +283,41 @@ def rebuild_review_evidence_v3(
             "Snapshot reconstruction was stopped to avoid using the wrong source."
         )
 
+    timestamps = tuple(sorted(missing_by_timestamp))
     try:
-        frames = tuple(iter_frames_at_timestamps(source, (item.timestamp,), decoder="software"))
+        frames = tuple(iter_frames_at_timestamps(source, timestamps, decoder="software"))
     except (OSError, RuntimeError, ValueError) as exc:
-        raise ReviewDataError(f"Unable to extract the original frame: {exc}") from exc
-    if len(frames) != 1:
-        raise ReviewDataError("Frame extraction did not return exactly one image.")
-    frame = frames[0]
-    metadata = item.frame_metadata
-    if (
-        frame.timestamp != item.timestamp
-        or frame.pts != metadata.get("pts")
-        or frame.time_base.numerator != metadata.get("time_base_numerator")
-        or frame.time_base.denominator != metadata.get("time_base_denominator")
-        or frame.width != metadata.get("width")
-        or frame.height != metadata.get("height")
-    ):
-        raise ReviewDataError(
-            "The extracted frame does not match the recorded PTS/time-base identity. "
-            "The snapshot was not written."
-        )
+        raise ReviewDataError(f"Unable to extract original evidence frames: {exc}") from exc
+    if len(frames) != len(timestamps):
+        raise ReviewDataError("Frame extraction did not return every requested evidence frame.")
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{target.stem}.", suffix=".png", dir=target.parent
-    )
-    os.close(descriptor)
-    try:
-        Image.fromarray(frame.image).save(temporary_name, format="PNG")
-        with open(temporary_name, "rb+") as stream:
-            os.fsync(stream.fileno())
-        os.replace(temporary_name, target)
-    finally:
-        if os.path.exists(temporary_name):
-            os.unlink(temporary_name)
-    return target
+    for timestamp, frame in zip(timestamps, frames, strict=True):
+        targets_written = set()
+        for item in missing_by_timestamp[timestamp]:
+            metadata = item.frame_metadata
+            if (
+                frame.timestamp != item.timestamp
+                or frame.pts != metadata.get("pts")
+                or frame.time_base.numerator != metadata.get("time_base_numerator")
+                or frame.time_base.denominator != metadata.get("time_base_denominator")
+                or frame.width != metadata.get("width")
+                or frame.height != metadata.get("height")
+            ):
+                raise ReviewDataError(
+                    "The extracted frame does not match the recorded PTS/time-base identity. "
+                    "The snapshot was not written."
+                )
+            target = item.evidence_path
+            if target not in targets_written and not target.is_file():
+                _write_evidence_image(target, frame.image)
+                targets_written.add(target)
+
+    return result
+
+
+def rebuild_review_evidence_v3(
+    session: Pass1V3ReviewSession,
+    observation_id: str,
+) -> Path:
+    """Recreate one v3 evidence image from the verified original source frame."""
+    return rebuild_review_evidence_v3_batch(session, (observation_id,))[observation_id]
