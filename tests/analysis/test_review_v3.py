@@ -212,8 +212,10 @@ def test_v3_review_snapshot_rebuild_verifies_the_source_frame(tmp_path, monkeypa
 
 def test_review_server_refreshes_newly_completed_v3_windows(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        "aeyes.analysis.review_server.rebuild_review_evidence",
-        lambda session, observation_id: (_ for _ in ()).throw(RuntimeError("skip test extraction")),
+        "aeyes.analysis.review_server.rebuild_review_evidence_v3_batch",
+        lambda session, observation_ids: (_ for _ in ()).throw(
+            RuntimeError("skip test extraction")
+        ),
     )
     analyzer = _Analyzer(fail_on_calls={2})
     context = _run_context(tmp_path, analyzer=analyzer)
@@ -265,15 +267,27 @@ def test_v3_review_server_auto_builds_deduplicated_snapshots_and_reports_shared_
     built = set()
     built_lock = threading.Lock()
 
-    def fake_rebuild(active_session, observation_id):
-        item = next(item for item in active_session.items if item.observation_id == observation_id)
-        item.evidence_path.parent.mkdir(parents=True, exist_ok=True)
-        item.evidence_path.write_bytes(b"fake png")
-        with built_lock:
-            built.add(item.evidence_path)
-        return item.evidence_path
+    def fake_rebuild_batch(active_session, observation_ids):
+        for observation_id in observation_ids:
+            item = next(
+                item for item in active_session.items
+                if item.observation_id == observation_id
+            )
+            item.evidence_path.parent.mkdir(parents=True, exist_ok=True)
+            item.evidence_path.write_bytes(b"fake png")
+            with built_lock:
+                built.add(item.evidence_path)
+        return {
+            observation_id: next(
+                item.evidence_path for item in active_session.items
+                if item.observation_id == observation_id
+            )
+            for observation_id in observation_ids
+        }
 
-    monkeypatch.setattr(server_module, "rebuild_review_evidence", fake_rebuild)
+    monkeypatch.setattr(
+        server_module, "rebuild_review_evidence_v3_batch", fake_rebuild_batch
+    )
     first_timestamp = session.items[0].timestamp
     same_frame = [item for item in session.items if item.timestamp == first_timestamp]
     nudity = next(item for item in same_frame if item.category == "nudity")
@@ -313,8 +327,8 @@ def test_v3_bulk_delete_removes_only_unique_evidence_cache_files(tmp_path, monke
 
     monkeypatch.setattr(
         server_module,
-        "rebuild_review_evidence",
-        lambda session, observation_id: (_ for _ in ()).throw(RuntimeError("unused")),
+        "rebuild_review_evidence_v3_batch",
+        lambda session, observation_ids: (_ for _ in ()).throw(RuntimeError("unused")),
     )
     context = _run_context(tmp_path, analyzer=_Analyzer())
     _run_pass1(context)
@@ -366,14 +380,22 @@ def test_v3_bulk_build_retries_missing_snapshots_after_delete(tmp_path, monkeypa
     expected_paths = {item.evidence_path for item in session.items}
     calls = []
 
-    def fake_rebuild(active_session, observation_id):
-        item = next(item for item in active_session.items if item.observation_id == observation_id)
-        item.evidence_path.parent.mkdir(parents=True, exist_ok=True)
-        item.evidence_path.write_bytes(b"fake png")
-        calls.append(item.evidence_path)
-        return item.evidence_path
+    def fake_rebuild_batch(active_session, observation_ids):
+        result = {}
+        for observation_id in observation_ids:
+            item = next(
+                item for item in active_session.items
+                if item.observation_id == observation_id
+            )
+            item.evidence_path.parent.mkdir(parents=True, exist_ok=True)
+            item.evidence_path.write_bytes(b"fake png")
+            calls.append(item.evidence_path)
+            result[observation_id] = item.evidence_path
+        return result
 
-    monkeypatch.setattr(server_module, "rebuild_review_evidence", fake_rebuild)
+    monkeypatch.setattr(
+        server_module, "rebuild_review_evidence_v3_batch", fake_rebuild_batch
+    )
     server = create_review_server(session, token="review-v3-build")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
