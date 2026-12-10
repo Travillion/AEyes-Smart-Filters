@@ -14,14 +14,14 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from PIL import Image, ImageDraw
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from aeyes.analysis.ollama import (  # noqa: E402
+from aeyes.analysis.ollama import (
     DEFAULT_IMAGE_MAX_SIDE,
     DEFAULT_JPEG_QUALITY,
     DEFAULT_MODEL,
@@ -29,22 +29,22 @@ from aeyes.analysis.ollama import (  # noqa: E402
     LocalOllamaAnalyzer,
     _encode_image,
 )
-from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult  # noqa: E402
-from aeyes.analysis.pass1_evidence_v3 import parse_pass1_v3_analyzer_result  # noqa: E402
-from aeyes.analysis.pass1_manifest_v3 import build_pass1_input_manifest  # noqa: E402
-from aeyes.analysis.pass1_prompts_v3 import (  # noqa: E402
+from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
+from aeyes.analysis.pass1_evidence_v3 import parse_pass1_v3_analyzer_result
+from aeyes.analysis.pass1_manifest_v3 import build_pass1_input_manifest
+from aeyes.analysis.pass1_prompts_v3 import (
     PASS1_V3_SYSTEM_PROMPT,
     build_pass1_v3_user_prompt,
 )
-from aeyes.analysis.selection_planner import SelectionRate, SelectionSchedule  # noqa: E402
-from aeyes.analysis.window_budget import (  # noqa: E402
+from aeyes.analysis.selection_planner import SelectionRate, SelectionSchedule
+from aeyes.analysis.window_budget import (
     Pass1ImageBudget,
     derive_non_overlapping_pass1_window_plan,
 )
-from aeyes.analysis.windows import AnalysisWindow  # noqa: E402
-from aeyes.video.sampler import iter_scheduled_frames  # noqa: E402
-from aeyes.video.sampling import SamplingSchedule  # noqa: E402
-from aeyes.video.timestamps import TimeRange  # noqa: E402
+from aeyes.analysis.windows import AnalysisWindow
+from aeyes.video.sampler import iter_scheduled_frames
+from aeyes.video.sampling import SamplingSchedule
+from aeyes.video.timestamps import TimeRange
 
 DEFAULT_BUDGETS = ((16, 4), (12, 2), (8, 2))
 CSV_FIELDS = (
@@ -212,13 +212,11 @@ class ResourceSampler:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
-    def __enter__(self) -> ResourceSampler:
+    def __enter__(self) -> Self:
         gpu = _gpu_snapshot()
         self.peak.gpu_memory_before_mb = None if gpu is None else gpu["memory_used_mb"]
         self.peak.gpu_memory_peak_mb = self.peak.gpu_memory_before_mb
-        self.peak.gpu_utilization_peak_percent = (
-            None if gpu is None else gpu["utilization_percent"]
-        )
+        self.peak.gpu_utilization_peak_percent = None if gpu is None else gpu["utilization_percent"]
         self.peak.system_memory_before_mb = _system_memory_used_mb()
         self.peak.system_memory_peak_mb = self.peak.system_memory_before_mb
         self._thread = threading.Thread(target=self._sample, daemon=True)
