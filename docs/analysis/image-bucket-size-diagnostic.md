@@ -10,8 +10,10 @@ planner, movie manifest, or any existing run.
 Default bucket sizes are 4, 8, 12, 16, 20, and 24 attached images. Two context
 images are held constant, so the target counts are 2, 6, 10, 14, 18, and 22.
 The exact same movie interval and candidate-frame pool are used for every
-bucket size. Target frames are selected evenly across the available target
-candidates; the final two sampled frames are held out as context.
+bucket size. Target frames are selected with a nested, temporally spread
+strategy: every smaller bucket's target frames are retained in larger buckets,
+and new frames are added in the largest temporal gaps. The final two sampled
+frames are held out as context.
 
 For each request the script records:
 
