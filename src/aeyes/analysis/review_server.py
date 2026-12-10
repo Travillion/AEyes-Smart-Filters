@@ -119,7 +119,6 @@ class _V3EvidenceManager:
                 self._generation += 1
                 self._pending.clear()
                 session = self._session
-                self._failed.clear()
             while True:
                 try:
                     self._queue.get_nowait()
@@ -156,6 +155,19 @@ class _V3EvidenceManager:
                 except OSError:
                     LOGGER.exception("Unable to delete review evidence snapshot %s", path)
                     raise
+            eligible_items = self._eligible_items(session)
+            eligible_paths = {self._path(item) for item in eligible_items}
+            with self._lock:
+                self._failed = {
+                    path: error
+                    for path, error in self._failed.items()
+                    if path in eligible_paths
+                }
+                self._enqueue(
+                    eligible_items,
+                    generation=self._generation,
+                    retry_failed=False,
+                )
             return {
                 "deleted": deleted,
                 "deleted_observation_ids": deleted_observation_ids,
