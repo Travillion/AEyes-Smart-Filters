@@ -30,6 +30,7 @@ from aeyes.analysis.taxonomy import normalize_category
 
 LOGGER = logging.getLogger(__name__)
 MAX_BODY = 64 * 1024
+EVIDENCE_BATCH_SIZE = 12
 IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 
 
@@ -198,7 +199,7 @@ class _V3EvidenceManager:
                         if first_task[0] != self._generation:
                             self._pending.pop(first_task[1], None)
                             continue
-                        while len(tasks) < 64:
+                        while len(tasks) < EVIDENCE_BATCH_SIZE:
                             try:
                                 tasks.append(self._queue.get_nowait())
                             except queue.Empty:
