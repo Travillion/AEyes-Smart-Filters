@@ -298,7 +298,7 @@ def _iter_pyav_sampled_frames(
     yield from _iter_pyav_scheduled_frames(media_path, schedule)
 
 
-REVIEW_DECODE_CLUSTER_MAX_GAP = Decimal("2")
+REVIEW_DECODE_CLUSTER_MAX_GAP = Decimal(2)
 
 
 def _cluster_requested_timestamps(
