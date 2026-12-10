@@ -342,7 +342,7 @@ def test_review_html_exposes_frame_navigation_and_scrollable_overview():
     assert "overflow-y:auto" in page
     assert "scrollTarget={overview,row:selectedRow,heading}" in page
     assert "host.replaceChildren(root);if(scrollTarget)scrollFrameRowToTop" in page
-    assert page.index("host.replaceChildren(root);if(scrollTarget)scrollFrameRowToTop") > page.index("host.replaceChildren(root)")
+    assert page.index("host.replaceChildren(root);if(scrollTarget)scrollFrameRowToTop") > page.index("let scrollTarget=null")
     assert "container.scrollTop+=rowRect.top-containerRect.top-headingHeight" in page
     assert "scrollIntoView(" not in page
     assert "scroll-behavior:smooth" not in page
