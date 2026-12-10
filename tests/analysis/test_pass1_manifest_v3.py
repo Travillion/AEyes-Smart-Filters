@@ -90,7 +90,7 @@ def test_frame_id_resolves_to_exact_target_frame_in_its_request_manifest():
 
     assert manifest.frame_for_id("F002") is frames[1]
     with pytest.raises(KeyError, match="Unknown assessment-target"):
-        manifest.frame_for_id("F003")
+        manifest.frame_for_id("F004")
 
 
 def test_each_request_assigns_ids_independently_of_other_sampling_results():
