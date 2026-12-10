@@ -99,6 +99,10 @@ def test_new_run_cli_wires_local_v3_components_and_rational_plan(tmp_path, monke
             str(output),
             "--selection-rate",
             "2:1",
+            "--image-bucket-size",
+            "12",
+            "--follow-up-reserve",
+            "2",
             "--decoder",
             "software",
             "--start",
@@ -111,7 +115,9 @@ def test_new_run_cli_wires_local_v3_components_and_rational_plan(tmp_path, monke
     assert exit_code == 0
     assert captured["available_checked"] is True
     assert captured["analyzer"]["model"] == cli.DEFAULT_MODEL
+    assert captured["analyzer"]["max_images"] == 10
     assert captured["processor"]["decoder"] == "software"
+    assert captured["processor"]["budget"] == Pass1ImageBudget(image_bucket_size=12, follow_up_reserve=2)
     assert captured["processor"]["output_directory"] == output
     run = captured["run"]
     assert run["resume"] is False
@@ -125,7 +131,7 @@ def test_new_run_cli_wires_local_v3_components_and_rational_plan(tmp_path, monke
     }
     output_text = capsys.readouterr().out
     assert "Local-only processing" in output_text
-    assert "Analysis window: 6s" in output_text
+    assert "Analysis window: 5s" in output_text
     assert "Overlap: 0s (non-overlapping windows)" in output_text
 
 
