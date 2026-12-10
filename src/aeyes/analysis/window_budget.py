@@ -310,3 +310,94 @@ def restore_pass1_window_plan(value: dict[str, Any]) -> SelectionWindowPlan:
     if restored != derive_pass1_window_plan(schedule, budget=budget):
         raise ValueError("Persisted Pass 1 windows do not match their budget policy.")
     return restored
+
+
+@dataclass(frozen=True)
+class Pass1ImageBudget:
+    """Total per-window image allowance, including optional follow-up images."""
+
+    image_bucket_size: int = 16
+    follow_up_reserve: int = 4
+
+    def __post_init__(self) -> None:
+        for name, value in (
+            ("image_bucket_size", self.image_bucket_size),
+            ("follow_up_reserve", self.follow_up_reserve),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"{name} must be an integer.")
+        if self.image_bucket_size < 1:
+            raise ValueError("Image bucket size must be positive.")
+        if self.follow_up_reserve < 0 or self.follow_up_reserve >= self.image_bucket_size:
+            raise ValueError("Follow-up reserve must be non-negative and smaller than the image bucket.")
+
+    @property
+    def initial_assessment_capacity(self) -> int:
+        """Images available to the initial assessment before follow-up reserve."""
+        return self.image_bucket_size - self.follow_up_reserve
+
+    def window_span(self, rate: Any) -> Decimal:
+        """Derive initial window coverage from the selection rate and image capacity."""
+        from aeyes.analysis.selection_planner import SelectionRate
+
+        if not isinstance(rate, SelectionRate):
+            raise TypeError("rate must be a SelectionRate.")
+        span = rate.interval * self.initial_assessment_capacity
+        return _floor_fraction_to_decimal(span)
+
+    def to_dict(self) -> dict[str, int]:
+        return {
+            "policy_version": 2,
+            "image_bucket_size": self.image_bucket_size,
+            "follow_up_reserve": self.follow_up_reserve,
+            "initial_assessment_capacity": self.initial_assessment_capacity,
+        }
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> Pass1ImageBudget:
+        if not isinstance(value, dict) or set(value) != {
+            "policy_version",
+            "image_bucket_size",
+            "follow_up_reserve",
+            "initial_assessment_capacity",
+        }:
+            raise ValueError("Serialized Pass 1 image budget is invalid.")
+        if value["policy_version"] != 2:
+            raise ValueError("Unsupported Pass 1 image budget policy version.")
+        budget = cls(
+            image_bucket_size=value["image_bucket_size"],
+            follow_up_reserve=value["follow_up_reserve"],
+        )
+        if value["initial_assessment_capacity"] != budget.initial_assessment_capacity:
+            raise ValueError("Serialized initial assessment capacity does not match its image budget.")
+        return budget
+
+
+def derive_non_overlapping_pass1_window_plan(
+    schedule: SelectionSchedule,
+    *,
+    budget: Pass1ImageBudget = Pass1ImageBudget(),
+) -> SelectionWindowPlan:
+    """Plan contiguous windows with no overlap and a span derived from the image budget."""
+    if not isinstance(schedule, SelectionSchedule):
+        raise TypeError("schedule must be a SelectionSchedule.")
+    if not isinstance(budget, Pass1ImageBudget):
+        raise TypeError("budget must be a Pass1ImageBudget.")
+
+    window_seconds = budget.window_span(schedule.rate)
+    if window_seconds <= 0:
+        raise ValueError("Selection rate and image budget produce an invalid window span.")
+
+    plan = plan_selection_windows(
+        schedule,
+        window_seconds=window_seconds,
+        overlap_seconds=Decimal(0),
+    )
+    for window in plan.windows:
+        selected_count = len(window.selection_indices)
+        if selected_count > budget.initial_assessment_capacity:
+            raise ValueError(
+                "Derived non-overlapping window exceeds initial assessment capacity: "
+                f"{selected_count} > {budget.initial_assessment_capacity}."
+            )
+    return plan
