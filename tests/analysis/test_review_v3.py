@@ -487,7 +487,9 @@ def test_v3_individual_snapshot_rebuild_uses_v3_extractor(tmp_path, monkeypatch)
         thread.join()
         server.evidence_manager.close()
 
-def test_v3_bulk_build_retries_missing_snapshots_after_delete(tmp_path, monkeypatch):
+def test_v3_bulk_build_retries_failed_snapshots_and_reuses_existing_files(
+    tmp_path, monkeypatch
+):
     import time
 
     import aeyes.analysis.review_server as server_module
@@ -497,8 +499,13 @@ def test_v3_bulk_build_retries_missing_snapshots_after_delete(tmp_path, monkeypa
     session = load_review_session(context[3])
     expected_paths = {item.evidence_path for item in session.items}
     calls = []
+    attempts = 0
 
     def fake_rebuild_batch(active_session, observation_ids):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("simulated transient extraction failure")
         result = {}
         for observation_id in observation_ids:
             item = next(
@@ -519,27 +526,17 @@ def test_v3_bulk_build_retries_missing_snapshots_after_delete(tmp_path, monkeypa
     thread.start()
     try:
         deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and len({p for p in calls}) < len(expected_paths):
+        failed_count = 0
+        while time.monotonic() < deadline:
+            status, body = _request(
+                server, "/api/session", token="review-v3-build"
+            )
+            assert status == 200
+            failed_count = json.loads(body)["evidence_management"]["failed"]
+            if failed_count == len(expected_paths):
+                break
             time.sleep(0.01)
-        assert {p for p in calls} == expected_paths
-
-        status, body = _request(
-            server,
-            "/api/evidence/build-all",
-            token="review-v3-build",
-            method="POST",
-        )
-        assert status == 202
-        assert json.loads(body)["queued"] == 0
-
-        status, body = _request(
-            server,
-            "/api/evidence/delete-all",
-            token="review-v3-build",
-            method="POST",
-        )
-        assert status == 200
-        calls.clear()
+        assert failed_count == len(expected_paths)
 
         status, body = _request(
             server,
@@ -554,6 +551,21 @@ def test_v3_bulk_build_retries_missing_snapshots_after_delete(tmp_path, monkeypa
         while time.monotonic() < deadline and {p for p in calls} != expected_paths:
             time.sleep(0.01)
         assert {p for p in calls} == expected_paths
+
+        status, body = _request(server, "/api/session", token="review-v3-build")
+        assert status == 200
+        evidence = json.loads(body)["evidence_management"]
+        assert evidence["ready"] == len(expected_paths)
+        assert evidence["failed"] == 0
+
+        status, body = _request(
+            server,
+            "/api/evidence/build-all",
+            token="review-v3-build",
+            method="POST",
+        )
+        assert status == 202
+        assert json.loads(body)["queued"] == 0
     finally:
         server.shutdown()
         server.server_close()
