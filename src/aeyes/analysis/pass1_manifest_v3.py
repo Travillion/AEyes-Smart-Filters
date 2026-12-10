@@ -123,10 +123,9 @@ def build_pass1_input_manifest(
 
     entries: list[Pass1ManifestEntry] = []
     seen_frame_objects: set[int] = set()
-    target_count = 0
     previous_timestamp: Decimal | None = None
 
-    for frame in window.frames:
+    for target_count, frame in enumerate(window.frames, start=1):
         timestamp = frame.timestamp
         if not isinstance(timestamp, Decimal) or not timestamp.is_finite() or timestamp < 0:
             raise ValueError("Sampled frame timestamp must be a finite, non-negative Decimal.")
@@ -145,7 +144,6 @@ def build_pass1_input_manifest(
             raise ValueError("The same sampled frame object cannot be attached more than once.")
         seen_frame_objects.add(object_identity)
 
-        target_count += 1
         entries.append(
             Pass1ManifestEntry(
                 role=ManifestFrameRole.TARGET,
