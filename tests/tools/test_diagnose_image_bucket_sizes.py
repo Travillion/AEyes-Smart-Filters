@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ _SCRIPT = Path(__file__).resolve().parents[2] / "tools" / "diagnose_image_bucket
 _SPEC = importlib.util.spec_from_file_location("diagnose_image_bucket_sizes", _SCRIPT)
 assert _SPEC is not None and _SPEC.loader is not None
 diagnostic = importlib.util.module_from_spec(_SPEC)
+sys.modules[_SPEC.name] = diagnostic
 _SPEC.loader.exec_module(diagnostic)
 
 
