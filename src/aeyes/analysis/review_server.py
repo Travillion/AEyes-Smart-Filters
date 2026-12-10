@@ -456,7 +456,7 @@ let h=document.createElement('h2');h.textContent=time(x.timestamp);let sub=docum
 let controls=document.createElement('div');controls.className='snapshot-controls';let group=currentGroup();let members=group?(group.visible_items||groupItems(group)):[];let currentIndex=members.findIndex(frame=>frame.id===x.id);let previous=document.createElement('button');previous.type='button';previous.textContent='‹';previous.setAttribute('aria-label','Previous frame');previous.title='Previous frame';previous.disabled=currentIndex<=0;previous.onclick=()=>navigateFrame(-1);let next=document.createElement('button');next.type='button';next.textContent='›';next.setAttribute('aria-label','Next frame');next.title='Next frame';next.disabled=currentIndex<0||currentIndex>=members.length-1;next.onclick=()=>navigateFrame(1);let spacer=document.createElement('span');spacer.className='spacer';let reveal=document.createElement('button');reveal.className='snapshot-toggle';let ev=document.createElement('div');ev.className='evidence';let snapshotOpen=showAllSnapshots;ev.hidden=!snapshotOpen;reveal.textContent=snapshotOpen?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(snapshotOpen));const loadSnapshot=()=>{if(ev.hasChildNodes())return;if(x.has_evidence){let img=document.createElement('img');img.alt='Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);ev.append(img);if(x.shared_categories?.length){let note=document.createElement('div');note.className='shared-note';note.textContent='This image is also flagged for other content: '+x.shared_categories.join(', ')+'. It is retained because another finding still references it.';ev.append(note)}}else{let m=document.createElement('div');m.className='missing';m.textContent='Evidence snapshot is being prepared or is missing.';ev.append(m);if(x.can_rebuild_evidence){let b=document.createElement('button');b.textContent='Rebuild snapshot';b.onclick=()=>rebuildSnapshot(x,b,ev);ev.append(b)}}};reveal.onclick=()=>{snapshotOpen=ev.hidden;ev.hidden=!snapshotOpen;reveal.textContent=snapshotOpen?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(snapshotOpen));if(snapshotOpen)loadSnapshot()};if(snapshotOpen)loadSnapshot();controls.append(previous,next,spacer,reveal);root.append(controls,ev);
 
 if(group){
- let overview=document.createElement('section');overview.className='frame-overview';
+ let overview=document.createElement('section');overview.className='frame-overview';let selectedRow=null;
  let heading=document.createElement('h3');heading.textContent='Frame overview · '+group.item_count+' frame'+(group.item_count===1?'':'s');overview.append(heading);
  for(let frame of groupItems(group)){
   let row=document.createElement('button');row.className='frame-row'+(frame.id===x.id?' active':'');row.type='button';
@@ -466,9 +466,9 @@ if(group){
   let right=document.createElement('span');right.textContent=(frame.category||'Uncategorized')+' · '+frame.status+(frame.decision?' · '+frame.decision.outcome:' · unreviewed');
   line.append(left,right);let reason=document.createElement('div');reason.className='frame-reason';reason.textContent=frame.reason||'No model explanation supplied.';
   row.append(line,reason);overview.append(row);
-  if(frame.id===x.id)row.scrollIntoView({block:'start',inline:'nearest'});
+  if(frame.id===x.id)selectedRow=row;
  }
- root.append(overview);
+ root.append(overview);if(selectedRow)selectedRow.scrollIntoView({block:'start',inline:'nearest'});
 }
 let g=document.createElement('div');g.className='grid';g.append(field('Model explanation',x.reason,true),field('Model',x.model_id),field('Confidence',x.confidence??'Not supplied'),field('Source window','Window '+x.window_index+' · '+x.window_start+'s–'+x.window_end+'s'),field('Source frame',x.request_round===null?x.frame_index:x.frame_index+' · request round '+x.request_round),field('Artifact',x.artifact_path,true));root.append(g);
 let box=document.createElement('div');box.className='review';let title=document.createElement('h3');title.textContent='Human review';box.append(title);
