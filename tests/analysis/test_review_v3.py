@@ -305,7 +305,6 @@ def test_review_server_refreshes_newly_completed_v3_windows(tmp_path, monkeypatc
         server.evidence_manager.close()
 
 
-
 def test_v3_review_server_auto_builds_deduplicated_snapshots_and_reports_shared_categories(
     tmp_path, monkeypatch
 ):
