@@ -53,6 +53,7 @@ def test_movie_manifest_persists_and_restores_exact_window_plan(tmp_path):
         processing=_processing(),
         plan=plan,
         configuration={"decoder": "d3d11va"},
+        budget=Pass1ImageBudget(image_bucket_size=16, follow_up_reserve=4),
     )
 
     restored = read_pass1_v3_movie_window_plan(manifest_path)
@@ -81,6 +82,7 @@ def test_movie_manifest_maps_every_non_overlapping_window(tmp_path):
         processing=_processing(),
         plan=plan,
         configuration={"decoder": "d3d11va"},
+        budget=Pass1ImageBudget(image_bucket_size=16, follow_up_reserve=4),
     )
 
     restored = read_pass1_v3_movie_window_plan(manifest_path)
