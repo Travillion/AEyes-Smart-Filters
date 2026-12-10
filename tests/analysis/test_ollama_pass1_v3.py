@@ -53,7 +53,7 @@ def test_user_prompt_embeds_exact_request_manifest_in_attachment_order():
         'INPUT MANIFEST\n{"images":[{"role":"target","frame_id":"F001"},'
         '{"role":"target","frame_id":"F002"},{"role":"target","frame_id":"F003"}]}'
     ) in prompt
-    assert "Return exactly one frame_assessments record for each assessment target" in prompt
+    assert "Return exactly one frame record for every assessment target" in prompt
     assert "Reassess every target from the supplied images" in prompt
 
 
