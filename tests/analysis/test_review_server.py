@@ -19,7 +19,7 @@ from aeyes.analysis.movie_run_manifest import (
     mark_movie_window_completed,
 )
 from aeyes.analysis.review import load_review_decisions, load_review_session
-from aeyes.analysis.review_server import create_review_server
+from aeyes.analysis.review_server import _group_items, create_review_server
 from aeyes.video.timestamps import TimeRange
 
 
@@ -109,7 +109,16 @@ def test_review_server_requires_token(tmp_path):
         assert status == 403
         status, body = _request(server, "/api/session", token="test-secret")
         assert status == 200
-        assert json.loads(body)["items"][0]["id"] == "obs-one"
+        payload = json.loads(body)
+        assert payload["items"][0]["id"] == "obs-one"
+        assert payload["groups"] == [{
+            "id": "obs-one",
+            "category": "nudity",
+            "start_timestamp": "2.5",
+            "end_timestamp": "2.5",
+            "item_ids": ["obs-one"],
+            "item_count": 1,
+        }]
     finally:
         server.shutdown()
         server.server_close()
@@ -200,3 +209,60 @@ def test_review_server_rejects_invalid_category_and_unknown_observation(tmp_path
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+
+def test_review_groups_adjacent_categories_and_rejected_boundaries():
+    def item(identifier, timestamp, category, outcome=None):
+        return {
+            "id": identifier,
+            "timestamp": str(timestamp),
+            "category": category,
+            "decision": {"outcome": outcome} if outcome else None,
+        }
+
+    items = [
+        item("n1", "1.0", "nudity"),
+        item("n2", "2.0", "nudity"),
+        item("g1", "3.0", "gore"),
+        item("n3", "4.0", "nudity"),
+        item("n-rejected", "5.0", "nudity", "reject"),
+        item("n4", "6.0", "nudity"),
+        item("n5", "7.0", "nudity"),
+        item("g2", "8.0", "gore"),
+    ]
+
+    groups = _group_items(items)
+
+    assert [group["item_ids"] for group in groups] == [
+        ["n1", "n2"],
+        ["g1"],
+        ["n3"],
+        ["n4", "n5"],
+        ["g2"],
+    ]
+    assert [group["category"] for group in groups] == [
+        "nudity",
+        "gore",
+        "nudity",
+        "nudity",
+        "gore",
+    ]
+    assert [group["item_count"] for group in groups] == [2, 1, 1, 2, 1]
+    assert all("n-rejected" not in group["item_ids"] for group in groups)
+
+
+def test_review_grouping_preserves_input_order_for_equal_timestamps():
+    items = [
+        {"id": "first", "timestamp": "2.0", "category": "nudity", "decision": None},
+        {"id": "second", "timestamp": "2.0", "category": "gore", "decision": None},
+        {"id": "third", "timestamp": "2.0", "category": "nudity", "decision": None},
+    ]
+
+    groups = _group_items(items)
+
+    assert [group["item_ids"] for group in groups] == [
+        ["first"],
+        ["second"],
+        ["third"],
+    ]
