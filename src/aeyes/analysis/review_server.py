@@ -116,7 +116,6 @@ class _V3EvidenceManager:
                 self._pending.clear()
                 session = self._session
                 self._failed.clear()
-                self._known_item_ids.update(item.observation_id for item in session.items)
             while True:
                 try:
                     self._queue.get_nowait()
