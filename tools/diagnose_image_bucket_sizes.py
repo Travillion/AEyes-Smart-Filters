@@ -3,11 +3,11 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-from itertools import pairwise
 import sys
 import time
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -99,9 +99,7 @@ def nested_spaced(items: tuple, count: int) -> tuple:
     while len(selected) < count:
         ordered = sorted(selected)
         gaps = [
-            (right - left - 1, left, right)
-            for left, right in pairwise(ordered)
-            if right - left > 1
+            (right - left - 1, left, right) for left, right in pairwise(ordered) if right - left > 1
         ]
         if not gaps:
             break
