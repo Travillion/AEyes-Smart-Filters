@@ -538,6 +538,7 @@ def main() -> int:
                 raw_path.write_text(raw_content, encoding="utf-8")
                 record["raw_response_file"] = raw_path.name
                 record["response_characters"] = len(raw_content)
+                record["validation"] = "invalid"
                 for source_key, target_key in (
                     ("total_duration", "total_duration_ms"),
                     ("load_duration", "load_duration_ms"),
