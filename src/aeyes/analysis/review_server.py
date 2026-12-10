@@ -199,6 +199,7 @@ class _V3EvidenceManager:
                 "enabled": True,
                 "total": len(eligible_paths),
                 "ready": ready,
+                "completed": ready,
                 "pending": len(self._pending.keys() & eligible_paths),
                 "building": len(self._building & eligible_paths),
                 "failed": len(self._failed.keys() & eligible_paths),
@@ -285,8 +286,10 @@ class _V3EvidenceManager:
                         except Exception as exc:  # noqa: BLE001
                             with self._lock:
                                 for path, _ in active:
-                                    self._failed[path] = str(exc)
-                            with self._lock:
+                                    if path.is_file():
+                                        self._failed.pop(path, None)
+                                    else:
+                                        self._failed[path] = str(exc)
                                 self._last_error = str(exc)
                             LOGGER.warning(
                                 "Unable to build batch of %s review snapshots: %s",
@@ -582,7 +585,7 @@ async function saveGroup(outcome){
 async function save(outcome){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'PUT',body:JSON.stringify({outcome,note:$('note').value,corrected_category:$('corrected').value||null})});data=await api('/api/session');normalizeSelection();updateSummary();updateHeader();updateCategories();list();detail()}catch(e){alert('Could not save decision: '+e.message)}}
 async function clearDecision(){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'DELETE'});data=await api('/api/session');normalizeSelection();updateSummary();updateHeader();updateCategories();list();detail()}catch(e){alert('Could not clear decision: '+e.message)}}
 function updateSummary(){let kept=data.items.filter(x=>x.decision?.outcome==='keep').length,rejected=data.items.filter(x=>x.decision?.outcome==='reject').length;$('total').textContent=data.item_count+' observations';$('progress').textContent=(kept+rejected)+' reviewed · '+(data.item_count-kept-rejected)+' remaining · '+data.completed_window_count+'/'+data.total_window_count+' windows';updateEvidenceStatus()}
-function updateEvidenceStatus(){let e=data.evidence_management||{enabled:false};document.querySelector('.bulk-actions').hidden=!e.enabled;$('evidenceStatus').hidden=!e.enabled;if(!e.enabled)return;$('buildAll').disabled=false;$('deleteAll').disabled=false;$('showAll').disabled=false;$('hideAll').disabled=false;let worker=e.worker_alive?(e.worker_state||'unknown'):'not running';let batch=e.current_batch?(' · batch '+e.current_batch.completed+'/'+e.current_batch.total):'';let current=e.current_timestamp?(' · current '+time(e.current_timestamp)) : '';let stale=typeof e.last_progress_seconds_ago==='number'?(' · last progress '+e.last_progress_seconds_ago+'s ago'):'';let error=e.last_error?(' · last error: '+e.last_error):'';$('evidenceStatus').textContent=e.ready+'/'+e.total+' needed snapshots ready · '+e.pending+' queued · '+e.building+' building · '+e.failed+' failed · '+e.not_needed+' rejected-only not needed · worker '+worker+batch+current+stale+error}
+function updateEvidenceStatus(){let e=data.evidence_management||{enabled:false};document.querySelector('.bulk-actions').hidden=!e.enabled;$('evidenceStatus').hidden=!e.enabled;if(!e.enabled)return;$('buildAll').disabled=false;$('deleteAll').disabled=false;$('showAll').disabled=false;$('hideAll').disabled=false;let worker=e.worker_alive?(e.worker_state||'unknown'):'not running';let batch=e.current_batch?(' · batch '+e.current_batch.completed+'/'+e.current_batch.total):'';let current=e.current_timestamp?(' · current '+time(e.current_timestamp)) : '';let stale=typeof e.last_progress_seconds_ago==='number'?(' · last progress '+e.last_progress_seconds_ago+'s ago'):'';let error=e.last_error?(' · last error: '+e.last_error):'';$('evidenceStatus').textContent=(e.completed??e.ready)+'/'+e.total+' needed snapshots completed · '+e.pending+' queued · '+e.building+' building · '+e.failed+' failed · '+e.not_needed+' rejected-only not needed · worker '+worker+batch+current+stale+error}
 function updateCategories(){for(let c of [...new Set(data.items.map(x=>x.category).filter(Boolean))]){if(![...$('category').options].some(o=>o.value===c)){let o=document.createElement('option');o.value=c;o.textContent=c;$('category').append(o)}}}
 function updateHeader(){$('movie').textContent=data.movie_path+' · '+data.run_status}
 function init(){updateSummary();updateHeader();updateCategories();normalizeSelection();list();detail();for(let id of ['filter','category','statusfilter'])$(id).onchange=()=>{normalizeSelection();list();detail()};$('buildAll').onclick=buildAllSnapshots;$('deleteAll').onclick=deleteAllSnapshots;$('showAll').onclick=()=>{showAllSnapshots=true;list();detail()};$('hideAll').onclick=()=>{showAllSnapshots=false;list();detail()}}
