@@ -21,14 +21,14 @@ def make_schedule(end: str, rate: SelectionRate) -> SelectionSchedule:
 def test_default_image_budget_reserves_follow_up_within_total_bucket():
     budget = Pass1ImageBudget()
 
-    assert budget.image_bucket_size == 16
+    assert budget.image_bucket_size == 20
     assert budget.follow_up_reserve == 4
-    assert budget.initial_assessment_capacity == 12
+    assert budget.initial_assessment_capacity == 16
     assert budget.to_dict() == {
         "policy_version": 2,
-        "image_bucket_size": 16,
+        "image_bucket_size": 20,
         "follow_up_reserve": 4,
-        "initial_assessment_capacity": 12,
+        "initial_assessment_capacity": 16,
     }
 
 
