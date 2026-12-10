@@ -213,7 +213,6 @@ def test_review_server_rejects_invalid_category_and_unknown_observation(tmp_path
         thread.join()
 
 
-
 def test_review_groups_adjacent_categories_and_rejected_boundaries():
     def item(identifier, timestamp, category, outcome=None):
         return {
