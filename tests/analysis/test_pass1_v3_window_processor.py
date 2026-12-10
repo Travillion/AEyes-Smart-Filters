@@ -9,7 +9,10 @@ from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
 from aeyes.analysis.pass1_manifest_v3 import build_pass1_input_manifest
 from aeyes.analysis.pass1_v3_window_processor import Pass1V3WindowProcessor
 from aeyes.analysis.selection_planner import SelectionRate, SelectionSchedule
-from aeyes.analysis.window_budget import derive_pass1_window_plan
+from aeyes.analysis.window_budget import (
+    Pass1ImageBudget,
+    derive_non_overlapping_pass1_window_plan,
+)
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
 from aeyes.video.timestamps import TimeRange
@@ -85,7 +88,7 @@ def test_window_processor_decodes_only_one_window_and_persists_v3_artifact(tmp_p
         time_range=TimeRange(Decimal(0), Decimal(30)),
         rate=SelectionRate(frames=1, seconds=1),
     )
-    plan = derive_pass1_window_plan(schedule)
+    plan = derive_non_overlapping_pass1_window_plan(schedule)
     analyzer = FakeV3Analyzer()
     loader_calls = []
     processor = Pass1V3WindowProcessor(
@@ -108,13 +111,13 @@ def test_window_processor_decodes_only_one_window_and_persists_v3_artifact(tmp_p
     assert len(loader_calls[0][1].targets) == 12
     assert len(analyzer.calls) == 1
     assert len(analyzer.calls[0][0].frames) == 12
-    assert len(result.artifact.frame_assessments) == 10
-    assert result.artifact.submitted_frames[-1]["role"] == "context"
+    assert len(result.artifact.frame_assessments) == 12
+    assert result.artifact.submitted_frames[-1]["role"] == "target"
 
 
 def test_window_processor_skips_primary_region_without_scheduled_targets(tmp_path):
     schedule = SelectionSchedule(
-        time_range=TimeRange(Decimal(0), Decimal(118)),
+        time_range=TimeRange(Decimal(0), Decimal(121)),
         rate=SelectionRate(frames=1, seconds=10),
     )
     plan = derive_pass1_window_plan(schedule)
@@ -129,6 +132,7 @@ def test_window_processor_skips_primary_region_without_scheduled_targets(tmp_pat
         movie=_movie(),
         processing=_processing(),
         run_id="empty-window-test",
+        budget=Pass1ImageBudget(),
         output_directory=tmp_path / "artifacts",
         decoder="software",
         frame_loader=_frame_loader(loader_calls),
