@@ -317,7 +317,7 @@ def restore_pass1_window_plan(value: dict[str, Any]) -> SelectionWindowPlan:
 class Pass1ImageBudget:
     """Total per-window image allowance, including optional follow-up images."""
 
-    image_bucket_size: int = 16
+    image_bucket_size: int = 20
     follow_up_reserve: int = 4
 
     def __post_init__(self) -> None:
