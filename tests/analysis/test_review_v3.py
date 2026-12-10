@@ -396,14 +396,17 @@ def test_v3_bulk_delete_removes_only_unique_evidence_cache_files(tmp_path, monke
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"cached image")
 
-    # Reject every finding, then keep one category sharing a frame with another.
-    for item in session.items:
-        save_review_decision(session, item.observation_id, "reject")
+    # Reject findings except one kept shared frame and one unreviewed frame.
     first_timestamp = session.items[0].timestamp
     shared_frame_items = [item for item in session.items if item.timestamp == first_timestamp]
     retained_item = shared_frame_items[0]
+    pending_item = next(item for item in session.items if item.timestamp != first_timestamp)
+    for item in session.items:
+        if item not in (retained_item, pending_item):
+            save_review_decision(session, item.observation_id, "reject")
     save_review_decision(session, retained_item.observation_id, "keep")
     retained_path = retained_item.evidence_path
+    pending_path = pending_item.evidence_path
 
     manifest_path = session.run_directory / "run-manifest.json"
     manifest_before = manifest_path.read_bytes()
@@ -423,12 +426,14 @@ def test_v3_bulk_delete_removes_only_unique_evidence_cache_files(tmp_path, monke
         )
         assert status == 200
         result = json.loads(body)
-        expected_deleted = unique_paths - {retained_path}
+        expected_deleted = unique_paths - {retained_path, pending_path}
         assert result["deleted"] == len(expected_deleted)
-        assert result["preserved"] == 1
+        assert result["preserved"] == 2
         assert all(not path.exists() for path in expected_deleted)
         assert retained_path.is_file()
+        assert pending_path.is_file()
         assert retained_item.observation_id not in result["deleted_observation_ids"]
+        assert pending_item.observation_id not in result["deleted_observation_ids"]
         assert manifest_path.read_bytes() == manifest_before
         assert (session.run_directory / "review" / "decisions.json").read_bytes() == decisions_before
         assert all(path.is_file() for path in artifact_paths)
