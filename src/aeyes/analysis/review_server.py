@@ -7,6 +7,7 @@ import mimetypes
 import queue
 import secrets
 import threading
+import time
 import webbrowser
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -52,6 +53,11 @@ class _V3EvidenceManager:
         self._pending = {}
         self._building = set()
         self._failed = {}
+        self._worker_state = "starting"
+        self._current_batch = None
+        self._current_timestamp = None
+        self._last_progress_at = time.monotonic()
+        self._last_error = None
         self._thread = threading.Thread(target=self._worker, daemon=True)
         self._thread.start()
         self.update_session(session)
@@ -197,6 +203,12 @@ class _V3EvidenceManager:
                 "building": len(self._building & eligible_paths),
                 "failed": len(self._failed.keys() & eligible_paths),
                 "not_needed": len(all_paths - eligible_paths),
+                "worker_alive": self._thread.is_alive(),
+                "worker_state": self._worker_state,
+                "current_batch": self._current_batch,
+                "current_timestamp": self._current_timestamp,
+                "last_progress_seconds_ago": round(time.monotonic() - self._last_progress_at, 1),
+                "last_error": self._last_error,
             }
 
     def _worker(self):
@@ -207,10 +219,15 @@ class _V3EvidenceManager:
                 return
             tasks = [first_task]
             try:
+                with self._lock:
+                    self._worker_state = "waiting"
+                    self._last_progress_at = time.monotonic()
                 with self._work_lock:
                     with self._lock:
                         if first_task[0] != self._generation:
                             self._pending.pop(first_task[1], None)
+                            self._worker_state = "idle"
+                            self._current_batch = None
                             continue
                         while len(tasks) < EVIDENCE_BATCH_SIZE:
                             try:
@@ -236,16 +253,41 @@ class _V3EvidenceManager:
                             active.append((path, observation_id))
 
                     if active:
+                        active_items = {
+                            item.observation_id: item for item in session.items
+                        }
+                        batch_total = len(
+                            {
+                                active_items[observation_id].timestamp
+                                for _, observation_id in active
+                            }
+                        )
+                        with self._lock:
+                            self._worker_state = "building"
+                            self._current_batch = {"completed": 0, "total": batch_total}
+                            self._current_timestamp = None
+                            self._last_progress_at = time.monotonic()
+                            self._last_error = None
+
+                        def report_progress(timestamp, completed, total):
+                            with self._lock:
+                                self._current_timestamp = format(timestamp, "f")
+                                self._current_batch = {"completed": completed, "total": total}
+                                self._last_progress_at = time.monotonic()
+
                         try:
                             rebuild_review_evidence_v3_batch(
                                 session,
                                 tuple(observation_id for _, observation_id in active),
+                                progress_callback=report_progress,
                             )
                         # Keep the worker alive for unexpected third-party decoder errors.
                         except Exception as exc:  # noqa: BLE001
                             with self._lock:
                                 for path, _ in active:
                                     self._failed[path] = str(exc)
+                            with self._lock:
+                                self._last_error = str(exc)
                             LOGGER.warning(
                                 "Unable to build batch of %s review snapshots: %s",
                                 len(active),
@@ -259,6 +301,10 @@ class _V3EvidenceManager:
                             with self._lock:
                                 for path, _ in active:
                                     self._building.discard(path)
+                                self._worker_state = "idle"
+                                self._current_batch = None
+                                self._current_timestamp = None
+                                self._last_progress_at = time.monotonic()
             finally:
                 for _ in tasks:
                     self._queue.task_done()
@@ -536,7 +582,7 @@ async function saveGroup(outcome){
 async function save(outcome){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'PUT',body:JSON.stringify({outcome,note:$('note').value,corrected_category:$('corrected').value||null})});data=await api('/api/session');normalizeSelection();updateSummary();updateHeader();updateCategories();list();detail()}catch(e){alert('Could not save decision: '+e.message)}}
 async function clearDecision(){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'DELETE'});data=await api('/api/session');normalizeSelection();updateSummary();updateHeader();updateCategories();list();detail()}catch(e){alert('Could not clear decision: '+e.message)}}
 function updateSummary(){let kept=data.items.filter(x=>x.decision?.outcome==='keep').length,rejected=data.items.filter(x=>x.decision?.outcome==='reject').length;$('total').textContent=data.item_count+' observations';$('progress').textContent=(kept+rejected)+' reviewed · '+(data.item_count-kept-rejected)+' remaining · '+data.completed_window_count+'/'+data.total_window_count+' windows';updateEvidenceStatus()}
-function updateEvidenceStatus(){let e=data.evidence_management||{enabled:false};document.querySelector('.bulk-actions').hidden=!e.enabled;$('evidenceStatus').hidden=!e.enabled;if(!e.enabled)return;$('buildAll').disabled=false;$('deleteAll').disabled=false;$('showAll').disabled=false;$('hideAll').disabled=false;$('evidenceStatus').textContent=e.ready+'/'+e.total+' needed snapshots ready · '+e.pending+' queued · '+e.building+' building · '+e.failed+' failed · '+e.not_needed+' rejected-only not needed'}
+function updateEvidenceStatus(){let e=data.evidence_management||{enabled:false};document.querySelector('.bulk-actions').hidden=!e.enabled;$('evidenceStatus').hidden=!e.enabled;if(!e.enabled)return;$('buildAll').disabled=false;$('deleteAll').disabled=false;$('showAll').disabled=false;$('hideAll').disabled=false;let worker=e.worker_alive?(e.worker_state||'unknown'):'not running';let batch=e.current_batch?(' · batch '+e.current_batch.completed+'/'+e.current_batch.total):'';let current=e.current_timestamp?(' · current '+time(e.current_timestamp)) : '';let stale=typeof e.last_progress_seconds_ago==='number'?(' · last progress '+e.last_progress_seconds_ago+'s ago'):'';let error=e.last_error?(' · last error: '+e.last_error):'';$('evidenceStatus').textContent=e.ready+'/'+e.total+' needed snapshots ready · '+e.pending+' queued · '+e.building+' building · '+e.failed+' failed · '+e.not_needed+' rejected-only not needed · worker '+worker+batch+current+stale+error}
 function updateCategories(){for(let c of [...new Set(data.items.map(x=>x.category).filter(Boolean))]){if(![...$('category').options].some(o=>o.value===c)){let o=document.createElement('option');o.value=c;o.textContent=c;$('category').append(o)}}}
 function updateHeader(){$('movie').textContent=data.movie_path+' · '+data.run_status}
 function init(){updateSummary();updateHeader();updateCategories();normalizeSelection();list();detail();for(let id of ['filter','category','statusfilter'])$(id).onchange=()=>{normalizeSelection();list();detail()};$('buildAll').onclick=buildAllSnapshots;$('deleteAll').onclick=deleteAllSnapshots;$('showAll').onclick=()=>{showAllSnapshots=true;list();detail()};$('hideAll').onclick=()=>{showAllSnapshots=false;list();detail()}}
