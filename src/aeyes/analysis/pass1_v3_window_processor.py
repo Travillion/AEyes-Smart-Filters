@@ -192,11 +192,11 @@ class Pass1V3WindowProcessor:
             analysis_window,
             primary_region_end=planned_window.analysis_range.end,
         )
-        if len(analyzer_result.manifest.frames) > self.budget.initial_image_budget:
+        if len(analyzer_result.manifest.frames) > self.budget.initial_assessment_capacity:
             raise ValueError(
                 "Analyzer request exceeds the initial image budget: "
                 f"{len(analyzer_result.manifest.frames)} > "
-                f"{self.budget.initial_image_budget}."
+                f"{self.budget.initial_assessment_capacity}."
             )
         evidence = parse_pass1_v3_analyzer_result(analyzer_result)
         artifact = build_pass1_v3_window_artifact(

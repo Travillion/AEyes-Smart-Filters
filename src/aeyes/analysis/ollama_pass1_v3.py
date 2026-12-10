@@ -24,6 +24,7 @@ from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
 
 DEFAULT_PASS1_V3_MAX_IMAGES = 12
+PASS1_V3_MAX_IMAGES = DEFAULT_PASS1_V3_MAX_IMAGES
 
 
 @dataclass(frozen=True)

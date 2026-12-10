@@ -109,9 +109,8 @@ def build_pass1_input_manifest(
 ) -> Pass1InputManifest:
     """Build a request-local target/context manifest from a sampled window.
 
-    Frames before primary_region_end are targets owned by this window. Frames
-    at or after the boundary are successor-owned context. IDs are assigned to
-    target attachments in order and are meaningful only within this manifest.
+    Every attached image is an assessment target. The boundary argument must
+    equal the window end so no attached image is context-only.
     """
     if (
         not isinstance(primary_region_end, Decimal)
