@@ -350,6 +350,7 @@ def main() -> int:
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--ollama-url", default=DEFAULT_OLLAMA_URL)
     parser.add_argument("--timeout", type=float, default=900)
+    parser.add_argument("--num-ctx", type=positive_int, default=16384, help="Ollama context size (default: 16384).")
     parser.add_argument("--repeats", type=positive_int, default=1)
     parser.add_argument("--output", type=Path, help="Output directory.")
     args = parser.parse_args()
@@ -373,6 +374,7 @@ def main() -> int:
     print("AEyes Pass 1 v3 — resource diagnostic")
     print(f"Media: {media}")
     print(f"Model: {args.model}")
+    print(f"Ollama context: {args.num_ctx} tokens")
     print(f"Requested range: [{time_range.start}, {time_range.end}) seconds")
     print(f"Selection rate: {args.selection_rate} ({float(args.selection_rate.frames_per_second):.3f} fps)")
     print("Decoder: software; explicit timestamps; non-overlapping windows")
@@ -396,6 +398,7 @@ def main() -> int:
         "created_at": datetime.now(UTC).isoformat(),
         "media": str(media),
         "model": args.model,
+        "num_ctx": args.num_ctx,
         "requested_range": {"start_seconds": str(time_range.start), "end_seconds": str(time_range.end)},
         "selection_rate": args.selection_rate.to_dict(),
         "selection_rate_label": str(args.selection_rate),
