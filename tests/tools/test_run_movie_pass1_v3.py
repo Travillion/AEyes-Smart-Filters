@@ -369,6 +369,6 @@ def test_resume_of_completed_run_is_successful_noop(
     captured = capsys.readouterr().out
     assert exit_code == 0
     assert "already complete" in captured
-    assert "Analysis window: 12s" in captured
+    assert "Analysis window: 16s" in captured
     assert "Overlap: 0s (non-overlapping windows)" in captured
     assert '"windows_processed_this_invocation": 0' in captured
