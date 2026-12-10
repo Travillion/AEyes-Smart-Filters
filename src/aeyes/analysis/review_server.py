@@ -4,6 +4,7 @@ import argparse
 import json
 import logging
 import mimetypes
+import queue
 import secrets
 import threading
 import webbrowser
@@ -34,7 +35,175 @@ def _default(value):
     raise TypeError(type(value).__name__)
 
 
-def _payload(session, decisions):
+
+class _V3EvidenceManager:
+    """Build and manage the v3 review evidence cache without changing Pass 1 artifacts."""
+
+    def __init__(self, session):
+        self._session = session
+        self._lock = threading.RLock()
+        self._work_lock = threading.Lock()
+        self._queue = queue.Queue()
+        self._generation = 0
+        self._pending = {}
+        self._building = set()
+        self._failed = {}
+        self._known_item_ids = set()
+        self._thread = threading.Thread(target=self._worker, daemon=True)
+        self._thread.start()
+        self.update_session(session)
+
+    @staticmethod
+    def _path(item):
+        return item.evidence_path.resolve()
+
+    def update_session(self, session):
+        with self._lock:
+            self._session = session
+            new_items = [
+                item for item in session.items
+                if item.observation_id not in self._known_item_ids
+            ]
+            self._known_item_ids.update(item.observation_id for item in new_items)
+            generation = self._generation
+        self._enqueue(new_items, generation=generation, retry_failed=False)
+
+    def _enqueue(self, items, *, generation, retry_failed):
+        queued = 0
+        with self._lock:
+            for item in items:
+                path = self._path(item)
+                if path.is_file() or path in self._pending or path in self._building:
+                    continue
+                if path in self._failed and not retry_failed:
+                    continue
+                if retry_failed:
+                    self._failed.pop(path, None)
+                self._pending[path] = item.observation_id
+                self._queue.put((generation, path, item.observation_id))
+                queued += 1
+        return queued
+
+    def build_all(self):
+        with self._lock:
+            session = self._session
+            generation = self._generation
+        return self._enqueue(
+            session.items,
+            generation=generation,
+            retry_failed=True,
+        )
+
+    def delete_all(self):
+        # Serialize deletion with an in-flight extraction. Generation invalidates queued work.
+        with self._work_lock:
+            with self._lock:
+                self._generation += 1
+                self._pending.clear()
+                session = self._session
+                self._failed.clear()
+                self._known_item_ids.update(item.observation_id for item in session.items)
+                referenced = {self._path(item) for item in session.items}
+            while True:
+                try:
+                    self._queue.get_nowait()
+                    self._queue.task_done()
+                except queue.Empty:
+                    break
+            evidence_root = (session.run_directory / "review" / "evidence").resolve()
+            deleted = 0
+            for path in referenced:
+                if path.parent != evidence_root or path.suffix.lower() != ".png":
+                    continue
+                try:
+                    path.unlink(missing_ok=True)
+                    deleted += 1
+                except OSError:
+                    LOGGER.exception("Unable to delete review evidence snapshot %s", path)
+                    raise
+            return deleted
+
+    def rebuild(self, observation_id):
+        with self._work_lock:
+            with self._lock:
+                session = self._session
+            path = rebuild_review_evidence(session, observation_id)
+            with self._lock:
+                self._failed.pop(path.resolve(), None)
+                self._pending.pop(path.resolve(), None)
+            return path
+
+    def status(self):
+        with self._lock:
+            session = self._session
+            paths = {self._path(item) for item in session.items}
+            ready = sum(path.is_file() for path in paths)
+            return {
+                "enabled": True,
+                "total": len(paths),
+                "ready": ready,
+                "pending": len(self._pending),
+                "building": len(self._building),
+                "failed": len(self._failed),
+            }
+
+    def _worker(self):
+        while True:
+            task = self._queue.get()
+            if task is None:
+                self._queue.task_done()
+                return
+            generation, path, observation_id = task
+            try:
+                with self._work_lock:
+                    with self._lock:
+                        if generation != self._generation:
+                            self._pending.pop(path, None)
+                            continue
+                        self._pending.pop(path, None)
+                        if path.is_file():
+                            self._failed.pop(path, None)
+                            continue
+                        self._building.add(path)
+                        session = self._session
+                    try:
+                        rebuild_review_evidence(session, observation_id)
+                    except Exception as exc:
+                        with self._lock:
+                            self._failed[path] = str(exc)
+                        LOGGER.warning("Unable to build review evidence %s: %s", path, exc)
+                    else:
+                        with self._lock:
+                            self._failed.pop(path, None)
+                    finally:
+                        with self._lock:
+                            self._building.discard(path)
+            finally:
+                self._queue.task_done()
+
+    def close(self):
+        self._queue.put(None)
+
+
+def _payload(session, decisions, evidence_manager=None):
+    shared_categories = {}
+    if hasattr(session, "completed_window_indices"):
+        by_path = {}
+        for candidate in session.items:
+            if candidate.evidence_path is not None:
+                by_path.setdefault(candidate.evidence_path.resolve(), []).append(candidate)
+        for candidates in by_path.values():
+            active = {
+                candidate.category
+                for candidate in candidates
+                if decisions.get(candidate.observation_id) is None
+                or decisions[candidate.observation_id].outcome != ReviewOutcome.REJECT
+            }
+            for candidate in candidates:
+                shared_categories[candidate.observation_id] = sorted(
+                    active - {candidate.category}
+                )
+
     items = []
     for item in session.items:
         is_v3 = getattr(item, "frame_metadata", None) is not None
@@ -60,6 +229,7 @@ def _payload(session, decisions):
                 "artifact_path": item.artifact_path,
                 "has_evidence": bool(item.evidence_path and item.evidence_path.is_file()),
                 "can_rebuild_evidence": item.evidence_path is not None,
+                "shared_categories": shared_categories.get(item.observation_id, []),
                 "decision": (
                     {
                         "outcome": decision.outcome.value,
@@ -82,6 +252,11 @@ def _payload(session, decisions):
         "item_count": len(items),
         "completed_window_count": getattr(session, "completed_window_count", 0),
         "total_window_count": getattr(session, "total_window_count", 0),
+        "evidence_management": (
+            evidence_manager.status()
+            if evidence_manager is not None
+            else {"enabled": False}
+        ),
         "items": items,
     }
 
@@ -152,6 +327,11 @@ def create_review_server(session, *, token=None):
     initial_stat = manifest_path.stat()
     manifest_signature = (initial_stat.st_mtime_ns, initial_stat.st_size)
     refresh_lock = threading.RLock()
+    evidence_manager = (
+        _V3EvidenceManager(session)
+        if hasattr(session, "completed_window_indices")
+        else None
+    )
 
     def refresh_session():
         nonlocal manifest_signature
@@ -164,6 +344,8 @@ def create_review_server(session, *, token=None):
                     previous_session=session_state["value"],
                 )
                 session_state["value"] = latest
+                if evidence_manager is not None:
+                    evidence_manager.update_session(latest)
                 known.clear()
                 known.update({item.observation_id: item for item in latest.items})
                 manifest_signature = signature
@@ -221,7 +403,7 @@ def create_review_server(session, *, token=None):
                     active_session = refresh_session()
                     self.send_json(
                         200,
-                        _payload(active_session, load_review_decisions(active_session)),
+                        _payload(active_session, load_review_decisions(active_session), evidence_manager),
                     )
                 except (ReviewDataError, OSError) as exc:
                     self.send_json(409, {"error": str(exc)})
@@ -252,21 +434,41 @@ def create_review_server(session, *, token=None):
         def do_POST(self):
             if not self.authorized():
                 return
-            prefix = "/api/evidence/"
             path = urlparse(self.path).path
-            suffix = "/rebuild"
-            if not path.startswith(prefix) or not path.endswith(suffix):
-                self.send_json(404, {"error": "Not found."})
-                return
-            observation_id = unquote(path.removeprefix(prefix).removesuffix(suffix))
             try:
-                rebuilt = rebuild_review_evidence(refresh_session(), observation_id)
+                if path == "/api/evidence/build-all":
+                    if evidence_manager is None:
+                        self.send_json(409, {"error": "Bulk evidence management is available for Pass 1 v3 runs."})
+                        return
+                    refresh_session()
+                    queued = evidence_manager.build_all()
+                    self.send_json(202, {"queued": queued, "evidence_management": evidence_manager.status()})
+                    return
+                if path == "/api/evidence/delete-all":
+                    if evidence_manager is None:
+                        self.send_json(409, {"error": "Bulk evidence management is available for Pass 1 v3 runs."})
+                        return
+                    refresh_session()
+                    deleted = evidence_manager.delete_all()
+                    self.send_json(200, {"deleted": deleted, "evidence_management": evidence_manager.status()})
+                    return
+                prefix = "/api/evidence/"
+                suffix = "/rebuild"
+                if not path.startswith(prefix) or not path.endswith(suffix):
+                    self.send_json(404, {"error": "Not found."})
+                    return
+                observation_id = unquote(path.removeprefix(prefix).removesuffix(suffix))
+                rebuilt = (
+                    evidence_manager.rebuild(observation_id)
+                    if evidence_manager is not None
+                    else rebuild_review_evidence(refresh_session(), observation_id)
+                )
                 self.send_json(200, {"rebuilt": True, "filename": rebuilt.name})
             except ReviewDataError as exc:
                 self.send_json(409, {"error": str(exc)})
             except OSError as exc:
-                LOGGER.exception("Unable to rebuild review evidence")
-                self.send_json(500, {"error": f"Unable to rebuild snapshot: {exc}"})
+                LOGGER.exception("Unable to update review evidence")
+                self.send_json(500, {"error": f"Unable to update snapshot: {exc}"})
 
         def do_PUT(self):
             if not self.authorized():
@@ -330,6 +532,7 @@ def create_review_server(session, *, token=None):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
     server.review_token = access_token
+    server.evidence_manager = evidence_manager
     return server
 
 
