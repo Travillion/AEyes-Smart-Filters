@@ -61,7 +61,10 @@ def test_v3_nudity_prompt_preserves_anatomical_exclusions():
     assert "visible male nipples" in PASS1_V3_SYSTEM_PROMPT
     assert "even when the chest is otherwise bare" in PASS1_V3_SYSTEM_PROMPT
     assert "An exposed abdomen, stomach, or midriff is not nudity" in PASS1_V3_SYSTEM_PROMPT
-    assert "Female nipples or areolas visibly discernible through a sheer covering" in PASS1_V3_SYSTEM_PROMPT
+    assert (
+        "Female nipples or areolas visibly discernible through a sheer covering"
+        in PASS1_V3_SYSTEM_PROMPT
+    )
     assert "Pubic hair visibly discernible through a sheer covering" in PASS1_V3_SYSTEM_PROMPT
     assert "nipples/areolas, and pubic hair" not in PASS1_V3_SYSTEM_PROMPT
 
