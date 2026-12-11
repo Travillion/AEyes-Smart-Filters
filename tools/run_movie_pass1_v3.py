@@ -84,6 +84,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ollama-url", default=DEFAULT_OLLAMA_URL)
     parser.add_argument("--timeout", type=float, default=900)
     parser.add_argument(
+        "--max-consecutive-unresolved",
+        type=int,
+        default=3,
+        help="Stop after this many consecutive windows exhaust all model attempts (default: 3).",
+    )
+    parser.add_argument(
+        "--max-total-unresolved",
+        type=int,
+        default=10,
+        help="Stop after this many windows exhaust all model attempts in one session (default: 10).",
+    )
+    parser.add_argument(
         "--selection-rate",
         type=_selection_rate,
         help="Target selection frequency as frames:seconds (new-run default: 1:1).",
@@ -437,6 +449,8 @@ def main(argv: list[str] | None = None) -> int:
             configuration=configuration,
             resume=args.resume,
             progress_callback=_report_progress,
+            max_consecutive_unresolved=args.max_consecutive_unresolved,
+            max_total_unresolved=args.max_total_unresolved,
         )
         manifest = read_movie_run_manifest(result.manifest_path)
         summary = {
@@ -456,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
         }
         print(json.dumps(summary, indent=2))
         print(f"Run manifest: {result.manifest_path}")
-        return 0
+        return 1 if manifest["status"] == "failed" else 0
     except Exception as exc:  # noqa: BLE001 - CLI boundary reports operational failures cleanly.
         print(f"Pass 1 v3 failed: {type(exc).__name__}: {exc}")
         failure_output = output
