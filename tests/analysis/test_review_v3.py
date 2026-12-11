@@ -658,9 +658,7 @@ def test_v3_group_delete_preserves_snapshots_shared_outside_group(tmp_path, monk
     selected = next(item for item in same_frame if item.category == "nudity")
     shared_path = selected.evidence_path
     group_ids = [
-        item.observation_id
-        for item in session.items
-        if item.category == selected.category
+        item.observation_id for item in session.items if item.category == selected.category
     ]
     group_paths = {item.evidence_path for item in session.items if item.observation_id in group_ids}
     assert any(
