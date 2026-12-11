@@ -193,7 +193,6 @@ def test_window_processor_persists_raw_attempt_when_contract_validation_fails(tm
     assert raw_response["frame_assessments"][-1]["unexpected"] == "extra field"
 
 
-
 def test_window_processor_retries_primary_then_uses_fallback_and_records_model(tmp_path):
     class InvalidPrimary(FakeV3Analyzer):
         model = "gemma4:12b"
