@@ -767,6 +767,7 @@ def _successful_attempt_model_id(
     *,
     run_id: str,
     window_index: int,
+    attempt_number: int,
     expected_processing: dict[str, Any],
 ) -> str:
     """Return the model recorded by the single validated attempt for this artifact.
@@ -807,6 +808,10 @@ def _successful_attempt_model_id(
                 successful_records.append(record)
 
     if not successful_records:
+        if attempt_number != 1:
+            raise ValueError(
+                f"Movie window {window_index} has no retained provenance for attempt {attempt_number}."
+            )
         return expected_processing["model_id"]
     if len(successful_records) != 1:
         raise ValueError(
@@ -814,6 +819,10 @@ def _successful_attempt_model_id(
         )
 
     successful = successful_records[0]
+    if successful.get("attempt") != attempt_number:
+        raise ValueError(
+            f"Movie window {window_index} successful attempt number does not match artifact."
+        )
     attempt_processing = successful.get("processing")
     if not isinstance(attempt_processing, dict):
         raise TypeError(
@@ -894,6 +903,7 @@ def _validate_manifest_window_artifact(
         artifact_path,
         run_id=manifest["run_id"],
         window_index=window["index"],
+        attempt_number=getattr(artifact, "attempt_number", 1),
         expected_processing=expected_processing,
     )
     if (
