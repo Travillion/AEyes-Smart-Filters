@@ -107,12 +107,12 @@ def _write_attempt_record(
             "error": validation_error,
         },
     }
-    serialized = json.dumps(record, indent=2, ensure_ascii=False, allow_nan=False) + "\\n"
+    serialized = json.dumps(record, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".tmp", dir=attempts_dir
     )
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\\n") as stream:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(serialized)
             stream.flush()
             os.fsync(stream.fileno())
