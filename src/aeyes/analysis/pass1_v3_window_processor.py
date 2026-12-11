@@ -275,7 +275,7 @@ class Pass1V3WindowProcessor:
             attempts_directory.glob(f"window-{artifact_index:06d}-attempt-*.json")
         ) if attempts_directory.is_dir() else ()
         attempt_number = len(existing_attempts) + 1
-        attempt_path = _write_attempt_record(
+        _write_attempt_record(
             self.output_directory,
             run_id=self.run_id,
             processing=self.processing,
@@ -296,6 +296,7 @@ class Pass1V3WindowProcessor:
             _write_attempt_record(
                 self.output_directory,
                 run_id=self.run_id,
+                processing=self.processing,
                 window=analysis_window,
                 analyzer_result=analyzer_result,
                 attempt_number=attempt_number,
@@ -310,6 +311,7 @@ class Pass1V3WindowProcessor:
         _write_attempt_record(
             self.output_directory,
             run_id=self.run_id,
+            processing=self.processing,
             window=analysis_window,
             analyzer_result=analyzer_result,
             attempt_number=attempt_number,
