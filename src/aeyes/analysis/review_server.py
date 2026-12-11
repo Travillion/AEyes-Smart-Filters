@@ -546,7 +546,6 @@ if(group){
  root.append(overview);if(selectedRow)scrollTarget={overview,row:selectedRow,heading};
 }
 let g=document.createElement('div');g.className='grid';g.append(field('Model explanation',x.reason,true),field('Model',x.model_id),field('Confidence',x.confidence??'Not supplied'),field('Source window','Window '+x.window_index+' · '+x.window_start+'s–'+x.window_end+'s'),field('Source frame',x.request_round===null?x.frame_index:x.frame_index+' · request round '+x.request_round),field('Artifact',x.artifact_path,true));root.append(g);
-let scrollTarget=null;
 let box=document.createElement('div');box.className='review';let title=document.createElement('h3');title.textContent='Human review';box.append(title);
 if(group&&!group.rejected_only){
  let pending=groupItems(group).filter(frame=>!frame.decision).length;
