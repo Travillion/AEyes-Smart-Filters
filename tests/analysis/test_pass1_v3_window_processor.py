@@ -3,7 +3,6 @@ from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
-import pytest
 
 from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
 from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
