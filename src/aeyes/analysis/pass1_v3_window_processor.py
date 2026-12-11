@@ -149,6 +149,7 @@ class Pass1V3WindowProcessor:
         *,
         media_path: str | Path,
         analyzer: Pass1V3Analyzer,
+        fallback_analyzer: Pass1V3Analyzer | None = None,
         movie: MovieIdentity,
         processing: ProcessingMetadata,
         run_id: str,
@@ -169,6 +170,7 @@ class Pass1V3WindowProcessor:
             raise TypeError("budget must be a Pass1ImageBudget.")
         self.media_path = Path(media_path).expanduser().resolve()
         self.analyzer = analyzer
+        self.fallback_analyzer = fallback_analyzer
         self.movie = movie
         self.processing = processing
         self.run_id = run_id
@@ -266,58 +268,95 @@ class Pass1V3WindowProcessor:
                 "decoded source frames fall inside its ownership boundary."
             )
 
-        analyzer_result = self.analyzer.analyze(
-            analysis_window,
-            primary_region_end=planned_window.analysis_range.end,
-        )
         attempts_directory = self.output_directory / "attempts"
         existing_attempts = tuple(
             attempts_directory.glob(f"window-{artifact_index:06d}-attempt-*.json")
         ) if attempts_directory.is_dir() else ()
-        attempt_number = len(existing_attempts) + 1
-        attempt_path = _write_attempt_record(
-            self.output_directory,
-            run_id=self.run_id,
-            processing=self.processing,
-            window=analysis_window,
-            analyzer_result=analyzer_result,
-            attempt_number=attempt_number,
-            validation_status="received",
-        )
-        try:
-            if len(analyzer_result.manifest.frames) > self.budget.initial_assessment_capacity:
-                raise ValueError(
-                    "Analyzer request exceeds the initial image budget: "
-                    f"{len(analyzer_result.manifest.frames)} > "
-                    f"{self.budget.initial_assessment_capacity}."
-                )
-            evidence = parse_pass1_v3_analyzer_result(analyzer_result)
-        except BaseException as exc:
-            _write_attempt_record(
+        attempt_number = max(
+            (
+                int(path.stem.rsplit("-attempt-", 1)[1])
+                for path in existing_attempts
+                if path.stem.rsplit("-attempt-", 1)[-1].isdigit()
+            ),
+            default=0,
+        ) + 1
+
+        # A strict contract failure gets one fresh request to the primary model,
+        # then one fresh request to the explicitly configured fallback model.
+        # Exceptions raised by analyze() are operational failures and propagate.
+        analyzers = [self.analyzer, self.analyzer]
+        if self.fallback_analyzer is not None:
+            analyzers.append(self.fallback_analyzer)
+        evidence = None
+        analyzer_result = None
+        last_validation_error = None
+        for attempt_analyzer in analyzers:
+            analyzer_result = attempt_analyzer.analyze(
+                analysis_window,
+                primary_region_end=planned_window.analysis_range.end,
+            )
+            attempt_processing = replace(
+                self.processing,
+                model_id=getattr(attempt_analyzer, "model", self.processing.model_id),
+            )
+            attempt_path = _write_attempt_record(
                 self.output_directory,
                 run_id=self.run_id,
-                processing=self.processing,
+                processing=attempt_processing,
                 window=analysis_window,
                 analyzer_result=analyzer_result,
                 attempt_number=attempt_number,
-                validation_status="failed",
-                validation_error={
-                    "type": type(exc).__name__,
-                    "message": str(exc),
-                    "error_class": str(getattr(exc, "error_class", "")),
-                },
+                validation_status="received",
             )
-            exc.args = (f"{exc} Attempt log: {attempt_path}",)
-            raise
-        _write_attempt_record(
-            self.output_directory,
-            run_id=self.run_id,
-            processing=self.processing,
-            window=analysis_window,
-            analyzer_result=analyzer_result,
-            attempt_number=attempt_number,
-            validation_status="passed",
-        )
+            try:
+                if len(analyzer_result.manifest.frames) > self.budget.initial_assessment_capacity:
+                    raise ValueError(
+                        "Analyzer request exceeds the initial image budget: "
+                        f"{len(analyzer_result.manifest.frames)} > "
+                        f"{self.budget.initial_assessment_capacity}."
+                    )
+                evidence = parse_pass1_v3_analyzer_result(analyzer_result)
+            except Exception as exc:
+                last_validation_error = exc
+                _write_attempt_record(
+                    self.output_directory,
+                    run_id=self.run_id,
+                    processing=attempt_processing,
+                    window=analysis_window,
+                    analyzer_result=analyzer_result,
+                    attempt_number=attempt_number,
+                    validation_status="failed",
+                    validation_error={
+                        "type": type(exc).__name__,
+                        "message": str(exc),
+                        "error_class": str(getattr(exc, "error_class", "")),
+                    },
+                )
+                attempt_number += 1
+                continue
+            _write_attempt_record(
+                self.output_directory,
+                run_id=self.run_id,
+                processing=attempt_processing,
+                window=analysis_window,
+                analyzer_result=analyzer_result,
+                attempt_number=attempt_number,
+                validation_status="passed",
+            )
+            break
+
+        if evidence is None or analyzer_result is None:
+            return Pass1V3WindowProcessResult(
+                window_index=artifact_index,
+                status="needs_attention",
+                analysis_window=analysis_window,
+                artifact=None,
+                artifact_path=None,
+                reason=(
+                    f"All {len(analyzers)} analysis attempts failed contract validation. "
+                    f"Last error: {last_validation_error}"
+                ),
+            )
         artifact = build_pass1_v3_window_artifact(
             analyzer_result,
             evidence,
