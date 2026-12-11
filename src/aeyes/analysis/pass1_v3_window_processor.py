@@ -366,11 +366,23 @@ class Pass1V3WindowProcessor:
             movie=self.movie,
             window=analysis_window,
             processing=successful_processing,
+            attempt_number=attempt_number,
         )
         artifact_path = write_pass1_v3_window_artifact(
             self.output_directory,
             artifact,
         )
+        # A first-attempt success needs no separate forensic record: its model
+        # identity, attempt number, raw response, and input provenance are all
+        # retained in the canonical artifact. Remove the temporary attempt file
+        # only after the immutable artifact has been published successfully.
+        if attempt_number == 1:
+            first_attempt_record = (
+                self.output_directory
+                / "attempts"
+                / f"window-{artifact_index:06d}-attempt-01.json"
+            )
+            first_attempt_record.unlink(missing_ok=True)
         return Pass1V3WindowProcessResult(
             window_index=artifact_index,
             status="completed",
