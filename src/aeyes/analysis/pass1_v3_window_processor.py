@@ -63,9 +63,7 @@ def _write_attempt_record(
     """Persist one raw model response and its validation outcome atomically."""
     attempts_dir = output_directory / "attempts"
     attempts_dir.mkdir(parents=True, exist_ok=True)
-    path = attempts_dir / (
-        f"window-{window.index:06d}-attempt-{attempt_number:02d}.json"
-    )
+    path = attempts_dir / (f"window-{window.index:06d}-attempt-{attempt_number:02d}.json")
     submitted_frames = []
     for entry in analyzer_result.manifest.entries:
         frame = entry.frame
@@ -270,17 +268,22 @@ class Pass1V3WindowProcessor:
             )
 
         attempts_directory = self.output_directory / "attempts"
-        existing_attempts = tuple(
-            attempts_directory.glob(f"window-{artifact_index:06d}-attempt-*.json")
-        ) if attempts_directory.is_dir() else ()
-        attempt_number = max(
-            (
-                int(path.stem.rsplit("-attempt-", 1)[1])
-                for path in existing_attempts
-                if path.stem.rsplit("-attempt-", 1)[-1].isdigit()
-            ),
-            default=0,
-        ) + 1
+        existing_attempts = (
+            tuple(attempts_directory.glob(f"window-{artifact_index:06d}-attempt-*.json"))
+            if attempts_directory.is_dir()
+            else ()
+        )
+        attempt_number = (
+            max(
+                (
+                    int(path.stem.rsplit("-attempt-", 1)[1])
+                    for path in existing_attempts
+                    if path.stem.rsplit("-attempt-", 1)[-1].isdigit()
+                ),
+                default=0,
+            )
+            + 1
+        )
 
         # A strict contract failure gets one fresh request to the primary model,
         # then one fresh request to the explicitly configured fallback model.
@@ -379,9 +382,7 @@ class Pass1V3WindowProcessor:
         # only after the immutable artifact has been published successfully.
         if attempt_number == 1:
             first_attempt_record = (
-                self.output_directory
-                / "attempts"
-                / f"window-{artifact_index:06d}-attempt-01.json"
+                self.output_directory / "attempts" / f"window-{artifact_index:06d}-attempt-01.json"
             )
             first_attempt_record.unlink(missing_ok=True)
         return Pass1V3WindowProcessResult(
