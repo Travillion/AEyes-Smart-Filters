@@ -622,3 +622,59 @@ def test_v3_bulk_build_retries_failed_snapshots_and_reuses_existing_files(tmp_pa
         server.server_close()
         thread.join()
         server.evidence_manager.close()
+
+
+def test_v3_group_delete_preserves_snapshots_shared_outside_group(tmp_path, monkeypatch):
+    import aeyes.analysis.review_server as server_module
+
+    monkeypatch.setattr(
+        server_module,
+        "rebuild_review_evidence_v3_batch",
+        lambda session, observation_ids, **kwargs: (_ for _ in ()).throw(
+            RuntimeError("automatic extraction disabled for test")
+        ),
+    )
+    context = _run_context(tmp_path, analyzer=_Analyzer())
+    _run_pass1(context)
+    session = load_review_session(context[3])
+    for item in session.items:
+        item.evidence_path.parent.mkdir(parents=True, exist_ok=True)
+        item.evidence_path.write_bytes(b"cached image")
+
+    first_timestamp = session.items[0].timestamp
+    same_frame = [item for item in session.items if item.timestamp == first_timestamp]
+    selected = next(item for item in same_frame if item.category == "nudity")
+    shared_path = selected.evidence_path
+    group_ids = [
+        item.observation_id
+        for item in session.items
+        if item.category == selected.category
+    ]
+    group_paths = {item.evidence_path for item in session.items if item.observation_id in group_ids}
+    assert any(
+        item.observation_id not in group_ids and item.evidence_path == shared_path
+        for item in session.items
+    )
+
+    server = create_review_server(session, token="review-group-delete")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _request(
+            server,
+            "/api/evidence/group/delete",
+            token="review-group-delete",
+            method="POST",
+            body={"observation_ids": group_ids},
+        )
+        assert status == 200
+        result = json.loads(body)
+        assert result["preserved"] >= 1
+        assert shared_path.is_file()
+        for evidence_path in group_paths - {shared_path}:
+            assert not evidence_path.exists()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+        server.evidence_manager.close()
