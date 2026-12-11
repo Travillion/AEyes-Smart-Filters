@@ -415,6 +415,7 @@ def test_completed_with_exceptions_can_resume_only_unresolved_windows(tmp_path):
     ]
     assert resumed.previously_completed_window_count == 2
 
+
 def test_fallback_model_artifact_completes_without_changing_run_primary_identity(tmp_path):
     class InvalidPrimary(FakeV3Analyzer):
         model = "gemma4:12b"
