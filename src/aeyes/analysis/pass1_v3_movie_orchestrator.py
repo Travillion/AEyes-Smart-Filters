@@ -144,7 +144,10 @@ def run_pass1_v3_movie(
         if manifest.get("run_id") != run_id:
             raise ValueError("Resume run_id does not match the existing manifest.")
         if manifest.get("status") not in {
-            "running", "failed", "interrupted", "completed_with_exceptions"
+            "running",
+            "failed",
+            "interrupted",
+            "completed_with_exceptions",
         }:
             raise ValueError(f"Cannot resume movie run with status {manifest.get('status')!r}.")
         restored = read_pass1_v3_movie_window_plan(manifest_path)
@@ -301,7 +304,8 @@ def run_pass1_v3_movie(
         )
         manifest_after_session = read_movie_run_manifest(manifest_path)
         active_windows = [
-            item for item in manifest_after_session["windows"]
+            item
+            for item in manifest_after_session["windows"]
             if item.get("configuration_revision") == window_plan.revision
             and item.get("status") != "superseded"
         ]
@@ -312,7 +316,8 @@ def run_pass1_v3_movie(
                 manifest_path,
                 status="failed",
                 error="Circuit breaker stopped processing after unresolved windows."
-                if circuit_breaker_triggered else "Processing ended with pending windows.",
+                if circuit_breaker_triggered
+                else "Processing ended with pending windows.",
             )
         elif unresolved_count:
             finish_movie_run_manifest(manifest_path, status="completed_with_exceptions")
