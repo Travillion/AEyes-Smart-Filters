@@ -147,6 +147,11 @@ def test_v3_movie_orchestrator_processes_and_completes_windows_sequentially(tmp_
     ]
     assert manifest["status"] == "completed"
     assert manifest["completed_window_count"] == len(plan.windows)
+    assert not list((output / "attempts").glob("*.json"))
+    for window in manifest["windows"]:
+        artifact_path = output / window["artifact"]
+        artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+        assert artifact["attempt_number"] == 1
     assert [window["attempts"][-1]["status"] for window in manifest["windows"]] == [
         "completed"
     ] * len(plan.windows)
@@ -452,6 +457,7 @@ def test_fallback_model_artifact_completes_without_changing_run_primary_identity
     artifact_path = output / manifest["windows"][0]["artifact"]
     artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
     assert artifact["processing"]["model_id"] == "qwen3-vl:8b-instruct"
+    assert artifact["attempt_number"] == 3
 
     attempt_paths = sorted((output / "attempts").glob("window-000000-attempt-*.json"))
     attempts = [json.loads(path.read_text(encoding="utf-8")) for path in attempt_paths]
