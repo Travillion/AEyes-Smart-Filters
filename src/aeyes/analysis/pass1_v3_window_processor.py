@@ -290,6 +290,7 @@ class Pass1V3WindowProcessor:
         evidence = None
         analyzer_result = None
         last_validation_error = None
+        successful_processing = self.processing
         for attempt_analyzer in analyzers:
             analyzer_result = attempt_analyzer.analyze(
                 analysis_window,
@@ -299,7 +300,7 @@ class Pass1V3WindowProcessor:
                 self.processing,
                 model_id=getattr(attempt_analyzer, "model", self.processing.model_id),
             )
-            attempt_path = _write_attempt_record(
+            _write_attempt_record(
                 self.output_directory,
                 run_id=self.run_id,
                 processing=attempt_processing,
@@ -343,6 +344,7 @@ class Pass1V3WindowProcessor:
                 attempt_number=attempt_number,
                 validation_status="passed",
             )
+            successful_processing = attempt_processing
             break
 
         if evidence is None or analyzer_result is None:
@@ -363,7 +365,7 @@ class Pass1V3WindowProcessor:
             run_id=self.run_id,
             movie=self.movie,
             window=analysis_window,
-            processing=self.processing,
+            processing=successful_processing,
         )
         artifact_path = write_pass1_v3_window_artifact(
             self.output_directory,
