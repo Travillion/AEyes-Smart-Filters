@@ -829,6 +829,36 @@ def create_review_server(session, *, token=None):
                         {**result, "evidence_management": evidence_manager.status()},
                     )
                     return
+                if path in {"/api/evidence/group/build", "/api/evidence/group/delete"}:
+                    if evidence_manager is None:
+                        self.send_json(
+                            409,
+                            {"error": "Group evidence management is available for Pass 1 v3 runs."},
+                        )
+                        return
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length <= 0 or length > MAX_BODY:
+                        raise ValueError("Request body must be between 1 byte and 64 KiB.")
+                    body = json.loads(self.rfile.read(length))
+                    if not isinstance(body, dict) or not isinstance(body.get("observation_ids"), list):
+                        raise TypeError("Request body must contain an observation_ids array.")
+                    active_session = refresh_session()
+                    if path.endswith("/build"):
+                        queued = evidence_manager.build_group(body["observation_ids"])
+                        self.send_json(
+                            202,
+                            {
+                                "queued": queued,
+                                "evidence_management": evidence_manager.status(),
+                            },
+                        )
+                    else:
+                        result = evidence_manager.delete_group(body["observation_ids"])
+                        self.send_json(
+                            200,
+                            {**result, "evidence_management": evidence_manager.status()},
+                        )
+                    return
                 prefix = "/api/evidence/"
                 suffix = "/rebuild"
                 if not path.startswith(prefix) or not path.endswith(suffix):
