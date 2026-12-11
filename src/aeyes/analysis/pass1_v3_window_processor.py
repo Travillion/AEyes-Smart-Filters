@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
+import json
+import os
+import tempfile
 from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
@@ -43,6 +46,78 @@ FrameLoader = Callable[
     [str | Path, SamplingSchedule, str],
     Iterable[SampledFrame],
 ]
+
+
+def _write_attempt_record(
+    output_directory: Path,
+    *,
+    run_id: str,
+    window: AnalysisWindow[SampledFrame],
+    analyzer_result: Pass1V3AnalyzerResult,
+    attempt_number: int,
+    validation_status: str,
+    validation_error: dict[str, str] | None = None,
+) -> Path:
+    """Persist one raw model response and its validation outcome atomically."""
+    attempts_dir = output_directory / "attempts"
+    attempts_dir.mkdir(parents=True, exist_ok=True)
+    path = attempts_dir / (
+        f"window-{window.index:06d}-attempt-{attempt_number:02d}.json"
+    )
+    submitted_frames = []
+    for entry in analyzer_result.manifest.entries:
+        frame = entry.frame
+        time_base = frame.time_base
+        submitted_frames.append(
+            {
+                "role": entry.role.value,
+                "frame_id": entry.frame_id,
+                "source_frame_index": frame.index,
+                "requested_timestamp": str(frame.requested_timestamp),
+                "actual_timestamp": str(frame.timestamp),
+                "pts": frame.pts,
+                "time_base_numerator": time_base.numerator,
+                "time_base_denominator": time_base.denominator,
+                "width": frame.width,
+                "height": frame.height,
+            }
+        )
+    record = {
+        "schema_version": "pass1-v3-attempt-1.0.0",
+        "run_id": run_id,
+        "window": {
+            "index": window.index,
+            "start_seconds": str(window.start),
+            "end_seconds": str(window.end),
+        },
+        "attempt": attempt_number,
+        "processing": {
+            "model_id": None,
+            "prompt_version": None,
+            "response_schema_version": None,
+        },
+        "input_manifest": analyzer_result.manifest.to_dict(),
+        "submitted_frames": submitted_frames,
+        "raw_response": analyzer_result.raw_response,
+        "validation": {
+            "status": validation_status,
+            "error": validation_error,
+        },
+    }
+    serialized = json.dumps(record, indent=2, ensure_ascii=False, allow_nan=False) + "\\n"
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=attempts_dir
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\\n") as stream:
+            stream.write(serialized)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_name, path)
+    finally:
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)
+    return path
 
 
 @dataclass(frozen=True)
@@ -192,13 +267,50 @@ class Pass1V3WindowProcessor:
             analysis_window,
             primary_region_end=planned_window.analysis_range.end,
         )
-        if len(analyzer_result.manifest.frames) > self.budget.initial_assessment_capacity:
-            raise ValueError(
-                "Analyzer request exceeds the initial image budget: "
-                f"{len(analyzer_result.manifest.frames)} > "
-                f"{self.budget.initial_assessment_capacity}."
+        attempts_directory = self.output_directory / "attempts"
+        existing_attempts = tuple(
+            attempts_directory.glob(f"window-{artifact_index:06d}-attempt-*.json")
+        ) if attempts_directory.is_dir() else ()
+        attempt_number = len(existing_attempts) + 1
+        attempt_path = _write_attempt_record(
+            self.output_directory,
+            run_id=self.run_id,
+            window=analysis_window,
+            analyzer_result=analyzer_result,
+            attempt_number=attempt_number,
+            validation_status="received",
+        )
+        try:
+            if len(analyzer_result.manifest.frames) > self.budget.initial_assessment_capacity:
+                raise ValueError(
+                    "Analyzer request exceeds the initial image budget: "
+                    f"{len(analyzer_result.manifest.frames)} > "
+                    f"{self.budget.initial_assessment_capacity}."
+                )
+            evidence = parse_pass1_v3_analyzer_result(analyzer_result)
+        except BaseException as exc:
+            _write_attempt_record(
+                self.output_directory,
+                run_id=self.run_id,
+                window=analysis_window,
+                analyzer_result=analyzer_result,
+                attempt_number=attempt_number,
+                validation_status="failed",
+                validation_error={
+                    "type": type(exc).__name__,
+                    "message": str(exc),
+                    "error_class": str(getattr(exc, "error_class", "")),
+                },
             )
-        evidence = parse_pass1_v3_analyzer_result(analyzer_result)
+            raise
+        _write_attempt_record(
+            self.output_directory,
+            run_id=self.run_id,
+            window=analysis_window,
+            analyzer_result=analyzer_result,
+            attempt_number=attempt_number,
+            validation_status="passed",
+        )
         artifact = build_pass1_v3_window_artifact(
             analyzer_result,
             evidence,
