@@ -554,7 +554,7 @@ main{display:grid;grid-template-columns:minmax(280px,360px) 1fr;min-height:calc(
 select,input,textarea{background:#111720;border:1px solid var(--line);border-radius:7px;color:var(--text);padding:9px;font:inherit}select{width:100%}
 .filters{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:7px}#items{overflow:auto;max-height:calc(100vh - 200px)}
 .item{padding:11px 13px;border-bottom:1px solid var(--line);cursor:pointer;border-left:3px solid transparent}.item:hover{background:var(--panel)}.item.active{background:var(--panel2);border-left-color:#78aef7}
-.itemtop{display:flex;justify-content:space-between;gap:8px}.time{font-weight:650;font-variant-numeric:tabular-nums}.meta,.reason{font-size:12px;color:var(--muted);margin-top:4px}.reason{color:#c6d0dc}.group-count{font-size:11px;color:var(--muted);margin-top:5px}.snapshot-controls{display:flex;align-items:center;gap:7px;margin-top:14px}.snapshot-controls button{padding:7px 11px}.snapshot-controls .snapshot-toggle{margin-top:0}.snapshot-controls .spacer{flex:1}.frame-overview{margin:14px 0 16px;border:1px solid var(--line);border-radius:8px;overflow-y:auto;overflow-x:hidden;max-height:42vh}.frame-overview h3{font-size:14px;margin:0;padding:11px 13px;background:var(--panel);position:sticky;top:0;z-index:1}.frame-row{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;background:transparent;padding:10px 13px;font-weight:400}.frame-row:hover,.frame-row.active{background:var(--panel2)}.frame-heading{display:flex;justify-content:space-between;gap:10px;font-size:12px}.frame-reason{white-space:pre-wrap;overflow-wrap:anywhere;color:#d1dae5;font-size:12px;margin-top:5px}.group-actions{padding:10px 0 0;color:var(--muted);font-size:11px}
+.itemtop{display:flex;justify-content:space-between;gap:8px}.time{font-weight:650;font-variant-numeric:tabular-nums}.meta,.reason{font-size:12px;color:var(--muted);margin-top:4px}.reason{color:#c6d0dc}.group-count{font-size:11px;color:var(--muted);margin-top:5px}.snapshot-controls{display:flex;align-items:center;gap:7px;margin-top:14px}.snapshot-controls button{padding:7px 11px}.snapshot-controls .snapshot-toggle{margin-top:0}.snapshot-controls .spacer{flex:1}.frame-overview{margin:14px 0 16px;border:1px solid var(--line);border-radius:8px;overflow-y:auto;overflow-x:hidden;max-height:42vh}.frame-overview h3{font-size:14px;margin:0;padding:11px 13px;background:var(--panel);position:sticky;top:0;z-index:1}.frame-row{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;background:transparent;padding:10px 13px;font-weight:400}.frame-row:hover,.frame-row.active{background:var(--panel2)}.frame-heading{display:flex;justify-content:space-between;gap:10px;font-size:12px}.frame-reason{white-space:pre-wrap;overflow-wrap:anywhere;color:#d1dae5;font-size:12px;margin-top:5px}.group-thumb{display:block;max-width:100%;max-height:180px;object-fit:contain;margin:9px auto 2px;border-radius:5px}.group-evidence-actions{padding:8px 10px;flex-wrap:wrap;background:var(--panel);border-bottom:1px solid var(--line)}.group-evidence-actions button{font-size:11px;padding:6px 8px}.group-actions{padding:10px 0 0;color:var(--muted);font-size:11px}
 .tag.keep{color:#82dfb9;background:#173a30}.tag.reject{color:#ffaaaa;background:#48292d}
 .detail{padding:22px;max-width:1100px;width:100%;margin:auto}.empty{padding:50px 15px;text-align:center;color:var(--muted)}
 h2{font-size:21px;margin:0}.sub{color:var(--muted);font-size:12px}.snapshot-toggle{margin-top:14px}.bulk-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}.bulk-actions button{font-size:11px;padding:6px 8px}.bulk-status{font-size:11px;color:var(--muted);margin-top:7px}.thumb{display:block;max-width:100%;max-height:110px;object-fit:contain;margin:8px auto 2px;border-radius:5px}.shared-note{margin:0 0 12px;padding:9px 11px;border:1px solid #465b75;border-radius:7px;color:#c7d9ef;background:#172333;font-size:12px}.evidence{margin:10px 0 16px;background:#090c10;border:1px solid var(--line);border-radius:9px;min-height:170px;max-height:52vh;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:auto}.evidence[hidden]{display:none}.evidence img{max-width:100%;max-height:52vh;object-fit:contain}.evidence .shared-note{width:100%;flex:none}.missing{color:var(--muted);padding:38px;text-align:center}.decision-state{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:7px;padding:9px 12px;font-weight:700}.decision-state.keep{color:#82dfb9;background:#173a30}.decision-state.reject{color:#ffaaaa;background:#48292d}
@@ -568,7 +568,7 @@ h2{font-size:21px;margin:0}.sub{color:var(--muted);font-size:12px}.snapshot-togg
 <div class="filters"><select id="category"><option value="all">All categories</option></select><select id="statusfilter"><option value="all">All assessments</option><option>qualifying</option><option>suspicious</option></select></div><div class="bulk-actions"><button id="buildAll">Build all</button><button id="deleteAll" class="reject">Delete all</button><button id="showAll">Show all</button><button id="hideAll">Hide all</button></div><div class="bulk-status" id="evidenceStatus">Preparing evidence snapshots…</div></div><div id="items"></div></aside>
 <section class="detail" id="detail"><div class="empty">Select an observation to review.</div></section></main>
 <script>
-const TOKEN=__TOKEN__;let data=null,selected=null,selectedGroup=null,showAllSnapshots=false;const $=id=>document.getElementById(id);
+const TOKEN=__TOKEN__;let data=null,selected=null,selectedGroup=null,showAllSnapshots=false,shownEvidenceGroups=new Set();const $=id=>document.getElementById(id);
 const time=s=>{let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(n/3600),m=Math.floor(n%3600/60),v=(n%60).toFixed(3);return [h,m,v].map((x,i)=>String(x).padStart(i===2?6:2,'0')).join(':')};
 async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
 function current(){return data.items.find(x=>x.id===selected)}
@@ -623,9 +623,18 @@ if(group){
   let left=document.createElement('strong');left.textContent=time(frame.timestamp)+' · Frame '+(frame.frame_index??'—')+' · Window '+(frame.window_index??'—');
   let right=document.createElement('span');right.textContent=(frame.category||'Uncategorized')+' · '+frame.status+(frame.decision?' · '+frame.decision.outcome:' · unreviewed');
   line.append(left,right);let reason=document.createElement('div');reason.className='frame-reason';reason.textContent=frame.reason||'No model explanation supplied.';
-  row.append(line,reason);overview.append(row);
+  row.append(line,reason);
+  if(shownEvidenceGroups.has(group.id)&&frame.has_evidence){
+   let img=document.createElement('img');img.className='group-thumb';img.loading='lazy';img.alt='Evidence snapshot at '+time(frame.timestamp);img.src='/api/evidence/'+encodeURIComponent(frame.id)+'?token='+encodeURIComponent(TOKEN);row.append(img);
+  }
+  overview.append(row);
   if(frame.id===x.id)selectedRow=row;
  }
+ let evidenceActions=document.createElement('div');evidenceActions.className='actions group-evidence-actions';
+ for(let [label,action] of [['Build missing','build'],['Delete snapshots','delete'],['Show snapshots','show'],['Hide snapshots','hide']]){
+  let b=document.createElement('button');b.textContent=label;b.disabled=group.rejected_only&&action==='build';b.onclick=()=>groupEvidenceAction(action,group);evidenceActions.append(b);
+ }
+ overview.insertBefore(evidenceActions,overview.children[1]||null);
  root.append(overview);if(selectedRow)scrollTarget={overview,row:selectedRow,heading};
 }
 let g=document.createElement('div');g.className='grid';g.append(field('Model explanation',x.reason,true),field('Model',x.model_id),field('Confidence',x.confidence??'Not supplied'),field('Source window','Window '+x.window_index+' · '+x.window_start+'s–'+x.window_end+'s'),field('Source frame',x.request_round===null?x.frame_index:x.frame_index+' · request round '+x.request_round),field('Artifact',x.artifact_path,true));root.append(g);
@@ -653,6 +662,25 @@ function scrollFrameRowToTop(container,row,stickyHeading){
 }
 function navigateFrame(direction){let group=currentGroup();if(!group)return;let members=group.visible_items||groupItems(group);let index=members.findIndex(frame=>frame.id===selected);let next=members[index+direction];if(!next)return;selected=next.id;list();detail()}
 async function rebuildSnapshot(x,button,host){button.disabled=true;button.textContent='Rebuilding…';try{await api('/api/evidence/'+encodeURIComponent(x.id)+'/rebuild',{method:'POST'});x.has_evidence=true;host.replaceChildren();let img=document.createElement('img');img.alt='Rebuilt Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);host.append(img);if(x.shared_categories?.length){let note=document.createElement('div');note.className='shared-note';note.textContent='This image is also flagged for other content: '+x.shared_categories.join(', ')+'. It is retained because another finding still references it.';host.append(note)}}catch(e){button.disabled=false;button.textContent='Rebuild snapshot';alert('Could not rebuild snapshot: '+e.message)}}
+async function groupEvidenceAction(action,group){
+ const ids=group.item_ids.slice();
+ if(action==='show'){shownEvidenceGroups.add(group.id);list();detail();return}
+ if(action==='hide'){shownEvidenceGroups.delete(group.id);list();detail();return}
+ if(action==='delete'&&!confirm('Delete snapshots for this group? Images shared with findings outside this group will be preserved. Findings and review decisions will not be changed.'))return;
+ try{
+  if(action==='build'){
+   let r=await api('/api/evidence/group/build',{method:'POST',body:JSON.stringify({observation_ids:ids})});
+   data.evidence_management=r.evidence_management;
+   $('evidenceStatus').textContent='Queued '+r.queued+' missing snapshots for this group.';
+  }else{
+   let r=await api('/api/evidence/group/delete',{method:'POST',body:JSON.stringify({observation_ids:ids})});
+   for(let x of data.items)if(r.deleted_observation_ids.includes(x.id))x.has_evidence=false;
+   data.evidence_management=r.evidence_management;
+   $('evidenceStatus').textContent='Deleted '+r.deleted+' group snapshots; preserved '+r.preserved+' shared outside the group.';
+  }
+  list();detail();updateEvidenceStatus();
+ }catch(e){alert('Could not '+action+' group snapshots: '+e.message)}
+}
 async function buildAllSnapshots(){try{let r=await api('/api/evidence/build-all',{method:'POST'});updateEvidenceStatus();$('evidenceStatus').textContent='Queued '+r.queued+' missing snapshots for building.'}catch(e){alert('Could not queue snapshots: '+e.message)}}
 async function deleteAllSnapshots(){if(!confirm('Delete saved snapshots only when every finding that references them has been rejected? Snapshots still needed by pending or kept findings will be preserved. Findings and decisions will not be changed.'))return;try{let r=await api('/api/evidence/delete-all',{method:'POST'});for(let x of data.items){if(r.deleted_observation_ids.includes(x.id))x.has_evidence=false}data.evidence_management=r.evidence_management;list();detail();updateEvidenceStatus();$('evidenceStatus').textContent='Deleted '+r.deleted+' snapshots; preserved '+r.preserved+' still referenced by kept or unreviewed findings.'}catch(e){alert('Could not delete snapshots: '+e.message)}}
 async function saveGroup(outcome){
