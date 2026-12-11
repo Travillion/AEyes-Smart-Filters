@@ -762,6 +762,82 @@ def _validate_cutsheet_window(
             raise ValueError(f"Movie window {window_index} cutsheet image is missing: {image_path}")
 
 
+def _successful_attempt_model_id(
+    artifact_path: Path,
+    *,
+    run_id: str,
+    window_index: int,
+    expected_processing: dict[str, Any],
+) -> str:
+    """Return the model recorded by the single validated attempt for this artifact.
+
+    The run-level processing record identifies the configured primary model and
+    remains immutable across resume. A window artifact may legitimately have
+    been produced by the configured fallback, so its model identity is checked
+    against the durable, validated attempt record rather than the run primary.
+    Legacy artifacts without attempt records retain the original exact-match
+    behavior.
+    """
+    attempts_directory = artifact_path.parent / "attempts"
+    pattern = f"window-{window_index:06d}-attempt-*.json"
+    successful_records = []
+    if attempts_directory.is_dir():
+        for attempt_path in attempts_directory.glob(pattern):
+            try:
+                record = json.loads(attempt_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise ValueError(
+                    f"Movie window {window_index} attempt record is unreadable: {attempt_path.name}."
+                ) from exc
+            if not isinstance(record, dict):
+                raise ValueError(
+                    f"Movie window {window_index} attempt record must contain an object."
+                )
+            window_data = record.get("window")
+            if (
+                record.get("run_id") != run_id
+                or not isinstance(window_data, dict)
+                or window_data.get("index") != window_index
+            ):
+                raise ValueError(
+                    f"Movie window {window_index} attempt provenance does not match manifest."
+                )
+            validation = record.get("validation")
+            if isinstance(validation, dict) and validation.get("status") == "passed":
+                successful_records.append(record)
+
+    if not successful_records:
+        return expected_processing["model_id"]
+    if len(successful_records) != 1:
+        raise ValueError(
+            f"Movie window {window_index} must have exactly one successful analysis attempt."
+        )
+
+    successful = successful_records[0]
+    attempt_processing = successful.get("processing")
+    if not isinstance(attempt_processing, dict):
+        raise ValueError(
+            f"Movie window {window_index} successful attempt has no processing provenance."
+        )
+    model_id = attempt_processing.get("model_id")
+    if not isinstance(model_id, str) or not model_id.strip():
+        raise ValueError(
+            f"Movie window {window_index} successful attempt has an invalid model identity."
+        )
+    for field in (
+        "prompt_version",
+        "response_schema_version",
+        "algorithm_version",
+        "preprocessing_version",
+    ):
+        if attempt_processing.get(field) != expected_processing[field]:
+            raise ValueError(
+                f"Movie window {window_index} successful attempt {field} "
+                "does not match manifest."
+            )
+    return model_id
+
+
 def _validate_manifest_window_artifact(
     manifest: dict[str, Any],
     window: dict[str, Any],
@@ -814,10 +890,16 @@ def _validate_manifest_window_artifact(
         raise ValueError(
             f"Movie window {window['index']} artifact movie identity does not match manifest."
         )
+    successful_attempt_model = _successful_attempt_model_id(
+        artifact_path,
+        run_id=manifest["run_id"],
+        window_index=window["index"],
+        expected_processing=expected_processing,
+    )
     if (
         actual_processing.stage != expected_processing["stage"]
         or actual_processing.created_at != expected_processing["created_at"]
-        or actual_processing.model_id != expected_processing["model_id"]
+        or actual_processing.model_id != successful_attempt_model
         or actual_processing.prompt_version != expected_processing["prompt_version"]
         or actual_processing.response_schema_version
         != expected_processing["response_schema_version"]
