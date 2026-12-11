@@ -1,15 +1,15 @@
 # Pass 1 Assessment Prompts v3
 
-**Status:** Design specification accompanying `pass1-assessment-contract-v3.md`  
+**Status:** Implemented prompt specification; runtime code and tests are authoritative  
 **Prompt family:** Pass 1 frame assessment v3  
 **Taxonomy:** `aeyes-content-detection` v1.0.1  
-**Runtime status:** Not activated. The current production analyzer and parser remain on v2 until they are migrated together.
+**Runtime status:** Active in the Pass 1 v3 analyzer/parser path.
 
 This document defines the system prompt and per-request user prompt for the v3 frame-assessment contract. The prompt must not reintroduce workflow decisions that Python owns.
 
 ## 1. System prompt
 
-The following is the proposed v3 system prompt.
+The following documents the v3 system prompt used by the implementation.
 
 ```text
 You are AEyes Smart Filters, a visual content classification system.
@@ -139,34 +139,33 @@ Python constructs the request prompt for each model turn. The manifest is serial
 ```text
 Assess the attached movie-frame sequence using the system contract.
 
-The input manifest below identifies every attached image in attachment order. Assessment targets have an opaque frame_id. Context-only images are supplied only to help interpret the sequence and must not receive an assessment record.
+The input manifest below identifies every attached image in attachment order. Every attached image is an assessment target and has an opaque frame_id.
 
 INPUT MANIFEST
 {{input_manifest}}
 
-Return exactly one frame_assessments record for each assessment target, in target-manifest order. Echo each target frame_id exactly. Do not return records for context-only images.
+Return exactly one frame_assessments record for each attached assessment target, in manifest order. Echo each target frame_id exactly.
 
 Reassess every target from the supplied images. Do not assume that an earlier assessment remains correct. Return the complete current category_assessments set for each target, including an empty array when no supported category is plausibly indicated.
 
 Return JSON only.
 ```
 
-The manifest must explicitly distinguish `target` from `context` entries and map each entry to the corresponding attached image. It must not rely on timestamps or positional indices as model-authored identifiers.
+The manifest maps each attached image to its assessment-target frame ID. It must not rely on timestamps or positional indices as model-authored identifiers.
 
-## 3. Independent retry prompt behavior
+## 3. Independent window retry behavior
 
-The retry is an orchestration policy, not a special prompt.
+Retry is a window-orchestration policy, not a special prompt. A window may receive up to three total analysis attempts after a JSON parsing or strict contract-validation failure:
 
-When the first response fails JSON parsing or strict contract validation, the second request must use:
-- The exact same system prompt bytes.
-- The exact same user prompt bytes and manifest.
-- The exact same images in the exact same order.
-- A fresh model interaction with no conversation history from the first attempt.
+1. The initial request to the primary model.
+2. One fresh request to the same primary model.
+3. One fresh request to the configured fallback model, if one is configured.
 
-Do not append the first response, validation errors, retry instructions, or any indication that the first attempt failed. Do not use a correction prompt. Validate the second response with the same strict validator. There is at most one such retry.
+The fallback is optional, so the maximum is two attempts without it and three with it. Each attempt is a fresh model interaction using the same evidence and prompt inputs. Do not append the first response, validation errors, retry instructions, or any indication that an earlier attempt failed. Do not use a correction or repair prompt. Every response is validated with the same strict validator.
 
-A valid second response is provisionally accepted and flagged for manual review. A second invalid response fails the window. Both raw responses and their diagnostics are retained outside the model prompt.
+Operational failures such as transport errors and timeouts follow separate operational handling. If all configured model attempts fail validation, the window remains recoverable/needs attention, and attempt records retain the raw responses and diagnostics. The model is never asked to fix its prior response.
 
-## 4. Activation boundary
 
-These templates must not replace the production v2 prompt while the v2 parser is active. Milestone 2 must migrate the response model, manifest construction, prompt invocation, and strict parser as one tested change. Keep the current v2 prompt/parser pair operational until the v3 pair passes contract tests and a targeted runtime test.
+## 4. Runtime boundary
+
+Use this prompt only with the matching v3 manifest and strict parser. Keep prompt and parser versions paired; do not combine the v3 prompt with an incompatible response parser.
