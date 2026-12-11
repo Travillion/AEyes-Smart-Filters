@@ -206,7 +206,10 @@ def append_movie_run_configuration_revision(
     migrate_movie_run_manifest_revisions(target)
     manifest = _read(target)
     if manifest.get("status") not in {
-        "running", "failed", "interrupted", "completed_with_exceptions"
+        "running",
+        "failed",
+        "interrupted",
+        "completed_with_exceptions",
     }:
         raise ValueError("Cannot revise a movie run that is not resumable.")
     if not isinstance(reason, str) or not reason.strip():
@@ -610,7 +613,12 @@ def resume_movie_run_manifest(
     manifest = _read(target)
     if manifest.get("run_id") != run_id:
         raise ValueError("Resume run_id does not match the existing manifest.")
-    if manifest.get("status") not in {"running", "failed", "interrupted", "completed_with_exceptions"}:
+    if manifest.get("status") not in {
+            "running",
+            "failed",
+            "interrupted",
+            "completed_with_exceptions",
+        }:
         raise ValueError(f"Cannot resume movie run with status {manifest.get('status')!r}.")
 
     expected_movie = {
@@ -673,10 +681,7 @@ def resume_movie_run_manifest(
     manifest["sessions"] = manifest.get("sessions", [])
     previous_session_id = manifest.get("active_session_id")
     previous_session = next(
-        (
-            item for item in manifest["sessions"]
-            if item.get("session_id") == previous_session_id
-        ),
+        (item for item in manifest["sessions"] if item.get("session_id") == previous_session_id),
         None,
     )
     if previous_session is not None and previous_session.get("ended_at") is None:
@@ -841,8 +846,7 @@ def _successful_attempt_model_id(
     ):
         if attempt_processing.get(field) != expected_processing[field]:
             raise ValueError(
-                f"Movie window {window_index} successful attempt {field} "
-                "does not match manifest."
+                f"Movie window {window_index} successful attempt {field} does not match manifest."
             )
     return model_id
 
@@ -940,9 +944,7 @@ def finish_movie_run_manifest(
 ) -> None:
     """Set the terminal state after completion or an execution failure."""
     if status not in {"completed", "completed_with_exceptions", "failed", "interrupted"}:
-        raise ValueError(
-            "Unsupported terminal movie manifest status."
-        )
+        raise ValueError("Unsupported terminal movie manifest status.")
     target = Path(path)
     manifest = _read(target)
     if status in {"completed", "completed_with_exceptions"}:
@@ -980,14 +982,16 @@ def start_movie_run_session(path: str | Path) -> str:
     sessions = manifest.setdefault("sessions", [])
     session_number = len(sessions) + 1
     session_id = f"session-{session_number:04d}"
-    sessions.append({
-        "session_id": session_id,
-        "started_at": _now(),
-        "ended_at": None,
-        "unresolved_window_count": 0,
-        "consecutive_unresolved_window_count": 0,
-        "circuit_breaker_triggered": False,
-    })
+    sessions.append(
+        {
+            "session_id": session_id,
+            "started_at": _now(),
+            "ended_at": None,
+            "unresolved_window_count": 0,
+            "consecutive_unresolved_window_count": 0,
+            "circuit_breaker_triggered": False,
+        }
+    )
     manifest["active_session_id"] = session_id
     manifest["updated_at"] = _now()
     _write(target, manifest)
@@ -1039,7 +1043,10 @@ def record_movie_session_success(path: str | Path) -> None:
     target = Path(path)
     manifest = _read(target)
     session_id = manifest.get("active_session_id")
-    session = next((item for item in manifest.get("sessions", []) if item.get("session_id") == session_id), None)
+    session = next(
+        (item for item in manifest.get("sessions", []) if item.get("session_id") == session_id),
+        None,
+    )
     if session is None:
         raise ValueError("Movie run has no active processing session.")
     session["consecutive_unresolved_window_count"] = 0
