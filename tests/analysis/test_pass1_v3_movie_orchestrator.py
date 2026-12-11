@@ -8,6 +8,7 @@ import pytest
 from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
 from aeyes.analysis.movie_run_manifest import (
     read_movie_run_manifest,
+    reconcile_movie_run_manifest,
     start_movie_window_attempt,
 )
 from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
@@ -413,3 +414,95 @@ def test_completed_with_exceptions_can_resume_only_unresolved_windows(tmp_path):
         "completed",
     ]
     assert resumed.previously_completed_window_count == 2
+
+def test_fallback_model_artifact_completes_without_changing_run_primary_identity(tmp_path):
+    class InvalidPrimary(FakeV3Analyzer):
+        model = "gemma4:12b"
+
+        def analyze(self, window: AnalysisWindow, *, primary_region_end: Decimal):
+            result = super().analyze(window, primary_region_end=primary_region_end)
+            payload = json.loads(result.raw_response)
+            payload["frame_assessments"][-1]["unexpected"] = True
+            return Pass1V3AnalyzerResult(json.dumps(payload), result.manifest)
+
+    class ValidFallback(FakeV3Analyzer):
+        model = "qwen3-vl:8b-instruct"
+
+    _, movie, processing, plan, output, processor = _run_context(
+        tmp_path,
+        analyzer=InvalidPrimary(),
+    )
+    processor.fallback_analyzer = ValidFallback()
+
+    result = run_pass1_v3_movie(
+        processor=processor,
+        plan=plan,
+        run_id=processor.run_id,
+        movie=movie,
+        processing=processing,
+        output_directory=output,
+        configuration={"decoder": "software"},
+    )
+
+    manifest = read_movie_run_manifest(result.manifest_path)
+    assert manifest["status"] == "completed"
+    assert manifest["processing"]["model_id"] == "gemma4:12b"
+    assert manifest["windows"][0]["status"] == "completed"
+    artifact_path = output / manifest["windows"][0]["artifact"]
+    artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+    assert artifact["processing"]["model_id"] == "qwen3-vl:8b-instruct"
+
+    attempt_paths = sorted((output / "attempts").glob("window-000000-attempt-*.json"))
+    attempts = [json.loads(path.read_text(encoding="utf-8")) for path in attempt_paths]
+    assert [item["processing"]["model_id"] for item in attempts] == [
+        "gemma4:12b",
+        "gemma4:12b",
+        "qwen3-vl:8b-instruct",
+    ]
+    assert [item["validation"]["status"] for item in attempts] == [
+        "failed",
+        "failed",
+        "passed",
+    ]
+
+    # Reconciliation revalidates the completed artifact against the durable
+    # successful-attempt provenance, not the immutable run-level primary.
+    assert reconcile_movie_run_manifest(result.manifest_path) == []
+
+
+def test_fallback_artifact_rejects_model_not_matching_successful_attempt(tmp_path):
+    class InvalidPrimary(FakeV3Analyzer):
+        model = "gemma4:12b"
+
+        def analyze(self, window: AnalysisWindow, *, primary_region_end: Decimal):
+            result = super().analyze(window, primary_region_end=primary_region_end)
+            payload = json.loads(result.raw_response)
+            payload["frame_assessments"][-1]["unexpected"] = True
+            return Pass1V3AnalyzerResult(json.dumps(payload), result.manifest)
+
+    class ValidFallback(FakeV3Analyzer):
+        model = "qwen3-vl:8b-instruct"
+
+    _, movie, processing, plan, output, processor = _run_context(
+        tmp_path,
+        analyzer=InvalidPrimary(),
+    )
+    processor.fallback_analyzer = ValidFallback()
+    result = run_pass1_v3_movie(
+        processor=processor,
+        plan=plan,
+        run_id=processor.run_id,
+        movie=movie,
+        processing=processing,
+        output_directory=output,
+        configuration={"decoder": "software"},
+    )
+
+    successful_attempt = output / "attempts" / "window-000000-attempt-03.json"
+    attempt_data = json.loads(successful_attempt.read_text(encoding="utf-8"))
+    attempt_data["processing"]["model_id"] = "unconfigured-model"
+    successful_attempt.write_text(json.dumps(attempt_data), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="processing metadata does not match manifest"):
+        reconcile_movie_run_manifest(result.manifest_path)
+
