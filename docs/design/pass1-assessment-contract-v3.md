@@ -146,14 +146,15 @@ Because IDs are explicit opaque identifiers rather than numeric positions, there
 
 The simplified prompt must retain the visual reasoning rules that are essential to detection quality:
 
-- Interpret the ordered sequence as a whole when context helps clarify an ambiguous image.
-- Re-identify the subjects, setting, viewpoint, and visible action in each current frame.
-- Do not copy a description or classification forward merely because the scene continues.
-- A category assessment is `qualifying` only when supported content for that category is actually visible in that frame.
-- Do not use nearby frames as evidence merely because they belong to the same scene.
-- Do not overlook a brief exposure solely because it is fleeting.
-- Content visible on a monitor, photograph, screen, or other in-frame display counts as content in the current frame.
-- A silhouette, shadow, reflection, texture, obstruction, or suggestive shape is not proof by itself.
+- Interpret the ordered sequence as a whole only when temporal or visual context helps resolve ambiguity in a target image. Context may clarify what an image depicts; it cannot supply category evidence that is absent from that target.
+- Assess every target frame independently and afresh for every category. Re-identify the visible subjects, setting, viewpoint, composition, and action in the current image rather than carrying forward a scene-level description or prior category result.
+- A `qualifying` assessment requires the category's qualifying visual evidence to be present in that exact target frame. A `suspicious` assessment also requires a plausible visual indication in that exact frame; uncertainty in a neighboring frame is not enough.
+- Each category reason must identify the specific visible feature, action, or ambiguity supporting that assessment in the current target frame. Do not use a reason that describes only the scene generally or relies on what was visible before or after it.
+- Do not carry a category assessment forward because the scene, subject, action, or camera viewpoint continues. If the category's supporting visual evidence is no longer visible in a target frame, omit that category from that frame's `category_assessments`, even when the same subject and scene remain.
+- Apply the same independence when evidence first appears: assess it in the frame where it is visible, and do not require it to persist into adjacent frames. Do not overlook a qualifying exposure or event solely because it is brief.
+- Nearby target frames may help resolve what an ambiguous feature in the current frame represents, but they are not evidence for the current frame merely because they show the same scene, subject, or event.
+- Content visible on a monitor, photograph, screen, or other in-frame display counts as content visible in the current target frame.
+- A silhouette, shadow, reflection, texture, obstruction, or suggestive shape is not proof by itself. Suspicion must still be grounded in a plausible visual indication in the current frame.
 - Do not infer start times, end times, durations, or scene continuity. Pass 1 records frame-level evidence; Pass 2 determines refined scene boundaries.
 
 The existing category definitions and inclusion/exclusion rules remain the source for classification. This redesign is not intended to broaden or narrow the content taxonomy.
