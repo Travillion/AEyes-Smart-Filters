@@ -18,6 +18,7 @@ from aeyes.analysis.pass1_artifacts_v3 import (
     build_pass1_v3_window_artifact,
     write_pass1_v3_window_artifact,
 )
+from aeyes.analysis.pass1_assessment_v3 import AssessmentContractError
 from aeyes.analysis.pass1_evidence_v3 import parse_pass1_v3_analyzer_result
 from aeyes.analysis.selection_planner import (
     PlannedSelectionWindow,
@@ -309,15 +310,15 @@ class Pass1V3WindowProcessor:
                 attempt_number=attempt_number,
                 validation_status="received",
             )
+            if len(analyzer_result.manifest.frames) > self.budget.initial_assessment_capacity:
+                raise ValueError(
+                    "Analyzer request exceeds the initial image budget: "
+                    f"{len(analyzer_result.manifest.frames)} > "
+                    f"{self.budget.initial_assessment_capacity}."
+                )
             try:
-                if len(analyzer_result.manifest.frames) > self.budget.initial_assessment_capacity:
-                    raise ValueError(
-                        "Analyzer request exceeds the initial image budget: "
-                        f"{len(analyzer_result.manifest.frames)} > "
-                        f"{self.budget.initial_assessment_capacity}."
-                    )
                 evidence = parse_pass1_v3_analyzer_result(analyzer_result)
-            except Exception as exc:
+            except AssessmentContractError as exc:
                 last_validation_error = exc
                 _write_attempt_record(
                     self.output_directory,
