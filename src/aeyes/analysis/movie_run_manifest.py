@@ -482,7 +482,7 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
             if attempt.get("status") == "running" and attempt_number != len(attempts):
                 raise ValueError(f"Movie window {index} has a non-final running attempt.")
 
-        if status == "superseded":
+        if status in {"superseded", "needs_attention"}:
             continue
 
         if status == "completed":
