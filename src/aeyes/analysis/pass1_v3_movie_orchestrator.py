@@ -278,8 +278,14 @@ def run_pass1_v3_movie(
             if result.status == "completed":
                 completed_indexes.add(manifest_index)
             if progress_callback is not None:
+                progress_manifest = read_movie_run_manifest(manifest_path)
+                processed_count = sum(
+                    item.get("configuration_revision") == window_plan.revision
+                    and item.get("status") in {"completed", "needs_attention"}
+                    for item in progress_manifest["windows"]
+                )
                 progress_callback(
-                    len(completed_indexes),
+                    processed_count,
                     total_windows,
                     manifest_index,
                     result,
