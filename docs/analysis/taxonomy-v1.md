@@ -1,7 +1,7 @@
 # Content Detection Taxonomy
 
 **Taxonomy ID:** `aeyes-content-detection`  
-**Version:** `1.0.0`  
+**Version:** `1.0.1`  
 **Status:** Initial agreed specification  
 **Scope:** Visual content findings used by AEyes Smart Filters
 
