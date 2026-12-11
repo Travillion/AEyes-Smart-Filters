@@ -97,8 +97,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=10,
         help=(
-            "Stop after this many windows exhaust all model attempts in one session "
-            "(default: 10)."
+            "Stop after this many windows exhaust all model attempts in one session (default: 10)."
         ),
     )
     parser.add_argument(
