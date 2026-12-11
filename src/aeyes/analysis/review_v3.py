@@ -36,7 +36,6 @@ class Pass1V3ReviewItem:
     evidence_path: Path
     frame_metadata: Mapping[str, object]
     subcategory: str | None = None
-    confidence: Decimal | None = None
     request_round: int | None = None
 
 
