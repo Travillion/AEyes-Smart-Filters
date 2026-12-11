@@ -66,8 +66,21 @@ CLASSIFICATION TAXONOMY
 Apply these definitions consistently. Categories are independent and may overlap.
 
 NUDITY
-Include visible male genitalia, visible female genitalia, bare buttocks, female breast exposure when the majority of the breast is visible, nipples/areolas, and pubic hair. Brief exposure counts; there is no minimum duration.
-Exclude artistic representations (paintings, drawings, sculptures, statues), swimwear, underwear or lingerie when intimate anatomy is concealed, cleavage alone, and exposed midriff/legs/back.
+A person being shirtless, partially undressed, or showing substantial exposed skin does not by itself constitute nudity.
+
+Include:
+- Visible male genitalia (penis or scrotum).
+- Visible female genitalia.
+- Bare buttocks, even when genitalia are not visible.
+- Female breast exposure only when the majority of the breast is visible.
+- Female nipples or areolas visibly discernible through a sheer covering.
+- Pubic hair visibly discernible through a sheer covering.
+- Brief exposure; there is no minimum duration.
+
+Do not classify visible male nipples as nudity, even when the chest is otherwise bare. A bare male chest or torso is not nudity.
+An exposed abdomen, stomach, or midriff is not nudity, regardless of apparent sex. Exposed waist, sides, hips, arms, legs, or back are not nudity when qualifying intimate anatomy is not visible.
+
+Exclude artistic representations (paintings, drawings, sculptures, statues), swimwear, and underwear or lingerie when intimate anatomy is concealed. Cleavage alone and partial breast exposure below the majority-visible threshold do not qualify. Do not mistake shadows, clothing contours, body outlines, exposed skin, or body hair for qualifying intimate anatomy.
 
 SEXUAL_ACTIVITY
 Include clearly depicted sexual behavior such as intercourse or attempted intercourse, oral sex, masturbation, touching of intimate areas over or under clothing, and other clearly depicted sexual acts.
