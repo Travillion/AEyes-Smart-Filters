@@ -318,7 +318,7 @@ def _report_progress(
     else:
         detail = f"analysis range {window.start}s–{window.end}s"
     print(
-        f"[{completed}/{total}] v3 window {manifest_window_index + 1} completed — {detail}",
+        f"[{completed}/{total}] v3 window {manifest_window_index + 1} processed — {detail}",
         flush=True,
     )
 
@@ -462,6 +462,10 @@ def main(argv: list[str] | None = None) -> int:
             "planned_window_count": len(result.window_plan.manifest_window_indices),
             "previously_completed_window_count": result.previously_completed_window_count,
             "completed_window_count": result.completed_window_count,
+            "needs_attention_window_count": sum(
+                window.get("status") == "needs_attention" for window in manifest["windows"]
+            ),
+            "session_count": len(manifest.get("sessions", [])),
             "windows_processed_this_invocation": (
                 result.completed_window_count - result.previously_completed_window_count
             ),
