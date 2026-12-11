@@ -669,6 +669,17 @@ def resume_movie_run_manifest(
     manifest = _read(target)
     manifest["status"] = "running"
     manifest["sessions"] = manifest.get("sessions", [])
+    previous_session_id = manifest.get("active_session_id")
+    previous_session = next(
+        (
+            item for item in manifest["sessions"]
+            if item.get("session_id") == previous_session_id
+        ),
+        None,
+    )
+    if previous_session is not None and previous_session.get("ended_at") is None:
+        previous_session["ended_at"] = _now()
+        previous_session["ended_reason"] = "superseded_by_resume"
     session_number = len(manifest["sessions"]) + 1
     session = {
         "session_id": f"session-{session_number:04d}",
