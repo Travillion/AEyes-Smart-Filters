@@ -105,6 +105,11 @@ def test_new_run_cli_wires_local_v3_components_and_rational_plan(tmp_path, monke
         lambda path: {
             "status": "completed",
             "analysis_range": {"start_seconds": "0", "end_seconds": "10"},
+            "windows": [
+                {"index": 0, "status": "completed"},
+                {"index": 1, "status": "completed"},
+            ],
+            "sessions": [],
         },
     )
 
