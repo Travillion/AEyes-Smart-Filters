@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass, replace
 import json
 import os
 import tempfile
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
@@ -52,6 +52,7 @@ def _write_attempt_record(
     output_directory: Path,
     *,
     run_id: str,
+    processing: ProcessingMetadata,
     window: AnalysisWindow[SampledFrame],
     analyzer_result: Pass1V3AnalyzerResult,
     attempt_number: int,
@@ -92,9 +93,11 @@ def _write_attempt_record(
         },
         "attempt": attempt_number,
         "processing": {
-            "model_id": None,
-            "prompt_version": None,
-            "response_schema_version": None,
+            "model_id": processing.model_id,
+            "prompt_version": processing.prompt_version,
+            "response_schema_version": processing.response_schema_version,
+            "algorithm_version": processing.algorithm_version,
+            "preprocessing_version": processing.preprocessing_version,
         },
         "input_manifest": analyzer_result.manifest.to_dict(),
         "submitted_frames": submitted_frames,
@@ -275,6 +278,7 @@ class Pass1V3WindowProcessor:
         attempt_path = _write_attempt_record(
             self.output_directory,
             run_id=self.run_id,
+            processing=self.processing,
             window=analysis_window,
             analyzer_result=analyzer_result,
             attempt_number=attempt_number,
