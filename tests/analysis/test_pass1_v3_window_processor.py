@@ -182,12 +182,7 @@ def test_window_processor_persists_raw_attempt_when_contract_validation_fails(tm
     assert result.artifact_path is None
     assert "All 2 analysis attempts failed" in result.reason
 
-    attempt_path = (
-        tmp_path
-        / "artifacts"
-        / "attempts"
-        / "window-000000-attempt-01.json"
-    )
+    attempt_path = tmp_path / "artifacts" / "attempts" / "window-000000-attempt-01.json"
     attempt = json.loads(attempt_path.read_text(encoding="utf-8"))
     assert attempt["validation"]["status"] == "failed"
     assert attempt["validation"]["error"]["type"] == "AssessmentContractError"
