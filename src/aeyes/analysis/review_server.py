@@ -870,7 +870,7 @@ def create_review_server(session, *, token=None):
                     body = json.loads(self.rfile.read(length))
                     if not isinstance(body, dict) or not isinstance(body.get("observation_ids"), list):
                         raise TypeError("Request body must contain an observation_ids array.")
-                    active_session = refresh_session()
+                    refresh_session()
                     if path.endswith("/build"):
                         queued = evidence_manager.build_group(body["observation_ids"])
                         self.send_json(
