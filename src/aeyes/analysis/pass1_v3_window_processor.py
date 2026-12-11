@@ -149,7 +149,6 @@ class Pass1V3WindowProcessor:
         *,
         media_path: str | Path,
         analyzer: Pass1V3Analyzer,
-        fallback_analyzer: Pass1V3Analyzer | None = None,
         movie: MovieIdentity,
         processing: ProcessingMetadata,
         run_id: str,
@@ -157,6 +156,7 @@ class Pass1V3WindowProcessor:
         decoder: str = "d3d11va",
         budget: Pass1ImageBudget | None = None,
         frame_loader: FrameLoader = iter_scheduled_frames,
+        fallback_analyzer: Pass1V3Analyzer | None = None,
     ) -> None:
         if processing.stage != "pass1":
             raise ValueError("Pass 1 v3 window processing requires stage='pass1'.")
