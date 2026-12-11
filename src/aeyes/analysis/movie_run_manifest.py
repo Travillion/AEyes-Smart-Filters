@@ -790,7 +790,7 @@ def _successful_attempt_model_id(
                     f"Movie window {window_index} attempt record is unreadable: {attempt_path.name}."
                 ) from exc
             if not isinstance(record, dict):
-                raise ValueError(
+                raise TypeError(
                     f"Movie window {window_index} attempt record must contain an object."
                 )
             window_data = record.get("window")
@@ -816,7 +816,7 @@ def _successful_attempt_model_id(
     successful = successful_records[0]
     attempt_processing = successful.get("processing")
     if not isinstance(attempt_processing, dict):
-        raise ValueError(
+        raise TypeError(
             f"Movie window {window_index} successful attempt has no processing provenance."
         )
     model_id = attempt_processing.get("model_id")
