@@ -116,6 +116,8 @@ def test_window_processor_decodes_only_one_window_and_persists_v3_artifact(tmp_p
     assert len(analyzer.calls) == 1
     assert len(analyzer.calls[0][0].frames) == 12
     assert len(result.artifact.frame_assessments) == 12
+    assert result.artifact.attempt_number == 1
+    assert not list((tmp_path / "artifacts" / "attempts").glob("*.json"))
     assert result.artifact.submitted_frames[-1]["role"] == "target"
 
 
