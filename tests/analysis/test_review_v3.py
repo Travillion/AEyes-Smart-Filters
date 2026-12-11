@@ -642,6 +642,18 @@ def test_v3_group_delete_preserves_snapshots_shared_outside_group(tmp_path, monk
         item.evidence_path.write_bytes(b"cached image")
 
     first_timestamp = session.items[0].timestamp
+    # Keep the first timestamp shared across categories, but give the other
+    # category its own snapshots at later timestamps so group deletion has
+    # both protected and deletable evidence to exercise.
+    for item in session.items:
+        if item.category == "gore" and item.timestamp != first_timestamp:
+            item.evidence_path = (
+                session.run_directory
+                / "review"
+                / "evidence"
+                / f"outside-{item.observation_id}.png"
+            )
+            item.evidence_path.write_bytes(b"outside group image")
     same_frame = [item for item in session.items if item.timestamp == first_timestamp]
     selected = next(item for item in same_frame if item.category == "nudity")
     shared_path = selected.evidence_path
