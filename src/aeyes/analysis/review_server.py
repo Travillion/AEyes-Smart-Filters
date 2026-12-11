@@ -491,9 +491,6 @@ def _payload(session, decisions, evidence_manager=None):
                 "category": item.category if is_v3 else obs.category,
                 "subcategory": None if is_v3 else obs.subcategory,
                 "reason": item.reason if is_v3 else obs.reason,
-                "confidence": (
-                    None if is_v3 or obs.confidence is None else format(obs.confidence, "f")
-                ),
                 "model_id": item.model_id if is_v3 else obs.model_id,
                 "window_index": item.window_index if is_v3 else obs.source_window_index,
                 "frame_index": item.frame_index if is_v3 else obs.source_frame_index,
@@ -632,7 +629,7 @@ if(group){
  overview.insertBefore(evidenceActions,overview.children[1]||null);
  root.append(overview);if(selectedRow)scrollTarget={overview,row:selectedRow,heading};
 }
-let g=document.createElement('div');g.className='grid';g.append(field('Model explanation',x.reason,true),field('Model',x.model_id),field('Confidence',x.confidence??'Not supplied'),field('Source window','Window '+x.window_index+' · '+x.window_start+'s–'+x.window_end+'s'),field('Source frame',x.request_round===null?x.frame_index:x.frame_index+' · request round '+x.request_round),field('Artifact',x.artifact_path,true));root.append(g);
+let g=document.createElement('div');g.className='grid';g.append(field('Model explanation',x.reason,true),field('Model',x.model_id),field('Source window','Window '+x.window_index+' · '+x.window_start+'s–'+x.window_end+'s'),field('Source frame',x.request_round===null?x.frame_index:x.frame_index+' · request round '+x.request_round),field('Artifact',x.artifact_path,true));root.append(g);
 let box=document.createElement('div');box.className='review';let title=document.createElement('h3');title.textContent='Human review';box.append(title);
 if(group&&!group.rejected_only){
  let pending=groupItems(group).filter(frame=>!frame.decision).length;
