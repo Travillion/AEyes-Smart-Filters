@@ -368,7 +368,7 @@ def test_review_grouping_preserves_input_order_for_equal_timestamps():
 def test_review_page_exposes_group_evidence_controls():
     from aeyes.analysis.review_server import _html
 
-    page = _html("test-token")
+    page = _html("test-token").decode("utf-8")
     assert "Build missing" in page
     assert "Delete snapshots" in page
     assert "Show snapshots" in page
