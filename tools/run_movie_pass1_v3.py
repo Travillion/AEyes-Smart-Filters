@@ -77,6 +77,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Resume an existing v3 run. Requires --output and the original --media path.",
     )
     parser.add_argument("--model", help=f"Ollama model (new-run default: {DEFAULT_MODEL}).")
+    parser.add_argument(
+        "--fallback-model",
+        help="Optional alternate Ollama model used only after the primary model fails contract validation twice.",
+    )
     parser.add_argument("--ollama-url", default=DEFAULT_OLLAMA_URL)
     parser.add_argument("--timeout", type=float, default=900)
     parser.add_argument(
@@ -397,6 +401,17 @@ def main(argv: list[str] | None = None) -> int:
             max_images=budget.initial_assessment_capacity,
         )
         analyzer.check_available()
+        fallback_analyzer = None
+        if args.fallback_model:
+            if args.fallback_model == model:
+                raise ValueError("--fallback-model must differ from the primary model.")
+            fallback_analyzer = LocalOllamaPass1V3Analyzer(
+                base_url=args.ollama_url,
+                model=args.fallback_model,
+                timeout_seconds=args.timeout,
+                max_images=budget.initial_assessment_capacity,
+            )
+            fallback_analyzer.check_available()
 
         from aeyes.analysis.pass1_v3_window_processor import Pass1V3WindowProcessor
 
@@ -409,6 +424,7 @@ def main(argv: list[str] | None = None) -> int:
             output_directory=output,
             decoder=decoder,
             budget=budget,
+            fallback_analyzer=fallback_analyzer,
         )
 
         result: Pass1V3MovieRunResult = run_pass1_v3_movie(
