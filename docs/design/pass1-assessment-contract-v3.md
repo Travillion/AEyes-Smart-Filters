@@ -20,7 +20,7 @@ The current model response combines two overlapping representations:
 - `frame_assessments`: a classification and explanation for each supplied image.
 - Decision-specific fields: `findings`, `candidates`, `requests`, and `observations`.
 
-The model must keep these representations consistent while also selecting a workflow decision, choosing timestamps, respecting sampling limits, and observing primary/handoff ownership. The parser primarily validates the decision-specific fields, while the pipeline separately inspects frame assessments. The existing correction prompt adds another schema description and can ask for a decision that is no longer available at the current request round.
+The model must keep these representations consistent while also selecting a workflow decision, choosing timestamps, respecting sampling limits, and observing window ownership. The parser primarily validates the decision-specific fields, while the pipeline separately inspects frame assessments. The existing correction prompt adds another schema description and can ask for a decision that is no longer available at the current request round.
 
 The v3 contract removes these duplicated responsibilities from the model response.
 
@@ -42,7 +42,7 @@ The model does not return explicit negative assessments. An empty category-asses
 - Frame extraction, submitted ordering, stable indices, and timestamps.
 - Strict response parsing and taxonomy validation.
 - Evidence history across model turns.
-- Primary-region and handoff ownership.
+- Non-overlapping window ownership.
 - Additional-frame selection, deduplication, budget, and request-round limits.
 - Whether another model assessment is required.
 - Findings and review candidates derived from primary-owned assessments.
@@ -50,7 +50,7 @@ The model does not return explicit negative assessments. An empty category-asses
 
 The model is not asked to return a decision, sampling request, finding, candidate, observation, start time, end time, or duration.
 
-## 4. Proposed v3 response shape
+## 4. v3 response shape
 
 The response contains exactly one top-level field: `frame_assessments`.
 
@@ -58,7 +58,7 @@ Each assessment-target image must have exactly one corresponding frame record, i
 
 A frame record with an empty `category_assessments` array is clear: there is no plausible indication of any supported category in that frame. The model does not emit explicit negative/clear entries. Each array entry represents one qualifying or suspicious category assessment.
 
-Proposed example:
+Example:
 
 ```json
 {
@@ -172,10 +172,10 @@ Within each frame record, each category may appear at most once. Python must nev
 
 The model response contains no workflow decision. Python derives the workflow from validated assessments and the current pipeline context.
 
-### 8.1 Primary-region evidence
+### 8.1 Window evidence
 
-- Each primary-region `qualifying` frame/category assessment produces its own confirmed frame-level finding.
-- Each unresolved primary-region `suspicious` frame/category assessment produces its own review candidate when sampling is exhausted or cannot usefully proceed; while useful sampling remains, it is eligible for additional sampling.
+- Each `qualifying` frame/category assessment produces its own confirmed frame-level finding.
+- Each unresolved `suspicious` frame/category assessment produces its own review candidate when sampling is exhausted or cannot usefully proceed; while useful sampling remains, it is eligible for additional sampling.
 - If useful sampling remains, Python selects additional timestamps deterministically.
 - If no useful sampling remains, unresolved suspicious evidence becomes a review candidate.
 - Frames with an empty `category_assessments` array do not produce findings or candidates.
@@ -188,34 +188,17 @@ Windows are contiguous and non-overlapping. Python assigns each scheduled timest
 
 ### 8.3 Derived result status
 
-Python derives result status from the owning window's primary evidence and sampling state:
+Python derives result status from the owning window's evidence and sampling state:
 
 - `request_more`: internal orchestration state only; never model-authored.
-- `complete`: no unresolved primary suspicious evidence remains.
-- `uncertain`: unresolved primary suspicious evidence remains after sampling is exhausted or cannot usefully proceed.
-The `defer` status is no longer needed for overlap handling: successor-owned frames are assessed by the successor, not emitted as observations by the preceding window. Result statuses describe only the owning window's primary evidence and sampling state.
+- `complete`: no unresolved suspicious evidence remains.
+- `uncertain`: unresolved suspicious evidence remains after sampling is exhausted or cannot usefully proceed.
 
 ## 9. Sampling policy
 
-Sampling is a Python policy, not part of the model response.
+Sampling and follow-up assessment are Python-owned policies, not part of the model response. The window image budget is configurable and includes both the initial assessment and any optional follow-up images. Current CLI defaults are a total bucket of 20 images with 4 reserved for follow-up, leaving an initial assessment capacity of 16. These are operating defaults and may be refined through future benchmarking.
 
-For the initial migration, retain the current configured limits unless tests or a separate performance review justify changing them:
-
-- Initial image budget: 12.
-- Additional image budget: 4.
-- Maximum additional request rounds: 2.
-
-Python should:
-
-1. Select suspicious primary-region frames from the validated assessment ledger.
-2. Generate candidate timestamps near those frames using a documented deterministic policy.
-3. Exclude timestamps already sampled and targets likely to decode to duplicate presentation frames.
-4. Spread limited requests across distinct suspicious portions of the window rather than spending all requests around one cluster.
-5. Enforce the total remaining image budget and request-round limit before extraction.
-6. Validate the provider's returned frame count and timestamps.
-7. Re-submit all accumulated frames in timestamp order for the next model assessment.
-
-The model may explain why a frame is suspicious, but it does not choose request timestamps or control the decoder.
+Python selects any follow-up timestamps deterministically, excludes already-sampled or duplicate-decode timestamps, spreads limited requests across distinct suspicious portions of the window, and enforces the remaining budget before extraction. Follow-up images are assessed as targets under the same strict frame-assessment contract. The total initial-plus-follow-up image workload must not exceed the configured bucket.
 
 ## 10. Validation and failure behavior
 
@@ -296,7 +279,7 @@ Before changing runtime code, build fixtures for the following contract and stat
 
 - Valid response for frames with empty, single-entry, and multiple-entry category-assessment arrays.
 - Missing top-level field, unsupported top-level field, malformed JSON, and non-object response.
-- Assign unique opaque IDs to all 12 targets and accept an exact response containing each ID once in submitted order.
+- Assign unique opaque IDs to all submitted targets and accept an exact response containing each ID once in submitted order.
 - Reject missing, duplicate, unknown, malformed, extra, and reordered IDs; verify that no ID is normalized or silently remapped.
 - Missing/empty category reason, wrong field types, and reasons longer than 300 characters.
 - Invalid assessment enum.
