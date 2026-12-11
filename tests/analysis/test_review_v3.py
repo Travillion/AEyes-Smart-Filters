@@ -1,8 +1,8 @@
 import json
 import threading
-from dataclasses import replace
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
 from types import SimpleNamespace
@@ -655,7 +655,7 @@ def test_v3_group_delete_preserves_snapshots_shared_outside_group(tmp_path, monk
                     session.run_directory
                     / "review"
                     / "evidence"
-                    / f"outside-{item.observation_id}.png"
+                    / f"outside-{item.window_index}-{item.frame_index}-{item.category}.png"
                 ),
             )
             if item.category == "gore" and item.timestamp != first_timestamp
