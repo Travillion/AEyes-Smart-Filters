@@ -307,7 +307,7 @@ class Pass1V3WindowProcessor:
                     "error_class": str(getattr(exc, "error_class", "")),
                 },
             )
-            exc.args = (*exc.args, f"Attempt log: {attempt_path}")
+            exc.args = (f"{exc} Attempt log: {attempt_path}",)
             raise
         _write_attempt_record(
             self.output_directory,
