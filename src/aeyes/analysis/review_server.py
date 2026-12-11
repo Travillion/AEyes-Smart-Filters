@@ -124,9 +124,7 @@ class _V3EvidenceManager:
         if not requested or not requested <= known_ids:
             raise ReviewDataError("The selected group contains unknown or missing observations.")
         items = tuple(
-            item
-            for item in self._eligible_items(session)
-            if item.observation_id in requested
+            item for item in self._eligible_items(session) if item.observation_id in requested
         )
         return self._enqueue(items, generation=generation, retry_failed=True)
 
@@ -155,9 +153,7 @@ class _V3EvidenceManager:
             for item in session.items:
                 by_path.setdefault(self._path(item), []).append(item)
             group_paths = {
-                self._path(item)
-                for item in session.items
-                if item.observation_id in requested
+                self._path(item) for item in session.items if item.observation_id in requested
             }
             evidence_root = (session.run_directory / "review" / "evidence").resolve()
             deleted = 0
@@ -183,8 +179,7 @@ class _V3EvidenceManager:
             eligible_items = self._eligible_items(session)
             with self._lock:
                 self._failed = {
-                    path: error for path, error in self._failed.items()
-                    if path not in group_paths
+                    path: error for path, error in self._failed.items() if path not in group_paths
                 }
                 self._enqueue(
                     tuple(item for item in eligible_items if self._path(item) not in group_paths),
@@ -868,7 +863,9 @@ def create_review_server(session, *, token=None):
                     if length <= 0 or length > MAX_BODY:
                         raise ValueError("Request body must be between 1 byte and 64 KiB.")
                     body = json.loads(self.rfile.read(length))
-                    if not isinstance(body, dict) or not isinstance(body.get("observation_ids"), list):
+                    if not isinstance(body, dict) or not isinstance(
+                        body.get("observation_ids"), list
+                    ):
                         raise TypeError("Request body must contain an observation_ids array.")
                     refresh_session()
                     if path.endswith("/build"):
