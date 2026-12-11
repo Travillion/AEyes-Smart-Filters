@@ -187,7 +187,7 @@ class _V3EvidenceManager:
                     if path not in group_paths
                 }
                 self._enqueue(
-                    eligible_items,
+                    tuple(item for item in eligible_items if self._path(item) not in group_paths),
                     generation=generation,
                     retry_failed=False,
                 )
@@ -899,6 +899,8 @@ def create_review_server(session, *, token=None):
                     else rebuild_review_evidence(refresh_session(), observation_id)
                 )
                 self.send_json(200, {"rebuilt": True, "filename": rebuilt.name})
+            except (ValueError, TypeError) as exc:
+                self.send_json(400, {"error": str(exc)})
             except ReviewDataError as exc:
                 self.send_json(409, {"error": str(exc)})
             except OSError as exc:
