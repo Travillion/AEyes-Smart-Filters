@@ -1,8 +1,7 @@
 # Pass 1 Model Assessment Contract v3
 
-**Status:** Finalized Milestone 1 design proposal; pending review; not implemented  
-**Base branch:** `test/alien-630s-malformed-response-regressions`  
-**Design branch:** `design/pass1-assessment-contract-v3`
+**Status:** Implemented; runtime code and tests are authoritative  
+**Runtime:** Pass 1 v3 analyzer, parser, window processor, and review workflow
 
 ## 1. Purpose
 
@@ -12,7 +11,7 @@ The central rule is:
 
 > The model interprets images. Python manages evidence and the analysis workflow.
 
-This is the approved v3 design specification. The companion prompt document defines the v3 system and user prompt templates. Production runtime behavior, parser, and existing artifacts remain unchanged until the separately tested implementation milestone.
+This document records the implemented v3 contract. The companion prompt document defines the v3 system and user prompt templates. Runtime code and tests are authoritative if implementation details change.
 
 ## 2. Problems in the current contract
 
@@ -259,40 +258,21 @@ Python must not guess a category from a reason, invent a missing frame/category 
 
 ### Malformed-response policy
 
-### Independent retry policy
+### Window-level independent retry policy
 
-A malformed or contract-invalid model response receives at most one independent re-analysis attempt. This is not a correction or repair request.
+A window may receive up to three total model-analysis attempts when a response fails JSON parsing or strict contract validation. The retry sequence is:
 
-1. Preserve the first raw response and its precise parse/validation diagnostics.
-2. Submit the exact same ordered assessment-target images, context images, frame IDs, system prompt, and user prompt again in a fresh model interaction. Do not include the first response, its validation errors, or any indication that the previous attempt failed.
-3. Apply the identical strict parser and validator to the second response. Do not relax validation, normalize identifiers, infer missing assessments, or reconcile the two responses.
-4. If the second response is valid, use it as the window's accepted assessment provisionally and set `manual_review_required` to true. The window must remain visibly flagged until a human reviews the accepted retry.
-5. If the second response is also invalid, fail the window safely and leave it resumable. Do not make a third model attempt.
+1. Initial analysis request to the configured primary model.
+2. One fresh, independent request to the same primary model.
+3. If configured, one fresh request to the explicitly configured fallback model.
 
-The retry applies only to parsing or contract-validation failures. Transport failures, timeouts, and infrastructure errors remain governed by their separate operational retry policies. A normal resume after a failed window is a new run-resumption operation, not an additional in-request model retry.
+Without a fallback model, there are at most two attempts. With a fallback model, there are at most three. The fallback is optional.
 
-Persist both raw responses and both sets of diagnostics. Record these fields with the following semantics:
+Each attempt is a fresh model interaction using the same window evidence and prompt inputs. Never include a prior response, validation diagnostics, or any indication that a previous attempt failed. Do not ask the model to repair, revise, or correct its earlier response; there is no correction prompt and no model-authored response repair.
 
-- `retry_triggered`: boolean; false when the first response is valid, true when the independent second request is made.
-- `retry_succeeded`: present only when `retry_triggered` is true; true when the second response passes validation, false when it does not.
-- `initial_error_class`: present when the first response fails parsing or contract validation and a retry is triggered.
-- `retry_error_class`: present when the second response also fails parsing or contract validation; absent when the retry succeeds.
-- `manual_review_required`: boolean; true for a valid second response, false otherwise.
-- `manual_review_status`: present only when manual review is required, with one of `pending`, `approved`, or `rejected`.
+Strict contract-validation failures advance the sequence. Operational exceptions such as transport failures and timeouts are handled by their separate operational policies and do not become response-repair attempts. If all configured attempts fail validation, the window is left in a needs-attention/recoverable state. Attempt records preserve the model identity, raw response, validation result, and diagnostics for each attempt.
 
-Do not add `attempt_count`: with a single bounded retry it duplicates `retry_triggered` without adding information.
-
-The error-class fields use stable machine-readable values derived from the parser/validator, not free-text model output or raw exception messages:
-
-- `invalid_json`: response cannot be parsed as JSON.
-- `invalid_top_level`: parsed JSON has an invalid top-level type or top-level field set.
-- `frame_coverage`: target frame records are missing, duplicated, unknown, extra, or out of order.
-- `invalid_frame_record`: a frame record has an invalid type, identifier, or field set.
-- `invalid_category_assessment`: a category-assessment entry has an invalid shape, category, assessment value, or duplicate category.
-- `invalid_reason`: a reason is missing, non-string, empty, or longer than 300 characters.
-- `other_contract_validation`: a deterministic contract failure not covered above.
-
-Keep the complete validator diagnostic alongside the classification so aggregation never replaces the information needed to investigate a specific failure.
+The retry policy is window-level orchestration, not part of the model's response contract. The model always receives the same assessment task and is never told that it is retrying.
 
 ## 11. Decisions and remaining design details
 
@@ -377,8 +357,8 @@ Before changing runtime code, build fixtures for the following contract and stat
 - One window cannot emit findings/candidates for frames owned by its successor.
 - The parser never guesses categories, repairs model output, or reassigns evidence to make a response pass.
 
-## 13. Implementation boundary for Milestone 2
+## 13. Runtime implementation boundary
 
-Implementation may begin after the contract and companion v3 prompt templates are approved and the revised regression fixtures are agreed.
+The v3 contract and companion prompts are active in the current Pass 1 v3 runtime.
 
-Milestone 2 should introduce the new validated assessment model, activate the v3 system/user prompts, and implement Python-owned orchestration behind focused tests. The production v2 prompt/parser pairing must remain intact until the v3 prompt and parser are switched together; do not deploy the v3 prompt against the v2 parser. The current protocol should remain available until the replacement passes contract tests and a targeted runtime test. The Pass 1 review interface remains a false-positive elimination tool. EDL generation remains downstream of Pass 2 scene refinement and is outside this redesign.
+The analyzer, prompt, manifest, strict parser, window processor, and Python-owned orchestration are implemented as a coordinated v3 path. Keep the prompt and parser versioned together; do not mix the v3 prompt with an incompatible parser. The Pass 1 review interface remains a false-positive elimination tool. EDL generation remains downstream of Pass 2 scene refinement and is outside this redesign.
