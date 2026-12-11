@@ -79,7 +79,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model", help=f"Ollama model (new-run default: {DEFAULT_MODEL}).")
     parser.add_argument(
         "--fallback-model",
-        help="Optional alternate Ollama model used only after the primary model fails contract validation twice.",
+        help=(
+            "Optional alternate Ollama model used after two primary-model "
+            "contract-validation failures."
+        ),
     )
     parser.add_argument("--ollama-url", default=DEFAULT_OLLAMA_URL)
     parser.add_argument("--timeout", type=float, default=900)
@@ -93,7 +96,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-total-unresolved",
         type=int,
         default=10,
-        help="Stop after this many windows exhaust all model attempts in one session (default: 10).",
+        help=(
+            "Stop after this many windows exhaust all model attempts in one session "
+            "(default: 10)."
+        ),
     )
     parser.add_argument(
         "--selection-rate",
