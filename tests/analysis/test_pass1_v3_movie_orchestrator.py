@@ -512,4 +512,3 @@ def test_fallback_artifact_rejects_model_not_matching_successful_attempt(tmp_pat
 
     with pytest.raises(ValueError, match="processing metadata does not match manifest"):
         reconcile_movie_run_manifest(result.manifest_path)
-
