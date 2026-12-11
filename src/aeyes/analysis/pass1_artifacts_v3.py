@@ -71,6 +71,7 @@ class Pass1V3WindowArtifact:
     submitted_frames: tuple[Mapping[str, Any], ...]
     raw_response: str
     frame_assessments: tuple[Mapping[str, Any], ...]
+    attempt_number: int = 1
     schema_version: str = PASS1_V3_WINDOW_ARTIFACT_SCHEMA_VERSION
 
     def __post_init__(self) -> None:
@@ -96,6 +97,12 @@ class Pass1V3WindowArtifact:
             raise TypeError("Pass 1 v3 artifact requires MovieIdentity and ProcessingMetadata.")
         if self.processing.stage != "pass1":
             raise ValueError("Pass 1 v3 artifact processing stage must be 'pass1'.")
+        if (
+            isinstance(self.attempt_number, bool)
+            or not isinstance(self.attempt_number, int)
+            or self.attempt_number < 1
+        ):
+            raise ValueError("Pass 1 v3 artifact attempt_number must be a positive integer.")
         if not isinstance(self.input_manifest, Mapping):
             raise TypeError("input_manifest must be an object.")
         if not isinstance(self.submitted_frames, tuple) or not self.submitted_frames:
@@ -263,6 +270,7 @@ class Pass1V3WindowArtifact:
                 "start_seconds": str(self.start_seconds),
                 "end_seconds": str(self.end_seconds),
             },
+            "attempt_number": self.attempt_number,
             "processing": {
                 "stage": self.processing.stage,
                 "created_at": self.processing.created_at,
@@ -288,6 +296,7 @@ def build_pass1_v3_window_artifact(
     movie: MovieIdentity,
     window: AnalysisWindow,
     processing: ProcessingMetadata,
+    attempt_number: int = 1,
 ) -> Pass1V3WindowArtifact:
     """Build the durable v3 artifact without translating assessments into v2 findings."""
     if not isinstance(result, Pass1V3AnalyzerResult):
@@ -341,6 +350,7 @@ def build_pass1_v3_window_artifact(
         submitted_frames=submitted_frames,
         raw_response=result.raw_response,
         frame_assessments=frame_assessments,
+        attempt_number=attempt_number,
     )
 
 
@@ -378,6 +388,7 @@ def pass1_v3_window_artifact_from_dict(data: Mapping[str, Any]) -> Pass1V3Window
             start_seconds=_decimal(window_data["start_seconds"], "window.start_seconds"),
             end_seconds=_decimal(window_data["end_seconds"], "window.end_seconds"),
             processing=ProcessingMetadata(**processing_data),
+            attempt_number=data.get("attempt_number", 1),
             input_manifest=data["input_manifest"],
             submitted_frames=tuple(data["submitted_frames"]),
             raw_response=data["raw_response"],
