@@ -614,11 +614,11 @@ def resume_movie_run_manifest(
     if manifest.get("run_id") != run_id:
         raise ValueError("Resume run_id does not match the existing manifest.")
     if manifest.get("status") not in {
-            "running",
-            "failed",
-            "interrupted",
-            "completed_with_exceptions",
-        }:
+        "running",
+        "failed",
+        "interrupted",
+        "completed_with_exceptions",
+    }:
         raise ValueError(f"Cannot resume movie run with status {manifest.get('status')!r}.")
 
     expected_movie = {
@@ -974,7 +974,6 @@ def finish_movie_run_manifest(
     _write(target, manifest)
 
 
-
 def start_movie_run_session(path: str | Path) -> str:
     """Start a fresh processing session with clean circuit-breaker counters."""
     target = Path(path)
@@ -1059,13 +1058,17 @@ def finish_movie_run_session(path: str | Path, *, circuit_breaker_triggered: boo
     target = Path(path)
     manifest = _read(target)
     session_id = manifest.get("active_session_id")
-    session = next((item for item in manifest.get("sessions", []) if item.get("session_id") == session_id), None)
+    session = next(
+        (item for item in manifest.get("sessions", []) if item.get("session_id") == session_id),
+        None,
+    )
     if session is not None and session.get("ended_at") is None:
         session["ended_at"] = _now()
         session["circuit_breaker_triggered"] = circuit_breaker_triggered
     manifest["active_session_id"] = None
     manifest["updated_at"] = _now()
     _write(target, manifest)
+
 
 def _read(path: Path) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
