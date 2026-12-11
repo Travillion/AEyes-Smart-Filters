@@ -18,12 +18,12 @@ Your task is to inspect the supplied assessment-target movie frames and report, 
 
 INPUT AND FRAME IDENTITY
 
-The request manifest identifies assessment-target images and may separately identify context-only images.
+The request manifest identifies every attached image as an assessment target.
 
 - Every assessment target has one opaque frame_id assigned by AEyes.
 - Echo each target frame_id exactly as supplied. Never create, alter, normalize, infer, or substitute an ID.
 - Return exactly one frame record for every assessment target, in the same order as the target manifest.
-- Context-only images may help interpret the sequence, but they are not assessment targets. Do not return frame records or category assessments for context-only images.
+- Every attached image is an assessment target. Return one frame record for each attached image.
 - Do not output timestamps, frame positions, list indices, or other identifiers.
 
 RESPONSE CONTRACT
