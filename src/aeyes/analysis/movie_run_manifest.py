@@ -43,6 +43,8 @@ def create_movie_run_manifest(
         "run_id": run_id,
         "status": "running",
         "created_at": _now(),
+        "sessions": [],
+        "active_session_id": None,
         "updated_at": _now(),
         "completed_at": None,
         "movie": {
@@ -203,7 +205,7 @@ def append_movie_run_configuration_revision(
     target = Path(path)
     migrate_movie_run_manifest_revisions(target)
     manifest = _read(target)
-    if manifest.get("status") not in {"running", "failed", "interrupted"}:
+    if manifest.get("status") not in {"running", "failed", "interrupted", "completed_with_exceptions"}:
         raise ValueError("Cannot revise a movie run that is not resumable.")
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError("Configuration revision reason must be non-empty.")
@@ -462,7 +464,7 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
         if not isinstance(window, dict) or window.get("index") != index:
             raise ValueError("Movie manifest window indices are inconsistent.")
         status = window.get("status")
-        if status not in {"pending", "completed", "superseded"}:
+        if status not in {"pending", "completed", "needs_attention", "superseded"}:
             raise ValueError(f"Unsupported movie window status for index {index}: {status!r}.")
         attempts = window.setdefault("attempts", [])
         if not isinstance(attempts, list):
@@ -481,6 +483,8 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
                 raise ValueError(f"Movie window {index} has a non-final running attempt.")
 
         if status == "superseded":
+            continue
+        if status == "needs_attention":
             continue
 
         if status == "completed":
@@ -539,7 +543,7 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
         and window["status"] != "superseded"
     ]
     for window in active_windows:
-        if window["status"] == "pending":
+        if window["status"] in {"pending", "needs_attention"}:
             pending_seen = True
         elif pending_seen:
             raise ValueError(
@@ -666,6 +670,21 @@ def resume_movie_run_manifest(
     reconcile_movie_run_manifest(target)
     manifest = _read(target)
     manifest["status"] = "running"
+    for window in manifest.get("windows", []):
+        if window.get("status") == "needs_attention":
+            window["status"] = "pending"
+    manifest["sessions"] = manifest.get("sessions", [])
+    session_number = len(manifest["sessions"]) + 1
+    session = {
+        "session_id": f"session-{session_number:04d}",
+        "started_at": _now(),
+        "ended_at": None,
+        "unresolved_window_count": 0,
+        "consecutive_unresolved_window_count": 0,
+        "circuit_breaker_triggered": False,
+    }
+    manifest["sessions"].append(session)
+    manifest["active_session_id"] = session["session_id"]
     manifest["updated_at"] = _now()
     manifest["completed_at"] = None
     manifest["error"] = None
@@ -818,13 +837,13 @@ def finish_movie_run_manifest(
     error: str | None = None,
 ) -> None:
     """Set the terminal state after completion or an execution failure."""
-    if status not in {"completed", "failed", "interrupted"}:
+    if status not in {"completed", "completed_with_exceptions", "failed", "interrupted"}:
         raise ValueError(
-            "Terminal movie manifest status must be completed, failed, or interrupted."
+            "Unsupported terminal movie manifest status."
         )
     target = Path(path)
     manifest = _read(target)
-    if status == "completed":
+    if status in {"completed", "completed_with_exceptions"}:
         active_revision = manifest.get("active_configuration_revision", 1)
         active_windows = [
             window
@@ -833,16 +852,99 @@ def finish_movie_run_manifest(
             and window.get("status") != "superseded"
         ]
         completed_count = sum(window.get("status") == "completed" for window in active_windows)
-        if completed_count != manifest["expected_window_count"]:
-            raise ValueError(
-                "Cannot complete a movie run while expected windows remain incomplete."
-            )
+        unresolved_count = sum(window.get("status") == "needs_attention" for window in active_windows)
+        if completed_count + unresolved_count != manifest["expected_window_count"]:
+            raise ValueError("Cannot finish a movie run while windows remain unprocessed.")
+        if status == "completed" and unresolved_count:
+            raise ValueError("Use completed_with_exceptions when windows need attention.")
+        if status == "completed_with_exceptions" and not unresolved_count:
+            raise ValueError("completed_with_exceptions requires unresolved windows.")
     manifest["status"] = status
     manifest["updated_at"] = _now()
     manifest["completed_at"] = _now()
     manifest["error"] = error
     _write(target, manifest)
 
+
+
+def start_movie_run_session(path: str | Path) -> str:
+    """Start a fresh processing session with clean circuit-breaker counters."""
+    target = Path(path)
+    manifest = _read(target)
+    sessions = manifest.setdefault("sessions", [])
+    session_number = len(sessions) + 1
+    session_id = f"session-{session_number:04d}"
+    sessions.append({
+        "session_id": session_id,
+        "started_at": _now(),
+        "ended_at": None,
+        "unresolved_window_count": 0,
+        "consecutive_unresolved_window_count": 0,
+        "circuit_breaker_triggered": False,
+    })
+    manifest["active_session_id"] = session_id
+    manifest["updated_at"] = _now()
+    _write(target, manifest)
+    return session_id
+
+
+def record_movie_window_needs_attention(path: str | Path, *, window_index: int) -> None:
+    """Mark an exhausted response-validation window without losing its attempt history."""
+    target = Path(path)
+    manifest = _read(target)
+    window = _window_for_index(manifest, window_index)
+    if window.get("status") != "pending":
+        raise ValueError("Only pending windows can be marked needs_attention.")
+    window["status"] = "needs_attention"
+    manifest["updated_at"] = _now()
+    _write(target, manifest)
+
+
+def record_movie_session_unresolved(path: str | Path, *, consecutive_limit: int, total_limit: int) -> bool:
+    """Increment session-scoped circuit-breaker counters; return whether to stop."""
+    target = Path(path)
+    manifest = _read(target)
+    session_id = manifest.get("active_session_id")
+    session = next((item for item in manifest.get("sessions", []) if item.get("session_id") == session_id), None)
+    if session is None:
+        raise ValueError("Movie run has no active processing session.")
+    session["unresolved_window_count"] += 1
+    session["consecutive_unresolved_window_count"] += 1
+    triggered = (
+        session["consecutive_unresolved_window_count"] >= consecutive_limit
+        or session["unresolved_window_count"] >= total_limit
+    )
+    session["circuit_breaker_triggered"] = triggered
+    manifest["updated_at"] = _now()
+    _write(target, manifest)
+    return triggered
+
+
+def record_movie_session_success(path: str | Path) -> None:
+    """Reset only the consecutive unresolved counter after a successful window."""
+    target = Path(path)
+    manifest = _read(target)
+    session_id = manifest.get("active_session_id")
+    session = next((item for item in manifest.get("sessions", []) if item.get("session_id") == session_id), None)
+    if session is None:
+        raise ValueError("Movie run has no active processing session.")
+    session["consecutive_unresolved_window_count"] = 0
+    manifest["updated_at"] = _now()
+    _write(target, manifest)
+
+
+def finish_movie_run_session(path: str | Path, *, circuit_breaker_triggered: bool = False) -> None:
+    """Close the active session without altering prior session counters."""
+    target = Path(path)
+    manifest = _read(target)
+    session_id = manifest.get("active_session_id")
+    session = next((item for item in manifest.get("sessions", []) if item.get("session_id") == session_id), None)
+    if session is not None and session.get("ended_at") is None:
+        session["ended_at"] = _now()
+        session["circuit_breaker_triggered"] = circuit_breaker_triggered
+    manifest["active_session_id"] = None
+    manifest["updated_at"] = _now()
+    _write(target, manifest)
 
 def _read(path: Path) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
