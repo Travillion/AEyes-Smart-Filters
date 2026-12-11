@@ -9,10 +9,10 @@ from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
 from aeyes.analysis.movie_run_manifest import (
     fail_movie_window_attempt,
     finish_movie_run_manifest,
+    finish_movie_run_session,
     mark_movie_window_completed,
     read_movie_run_manifest,
     reconcile_movie_run_manifest,
-    finish_movie_run_session,
     record_movie_session_success,
     record_movie_session_unresolved,
     record_movie_window_needs_attention,
