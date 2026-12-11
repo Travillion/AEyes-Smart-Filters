@@ -176,8 +176,10 @@ def test_window_processor_persists_raw_attempt_when_contract_validation_fails(tm
         frame_loader=_frame_loader([]),
     )
 
-    with pytest.raises(ValueError, match="Frame assessment 11"):
-        processor.process(plan, plan.windows[0])
+    result = processor.process(plan, plan.windows[0])
+    assert result.status == "needs_attention"
+    assert result.artifact_path is None
+    assert "All 2 analysis attempts failed" in result.reason
 
     attempt_path = (
         tmp_path
