@@ -289,3 +289,70 @@ def test_v3_movie_orchestrator_recovers_artifact_published_before_manifest_compl
         "failed",
         "completed",
     ]
+
+
+def test_circuit_breaker_stops_session_and_resume_resets_counters(tmp_path):
+    class InvalidAnalyzer(FakeV3Analyzer):
+        model = "gemma4:12b"
+
+        def analyze(self, window: AnalysisWindow, *, primary_region_end: Decimal):
+            result = super().analyze(window, primary_region_end=primary_region_end)
+            payload = json.loads(result.raw_response)
+            payload["frame_assessments"][-1]["unexpected"] = True
+            return Pass1V3AnalyzerResult(json.dumps(payload), result.manifest)
+
+    _, movie, processing, plan, output, processor = _run_context(
+        tmp_path,
+        analyzer=InvalidAnalyzer(),
+    )
+    processor.fallback_analyzer = InvalidAnalyzer()
+
+    result = run_pass1_v3_movie(
+        processor=processor,
+        plan=plan,
+        run_id=processor.run_id,
+        movie=movie,
+        processing=processing,
+        output_directory=output,
+        configuration={"decoder": "software"},
+        max_consecutive_unresolved=3,
+        max_total_unresolved=10,
+    )
+
+    manifest = read_movie_run_manifest(result.manifest_path)
+    assert manifest["status"] == "failed"
+    assert [window["status"] for window in manifest["windows"]] == [
+        "needs_attention",
+        "needs_attention",
+        "needs_attention",
+    ]
+    assert manifest["sessions"][0]["unresolved_window_count"] == 3
+    assert manifest["sessions"][0]["consecutive_unresolved_window_count"] == 3
+    assert manifest["sessions"][0]["circuit_breaker_triggered"] is True
+    assert manifest["sessions"][0]["ended_at"] is not None
+
+    processor.analyzer = FakeV3Analyzer()
+    processor.fallback_analyzer = None
+    resumed = run_pass1_v3_movie(
+        processor=processor,
+        plan=None,
+        run_id=processor.run_id,
+        movie=movie,
+        processing=processing,
+        output_directory=output,
+        configuration={"decoder": "software"},
+        resume=True,
+        max_consecutive_unresolved=3,
+        max_total_unresolved=10,
+    )
+
+    resumed_manifest = read_movie_run_manifest(resumed.manifest_path)
+    assert resumed_manifest["status"] == "completed"
+    assert [window["status"] for window in resumed_manifest["windows"]] == [
+        "completed",
+        "completed",
+        "completed",
+    ]
+    assert len(resumed_manifest["sessions"]) == 2
+    assert resumed_manifest["sessions"][1]["unresolved_window_count"] == 0
+    assert resumed_manifest["sessions"][1]["consecutive_unresolved_window_count"] == 0
