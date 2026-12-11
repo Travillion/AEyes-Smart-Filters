@@ -69,6 +69,20 @@ def test_v3_nudity_prompt_preserves_anatomical_exclusions():
     assert "nipples/areolas, and pubic hair" not in PASS1_V3_SYSTEM_PROMPT
 
 
+def test_v3_prompt_requires_frame_local_evidence_and_prevents_temporal_carryover():
+    required_rules = (
+        "Assess every target frame independently and afresh for every category.",
+        "A suspicious assessment also requires a plausible visual indication in that exact frame",
+        "Each category reason must identify the specific visible feature, action, or ambiguity",
+        "If the category's supporting visual evidence is no longer visible in a target frame, omit that category",
+        "do not require it to persist into adjacent frames",
+        "Nearby target frames may help resolve what an ambiguous feature in the current frame represents",
+    )
+
+    for rule in required_rules:
+        assert rule in PASS1_V3_SYSTEM_PROMPT
+
+
 def test_prompt_builder_rejects_non_manifest_input():
     with pytest.raises(TypeError, match="Pass1InputManifest"):
         build_pass1_v3_user_prompt("not a manifest")
