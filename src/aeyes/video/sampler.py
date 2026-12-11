@@ -298,6 +298,28 @@ def _iter_pyav_sampled_frames(
     yield from _iter_pyav_scheduled_frames(media_path, schedule)
 
 
+REVIEW_DECODE_CLUSTER_MAX_GAP = Decimal(2)
+
+
+def _cluster_requested_timestamps(
+    timestamps: tuple[Decimal, ...],
+    *,
+    max_gap: Decimal = REVIEW_DECODE_CLUSTER_MAX_GAP,
+) -> tuple[tuple[Decimal, ...], ...]:
+    """Group nearby evidence targets so large gaps can be skipped with a seek."""
+    if max_gap <= 0:
+        raise ValueError("Maximum timestamp cluster gap must be positive.")
+    if not timestamps:
+        return ()
+    clusters: list[list[Decimal]] = [[timestamps[0]]]
+    for timestamp in timestamps[1:]:
+        if timestamp - clusters[-1][-1] > max_gap:
+            clusters.append([timestamp])
+        else:
+            clusters[-1].append(timestamp)
+    return tuple(tuple(cluster) for cluster in clusters)
+
+
 def iter_frames_at_timestamps(
     media_path: str | Path,
     timestamps: tuple[Decimal, ...] | list[Decimal],
@@ -345,60 +367,62 @@ def iter_frames_at_timestamps(
 
         origin = _timeline_origin(container, stream)
         stream_time_base = _fraction_to_decimal(Fraction(stream.time_base))
-        first_timestamp = requested[0]
-        if first_timestamp > 0:
-            seek_offset = int((first_timestamp + origin) / stream_time_base)
-            if stream.start_time is not None:
-                seek_offset = max(seek_offset, stream.start_time)
-            container.seek(
-                seek_offset,
-                stream=stream,
-                backward=True,
-                any_frame=False,
-            )
-
-        decoded_frames = iter(container.decode(stream))
-        for requested_timestamp in requested:
-            selected = None
-            selected_timestamp = None
-            selected_time_base = None
-            for frame in decoded_frames:
-                timing = _frame_timestamp(frame, stream, origin)
-                if timing is None:
-                    continue
-                actual_timestamp, frame_time_base = timing
-                if actual_timestamp < requested_timestamp:
-                    continue
-                selected = frame
-                selected_timestamp = actual_timestamp
-                selected_time_base = frame_time_base
-                break
-
-            if selected is None:
-                raise MediaSamplingError(
-                    f"Video ended before a frame could be extracted at "
-                    f"{requested_timestamp} seconds."
+        clusters = _cluster_requested_timestamps(requested)
+        for cluster in clusters:
+            first_timestamp = cluster[0]
+            if first_timestamp > 0:
+                seek_offset = int((first_timestamp + origin) / stream_time_base)
+                if stream.start_time is not None:
+                    seek_offset = max(seek_offset, stream.start_time)
+                container.seek(
+                    seek_offset,
+                    stream=stream,
+                    backward=True,
+                    any_frame=False,
                 )
 
-            batch_frames.append(selected)
-            batch_metadata.append(
-                (
-                    requested_timestamp,
-                    selected_timestamp,
-                    selected.pts,
-                    selected_time_base,
+            decoded_frames = iter(container.decode(stream))
+            for requested_timestamp in cluster:
+                selected = None
+                selected_timestamp = None
+                selected_time_base = None
+                for frame in decoded_frames:
+                    timing = _frame_timestamp(frame, stream, origin)
+                    if timing is None:
+                        continue
+                    actual_timestamp, frame_time_base = timing
+                    if actual_timestamp < requested_timestamp:
+                        continue
+                    selected = frame
+                    selected_timestamp = actual_timestamp
+                    selected_time_base = frame_time_base
+                    break
+
+                if selected is None:
+                    raise MediaSamplingError(
+                        f"Video ended before a frame could be extracted at "
+                        f"{requested_timestamp} seconds."
+                    )
+
+                batch_frames.append(selected)
+                batch_metadata.append(
+                    (
+                        requested_timestamp,
+                        selected_timestamp,
+                        selected.pts,
+                        selected_time_base,
+                    )
                 )
-            )
-            if len(batch_frames) >= NORMALIZATION_BATCH_SIZE:
-                yield from _normalize_sample_batch(
-                    batch_frames,
-                    batch_metadata,
-                    is_hdr=is_hdr,
-                    first_index=sample_index,
-                )
-                sample_index += len(batch_frames)
-                batch_frames.clear()
-                batch_metadata.clear()
+                if len(batch_frames) >= NORMALIZATION_BATCH_SIZE:
+                    yield from _normalize_sample_batch(
+                        batch_frames,
+                        batch_metadata,
+                        is_hdr=is_hdr,
+                        first_index=sample_index,
+                    )
+                    sample_index += len(batch_frames)
+                    batch_frames.clear()
+                    batch_metadata.clear()
 
     if batch_frames:
         yield from _normalize_sample_batch(

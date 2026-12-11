@@ -109,25 +109,23 @@ def build_pass1_input_manifest(
 ) -> Pass1InputManifest:
     """Build a request-local target/context manifest from a sampled window.
 
-    Frames before primary_region_end are targets owned by this window. Frames
-    at or after the boundary are successor-owned context. IDs are assigned to
-    target attachments in order and are meaningful only within this manifest.
+    Every attached image is an assessment target. The boundary argument must
+    equal the window end so no attached image is context-only.
     """
     if (
         not isinstance(primary_region_end, Decimal)
         or not primary_region_end.is_finite()
-        or not window.start < primary_region_end <= window.end
+        or primary_region_end != window.end
     ):
-        raise ValueError("Primary-region end must be finite and inside the window after its start.")
+        raise ValueError("All-target manifests require primary_region_end to equal window.end.")
     if not window.frames:
         raise ValueError(f"Analysis window {window.index} has no sampled frames to manifest.")
 
     entries: list[Pass1ManifestEntry] = []
     seen_frame_objects: set[int] = set()
-    target_count = 0
     previous_timestamp: Decimal | None = None
 
-    for frame in window.frames:
+    for target_count, frame in enumerate(window.frames, start=1):
         timestamp = frame.timestamp
         if not isinstance(timestamp, Decimal) or not timestamp.is_finite() or timestamp < 0:
             raise ValueError("Sampled frame timestamp must be a finite, non-negative Decimal.")
@@ -146,22 +144,12 @@ def build_pass1_input_manifest(
             raise ValueError("The same sampled frame object cannot be attached more than once.")
         seen_frame_objects.add(object_identity)
 
-        if timestamp < primary_region_end:
-            target_count += 1
-            entries.append(
-                Pass1ManifestEntry(
-                    role=ManifestFrameRole.TARGET,
-                    frame_id=f"F{target_count:03d}",
-                    frame=frame,
-                )
+        entries.append(
+            Pass1ManifestEntry(
+                role=ManifestFrameRole.TARGET,
+                frame_id=f"F{target_count:03d}",
+                frame=frame,
             )
-        else:
-            entries.append(
-                Pass1ManifestEntry(
-                    role=ManifestFrameRole.CONTEXT,
-                    frame_id=None,
-                    frame=frame,
-                )
-            )
+        )
 
     return Pass1InputManifest(tuple(entries))

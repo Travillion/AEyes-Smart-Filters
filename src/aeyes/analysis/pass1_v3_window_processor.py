@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import os
+import tempfile
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -8,7 +11,6 @@ from typing import Protocol
 
 from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
 from aeyes.analysis.ollama_pass1_v3 import (
-    PASS1_V3_MAX_IMAGES,
     Pass1V3AnalyzerResult,
 )
 from aeyes.analysis.pass1_artifacts_v3 import (
@@ -16,12 +18,13 @@ from aeyes.analysis.pass1_artifacts_v3 import (
     build_pass1_v3_window_artifact,
     write_pass1_v3_window_artifact,
 )
+from aeyes.analysis.pass1_assessment_v3 import AssessmentContractError
 from aeyes.analysis.pass1_evidence_v3 import parse_pass1_v3_analyzer_result
 from aeyes.analysis.selection_planner import (
     PlannedSelectionWindow,
     SelectionWindowPlan,
 )
-from aeyes.analysis.window_budget import Pass1WindowBudget
+from aeyes.analysis.window_budget import Pass1ImageBudget
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame, iter_scheduled_frames
 from aeyes.video.sampling import SamplingSchedule
@@ -44,6 +47,79 @@ FrameLoader = Callable[
     [str | Path, SamplingSchedule, str],
     Iterable[SampledFrame],
 ]
+
+
+def _write_attempt_record(
+    output_directory: Path,
+    *,
+    run_id: str,
+    processing: ProcessingMetadata,
+    window: AnalysisWindow[SampledFrame],
+    analyzer_result: Pass1V3AnalyzerResult,
+    attempt_number: int,
+    validation_status: str,
+    validation_error: dict[str, str] | None = None,
+) -> Path:
+    """Persist one raw model response and its validation outcome atomically."""
+    attempts_dir = output_directory / "attempts"
+    attempts_dir.mkdir(parents=True, exist_ok=True)
+    path = attempts_dir / (f"window-{window.index:06d}-attempt-{attempt_number:02d}.json")
+    submitted_frames = []
+    for entry in analyzer_result.manifest.entries:
+        frame = entry.frame
+        time_base = frame.time_base
+        submitted_frames.append(
+            {
+                "role": entry.role.value,
+                "frame_id": entry.frame_id,
+                "source_frame_index": frame.index,
+                "requested_timestamp": str(frame.requested_timestamp),
+                "actual_timestamp": str(frame.timestamp),
+                "pts": frame.pts,
+                "time_base_numerator": time_base.numerator,
+                "time_base_denominator": time_base.denominator,
+                "width": frame.width,
+                "height": frame.height,
+            }
+        )
+    record = {
+        "schema_version": "pass1-v3-attempt-1.0.0",
+        "run_id": run_id,
+        "window": {
+            "index": window.index,
+            "start_seconds": str(window.start),
+            "end_seconds": str(window.end),
+        },
+        "attempt": attempt_number,
+        "processing": {
+            "model_id": processing.model_id,
+            "prompt_version": processing.prompt_version,
+            "response_schema_version": processing.response_schema_version,
+            "algorithm_version": processing.algorithm_version,
+            "preprocessing_version": processing.preprocessing_version,
+        },
+        "input_manifest": analyzer_result.manifest.to_dict(),
+        "submitted_frames": submitted_frames,
+        "raw_response": analyzer_result.raw_response,
+        "validation": {
+            "status": validation_status,
+            "error": validation_error,
+        },
+    }
+    serialized = json.dumps(record, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=attempts_dir
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(serialized)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_name, path)
+    finally:
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)
+    return path
 
 
 @dataclass(frozen=True)
@@ -77,8 +153,9 @@ class Pass1V3WindowProcessor:
         run_id: str,
         output_directory: str | Path,
         decoder: str = "d3d11va",
-        budget: Pass1WindowBudget | None = None,
+        budget: Pass1ImageBudget | None = None,
         frame_loader: FrameLoader = iter_scheduled_frames,
+        fallback_analyzer: Pass1V3Analyzer | None = None,
     ) -> None:
         if processing.stage != "pass1":
             raise ValueError("Pass 1 v3 window processing requires stage='pass1'.")
@@ -87,16 +164,12 @@ class Pass1V3WindowProcessor:
         if decoder not in {"software", "d3d11va"}:
             raise ValueError("decoder must be 'software' or 'd3d11va'.")
         if budget is None:
-            budget = Pass1WindowBudget()
-        elif not isinstance(budget, Pass1WindowBudget):
-            raise TypeError("budget must be a Pass1WindowBudget.")
-        if budget.initial_image_budget > PASS1_V3_MAX_IMAGES:
-            raise ValueError(
-                "Configured initial image budget exceeds the v3 analyzer limit: "
-                f"{budget.initial_image_budget} > {PASS1_V3_MAX_IMAGES}."
-            )
+            budget = Pass1ImageBudget()
+        elif not isinstance(budget, Pass1ImageBudget):
+            raise TypeError("budget must be a Pass1ImageBudget.")
         self.media_path = Path(media_path).expanduser().resolve()
         self.analyzer = analyzer
+        self.fallback_analyzer = fallback_analyzer
         self.movie = movie
         self.processing = processing
         self.run_id = run_id
@@ -177,10 +250,10 @@ class Pass1V3WindowProcessor:
             previous_timestamp = frame.timestamp
             validated_frames.append(replace(frame, index=global_index))
         frames = tuple(validated_frames)
-        if len(frames) > self.budget.initial_image_budget:
+        if len(frames) > self.budget.initial_assessment_capacity:
             raise ValueError(
                 "Planned window exceeds the initial image budget: "
-                f"{len(frames)} > {self.budget.initial_image_budget}."
+                f"{len(frames)} > {self.budget.initial_assessment_capacity}."
             )
 
         analysis_window = AnalysisWindow(
@@ -194,29 +267,124 @@ class Pass1V3WindowProcessor:
                 "decoded source frames fall inside its ownership boundary."
             )
 
-        analyzer_result = self.analyzer.analyze(
-            analysis_window,
-            primary_region_end=planned_window.primary_range.end,
+        attempts_directory = self.output_directory / "attempts"
+        existing_attempts = (
+            tuple(attempts_directory.glob(f"window-{artifact_index:06d}-attempt-*.json"))
+            if attempts_directory.is_dir()
+            else ()
         )
-        if len(analyzer_result.manifest.frames) > self.budget.initial_image_budget:
-            raise ValueError(
-                "Analyzer request exceeds the initial image budget: "
-                f"{len(analyzer_result.manifest.frames)} > "
-                f"{self.budget.initial_image_budget}."
+        attempt_number = (
+            max(
+                (
+                    int(path.stem.rsplit("-attempt-", 1)[1])
+                    for path in existing_attempts
+                    if path.stem.rsplit("-attempt-", 1)[-1].isdigit()
+                ),
+                default=0,
             )
-        evidence = parse_pass1_v3_analyzer_result(analyzer_result)
+            + 1
+        )
+
+        # A strict contract failure gets one fresh request to the primary model,
+        # then one fresh request to the explicitly configured fallback model.
+        # Exceptions raised by analyze() are operational failures and propagate.
+        analyzers = [self.analyzer, self.analyzer]
+        if self.fallback_analyzer is not None:
+            analyzers.append(self.fallback_analyzer)
+        evidence = None
+        analyzer_result = None
+        last_validation_error = None
+        successful_processing = self.processing
+        for attempt_analyzer in analyzers:
+            analyzer_result = attempt_analyzer.analyze(
+                analysis_window,
+                primary_region_end=planned_window.analysis_range.end,
+            )
+            attempt_processing = replace(
+                self.processing,
+                model_id=getattr(attempt_analyzer, "model", self.processing.model_id),
+            )
+            _write_attempt_record(
+                self.output_directory,
+                run_id=self.run_id,
+                processing=attempt_processing,
+                window=analysis_window,
+                analyzer_result=analyzer_result,
+                attempt_number=attempt_number,
+                validation_status="received",
+            )
+            if len(analyzer_result.manifest.frames) > self.budget.initial_assessment_capacity:
+                raise ValueError(
+                    "Analyzer request exceeds the initial image budget: "
+                    f"{len(analyzer_result.manifest.frames)} > "
+                    f"{self.budget.initial_assessment_capacity}."
+                )
+            try:
+                evidence = parse_pass1_v3_analyzer_result(analyzer_result)
+            except AssessmentContractError as exc:
+                last_validation_error = exc
+                _write_attempt_record(
+                    self.output_directory,
+                    run_id=self.run_id,
+                    processing=attempt_processing,
+                    window=analysis_window,
+                    analyzer_result=analyzer_result,
+                    attempt_number=attempt_number,
+                    validation_status="failed",
+                    validation_error={
+                        "type": type(exc).__name__,
+                        "message": str(exc),
+                        "error_class": str(getattr(exc, "error_class", "")),
+                    },
+                )
+                attempt_number += 1
+                continue
+            _write_attempt_record(
+                self.output_directory,
+                run_id=self.run_id,
+                processing=attempt_processing,
+                window=analysis_window,
+                analyzer_result=analyzer_result,
+                attempt_number=attempt_number,
+                validation_status="passed",
+            )
+            successful_processing = attempt_processing
+            break
+
+        if evidence is None or analyzer_result is None:
+            return Pass1V3WindowProcessResult(
+                window_index=artifact_index,
+                status="needs_attention",
+                analysis_window=analysis_window,
+                artifact=None,
+                artifact_path=None,
+                reason=(
+                    f"All {len(analyzers)} analysis attempts failed contract validation. "
+                    f"Last error: {last_validation_error}"
+                ),
+            )
         artifact = build_pass1_v3_window_artifact(
             analyzer_result,
             evidence,
             run_id=self.run_id,
             movie=self.movie,
             window=analysis_window,
-            processing=self.processing,
+            processing=successful_processing,
+            attempt_number=attempt_number,
         )
         artifact_path = write_pass1_v3_window_artifact(
             self.output_directory,
             artifact,
         )
+        # A first-attempt success needs no separate forensic record: its model
+        # identity, attempt number, raw response, and input provenance are all
+        # retained in the canonical artifact. Remove the temporary attempt file
+        # only after the immutable artifact has been published successfully.
+        if attempt_number == 1:
+            first_attempt_record = (
+                self.output_directory / "attempts" / f"window-{artifact_index:06d}-attempt-01.json"
+            )
+            first_attempt_record.unlink(missing_ok=True)
         return Pass1V3WindowProcessResult(
             window_index=artifact_index,
             status="completed",

@@ -7,6 +7,7 @@ from typing import Any
 
 from aeyes.analysis.selection_planner import (
     PlannedSelectionWindow,
+    SelectionRate,
     SelectionSchedule,
     SelectionWindowPlan,
     WindowPlanConfig,
@@ -310,3 +311,146 @@ def restore_pass1_window_plan(value: dict[str, Any]) -> SelectionWindowPlan:
     if restored != derive_pass1_window_plan(schedule, budget=budget):
         raise ValueError("Persisted Pass 1 windows do not match their budget policy.")
     return restored
+
+
+@dataclass(frozen=True)
+class Pass1ImageBudget:
+    """Total per-window image allowance, including optional follow-up images."""
+
+    image_bucket_size: int = 20
+    follow_up_reserve: int = 4
+
+    def __post_init__(self) -> None:
+        for name, value in (
+            ("image_bucket_size", self.image_bucket_size),
+            ("follow_up_reserve", self.follow_up_reserve),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"{name} must be an integer.")
+        if self.image_bucket_size < 1:
+            raise ValueError("Image bucket size must be positive.")
+        if self.follow_up_reserve < 0 or self.follow_up_reserve >= self.image_bucket_size:
+            raise ValueError(
+                "Follow-up reserve must be non-negative and smaller than the image bucket."
+            )
+
+    @property
+    def initial_assessment_capacity(self) -> int:
+        """Images available to the initial assessment before follow-up reserve."""
+        return self.image_bucket_size - self.follow_up_reserve
+
+    def window_span(self, rate: SelectionRate) -> Decimal:
+        """Derive initial window coverage from the selection rate and image capacity."""
+        if not isinstance(rate, SelectionRate):
+            raise TypeError("rate must be a SelectionRate.")
+        span = rate.interval * self.initial_assessment_capacity
+        return _floor_fraction_to_decimal(span)
+
+    def to_dict(self) -> dict[str, int]:
+        return {
+            "policy_version": 2,
+            "image_bucket_size": self.image_bucket_size,
+            "follow_up_reserve": self.follow_up_reserve,
+            "initial_assessment_capacity": self.initial_assessment_capacity,
+        }
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> Pass1ImageBudget:
+        if not isinstance(value, dict) or set(value) != {
+            "policy_version",
+            "image_bucket_size",
+            "follow_up_reserve",
+            "initial_assessment_capacity",
+        }:
+            raise ValueError("Serialized Pass 1 image budget is invalid.")
+        if value["policy_version"] != 2:
+            raise ValueError("Unsupported Pass 1 image budget policy version.")
+        budget = cls(
+            image_bucket_size=value["image_bucket_size"],
+            follow_up_reserve=value["follow_up_reserve"],
+        )
+        if value["initial_assessment_capacity"] != budget.initial_assessment_capacity:
+            raise ValueError(
+                "Serialized initial assessment capacity does not match its image budget."
+            )
+        return budget
+
+
+def derive_non_overlapping_pass1_window_plan(
+    schedule: SelectionSchedule,
+    *,
+    budget: Pass1ImageBudget = Pass1ImageBudget(),
+) -> SelectionWindowPlan:
+    """Plan contiguous windows with no overlap and a span derived from the image budget."""
+    if not isinstance(schedule, SelectionSchedule):
+        raise TypeError("schedule must be a SelectionSchedule.")
+    if not isinstance(budget, Pass1ImageBudget):
+        raise TypeError("budget must be a Pass1ImageBudget.")
+
+    window_seconds = budget.window_span(schedule.rate)
+    if window_seconds <= 0:
+        raise ValueError("Selection rate and image budget produce an invalid window span.")
+
+    plan = plan_selection_windows(
+        schedule,
+        window_seconds=window_seconds,
+        overlap_seconds=Decimal(0),
+    )
+    for window in plan.windows:
+        selected_count = len(window.selection_indices)
+        if selected_count > budget.initial_assessment_capacity:
+            raise ValueError(
+                "Derived non-overlapping window exceeds initial assessment capacity: "
+                f"{selected_count} > {budget.initial_assessment_capacity}."
+            )
+    return plan
+
+
+def serialize_non_overlapping_pass1_window_plan(
+    plan: SelectionWindowPlan,
+    *,
+    budget: Pass1ImageBudget = Pass1ImageBudget(),
+) -> dict[str, Any]:
+    """Persist the new all-target, non-overlapping plan under its own schema version."""
+    if not isinstance(plan, SelectionWindowPlan):
+        raise TypeError("plan must be a SelectionWindowPlan.")
+    if not isinstance(budget, Pass1ImageBudget):
+        raise TypeError("budget must be a Pass1ImageBudget.")
+    expected = derive_non_overlapping_pass1_window_plan(plan.schedule, budget=budget)
+    if plan != expected:
+        raise ValueError("Window plan does not match its declared image-budget policy.")
+    return {
+        "schema_version": 2,
+        "image_budget": budget.to_dict(),
+        "plan": plan.to_dict(),
+    }
+
+
+def restore_non_overlapping_pass1_window_plan(
+    value: dict[str, Any],
+) -> tuple[SelectionWindowPlan, Pass1ImageBudget]:
+    """Restore and validate a new-policy plan without reinterpreting legacy plans."""
+    if not isinstance(value, dict):
+        raise TypeError("Serialized non-overlapping Pass 1 window plan must be an object.")
+    if "schema_version" in value:
+        version = value["schema_version"]
+        if isinstance(version, bool) or not isinstance(version, int) or version != 2:
+            raise ValueError("Unsupported non-overlapping Pass 1 window plan schema version.")
+    if set(value) != {"schema_version", "image_budget", "plan"}:
+        raise ValueError("Serialized non-overlapping Pass 1 window plan is invalid.")
+    budget = Pass1ImageBudget.from_dict(value["image_budget"])
+    plan_data = value["plan"]
+    if not isinstance(plan_data, dict):
+        raise TypeError("Serialized selection plan must be an object.")
+    plan = SelectionWindowPlan.from_dict(plan_data)
+    expected = derive_non_overlapping_pass1_window_plan(plan.schedule, budget=budget)
+    if plan != expected:
+        raise ValueError("Persisted windows do not match the non-overlapping image-budget policy.")
+    if plan.overlap_seconds != Decimal(0):
+        raise ValueError("Non-overlapping Pass 1 plans cannot contain overlap.")
+    for window in plan.windows:
+        if window.analysis_range != window.primary_range:
+            raise ValueError("Non-overlapping Pass 1 windows must have identical ranges.")
+        if len(window.selection_indices) > budget.initial_assessment_capacity:
+            raise ValueError("Persisted window exceeds its initial assessment capacity.")
+    return plan, budget

@@ -44,17 +44,43 @@ def make_window(frame_count: int = 3) -> AnalysisWindow[SampledFrame]:
 def test_user_prompt_embeds_exact_request_manifest_in_attachment_order():
     manifest = build_pass1_input_manifest(
         make_window(),
-        primary_region_end=Decimal(6),
+        primary_region_end=Decimal(15),
     )
 
     prompt = build_pass1_v3_user_prompt(manifest)
 
     assert (
         'INPUT MANIFEST\n{"images":[{"role":"target","frame_id":"F001"},'
-        '{"role":"target","frame_id":"F002"},{"role":"context"}]}'
+        '{"role":"target","frame_id":"F002"},{"role":"target","frame_id":"F003"}]}'
     ) in prompt
-    assert "Return exactly one frame_assessments record for each assessment target" in prompt
+    assert "Return exactly one frame_assessments record for every attached image" in prompt
     assert "Reassess every target from the supplied images" in prompt
+
+
+def test_v3_nudity_prompt_preserves_anatomical_exclusions():
+    assert "visible male nipples" in PASS1_V3_SYSTEM_PROMPT
+    assert "even when the chest is otherwise bare" in PASS1_V3_SYSTEM_PROMPT
+    assert "An exposed abdomen, stomach, or midriff is not nudity" in PASS1_V3_SYSTEM_PROMPT
+    assert (
+        "Female nipples or areolas visibly discernible through a sheer covering"
+        in PASS1_V3_SYSTEM_PROMPT
+    )
+    assert "Pubic hair visibly discernible through a sheer covering" in PASS1_V3_SYSTEM_PROMPT
+    assert "nipples/areolas, and pubic hair" not in PASS1_V3_SYSTEM_PROMPT
+
+
+def test_v3_prompt_requires_frame_local_evidence_and_prevents_temporal_carryover():
+    required_rules = (
+        "Assess every target frame independently and afresh for every category.",
+        "A suspicious assessment also requires a plausible visual indication in that exact frame",
+        "Each category reason must identify the specific visible feature, action, or ambiguity",
+        "If the category's supporting visual evidence is no longer visible in a target frame, omit that category",
+        "do not require it to persist into adjacent frames",
+        "Nearby target frames may help resolve what an ambiguous feature in the current frame represents",
+    )
+
+    for rule in required_rules:
+        assert rule in PASS1_V3_SYSTEM_PROMPT
 
 
 def test_prompt_builder_rejects_non_manifest_input():
@@ -81,12 +107,12 @@ def test_v3_analyzer_sends_manifest_and_images_in_the_same_order(monkeypatch):
     window = make_window()
     result = analyzer.analyze(
         window,
-        primary_region_end=Decimal(6),
+        primary_region_end=Decimal(15),
     )
 
     payload = captured["payload"]
     assert result.raw_response == raw
-    assert result.manifest.target_frame_ids == ("F001", "F002")
+    assert result.manifest.target_frame_ids == ("F001", "F002", "F003")
     assert all(
         actual is expected
         for actual, expected in zip(result.manifest.frames, window.frames, strict=True)
@@ -105,7 +131,7 @@ def test_v3_analyzer_sends_manifest_and_images_in_the_same_order(monkeypatch):
     ]
     assert (
         '{"images":[{"role":"target","frame_id":"F001"},'
-        '{"role":"target","frame_id":"F002"},{"role":"context"}]}'
+        '{"role":"target","frame_id":"F002"},{"role":"target","frame_id":"F003"}]}'
     ) in payload["messages"][1]["content"]
 
 
@@ -118,14 +144,14 @@ def test_v3_analyzer_rejects_more_than_the_supported_image_budget():
     )
 
     with pytest.raises(LocalOllamaError, match="maximum of 12"):
-        analyzer.analyze(window, primary_region_end=Decimal(20))
+        analyzer.analyze(window, primary_region_end=Decimal(30))
 
 
 def test_v3_analyzer_rejects_missing_model_content(monkeypatch):
     analyzer = LocalOllamaPass1V3Analyzer()
     monkeypatch.setattr(analyzer, "_request_json", lambda *args, **kwargs: {})
     with pytest.raises(LocalOllamaError, match="missing message content"):
-        analyzer.analyze(make_window(1), primary_region_end=Decimal(12))
+        analyzer.analyze(make_window(1), primary_region_end=Decimal(15))
 
 
 def test_v3_analyzer_rejects_empty_model_content_with_metadata(monkeypatch):
@@ -151,4 +177,4 @@ def test_v3_analyzer_rejects_empty_model_content_with_metadata(monkeypatch):
             r"eval_count=4.*thinking_chars=18"
         ),
     ):
-        analyzer.analyze(make_window(1), primary_region_end=Decimal(12))
+        analyzer.analyze(make_window(1), primary_region_end=Decimal(15))

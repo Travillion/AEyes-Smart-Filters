@@ -12,9 +12,9 @@ import pytest
 from aeyes.analysis.artifacts import ProcessingMetadata
 from aeyes.analysis.selection_planner import SelectionRate, SelectionSchedule
 from aeyes.analysis.window_budget import (
-    Pass1WindowBudget,
-    derive_pass1_window_plan,
-    serialize_pass1_window_plan,
+    Pass1ImageBudget,
+    derive_non_overlapping_pass1_window_plan,
+    serialize_non_overlapping_pass1_window_plan,
 )
 from aeyes.video.timestamps import TimeRange
 
@@ -39,6 +39,23 @@ def test_selection_rate_parser_rejects_invalid_values(value):
 def test_timestamp_parser_accepts_seconds_and_clock_format():
     assert cli._timestamp("90.5") == Decimal("90.5")
     assert cli._timestamp("01:30.5") == Decimal("90.5")
+
+
+def test_new_run_defaults_to_20_image_bucket_and_4_follow_up_reserve(tmp_path, monkeypatch):
+    media = (tmp_path / "sample.mkv").resolve()
+    media.write_bytes(b"sample media")
+    monkeypatch.setattr(
+        cli,
+        "probe_media",
+        lambda path: SimpleNamespace(duration=Decimal(30), primary_video=object()),
+    )
+    args = cli.build_parser().parse_args(["--media", str(media)])
+    settings = cli._new_run_settings(media, None, args)
+    budget = settings[5]
+
+    assert budget == Pass1ImageBudget(image_bucket_size=20, follow_up_reserve=4)
+    assert budget.initial_assessment_capacity == 16
+    assert budget.window_span(SelectionRate(frames=12, seconds=15)) == Decimal(20)
 
 
 def test_new_run_cli_wires_local_v3_components_and_rational_plan(tmp_path, monkeypatch, capsys):
@@ -88,6 +105,11 @@ def test_new_run_cli_wires_local_v3_components_and_rational_plan(tmp_path, monke
         lambda path: {
             "status": "completed",
             "analysis_range": {"start_seconds": "0", "end_seconds": "10"},
+            "windows": [
+                {"index": 0, "status": "completed"},
+                {"index": 1, "status": "completed"},
+            ],
+            "sessions": [],
         },
     )
 
@@ -99,6 +121,10 @@ def test_new_run_cli_wires_local_v3_components_and_rational_plan(tmp_path, monke
             str(output),
             "--selection-rate",
             "2:1",
+            "--image-bucket-size",
+            "12",
+            "--follow-up-reserve",
+            "2",
             "--decoder",
             "software",
             "--start",
@@ -111,7 +137,11 @@ def test_new_run_cli_wires_local_v3_components_and_rational_plan(tmp_path, monke
     assert exit_code == 0
     assert captured["available_checked"] is True
     assert captured["analyzer"]["model"] == cli.DEFAULT_MODEL
+    assert captured["analyzer"]["max_images"] == 10
     assert captured["processor"]["decoder"] == "software"
+    assert captured["processor"]["budget"] == Pass1ImageBudget(
+        image_bucket_size=12, follow_up_reserve=2
+    )
     assert captured["processor"]["output_directory"] == output
     run = captured["run"]
     assert run["resume"] is False
@@ -125,9 +155,8 @@ def test_new_run_cli_wires_local_v3_components_and_rational_plan(tmp_path, monke
     }
     output_text = capsys.readouterr().out
     assert "Local-only processing" in output_text
-    assert "Analysis window: 6s" in output_text
-    assert "Overlap: 1s" in output_text
-    assert "Primary ownership duration: 5s" in output_text
+    assert "Analysis window: 5s" in output_text
+    assert "Overlap: 0s (non-overlapping windows)" in output_text
 
 
 def test_resume_settings_restores_plan_budget_and_immutable_configuration(
@@ -142,8 +171,8 @@ def test_resume_settings_restores_plan_budget_and_immutable_configuration(
         rate=SelectionRate(frames=2, seconds=1),
         origin_seconds=Fraction(0),
     )
-    budget = Pass1WindowBudget(initial_image_budget=10)
-    plan = derive_pass1_window_plan(schedule, budget=budget)
+    budget = Pass1ImageBudget(image_bucket_size=12, follow_up_reserve=2)
+    plan = derive_non_overlapping_pass1_window_plan(schedule, budget=budget)
     processing = ProcessingMetadata(
         stage="pass1",
         created_at="2026-12-09T12:00:00+00:00",
@@ -157,7 +186,7 @@ def test_resume_settings_restores_plan_budget_and_immutable_configuration(
     configuration = {
         "decoder": "software",
         "selection_rate": "2:1",
-        "selection_window_plan": serialize_pass1_window_plan(plan, budget=budget),
+        "selection_window_plan": serialize_non_overlapping_pass1_window_plan(plan, budget=budget),
         "manifest_window_plan_indices": [
             window.index for window in plan.windows if window.selection_indices
         ],
@@ -219,7 +248,7 @@ def test_resume_settings_rejects_changed_selection_rate(tmp_path, monkeypatch):
         time_range=TimeRange(Decimal(0), Decimal(10)),
         rate=SelectionRate(frames=1, seconds=1),
     )
-    plan = derive_pass1_window_plan(schedule)
+    plan = derive_non_overlapping_pass1_window_plan(schedule)
     processing = ProcessingMetadata(
         stage="pass1",
         created_at="2026-12-09T12:00:00+00:00",
@@ -254,7 +283,7 @@ def test_resume_settings_rejects_changed_selection_rate(tmp_path, monkeypatch):
             "configuration": {
                 "decoder": "software",
                 "selection_rate": "1:1",
-                "selection_window_plan": serialize_pass1_window_plan(plan),
+                "selection_window_plan": serialize_non_overlapping_pass1_window_plan(plan),
                 "manifest_window_plan_indices": [
                     window.index for window in plan.windows if window.selection_indices
                 ],
@@ -290,8 +319,8 @@ def test_resume_of_completed_run_is_successful_noop(
         rate=SelectionRate(frames=1, seconds=1),
         origin_seconds=Fraction(0),
     )
-    budget = Pass1WindowBudget(initial_image_budget=12)
-    plan = derive_pass1_window_plan(schedule, budget=budget)
+    budget = Pass1ImageBudget()
+    plan = derive_non_overlapping_pass1_window_plan(schedule, budget=budget)
     processing = ProcessingMetadata(
         stage="pass1",
         created_at="2026-12-09T12:00:00+00:00",
@@ -345,7 +374,6 @@ def test_resume_of_completed_run_is_successful_noop(
     captured = capsys.readouterr().out
     assert exit_code == 0
     assert "already complete" in captured
-    assert "Analysis window: 12s" in captured
-    assert "Overlap: 2s" in captured
-    assert "Primary ownership duration: 10s" in captured
+    assert "Analysis window: 16s" in captured
+    assert "Overlap: 0s (non-overlapping windows)" in captured
     assert '"windows_processed_this_invocation": 0' in captured

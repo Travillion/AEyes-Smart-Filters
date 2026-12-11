@@ -19,7 +19,7 @@ from aeyes.analysis.movie_run_manifest import (
     mark_movie_window_completed,
 )
 from aeyes.analysis.review import load_review_decisions, load_review_session
-from aeyes.analysis.review_server import create_review_server
+from aeyes.analysis.review_server import _group_items, create_review_server
 from aeyes.video.timestamps import TimeRange
 
 
@@ -109,7 +109,18 @@ def test_review_server_requires_token(tmp_path):
         assert status == 403
         status, body = _request(server, "/api/session", token="test-secret")
         assert status == 200
-        assert json.loads(body)["items"][0]["id"] == "obs-one"
+        payload = json.loads(body)
+        assert payload["items"][0]["id"] == "obs-one"
+        assert payload["groups"] == [
+            {
+                "id": "obs-one",
+                "category": "nudity",
+                "start_timestamp": "2.5",
+                "end_timestamp": "2.5",
+                "item_ids": ["obs-one"],
+                "item_count": 1,
+            }
+        ]
     finally:
         server.shutdown()
         server.server_close()
@@ -200,3 +211,169 @@ def test_review_server_rejects_invalid_category_and_unknown_observation(tmp_path
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def test_review_groups_adjacent_categories_and_rejected_boundaries():
+    def item(identifier, timestamp, category, outcome=None):
+        return {
+            "id": identifier,
+            "timestamp": str(timestamp),
+            "category": category,
+            "decision": {"outcome": outcome} if outcome else None,
+        }
+
+    items = [
+        item("n1", "1.0", "nudity"),
+        item("n2", "2.0", "nudity"),
+        item("g1", "3.0", "gore"),
+        item("n3", "4.0", "nudity"),
+        item("n-rejected", "5.0", "nudity", "reject"),
+        item("n4", "6.0", "nudity"),
+        item("n5", "7.0", "nudity"),
+        item("g2", "8.0", "gore"),
+    ]
+
+    groups = _group_items(items)
+
+    assert [group["item_ids"] for group in groups] == [
+        ["n1", "n2"],
+        ["g1"],
+        ["n3"],
+        ["n4", "n5"],
+        ["g2"],
+    ]
+    assert [group["category"] for group in groups] == [
+        "nudity",
+        "gore",
+        "nudity",
+        "nudity",
+        "gore",
+    ]
+    assert [group["item_count"] for group in groups] == [2, 1, 1, 2, 1]
+    assert all("n-rejected" not in group["item_ids"] for group in groups)
+
+
+def test_review_groups_split_on_missing_analyzed_target_frames():
+    items = [
+        {
+            "id": "n1",
+            "timestamp": "1.0",
+            "category": "nudity",
+            "frame_sequence_index": 10,
+            "window_index": 0,
+            "decision": None,
+        },
+        {
+            "id": "n2",
+            "timestamp": "1.5",
+            "category": "nudity",
+            "frame_sequence_index": 11,
+            "window_index": 0,
+            "decision": None,
+        },
+        {
+            "id": "n3",
+            "timestamp": "2.5",
+            "category": "nudity",
+            "frame_sequence_index": 13,
+            "window_index": 0,
+            "decision": None,
+        },
+        {
+            "id": "n4",
+            "timestamp": "3.0",
+            "category": "nudity",
+            "frame_sequence_index": 14,
+            "window_index": 0,
+            "decision": None,
+        },
+        {
+            "id": "n5",
+            "timestamp": "3.5",
+            "category": "nudity",
+            "frame_sequence_index": 15,
+            "window_index": 2,
+            "decision": None,
+        },
+    ]
+
+    groups = _group_items(items)
+
+    assert [group["item_ids"] for group in groups] == [
+        ["n1", "n2"],
+        ["n3", "n4"],
+        ["n5"],
+    ]
+
+
+def test_review_grouping_keeps_duplicate_overlap_frame_together():
+    items = [
+        {
+            "id": "first-window",
+            "timestamp": "2.0",
+            "category": "nudity",
+            "frame_sequence_index": 20,
+            "window_index": 0,
+            "decision": None,
+        },
+        {
+            "id": "overlap-window",
+            "timestamp": "2.0",
+            "category": "nudity",
+            "frame_sequence_index": 20,
+            "window_index": 1,
+            "decision": None,
+        },
+    ]
+
+    groups = _group_items(items)
+
+    assert len(groups) == 1
+    assert groups[0]["item_ids"] == ["first-window", "overlap-window"]
+
+
+def test_review_html_exposes_frame_navigation_and_scrollable_overview():
+    from aeyes.analysis.review_server import _html
+
+    page = _html("test-secret").decode("utf-8")
+
+    assert "Previous frame" in page
+    assert "Next frame" in page
+    assert "overflow-y:auto" in page
+    assert "scrollTarget={overview,row:selectedRow,heading}" in page
+    assert page.count("let scrollTarget=null;") == 1
+    assert "host.replaceChildren(root);if(scrollTarget)scrollFrameRowToTop" in page
+    assert page.index(
+        "host.replaceChildren(root);if(scrollTarget)scrollFrameRowToTop"
+    ) > page.index("let scrollTarget=null")
+    assert "container.scrollTop+=rowRect.top-containerRect.top-headingHeight" in page
+    assert "scrollIntoView(" not in page
+    assert "scroll-behavior:smooth" not in page
+
+
+def test_review_grouping_preserves_input_order_for_equal_timestamps():
+    items = [
+        {"id": "first", "timestamp": "2.0", "category": "nudity", "decision": None},
+        {"id": "second", "timestamp": "2.0", "category": "gore", "decision": None},
+        {"id": "third", "timestamp": "2.0", "category": "nudity", "decision": None},
+    ]
+
+    groups = _group_items(items)
+
+    assert [group["item_ids"] for group in groups] == [
+        ["first"],
+        ["second"],
+        ["third"],
+    ]
+
+
+def test_review_page_exposes_group_evidence_controls():
+    from aeyes.analysis.review_server import _html
+
+    page = _html("test-token").decode("utf-8")
+    assert "Build missing" in page
+    assert "Delete snapshots" in page
+    assert "Show snapshots" in page
+    assert "Hide snapshots" in page
+    assert "/api/evidence/group/build" in page
+    assert "/api/evidence/group/delete" in page

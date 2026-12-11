@@ -1,8 +1,7 @@
 # Pass 1 Model Assessment Contract v3
 
-**Status:** Finalized Milestone 1 design proposal; pending review; not implemented  
-**Base branch:** `test/alien-630s-malformed-response-regressions`  
-**Design branch:** `design/pass1-assessment-contract-v3`
+**Status:** Implemented; runtime code and tests are authoritative  
+**Runtime:** Pass 1 v3 analyzer, parser, window processor, and review workflow
 
 ## 1. Purpose
 
@@ -12,7 +11,7 @@ The central rule is:
 
 > The model interprets images. Python manages evidence and the analysis workflow.
 
-This is the approved v3 design specification. The companion prompt document defines the v3 system and user prompt templates. Production runtime behavior, parser, and existing artifacts remain unchanged until the separately tested implementation milestone.
+This document records the implemented v3 contract. The companion prompt document defines the v3 system and user prompt templates. Runtime code and tests are authoritative if implementation details change.
 
 ## 2. Problems in the current contract
 
@@ -21,7 +20,7 @@ The current model response combines two overlapping representations:
 - `frame_assessments`: a classification and explanation for each supplied image.
 - Decision-specific fields: `findings`, `candidates`, `requests`, and `observations`.
 
-The model must keep these representations consistent while also selecting a workflow decision, choosing timestamps, respecting sampling limits, and observing primary/handoff ownership. The parser primarily validates the decision-specific fields, while the pipeline separately inspects frame assessments. The existing correction prompt adds another schema description and can ask for a decision that is no longer available at the current request round.
+The model must keep these representations consistent while also selecting a workflow decision, choosing timestamps, respecting sampling limits, and observing window ownership. The parser primarily validates the decision-specific fields, while the pipeline separately inspects frame assessments. The existing correction prompt adds another schema description and can ask for a decision that is no longer available at the current request round.
 
 The v3 contract removes these duplicated responsibilities from the model response.
 
@@ -29,7 +28,7 @@ The v3 contract removes these duplicated responsibilities from the model respons
 
 ### Vision model owns
 
-- Inspecting supplied target and context images. Context images may help interpret temporal or visual context, but only assessment-target images receive frame records or category assessments.
+- Inspecting every supplied assessment-target image. Every attached image receives a frame record and category assessment.
 - Interpreting the ordered sequence to clarify what is visible.
 - Assessing each target frame independently for each supported content category.
 - Returning zero or more positive/suspicious category assessments for each target frame.
@@ -43,7 +42,7 @@ The model does not return explicit negative assessments. An empty category-asses
 - Frame extraction, submitted ordering, stable indices, and timestamps.
 - Strict response parsing and taxonomy validation.
 - Evidence history across model turns.
-- Primary-region and handoff ownership.
+- Non-overlapping window ownership.
 - Additional-frame selection, deduplication, budget, and request-round limits.
 - Whether another model assessment is required.
 - Findings and review candidates derived from primary-owned assessments.
@@ -51,15 +50,15 @@ The model does not return explicit negative assessments. An empty category-asses
 
 The model is not asked to return a decision, sampling request, finding, candidate, observation, start time, end time, or duration.
 
-## 4. Proposed v3 response shape
+## 4. v3 response shape
 
 The response contains exactly one top-level field: `frame_assessments`.
 
-Each assessment-target image must have exactly one corresponding frame record, in submitted-target order. Each record contains the exact opaque `frame_id` assigned by Python and a `category_assessments` array. Python identifies context images separately from assessment targets; the model may inspect context images to understand temporal or visual context, but only targets are assessed and receive frame records. Context images have no assessment `frame_id` in that turn. A frame ID identifies one specific submitted assessment-target image; it is not a timestamp, list position, or value the model may construct or modify. Python assigns IDs and maintains their mapping to the authoritative sampled-frame identity and timestamp.
+Each assessment-target image must have exactly one corresponding frame record, in submitted-target order. Each record contains the exact opaque `frame_id` assigned by Python and a `category_assessments` array. Every attached image is an assessment target and receives an assessment `frame_id` in that turn. A frame ID identifies one specific submitted assessment-target image; it is not a timestamp, list position, or value the model may construct or modify. Python assigns IDs and maintains their mapping to the authoritative sampled-frame identity and timestamp.
 
 A frame record with an empty `category_assessments` array is clear: there is no plausible indication of any supported category in that frame. The model does not emit explicit negative/clear entries. Each array entry represents one qualifying or suspicious category assessment.
 
-Proposed example:
+Example:
 
 ```json
 {
@@ -134,7 +133,7 @@ The taxonomy's detailed content definitions and distinctions remain part of clas
 For every model turn:
 
 1. Python assigns a unique opaque string `frame_id` to each assessment-target image before submission. IDs are stable for that sampled-frame identity across reassessments and are not derived from timestamps or list positions.
-2. Python supplies the ordered target IDs alongside the corresponding images. Context images are identified separately and are not assessment targets; they do not receive assessment records in that turn.
+2. Python supplies the ordered target IDs alongside the corresponding images. Every attached image is an assessment target and receives an assessment record.
 3. The model must echo each supplied target ID exactly as given. It must not create, alter, normalize, or infer IDs. IDs should be short, visually distinct strings (for example, `F001`) to reduce transcription mistakes.
 4. Every assessment target must be represented exactly once, in the same order as the submitted target IDs.
 5. Missing IDs, duplicate IDs, unknown IDs, malformed IDs, extra records, or reordered records are validation failures. No ID is shifted, normalized, substituted, or silently discarded.
@@ -146,14 +145,15 @@ Because IDs are explicit opaque identifiers rather than numeric positions, there
 
 The simplified prompt must retain the visual reasoning rules that are essential to detection quality:
 
-- Interpret the ordered sequence as a whole when context helps clarify an ambiguous image.
-- Re-identify the subjects, setting, viewpoint, and visible action in each current frame.
-- Do not copy a description or classification forward merely because the scene continues.
-- A category assessment is `qualifying` only when supported content for that category is actually visible in that frame.
-- Do not use nearby frames as evidence merely because they belong to the same scene.
-- Do not overlook a brief exposure solely because it is fleeting.
-- Content visible on a monitor, photograph, screen, or other in-frame display counts as content in the current frame.
-- A silhouette, shadow, reflection, texture, obstruction, or suggestive shape is not proof by itself.
+- Interpret the ordered sequence as a whole only when temporal or visual context helps resolve ambiguity in a target image. Context may clarify what an image depicts; it cannot supply category evidence that is absent from that target.
+- Assess every target frame independently and afresh for every category. Re-identify the visible subjects, setting, viewpoint, composition, and action in the current image rather than carrying forward a scene-level description or prior category result.
+- A `qualifying` assessment requires the category's qualifying visual evidence to be present in that exact target frame. A `suspicious` assessment also requires a plausible visual indication in that exact frame; uncertainty in a neighboring frame is not enough.
+- Each category reason must identify the specific visible feature, action, or ambiguity supporting that assessment in the current target frame. Do not use a reason that describes only the scene generally or relies on what was visible before or after it.
+- Do not carry a category assessment forward because the scene, subject, action, or camera viewpoint continues. If the category's supporting visual evidence is no longer visible in a target frame, omit that category from that frame's `category_assessments`, even when the same subject and scene remain.
+- Apply the same independence when evidence first appears: assess it in the frame where it is visible, and do not require it to persist into adjacent frames. Do not overlook a qualifying exposure or event solely because it is brief.
+- Nearby target frames may help resolve what an ambiguous feature in the current frame represents, but they are not evidence for the current frame merely because they show the same scene, subject, or event.
+- Content visible on a monitor, photograph, screen, or other in-frame display counts as content visible in the current target frame.
+- A silhouette, shadow, reflection, texture, obstruction, or suggestive shape is not proof by itself. Suspicion must still be grounded in a plausible visual indication in the current frame.
 - Do not infer start times, end times, durations, or scene continuity. Pass 1 records frame-level evidence; Pass 2 determines refined scene boundaries.
 
 The existing category definitions and inclusion/exclusion rules remain the source for classification. This redesign is not intended to broaden or narrow the content taxonomy.
@@ -166,64 +166,39 @@ Evidence history is retained for auditability, but it does not make an assessmen
 
 Within each frame record, each category may appear at most once. Python must never merge category assessments across turns or infer a category from reason text.
 
-**Ownership rule:** each sampled frame has exactly one owning window, assigned by Python before model assessment. The owning window alone may turn that frame's current assessments into findings or review candidates. A frame in a window's handoff/overlap region is owned by the successor window, not the current window. The current window may receive such a frame as visual context, but it is not an assessment target for that window and cannot produce an observation, finding, or candidate from it. The successor assesses it as part of its primary region. This is deferred ownership, not sticky evidence.
+**Ownership rule:** each sampled frame belongs to exactly one non-overlapping window, assigned by Python before model assessment. Only that window may turn the frame's current assessments into findings or review candidates. Windows do not share frames, hand off evidence, or attach context-only images.
 
 ## 8. Python-owned orchestration and derived outputs
 
 The model response contains no workflow decision. Python derives the workflow from validated assessments and the current pipeline context.
 
-### 8.1 Primary-region evidence
+### 8.1 Window evidence
 
-- Each primary-region `qualifying` frame/category assessment produces its own confirmed frame-level finding.
-- Each unresolved primary-region `suspicious` frame/category assessment produces its own review candidate when sampling is exhausted or cannot usefully proceed; while useful sampling remains, it is eligible for additional sampling.
+- Each `qualifying` frame/category assessment produces its own confirmed frame-level finding.
+- Each unresolved `suspicious` frame/category assessment produces its own review candidate when sampling is exhausted or cannot usefully proceed; while useful sampling remains, it is eligible for additional sampling.
 - If useful sampling remains, Python selects additional timestamps deterministically.
 - If no useful sampling remains, unresolved suspicious evidence becomes a review candidate.
 - Frames with an empty `category_assessments` array do not produce findings or candidates.
 
 Findings and candidates must cite only the exact frames that support them. No start/end times or scene durations are generated in Pass 1.
 
-### 8.2 Overlap and deferred ownership
+### 8.2 Non-overlapping window ownership
 
-There are no model-authored handoff observations in v3. Python assigns every frame to exactly one window before assessment.
-
-- The current window assesses only frames it owns in its primary region.
-- Frames belonging to the successor window may be supplied separately as context inputs when needed for temporal interpretation. The model may inspect them, but they are not assessment targets and receive no frame records or assessments in the current window.
-- The current window cannot create findings, candidates, or deferred observations for successor-owned frames.
-- The successor window assesses those frames as primary-owned evidence.
-- The final movie window has no successor-owned region.
-
-This makes overlap a context/continuity mechanism, not shared evidence ownership. It also removes the ambiguity in which one window records suspicion and the next window independently labels the same frame clear. Only the owning window's assessment determines the frame's Pass 1 evidence state.
+Windows are contiguous and non-overlapping. Python assigns each scheduled timestamp to exactly one window before assessment. Every image attached to a window is an assessment target; there are no context-only images, successor-owned overlap regions, or model-authored handoff observations. Only the owning window can emit findings or review candidates for its frames.
 
 ### 8.3 Derived result status
 
-Python derives result status from the owning window's primary evidence and sampling state:
+Python derives result status from the owning window's evidence and sampling state:
 
 - `request_more`: internal orchestration state only; never model-authored.
-- `complete`: no unresolved primary suspicious evidence remains.
-- `uncertain`: unresolved primary suspicious evidence remains after sampling is exhausted or cannot usefully proceed.
-The `defer` status is no longer needed for overlap handling: successor-owned frames are assessed by the successor, not emitted as observations by the preceding window. Result statuses describe only the owning window's primary evidence and sampling state.
+- `complete`: no unresolved suspicious evidence remains.
+- `uncertain`: unresolved suspicious evidence remains after sampling is exhausted or cannot usefully proceed.
 
 ## 9. Sampling policy
 
-Sampling is a Python policy, not part of the model response.
+Sampling and follow-up assessment are Python-owned policies, not part of the model response. The window image budget is configurable and includes both the initial assessment and any optional follow-up images. Current CLI defaults are a total bucket of 20 images with 4 reserved for follow-up, leaving an initial assessment capacity of 16. These are operating defaults and may be refined through future benchmarking.
 
-For the initial migration, retain the current configured limits unless tests or a separate performance review justify changing them:
-
-- Initial image budget: 12.
-- Additional image budget: 4.
-- Maximum additional request rounds: 2.
-
-Python should:
-
-1. Select suspicious primary-region frames from the validated assessment ledger.
-2. Generate candidate timestamps near those frames using a documented deterministic policy.
-3. Exclude timestamps already sampled and targets likely to decode to duplicate presentation frames.
-4. Spread limited requests across distinct suspicious portions of the window rather than spending all requests around one cluster.
-5. Enforce the total remaining image budget and request-round limit before extraction.
-6. Validate the provider's returned frame count and timestamps.
-7. Re-submit all accumulated frames in timestamp order for the next model assessment.
-
-The model may explain why a frame is suspicious, but it does not choose request timestamps or control the decoder.
+Python selects any follow-up timestamps deterministically, excludes already-sampled or duplicate-decode timestamps, spreads limited requests across distinct suspicious portions of the window, and enforces the remaining budget before extraction. Follow-up images are assessed as targets under the same strict frame-assessment contract. The total initial-plus-follow-up image workload must not exceed the configured bucket.
 
 ## 10. Validation and failure behavior
 
@@ -258,47 +233,28 @@ Python must not guess a category from a reason, invent a missing frame/category 
 
 ### Malformed-response policy
 
-### Independent retry policy
+### Window-level independent retry policy
 
-A malformed or contract-invalid model response receives at most one independent re-analysis attempt. This is not a correction or repair request.
+A window may receive up to three total model-analysis attempts when a response fails JSON parsing or strict contract validation. The retry sequence is:
 
-1. Preserve the first raw response and its precise parse/validation diagnostics.
-2. Submit the exact same ordered assessment-target images, context images, frame IDs, system prompt, and user prompt again in a fresh model interaction. Do not include the first response, its validation errors, or any indication that the previous attempt failed.
-3. Apply the identical strict parser and validator to the second response. Do not relax validation, normalize identifiers, infer missing assessments, or reconcile the two responses.
-4. If the second response is valid, use it as the window's accepted assessment provisionally and set `manual_review_required` to true. The window must remain visibly flagged until a human reviews the accepted retry.
-5. If the second response is also invalid, fail the window safely and leave it resumable. Do not make a third model attempt.
+1. Initial analysis request to the configured primary model.
+2. One fresh, independent request to the same primary model.
+3. If configured, one fresh request to the explicitly configured fallback model.
 
-The retry applies only to parsing or contract-validation failures. Transport failures, timeouts, and infrastructure errors remain governed by their separate operational retry policies. A normal resume after a failed window is a new run-resumption operation, not an additional in-request model retry.
+Without a fallback model, there are at most two attempts. With a fallback model, there are at most three. The fallback is optional.
 
-Persist both raw responses and both sets of diagnostics. Record these fields with the following semantics:
+Each attempt is a fresh model interaction using the same window evidence and prompt inputs. Never include a prior response, validation diagnostics, or any indication that a previous attempt failed. Do not ask the model to repair, revise, or correct its earlier response; there is no correction prompt and no model-authored response repair.
 
-- `retry_triggered`: boolean; false when the first response is valid, true when the independent second request is made.
-- `retry_succeeded`: present only when `retry_triggered` is true; true when the second response passes validation, false when it does not.
-- `initial_error_class`: present when the first response fails parsing or contract validation and a retry is triggered.
-- `retry_error_class`: present when the second response also fails parsing or contract validation; absent when the retry succeeds.
-- `manual_review_required`: boolean; true for a valid second response, false otherwise.
-- `manual_review_status`: present only when manual review is required, with one of `pending`, `approved`, or `rejected`.
+Strict contract-validation failures advance the sequence. Operational exceptions such as transport failures and timeouts are handled by their separate operational policies and do not become response-repair attempts. If all configured attempts fail validation, the window is left in a needs-attention/recoverable state. Attempt records preserve the model identity, raw response, validation result, and diagnostics for each attempt.
 
-Do not add `attempt_count`: with a single bounded retry it duplicates `retry_triggered` without adding information.
-
-The error-class fields use stable machine-readable values derived from the parser/validator, not free-text model output or raw exception messages:
-
-- `invalid_json`: response cannot be parsed as JSON.
-- `invalid_top_level`: parsed JSON has an invalid top-level type or top-level field set.
-- `frame_coverage`: target frame records are missing, duplicated, unknown, extra, or out of order.
-- `invalid_frame_record`: a frame record has an invalid type, identifier, or field set.
-- `invalid_category_assessment`: a category-assessment entry has an invalid shape, category, assessment value, or duplicate category.
-- `invalid_reason`: a reason is missing, non-string, empty, or longer than 300 characters.
-- `other_contract_validation`: a deterministic contract failure not covered above.
-
-Keep the complete validator diagnostic alongside the classification so aggregation never replaces the information needed to investigate a specific failure.
+The retry policy is window-level orchestration, not part of the model's response contract. The model always receives the same assessment task and is never told that it is retrying.
 
 ## 11. Decisions and remaining design details
 
 The following decisions were confirmed during design review:
 
 1. **Confidence:** Omit numerical confidence. `suspicious` and `qualifying` are the meaningful evidence classes; do not preserve a misleading or uncalibrated confidence field in the result model.
-2. **Overlap ownership:** Defer ownership. Every frame has one owning window. A successor-owned overlap frame may be supplied to the preceding window only as context, never as an assessment target or evidence output. The successor assesses it in its primary region.
+2. **Window ownership:** Windows are contiguous and non-overlapping. Every scheduled frame belongs to one window and is an assessment target in that window.
 3. **Suspicion resolution:** Suspicion is not sticky as a current decision. A later valid reassessment of the same owned frame replaces the current assessment; earlier assessments remain in the audit history. A later frame record with an empty category-assessment array can resolve prior suspicion.
 4. **Malformed responses:** Permit one independent fresh analysis of the exact same evidence and prompt after a parse/contract-validation failure. Never tell the model about the failure or provide its previous response. Apply the same strict validator. A valid retry is provisionally accepted but requires manual review; a second invalid response fails the window and remains resumable. Preserve both responses and diagnostics.
 5. **Finding granularity:** Each qualifying frame produces its own finding. Python may deterministically group uninterrupted qualifying frame findings into an event later, preserving each exact frame/timestamp and without model-inferred scene boundaries.
@@ -315,7 +271,7 @@ These remaining schema choices are also settled:
 13. **Mixed instance assessments:** Within one frame/category, any confirmed qualifying instance takes precedence over suspicious instances of that same category. The assessment is `suspicious` only if no instance can be confirmed; the reason can describe the mixture.
 14. **Finding/candidate granularity:** Each qualifying frame/category pair produces its own finding. Each unresolved suspicious frame/category pair produces its own review candidate. Multiple categories on one frame remain separate pairs.
 
-## 12. Milestone 1 regression-fixture plan
+## 12. Contract regression coverage
 
 Before changing runtime code, build fixtures for the following contract and state cases.
 
@@ -323,7 +279,7 @@ Before changing runtime code, build fixtures for the following contract and stat
 
 - Valid response for frames with empty, single-entry, and multiple-entry category-assessment arrays.
 - Missing top-level field, unsupported top-level field, malformed JSON, and non-object response.
-- Assign unique opaque IDs to all 12 targets and accept an exact response containing each ID once in submitted order.
+- Assign unique opaque IDs to all submitted targets and accept an exact response containing each ID once in submitted order.
 - Reject missing, duplicate, unknown, malformed, extra, and reordered IDs; verify that no ID is normalized or silently remapped.
 - Missing/empty category reason, wrong field types, and reasons longer than 300 characters.
 - Invalid assessment enum.
@@ -353,31 +309,31 @@ Before changing runtime code, build fixtures for the following contract and stat
 - Selection spreads requests across a cluster of suspicious timestamps.
 - Provider count/range/duplicate failures remain strict and diagnosable.
 
-### Ownership and derived results
+### Window ownership and derived results
 
-- Primary qualifying frames become findings.
-- Primary suspicious frames become candidates when unresolved.
-- Successor-owned overlap frames may be supplied as context inputs to the preceding window and may be inspected for context, but are not assessment targets, do not receive frame records, and are not emitted as evidence there.
-- Successor-owned overlap frames are assessed by the successor as primary-region frames.
-- No frame produces evidence from more than one owning window.
+- Qualifying frames become findings.
+- Unresolved suspicious frames become review candidates when no useful sampling remains.
+- Every attached image is assessed; there are no context-only images or overlap handoffs.
+- Each frame belongs to exactly one non-overlapping window and can produce evidence only in that window.
 - No output invents temporal boundaries or merges evidence from unrelated frames.
 
 ### Failure and recovery
 
 - A valid first response is accepted normally and does not trigger manual review solely because of retry policy.
 - A malformed first response is retained with its parse/validation diagnostics.
-- A parse/contract-validation failure triggers exactly one independent re-analysis using the identical prompt and evidence, without exposing the prior failure to the model.
-- The second response is subjected to the same strict validation; no repair, normalization, guessing, merging, or reconciliation is permitted.
-- A valid second response is provisionally accepted and flagged for manual review; an invalid second response fails the window and leaves it resumable.
-- Tests verify that the retry uses identical prompt bytes, frame IDs, image order, and image content; the second request contains no first response or validation error; and no third request is made.
-- Tests verify both responses and their separate validation diagnostics are persisted, retry metadata follows the field semantics above, and manual-review status transitions only from pending to approved or rejected.
+- A parse/contract-validation failure triggers a fresh independent request to the primary model, followed by one optional fresh request to the configured fallback model.
+- The maximum is two attempts without a fallback and three with a fallback. Every attempt is subjected to the same strict validation.
+- No attempt exposes the prior response or validation error to the model, and no correction/repair prompt is used.
+- If all configured attempts fail validation, the window remains recoverable and needs attention.
+- Tests verify each retry uses the same prompt and evidence, in a fresh model interaction with no prior response or validation error included.
+- Tests verify attempt records retain the model identity, raw response, validation outcome, and diagnostics, including the optional fallback attempt.
 - Transport failures and timeouts do not trigger this model-response retry policy.
 - A failed window remains resumable without losing completed windows or evidence artifacts.
-- One window cannot emit findings/candidates for frames owned by its successor.
+- A window cannot emit findings or candidates for frames owned by another window.
 - The parser never guesses categories, repairs model output, or reassigns evidence to make a response pass.
 
-## 13. Implementation boundary for Milestone 2
+## 13. Runtime implementation
 
-Implementation may begin after the contract and companion v3 prompt templates are approved and the revised regression fixtures are agreed.
+The v3 contract and companion prompts are active in the current Pass 1 v3 runtime.
 
-Milestone 2 should introduce the new validated assessment model, activate the v3 system/user prompts, and implement Python-owned orchestration behind focused tests. The production v2 prompt/parser pairing must remain intact until the v3 prompt and parser are switched together; do not deploy the v3 prompt against the v2 parser. The current protocol should remain available until the replacement passes contract tests and a targeted runtime test. The Pass 1 review interface remains a false-positive elimination tool. EDL generation remains downstream of Pass 2 scene refinement and is outside this redesign.
+The analyzer, prompt, manifest, strict parser, window processor, and Python-owned orchestration are implemented as a coordinated v3 path. Keep the prompt and parser versioned together; do not mix the v3 prompt with an incompatible parser. The Pass 1 review interface remains a false-positive elimination tool. EDL generation remains downstream of Pass 2 scene refinement and is outside this redesign.

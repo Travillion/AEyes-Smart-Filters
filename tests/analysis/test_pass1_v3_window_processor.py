@@ -9,7 +9,10 @@ from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
 from aeyes.analysis.pass1_manifest_v3 import build_pass1_input_manifest
 from aeyes.analysis.pass1_v3_window_processor import Pass1V3WindowProcessor
 from aeyes.analysis.selection_planner import SelectionRate, SelectionSchedule
-from aeyes.analysis.window_budget import derive_pass1_window_plan
+from aeyes.analysis.window_budget import (
+    Pass1ImageBudget,
+    derive_non_overlapping_pass1_window_plan,
+)
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
 from aeyes.video.timestamps import TimeRange
@@ -85,7 +88,10 @@ def test_window_processor_decodes_only_one_window_and_persists_v3_artifact(tmp_p
         time_range=TimeRange(Decimal(0), Decimal(30)),
         rate=SelectionRate(frames=1, seconds=1),
     )
-    plan = derive_pass1_window_plan(schedule)
+    plan = derive_non_overlapping_pass1_window_plan(
+        schedule,
+        budget=Pass1ImageBudget(image_bucket_size=16, follow_up_reserve=4),
+    )
     analyzer = FakeV3Analyzer()
     loader_calls = []
     processor = Pass1V3WindowProcessor(
@@ -108,38 +114,10 @@ def test_window_processor_decodes_only_one_window_and_persists_v3_artifact(tmp_p
     assert len(loader_calls[0][1].targets) == 12
     assert len(analyzer.calls) == 1
     assert len(analyzer.calls[0][0].frames) == 12
-    assert len(result.artifact.frame_assessments) == 10
-    assert result.artifact.submitted_frames[-1]["role"] == "context"
-
-
-def test_window_processor_skips_primary_region_without_scheduled_targets(tmp_path):
-    schedule = SelectionSchedule(
-        time_range=TimeRange(Decimal(0), Decimal(118)),
-        rate=SelectionRate(frames=1, seconds=10),
-    )
-    plan = derive_pass1_window_plan(schedule)
-    assert len(plan.windows) == 2
-    assert not plan.windows[1].selection_indices
-
-    analyzer = FakeV3Analyzer()
-    loader_calls = []
-    processor = Pass1V3WindowProcessor(
-        media_path=tmp_path / "movie.mkv",
-        analyzer=analyzer,
-        movie=_movie(),
-        processing=_processing(),
-        run_id="empty-window-test",
-        output_directory=tmp_path / "artifacts",
-        decoder="software",
-        frame_loader=_frame_loader(loader_calls),
-    )
-
-    result = processor.process(plan, plan.windows[1])
-
-    assert result.status == "skipped_no_targets"
-    assert result.artifact is None
-    assert not loader_calls
-    assert not analyzer.calls
+    assert len(result.artifact.frame_assessments) == 12
+    assert result.artifact.attempt_number == 1
+    assert not list((tmp_path / "artifacts" / "attempts").glob("*.json"))
+    assert result.artifact.submitted_frames[-1]["role"] == "target"
 
 
 def test_window_processor_uses_manifest_index_for_revision_allocated_window(tmp_path):
@@ -147,7 +125,10 @@ def test_window_processor_uses_manifest_index_for_revision_allocated_window(tmp_
         time_range=TimeRange(Decimal(0), Decimal(30)),
         rate=SelectionRate(frames=1, seconds=1),
     )
-    plan = derive_pass1_window_plan(schedule)
+    plan = derive_non_overlapping_pass1_window_plan(
+        schedule,
+        budget=Pass1ImageBudget(image_bucket_size=16, follow_up_reserve=4),
+    )
     analyzer = FakeV3Analyzer()
     processor = Pass1V3WindowProcessor(
         media_path=tmp_path / "movie.mkv",
@@ -164,3 +145,105 @@ def test_window_processor_uses_manifest_index_for_revision_allocated_window(tmp_
 
     assert result.window_index == 17
     assert result.artifact.window_index == 17
+
+
+def test_window_processor_persists_raw_attempt_when_contract_validation_fails(tmp_path):
+    class InvalidResponseAnalyzer(FakeV3Analyzer):
+        def analyze(self, window: AnalysisWindow, *, primary_region_end: Decimal):
+            result = super().analyze(window, primary_region_end=primary_region_end)
+            payload = json.loads(result.raw_response)
+            payload["frame_assessments"][-1]["unexpected"] = "extra field"
+            return Pass1V3AnalyzerResult(
+                raw_response=json.dumps(payload),
+                manifest=result.manifest,
+            )
+
+    schedule = SelectionSchedule(
+        time_range=TimeRange(Decimal(0), Decimal(30)),
+        rate=SelectionRate(frames=1, seconds=1),
+    )
+    plan = derive_non_overlapping_pass1_window_plan(
+        schedule,
+        budget=Pass1ImageBudget(image_bucket_size=16, follow_up_reserve=4),
+    )
+    processor = Pass1V3WindowProcessor(
+        media_path=tmp_path / "movie.mkv",
+        analyzer=InvalidResponseAnalyzer(),
+        movie=_movie(),
+        processing=_processing(),
+        run_id="invalid-response-attempt-test",
+        output_directory=tmp_path / "artifacts",
+        decoder="software",
+        frame_loader=_frame_loader([]),
+    )
+
+    result = processor.process(plan, plan.windows[0])
+    assert result.status == "needs_attention"
+    assert result.artifact_path is None
+    assert "All 2 analysis attempts failed" in result.reason
+
+    attempt_path = tmp_path / "artifacts" / "attempts" / "window-000000-attempt-01.json"
+    attempt = json.loads(attempt_path.read_text(encoding="utf-8"))
+    assert attempt["validation"]["status"] == "failed"
+    assert attempt["validation"]["error"]["type"] == "AssessmentContractError"
+    assert attempt["validation"]["error"]["error_class"] == "invalid_frame_record"
+    assert attempt["processing"]["model_id"] == "gemma4:12b"
+    assert attempt["input_manifest"]["images"][-1]["frame_id"] == "F012"
+    raw_response = json.loads(attempt["raw_response"])
+    assert raw_response["frame_assessments"][-1]["unexpected"] == "extra field"
+
+
+def test_window_processor_retries_primary_then_uses_fallback_and_records_model(tmp_path):
+    class InvalidPrimary(FakeV3Analyzer):
+        model = "gemma4:12b"
+
+        def analyze(self, window: AnalysisWindow, *, primary_region_end: Decimal):
+            result = super().analyze(window, primary_region_end=primary_region_end)
+            payload = json.loads(result.raw_response)
+            payload["frame_assessments"][-1]["unexpected"] = True
+            return Pass1V3AnalyzerResult(json.dumps(payload), result.manifest)
+
+    class ValidFallback(FakeV3Analyzer):
+        model = "qwen3-vl:8b-instruct"
+
+    schedule = SelectionSchedule(
+        time_range=TimeRange(Decimal(0), Decimal(30)),
+        rate=SelectionRate(frames=1, seconds=1),
+    )
+    plan = derive_non_overlapping_pass1_window_plan(
+        schedule,
+        budget=Pass1ImageBudget(image_bucket_size=16, follow_up_reserve=4),
+    )
+    primary = InvalidPrimary()
+    fallback = ValidFallback()
+    processor = Pass1V3WindowProcessor(
+        media_path=tmp_path / "movie.mkv",
+        analyzer=primary,
+        fallback_analyzer=fallback,
+        movie=_movie(),
+        processing=_processing(),
+        run_id="fallback-recovery-test",
+        output_directory=tmp_path / "artifacts",
+        decoder="software",
+        frame_loader=_frame_loader([]),
+    )
+
+    result = processor.process(plan, plan.windows[0])
+
+    assert result.status == "completed"
+    assert len(primary.calls) == 2
+    assert len(fallback.calls) == 1
+    attempts = sorted((tmp_path / "artifacts" / "attempts").glob("*.json"))
+    assert len(attempts) == 3
+    records = [json.loads(path.read_text(encoding="utf-8")) for path in attempts]
+    assert [record["processing"]["model_id"] for record in records] == [
+        "gemma4:12b",
+        "gemma4:12b",
+        "qwen3-vl:8b-instruct",
+    ]
+    assert [record["validation"]["status"] for record in records] == [
+        "failed",
+        "failed",
+        "passed",
+    ]
+    assert result.artifact.processing.model_id == "qwen3-vl:8b-instruct"

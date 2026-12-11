@@ -42,7 +42,7 @@ def make_window(
     )
 
 
-def test_manifest_preserves_attachment_order_and_separates_targets_from_context():
+def test_manifest_preserves_attachment_order_and_marks_every_image_as_target():
     frames = (
         make_frame(0, "0"),
         make_frame(1, "3"),
@@ -51,24 +51,19 @@ def test_manifest_preserves_attachment_order_and_separates_targets_from_context(
     )
     manifest = build_pass1_input_manifest(
         make_window(frames),
-        primary_region_end=Decimal(12),
+        primary_region_end=Decimal(15),
     )
 
     assert manifest.frames == frames
-    assert manifest.target_frames == frames[:2]
-    assert manifest.context_frames == frames[2:]
-    assert [entry.role for entry in manifest.entries] == [
-        ManifestFrameRole.TARGET,
-        ManifestFrameRole.TARGET,
-        ManifestFrameRole.CONTEXT,
-        ManifestFrameRole.CONTEXT,
-    ]
-    assert manifest.target_frame_ids == ("F001", "F002")
+    assert manifest.target_frames == frames
+    assert manifest.context_frames == ()
+    assert [entry.role for entry in manifest.entries] == [ManifestFrameRole.TARGET] * 4
+    assert manifest.target_frame_ids == ("F001", "F002", "F003", "F004")
     assert [entry.to_dict() for entry in manifest.entries] == [
         {"role": "target", "frame_id": "F001"},
         {"role": "target", "frame_id": "F002"},
-        {"role": "context"},
-        {"role": "context"},
+        {"role": "target", "frame_id": "F003"},
+        {"role": "target", "frame_id": "F004"},
     ]
 
 
@@ -76,12 +71,12 @@ def test_manifest_json_maps_each_entry_to_image_by_shared_attachment_order():
     frames = (make_frame(0, "0"), make_frame(1, "3"), make_frame(2, "12"))
     manifest = build_pass1_input_manifest(
         make_window(frames),
-        primary_region_end=Decimal(6),
+        primary_region_end=Decimal(15),
     )
 
     assert manifest.to_json() == (
         '{"images":[{"role":"target","frame_id":"F001"},'
-        '{"role":"target","frame_id":"F002"},{"role":"context"}]}'
+        '{"role":"target","frame_id":"F002"},{"role":"target","frame_id":"F003"}]}'
     )
     assert manifest.frames == frames
 
@@ -90,12 +85,12 @@ def test_frame_id_resolves_to_exact_target_frame_in_its_request_manifest():
     frames = (make_frame(0, "0"), make_frame(1, "3"), make_frame(2, "12"))
     manifest = build_pass1_input_manifest(
         make_window(frames),
-        primary_region_end=Decimal(12),
+        primary_region_end=Decimal(15),
     )
 
     assert manifest.frame_for_id("F002") is frames[1]
     with pytest.raises(KeyError, match="Unknown assessment-target"):
-        manifest.frame_for_id("F003")
+        manifest.frame_for_id("F004")
 
 
 def test_each_request_assigns_ids_independently_of_other_sampling_results():
@@ -118,7 +113,7 @@ def test_each_request_assigns_ids_independently_of_other_sampling_results():
     assert original_manifest.frame_for_id("F001") is not resumed_manifest.frame_for_id("F001")
 
 
-def test_context_frames_do_not_consume_request_local_target_ids():
+def test_every_attached_frame_receives_a_request_local_target_id():
     frames = (
         make_frame(0, "12"),
         make_frame(1, "13"),
@@ -126,16 +121,15 @@ def test_context_frames_do_not_consume_request_local_target_ids():
     )
     manifest = build_pass1_input_manifest(
         make_window(frames),
-        primary_region_end=Decimal(14),
+        primary_region_end=Decimal(15),
     )
 
-    assert manifest.target_frame_ids == ("F001", "F002")
-    assert manifest.entries[0].frame_id == "F001"
-    assert manifest.entries[1].frame_id == "F002"
-    assert manifest.entries[2].frame_id is None
+    assert manifest.target_frame_ids == ("F001", "F002", "F003")
+    assert [entry.frame_id for entry in manifest.entries] == ["F001", "F002", "F003"]
     assert manifest.frame_for_id("F001") is frames[0]
     assert manifest.frame_for_id("F002") is frames[1]
-    assert manifest.context_frames == (frames[2],)
+    assert manifest.frame_for_id("F003") is frames[2]
+    assert manifest.context_frames == ()
 
 
 def test_frames_with_same_timing_metadata_are_distinct_request_attachments():
@@ -173,7 +167,7 @@ def test_manifest_rejects_out_of_order_frames():
 
 @pytest.mark.parametrize("primary_end", [Decimal(0), Decimal(-1), Decimal(16)])
 def test_manifest_rejects_invalid_primary_region_boundary(primary_end):
-    with pytest.raises(ValueError, match="Primary-region end"):
+    with pytest.raises(ValueError, match="primary_region_end"):
         build_pass1_input_manifest(
             make_window((make_frame(0, "0"),)),
             primary_region_end=primary_end,
@@ -184,12 +178,12 @@ def test_manifest_rejects_empty_window():
     with pytest.raises(ValueError, match="no sampled frames"):
         build_pass1_input_manifest(
             make_window(()),
-            primary_region_end=Decimal(12),
+            primary_region_end=Decimal(15),
         )
 
 
 def test_manifest_rejects_window_with_no_assessment_targets():
-    with pytest.raises(ValueError, match="Primary-region end"):
+    with pytest.raises(ValueError, match="primary_region_end"):
         build_pass1_input_manifest(
             make_window((make_frame(0, "0"),)),
             primary_region_end=Decimal(0),

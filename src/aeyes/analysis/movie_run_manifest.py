@@ -43,6 +43,8 @@ def create_movie_run_manifest(
         "run_id": run_id,
         "status": "running",
         "created_at": _now(),
+        "sessions": [],
+        "active_session_id": None,
         "updated_at": _now(),
         "completed_at": None,
         "movie": {
@@ -203,7 +205,12 @@ def append_movie_run_configuration_revision(
     target = Path(path)
     migrate_movie_run_manifest_revisions(target)
     manifest = _read(target)
-    if manifest.get("status") not in {"running", "failed", "interrupted"}:
+    if manifest.get("status") not in {
+        "running",
+        "failed",
+        "interrupted",
+        "completed_with_exceptions",
+    }:
         raise ValueError("Cannot revise a movie run that is not resumable.")
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError("Configuration revision reason must be non-empty.")
@@ -462,7 +469,7 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
         if not isinstance(window, dict) or window.get("index") != index:
             raise ValueError("Movie manifest window indices are inconsistent.")
         status = window.get("status")
-        if status not in {"pending", "completed", "superseded"}:
+        if status not in {"pending", "completed", "needs_attention", "superseded"}:
             raise ValueError(f"Unsupported movie window status for index {index}: {status!r}.")
         attempts = window.setdefault("attempts", [])
         if not isinstance(attempts, list):
@@ -480,7 +487,7 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
             if attempt.get("status") == "running" and attempt_number != len(attempts):
                 raise ValueError(f"Movie window {index} has a non-final running attempt.")
 
-        if status == "superseded":
+        if status in {"superseded", "needs_attention"}:
             continue
 
         if status == "completed":
@@ -606,7 +613,12 @@ def resume_movie_run_manifest(
     manifest = _read(target)
     if manifest.get("run_id") != run_id:
         raise ValueError("Resume run_id does not match the existing manifest.")
-    if manifest.get("status") not in {"running", "failed", "interrupted"}:
+    if manifest.get("status") not in {
+        "running",
+        "failed",
+        "interrupted",
+        "completed_with_exceptions",
+    }:
         raise ValueError(f"Cannot resume movie run with status {manifest.get('status')!r}.")
 
     expected_movie = {
@@ -666,6 +678,26 @@ def resume_movie_run_manifest(
     reconcile_movie_run_manifest(target)
     manifest = _read(target)
     manifest["status"] = "running"
+    manifest["sessions"] = manifest.get("sessions", [])
+    previous_session_id = manifest.get("active_session_id")
+    previous_session = next(
+        (item for item in manifest["sessions"] if item.get("session_id") == previous_session_id),
+        None,
+    )
+    if previous_session is not None and previous_session.get("ended_at") is None:
+        previous_session["ended_at"] = _now()
+        previous_session["ended_reason"] = "superseded_by_resume"
+    session_number = len(manifest["sessions"]) + 1
+    session = {
+        "session_id": f"session-{session_number:04d}",
+        "started_at": _now(),
+        "ended_at": None,
+        "unresolved_window_count": 0,
+        "consecutive_unresolved_window_count": 0,
+        "circuit_breaker_triggered": False,
+    }
+    manifest["sessions"].append(session)
+    manifest["active_session_id"] = session["session_id"]
     manifest["updated_at"] = _now()
     manifest["completed_at"] = None
     manifest["error"] = None
@@ -735,6 +767,90 @@ def _validate_cutsheet_window(
             raise ValueError(f"Movie window {window_index} cutsheet image is missing: {image_path}")
 
 
+def _successful_attempt_model_id(
+    artifact_path: Path,
+    *,
+    run_id: str,
+    window_index: int,
+    attempt_number: int | None,
+    expected_processing: dict[str, Any],
+) -> str:
+    """Return the model recorded by the single validated attempt for this artifact.
+
+    The run-level processing record identifies the configured primary model and
+    remains immutable across resume. A window artifact may legitimately have
+    been produced by the configured fallback, so its model identity is checked
+    against the durable, validated attempt record rather than the run primary.
+    Legacy artifacts without attempt records retain the original exact-match
+    behavior.
+    """
+    attempts_directory = artifact_path.parent / "attempts"
+    pattern = f"window-{window_index:06d}-attempt-*.json"
+    successful_records = []
+    if attempts_directory.is_dir():
+        for attempt_path in attempts_directory.glob(pattern):
+            try:
+                record = json.loads(attempt_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise ValueError(
+                    f"Movie window {window_index} attempt record is unreadable: {attempt_path.name}."
+                ) from exc
+            if not isinstance(record, dict):
+                raise TypeError(
+                    f"Movie window {window_index} attempt record must contain an object."
+                )
+            window_data = record.get("window")
+            if (
+                record.get("run_id") != run_id
+                or not isinstance(window_data, dict)
+                or window_data.get("index") != window_index
+            ):
+                raise ValueError(
+                    f"Movie window {window_index} attempt provenance does not match manifest."
+                )
+            validation = record.get("validation")
+            if isinstance(validation, dict) and validation.get("status") == "passed":
+                successful_records.append(record)
+
+    if not successful_records:
+        if attempt_number not in {None, 1}:
+            raise ValueError(
+                f"Movie window {window_index} has no retained provenance for attempt {attempt_number}."
+            )
+        return expected_processing["model_id"]
+    if len(successful_records) != 1:
+        raise ValueError(
+            f"Movie window {window_index} must have exactly one successful analysis attempt."
+        )
+
+    successful = successful_records[0]
+    if attempt_number is not None and successful.get("attempt") != attempt_number:
+        raise ValueError(
+            f"Movie window {window_index} successful attempt number does not match artifact."
+        )
+    attempt_processing = successful.get("processing")
+    if not isinstance(attempt_processing, dict):
+        raise TypeError(
+            f"Movie window {window_index} successful attempt has no processing provenance."
+        )
+    model_id = attempt_processing.get("model_id")
+    if not isinstance(model_id, str) or not model_id.strip():
+        raise ValueError(
+            f"Movie window {window_index} successful attempt has an invalid model identity."
+        )
+    for field in (
+        "prompt_version",
+        "response_schema_version",
+        "algorithm_version",
+        "preprocessing_version",
+    ):
+        if attempt_processing.get(field) != expected_processing[field]:
+            raise ValueError(
+                f"Movie window {window_index} successful attempt {field} does not match manifest."
+            )
+    return model_id
+
+
 def _validate_manifest_window_artifact(
     manifest: dict[str, Any],
     window: dict[str, Any],
@@ -787,10 +903,19 @@ def _validate_manifest_window_artifact(
         raise ValueError(
             f"Movie window {window['index']} artifact movie identity does not match manifest."
         )
+    successful_attempt_model = _successful_attempt_model_id(
+        artifact_path,
+        run_id=manifest["run_id"],
+        window_index=window["index"],
+        # Older v3 artifacts predate the explicit attempt_number field. Their
+        # successful attempt record, when present, remains authoritative.
+        attempt_number=artifact_header.get("attempt_number"),
+        expected_processing=expected_processing,
+    )
     if (
         actual_processing.stage != expected_processing["stage"]
         or actual_processing.created_at != expected_processing["created_at"]
-        or actual_processing.model_id != expected_processing["model_id"]
+        or actual_processing.model_id != successful_attempt_model
         or actual_processing.prompt_version != expected_processing["prompt_version"]
         or actual_processing.response_schema_version
         != expected_processing["response_schema_version"]
@@ -818,13 +943,11 @@ def finish_movie_run_manifest(
     error: str | None = None,
 ) -> None:
     """Set the terminal state after completion or an execution failure."""
-    if status not in {"completed", "failed", "interrupted"}:
-        raise ValueError(
-            "Terminal movie manifest status must be completed, failed, or interrupted."
-        )
+    if status not in {"completed", "completed_with_exceptions", "failed", "interrupted"}:
+        raise ValueError("Unsupported terminal movie manifest status.")
     target = Path(path)
     manifest = _read(target)
-    if status == "completed":
+    if status in {"completed", "completed_with_exceptions"}:
         active_revision = manifest.get("active_configuration_revision", 1)
         active_windows = [
             window
@@ -833,14 +956,117 @@ def finish_movie_run_manifest(
             and window.get("status") != "superseded"
         ]
         completed_count = sum(window.get("status") == "completed" for window in active_windows)
-        if completed_count != manifest["expected_window_count"]:
+        unresolved_count = sum(
+            window.get("status") == "needs_attention" for window in active_windows
+        )
+        if completed_count + unresolved_count != manifest["expected_window_count"]:
             raise ValueError(
                 "Cannot complete a movie run while expected windows remain incomplete."
             )
+        if status == "completed" and unresolved_count:
+            raise ValueError("Use completed_with_exceptions when windows need attention.")
+        if status == "completed_with_exceptions" and not unresolved_count:
+            raise ValueError("completed_with_exceptions requires unresolved windows.")
     manifest["status"] = status
     manifest["updated_at"] = _now()
     manifest["completed_at"] = _now()
     manifest["error"] = error
+    _write(target, manifest)
+
+
+def start_movie_run_session(path: str | Path) -> str:
+    """Start a fresh processing session with clean circuit-breaker counters."""
+    target = Path(path)
+    manifest = _read(target)
+    sessions = manifest.setdefault("sessions", [])
+    session_number = len(sessions) + 1
+    session_id = f"session-{session_number:04d}"
+    sessions.append(
+        {
+            "session_id": session_id,
+            "started_at": _now(),
+            "ended_at": None,
+            "unresolved_window_count": 0,
+            "consecutive_unresolved_window_count": 0,
+            "circuit_breaker_triggered": False,
+        }
+    )
+    manifest["active_session_id"] = session_id
+    manifest["updated_at"] = _now()
+    _write(target, manifest)
+    return session_id
+
+
+def record_movie_window_needs_attention(path: str | Path, *, window_index: int) -> None:
+    """Mark an exhausted response-validation window without losing its attempt history."""
+    target = Path(path)
+    manifest = _read(target)
+    window = _window_for_index(manifest, window_index)
+    if window.get("status") not in {"pending", "needs_attention"}:
+        raise ValueError("Only unfinished windows can be marked needs_attention.")
+    window["status"] = "needs_attention"
+    manifest["updated_at"] = _now()
+    _write(target, manifest)
+
+
+def record_movie_session_unresolved(
+    path: str | Path,
+    *,
+    consecutive_limit: int,
+    total_limit: int,
+) -> bool:
+    """Increment session-scoped circuit-breaker counters; return whether to stop."""
+    target = Path(path)
+    manifest = _read(target)
+    session_id = manifest.get("active_session_id")
+    session = next(
+        (item for item in manifest.get("sessions", []) if item.get("session_id") == session_id),
+        None,
+    )
+    if session is None:
+        raise ValueError("Movie run has no active processing session.")
+    session["unresolved_window_count"] += 1
+    session["consecutive_unresolved_window_count"] += 1
+    triggered = (
+        session["consecutive_unresolved_window_count"] >= consecutive_limit
+        or session["unresolved_window_count"] >= total_limit
+    )
+    session["circuit_breaker_triggered"] = triggered
+    manifest["updated_at"] = _now()
+    _write(target, manifest)
+    return triggered
+
+
+def record_movie_session_success(path: str | Path) -> None:
+    """Reset only the consecutive unresolved counter after a successful window."""
+    target = Path(path)
+    manifest = _read(target)
+    session_id = manifest.get("active_session_id")
+    session = next(
+        (item for item in manifest.get("sessions", []) if item.get("session_id") == session_id),
+        None,
+    )
+    if session is None:
+        raise ValueError("Movie run has no active processing session.")
+    session["consecutive_unresolved_window_count"] = 0
+    manifest["updated_at"] = _now()
+    _write(target, manifest)
+
+
+def finish_movie_run_session(path: str | Path, *, circuit_breaker_triggered: bool = False) -> None:
+    """Close the active session without altering prior session counters."""
+    target = Path(path)
+    manifest = _read(target)
+    session_id = manifest.get("active_session_id")
+    session = next(
+        (item for item in manifest.get("sessions", []) if item.get("session_id") == session_id),
+        None,
+    )
+    if session is not None and session.get("ended_at") is None:
+        session["ended_at"] = _now()
+        session["circuit_breaker_triggered"] = circuit_breaker_triggered
+    manifest["active_session_id"] = None
+    manifest["updated_at"] = _now()
     _write(target, manifest)
 
 

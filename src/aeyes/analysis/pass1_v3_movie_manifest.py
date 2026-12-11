@@ -15,9 +15,9 @@ from aeyes.analysis.selection_planner import (
     SelectionWindowPlan,
 )
 from aeyes.analysis.window_budget import (
-    Pass1WindowBudget,
-    restore_pass1_window_plan,
-    serialize_pass1_window_plan,
+    Pass1ImageBudget,
+    restore_non_overlapping_pass1_window_plan,
+    serialize_non_overlapping_pass1_window_plan,
 )
 
 
@@ -50,15 +50,15 @@ def create_pass1_v3_movie_run_manifest(
     processing: ProcessingMetadata,
     plan: SelectionWindowPlan,
     configuration: dict[str, Any],
-    budget: Pass1WindowBudget | None = None,
+    budget: Pass1ImageBudget | None = None,
 ) -> Path:
     """Create a movie manifest containing the exact v3 plan and active window map."""
     if not isinstance(plan, SelectionWindowPlan):
         raise TypeError("plan must be a SelectionWindowPlan.")
     if budget is None:
-        budget = Pass1WindowBudget()
-    elif not isinstance(budget, Pass1WindowBudget):
-        raise TypeError("budget must be a Pass1WindowBudget.")
+        budget = Pass1ImageBudget()
+    elif not isinstance(budget, Pass1ImageBudget):
+        raise TypeError("budget must be a Pass1ImageBudget.")
     if not isinstance(configuration, dict):
         raise TypeError("configuration must be a dictionary.")
     if "selection_window_plan" in configuration or "manifest_window_plan_indices" in configuration:
@@ -69,7 +69,7 @@ def create_pass1_v3_movie_run_manifest(
         raise ValueError("Pass 1 v3 plan contains no windows with target selections.")
 
     manifest_configuration = dict(configuration)
-    manifest_configuration["selection_window_plan"] = serialize_pass1_window_plan(
+    manifest_configuration["selection_window_plan"] = serialize_non_overlapping_pass1_window_plan(
         plan,
         budget=budget,
     )
@@ -125,7 +125,7 @@ def read_pass1_v3_movie_window_plan(
         raise ValueError(f"Unknown or malformed configuration revision: {selected_revision}.")
     configuration = record["configuration"]
     plan_record = configuration.get("selection_window_plan")
-    plan = restore_pass1_window_plan(plan_record)
+    plan, _budget = restore_non_overlapping_pass1_window_plan(plan_record)
     planned_indexes = configuration.get("manifest_window_plan_indices")
     if not isinstance(planned_indexes, list) or any(
         isinstance(index, bool) or not isinstance(index, int) for index in planned_indexes

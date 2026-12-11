@@ -38,7 +38,7 @@ def _frame(index: int, timestamp: str) -> SampledFrame:
 
 
 def _artifact() -> Pass1V3WindowArtifact:
-    frames = (_frame(17, "1.25"), _frame(23, "4.5"), _frame(31, "8.75"))
+    frames = (_frame(17, "1.25"), _frame(23, "4.5"))
     window = AnalysisWindow(
         index=0,
         time_range=TimeRange(Decimal(0), Decimal(12)),
@@ -46,7 +46,7 @@ def _artifact() -> Pass1V3WindowArtifact:
     )
     input_manifest = build_pass1_input_manifest(
         window,
-        primary_region_end=Decimal(6),
+        primary_region_end=Decimal(12),
     )
     result = Pass1V3AnalyzerResult(
         raw_response='{"frame_assessments":[{"frame_id":"F001","category_assessments":[]},'
@@ -89,8 +89,8 @@ def test_v3_artifact_round_trip_preserves_manifest_raw_response_and_empty_target
     assert restored.to_dict() == artifact.to_dict()
     assert restored.frame_assessments[0]["category_assessments"] == []
     assert restored.frame_assessments[1]["category_assessments"][0]["assessment"] == "suspicious"
-    assert restored.input_manifest["images"][-1] == {"role": "context"}
-    assert restored.submitted_frames[-1]["source_frame_index"] == 31
+    assert restored.input_manifest["images"][-1] == {"role": "target", "frame_id": "F002"}
+    assert restored.submitted_frames[-1]["source_frame_index"] == 23
 
 
 def test_v3_artifact_writer_is_immutable_and_idempotent(tmp_path):

@@ -4,8 +4,10 @@ import argparse
 import json
 import logging
 import mimetypes
+import queue
 import secrets
 import threading
+import time
 import webbrowser
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,10 +23,15 @@ from aeyes.analysis.review import (
     rebuild_review_evidence,
     save_review_decision,
 )
+from aeyes.analysis.review_v3 import (
+    rebuild_review_evidence_v3,
+    rebuild_review_evidence_v3_batch,
+)
 from aeyes.analysis.taxonomy import normalize_category
 
 LOGGER = logging.getLogger(__name__)
 MAX_BODY = 64 * 1024
+EVIDENCE_BATCH_SIZE = 12
 IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 
 
@@ -34,7 +41,443 @@ def _default(value):
     raise TypeError(type(value).__name__)
 
 
-def _payload(session, decisions):
+class _V3EvidenceManager:
+    """Build and manage the v3 review evidence cache without changing Pass 1 artifacts."""
+
+    def __init__(self, session):
+        self._session = session
+        self._lock = threading.RLock()
+        self._work_lock = threading.Lock()
+        self._queue = queue.Queue()
+        self._generation = 0
+        self._pending = {}
+        self._building = set()
+        self._failed = {}
+        self._worker_state = "starting"
+        self._current_batch = None
+        self._current_timestamp = None
+        self._last_progress_at = time.monotonic()
+        self._last_error = None
+        self._thread = threading.Thread(target=self._worker, daemon=True)
+        self._thread.start()
+        self.update_session(session)
+
+    @staticmethod
+    def _path(item):
+        return item.evidence_path.resolve()
+
+    @staticmethod
+    def _eligible_items(session):
+        decisions = load_review_decisions(session)
+        return tuple(
+            item
+            for item in session.items
+            if decisions.get(item.observation_id) is None
+            or decisions[item.observation_id].outcome != ReviewOutcome.REJECT
+        )
+
+    def update_session(self, session):
+        eligible_items = self._eligible_items(session)
+        with self._lock:
+            self._session = session
+            self._enqueue(
+                eligible_items,
+                generation=self._generation,
+                retry_failed=False,
+            )
+
+    def _enqueue(self, items, *, generation, retry_failed):
+        queued = 0
+        with self._lock:
+            if generation != self._generation:
+                return 0
+            for item in items:
+                path = self._path(item)
+                if path.is_file() or path in self._pending or path in self._building:
+                    continue
+                if path in self._failed and not retry_failed:
+                    continue
+                if retry_failed:
+                    self._failed.pop(path, None)
+                self._pending[path] = item.observation_id
+                self._queue.put((generation, path, item.observation_id))
+                queued += 1
+        return queued
+
+    def build_all(self):
+        with self._lock:
+            session = self._session
+            generation = self._generation
+        return self._enqueue(
+            self._eligible_items(session),
+            generation=generation,
+            retry_failed=True,
+        )
+
+    def build_group(self, observation_ids):
+        """Queue missing snapshots for the selected review group."""
+        with self._lock:
+            session = self._session
+            generation = self._generation
+        known_ids = {item.observation_id for item in session.items}
+        requested = set(observation_ids)
+        if not requested or not requested <= known_ids:
+            raise ReviewDataError("The selected group contains unknown or missing observations.")
+        items = tuple(
+            item for item in self._eligible_items(session) if item.observation_id in requested
+        )
+        return self._enqueue(items, generation=generation, retry_failed=True)
+
+    def delete_group(self, observation_ids):
+        """Delete group snapshots unless any observation outside the group shares them."""
+        requested = set(observation_ids)
+        with self._work_lock:
+            with self._lock:
+                session = self._session
+                known_ids = {item.observation_id for item in session.items}
+                if not requested or not requested <= known_ids:
+                    raise ReviewDataError(
+                        "The selected group contains unknown or missing observations."
+                    )
+                self._generation += 1
+                self._pending.clear()
+                generation = self._generation
+            while True:
+                try:
+                    self._queue.get_nowait()
+                    self._queue.task_done()
+                except queue.Empty:
+                    break
+
+            by_path = {}
+            for item in session.items:
+                by_path.setdefault(self._path(item), []).append(item)
+            group_paths = {
+                self._path(item) for item in session.items if item.observation_id in requested
+            }
+            evidence_root = (session.run_directory / "review" / "evidence").resolve()
+            deleted = 0
+            preserved = 0
+            deleted_ids = []
+            for path in group_paths:
+                references = by_path[path]
+                if path.parent != evidence_root or path.suffix.lower() != ".png":
+                    continue
+                if any(item.observation_id not in requested for item in references):
+                    if path.is_file():
+                        preserved += 1
+                    continue
+                try:
+                    if path.is_file():
+                        path.unlink()
+                        deleted += 1
+                        deleted_ids.extend(item.observation_id for item in references)
+                except OSError:
+                    LOGGER.exception("Unable to delete group review evidence snapshot %s", path)
+                    raise
+
+            eligible_items = self._eligible_items(session)
+            with self._lock:
+                self._failed = {
+                    path: error for path, error in self._failed.items() if path not in group_paths
+                }
+                self._enqueue(
+                    tuple(item for item in eligible_items if self._path(item) not in group_paths),
+                    generation=generation,
+                    retry_failed=False,
+                )
+            return {
+                "deleted": deleted,
+                "deleted_observation_ids": deleted_ids,
+                "preserved": preserved,
+            }
+
+    def delete_all(self):
+        """Delete only snapshots whose every finding has been rejected.
+
+        A snapshot is shared evidence, not owned by an individual category group.
+        Unreviewed and kept findings both retain their shared image.
+        """
+        with self._work_lock:
+            with self._lock:
+                self._generation += 1
+                self._pending.clear()
+                session = self._session
+            while True:
+                try:
+                    self._queue.get_nowait()
+                    self._queue.task_done()
+                except queue.Empty:
+                    break
+
+            decisions = load_review_decisions(session)
+            by_path = {}
+            for item in session.items:
+                by_path.setdefault(self._path(item), []).append(item)
+
+            evidence_root = (session.run_directory / "review" / "evidence").resolve()
+            deleted = 0
+            deleted_observation_ids = []
+            preserved = 0
+            for path, items in by_path.items():
+                if path.parent != evidence_root or path.suffix.lower() != ".png":
+                    continue
+                # Pending/unreviewed findings are retained just like explicit keeps.
+                if any(
+                    decisions.get(item.observation_id) is None
+                    or decisions[item.observation_id].outcome != ReviewOutcome.REJECT
+                    for item in items
+                ):
+                    if path.is_file():
+                        preserved += 1
+                    continue
+                try:
+                    if path.is_file():
+                        path.unlink()
+                        deleted += 1
+                        deleted_observation_ids.extend(item.observation_id for item in items)
+                except OSError:
+                    LOGGER.exception("Unable to delete review evidence snapshot %s", path)
+                    raise
+            eligible_items = self._eligible_items(session)
+            eligible_paths = {self._path(item) for item in eligible_items}
+            with self._lock:
+                self._failed = {
+                    path: error for path, error in self._failed.items() if path in eligible_paths
+                }
+                self._enqueue(
+                    eligible_items,
+                    generation=self._generation,
+                    retry_failed=False,
+                )
+            return {
+                "deleted": deleted,
+                "deleted_observation_ids": deleted_observation_ids,
+                "preserved": preserved,
+            }
+
+    def rebuild(self, observation_id):
+        with self._work_lock:
+            with self._lock:
+                session = self._session
+            path = rebuild_review_evidence_v3(session, observation_id)
+            with self._lock:
+                self._failed.pop(path.resolve(), None)
+                self._pending.pop(path.resolve(), None)
+            return path
+
+    def status(self):
+        with self._lock:
+            session = self._session
+            eligible_items = self._eligible_items(session)
+            eligible_paths = {self._path(item) for item in eligible_items}
+            all_paths = {self._path(item) for item in session.items}
+            ready = sum(path.is_file() for path in eligible_paths)
+            return {
+                "enabled": True,
+                "total": len(eligible_paths),
+                "ready": ready,
+                "completed": ready,
+                "pending": len(self._pending.keys() & eligible_paths),
+                "building": len(self._building & eligible_paths),
+                "failed": len(self._failed.keys() & eligible_paths),
+                "not_needed": len(all_paths - eligible_paths),
+                "worker_alive": self._thread.is_alive(),
+                "worker_state": self._worker_state,
+                "current_batch": self._current_batch,
+                "current_timestamp": self._current_timestamp,
+                "last_progress_seconds_ago": round(time.monotonic() - self._last_progress_at, 1),
+                "last_error": self._last_error,
+            }
+
+    def _worker(self):
+        while True:
+            first_task = self._queue.get()
+            if first_task is None:
+                self._queue.task_done()
+                with self._lock:
+                    self._worker_state = "stopped"
+                    self._current_batch = None
+                    self._current_timestamp = None
+                return
+            tasks = [first_task]
+            try:
+                with self._lock:
+                    self._worker_state = "waiting"
+                    self._last_progress_at = time.monotonic()
+                with self._work_lock:
+                    with self._lock:
+                        if first_task[0] != self._generation:
+                            self._pending.pop(first_task[1], None)
+                            self._worker_state = "idle"
+                            self._current_batch = None
+                            continue
+                        while len(tasks) < EVIDENCE_BATCH_SIZE:
+                            try:
+                                tasks.append(self._queue.get_nowait())
+                            except queue.Empty:
+                                break
+
+                        active = []
+                        session = self._session
+                        eligible_paths = {
+                            self._path(item) for item in self._eligible_items(session)
+                        }
+                        for generation, path, observation_id in tasks:
+                            self._pending.pop(path, None)
+                            if (
+                                generation != self._generation
+                                or path.is_file()
+                                or path not in eligible_paths
+                            ):
+                                self._failed.pop(path, None)
+                                continue
+                            self._building.add(path)
+                            active.append((path, observation_id))
+
+                    if active:
+                        active_items = {item.observation_id: item for item in session.items}
+                        batch_total = len(
+                            {active_items[observation_id].timestamp for _, observation_id in active}
+                        )
+                        with self._lock:
+                            self._worker_state = "building"
+                            self._current_batch = {"completed": 0, "total": batch_total}
+                            self._current_timestamp = None
+                            self._last_progress_at = time.monotonic()
+                            self._last_error = None
+
+                        def report_progress(timestamp, completed, total):
+                            with self._lock:
+                                self._current_timestamp = format(timestamp, "f")
+                                self._current_batch = {"completed": completed, "total": total}
+                                self._last_progress_at = time.monotonic()
+
+                        try:
+                            rebuild_review_evidence_v3_batch(
+                                session,
+                                tuple(observation_id for _, observation_id in active),
+                                progress_callback=report_progress,
+                            )
+                        # Keep the worker alive for unexpected third-party decoder errors.
+                        except Exception as exc:  # noqa: BLE001
+                            with self._lock:
+                                for path, _ in active:
+                                    if path.is_file():
+                                        self._failed.pop(path, None)
+                                    else:
+                                        self._failed[path] = str(exc)
+                                self._last_error = str(exc)
+                            LOGGER.warning(
+                                "Unable to build batch of %s review snapshots: %s",
+                                len(active),
+                                exc,
+                            )
+                        else:
+                            with self._lock:
+                                for path, _ in active:
+                                    self._failed.pop(path, None)
+                        finally:
+                            with self._lock:
+                                for path, _ in active:
+                                    self._building.discard(path)
+                                self._worker_state = "idle"
+                                self._current_batch = None
+                                self._current_timestamp = None
+                                self._last_progress_at = time.monotonic()
+            finally:
+                for _ in tasks:
+                    self._queue.task_done()
+
+    def close(self):
+        # Stop after any in-flight extraction and discard work that has not started.
+        with self._work_lock:
+            with self._lock:
+                self._generation += 1
+                self._pending.clear()
+                self._worker_state = "stopping"
+            while True:
+                try:
+                    self._queue.get_nowait()
+                    self._queue.task_done()
+                except queue.Empty:
+                    break
+            self._queue.put(None)
+
+
+def _group_items(items):
+    """Group adjacent same-category findings with no missing analyzed target frames."""
+    groups = []
+    current = None
+    for item in sorted(items, key=lambda value: Decimal(value["timestamp"])):
+        decision = item.get("decision")
+        if decision and decision.get("outcome") == ReviewOutcome.REJECT.value:
+            if current is not None:
+                groups.append(current)
+                current = None
+            continue
+
+        category = item.get("category")
+        sequence_index = item.get("frame_sequence_index")
+        window_index = item.get("window_index")
+        discontinuous = current is not None and (
+            current["category"] != category
+            or (
+                sequence_index is not None
+                and current["_last_sequence_index"] is not None
+                and sequence_index > current["_last_sequence_index"] + 1
+            )
+            or (
+                window_index is not None
+                and current["_last_window_index"] is not None
+                and window_index > current["_last_window_index"] + 1
+            )
+        )
+        if current is None or discontinuous:
+            if current is not None:
+                groups.append(current)
+            current = {
+                "id": item["id"],
+                "category": category,
+                "start_timestamp": item["timestamp"],
+                "end_timestamp": item["timestamp"],
+                "item_ids": [],
+                "_last_sequence_index": None,
+                "_last_window_index": None,
+            }
+        current["end_timestamp"] = item["timestamp"]
+        current["item_ids"].append(item["id"])
+        if sequence_index is not None:
+            current["_last_sequence_index"] = sequence_index
+        if window_index is not None:
+            current["_last_window_index"] = window_index
+
+    if current is not None:
+        groups.append(current)
+    for group in groups:
+        group["item_count"] = len(group["item_ids"])
+        group.pop("_last_sequence_index")
+        group.pop("_last_window_index")
+    return groups
+
+
+def _payload(session, decisions, evidence_manager=None):
+    shared_categories = {}
+    if hasattr(session, "completed_window_indices"):
+        by_path = {}
+        for candidate in session.items:
+            if candidate.evidence_path is not None:
+                by_path.setdefault(candidate.evidence_path.resolve(), []).append(candidate)
+        for candidates in by_path.values():
+            active = {
+                candidate.category
+                for candidate in candidates
+                if decisions.get(candidate.observation_id) is None
+                or decisions[candidate.observation_id].outcome != ReviewOutcome.REJECT
+            }
+            for candidate in candidates:
+                shared_categories[candidate.observation_id] = sorted(active - {candidate.category})
+
     items = []
     for item in session.items:
         is_v3 = getattr(item, "frame_metadata", None) is not None
@@ -54,12 +497,14 @@ def _payload(session, decisions):
                 "model_id": item.model_id if is_v3 else obs.model_id,
                 "window_index": item.window_index if is_v3 else obs.source_window_index,
                 "frame_index": item.frame_index if is_v3 else obs.source_frame_index,
+                "frame_sequence_index": item.frame_sequence_index if is_v3 else None,
                 "request_round": None if is_v3 else obs.request_round,
                 "window_start": format(item.window_start, "f"),
                 "window_end": format(item.window_end, "f"),
                 "artifact_path": item.artifact_path,
                 "has_evidence": bool(item.evidence_path and item.evidence_path.is_file()),
                 "can_rebuild_evidence": item.evidence_path is not None,
+                "shared_categories": shared_categories.get(item.observation_id, []),
                 "decision": (
                     {
                         "outcome": decision.outcome.value,
@@ -82,7 +527,11 @@ def _payload(session, decisions):
         "item_count": len(items),
         "completed_window_count": getattr(session, "completed_window_count", 0),
         "total_window_count": getattr(session, "total_window_count", 0),
+        "evidence_management": (
+            evidence_manager.status() if evidence_manager is not None else {"enabled": False}
+        ),
         "items": items,
+        "groups": _group_items(items),
     }
 
 
@@ -100,44 +549,153 @@ main{display:grid;grid-template-columns:minmax(280px,360px) 1fr;min-height:calc(
 select,input,textarea{background:#111720;border:1px solid var(--line);border-radius:7px;color:var(--text);padding:9px;font:inherit}select{width:100%}
 .filters{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:7px}#items{overflow:auto;max-height:calc(100vh - 200px)}
 .item{padding:11px 13px;border-bottom:1px solid var(--line);cursor:pointer;border-left:3px solid transparent}.item:hover{background:var(--panel)}.item.active{background:var(--panel2);border-left-color:#78aef7}
-.itemtop{display:flex;justify-content:space-between;gap:8px}.time{font-weight:650;font-variant-numeric:tabular-nums}.meta,.reason{font-size:12px;color:var(--muted);margin-top:4px}.reason{color:#c6d0dc}
+.itemtop{display:flex;justify-content:space-between;gap:8px}.time{font-weight:650;font-variant-numeric:tabular-nums}.meta,.reason{font-size:12px;color:var(--muted);margin-top:4px}.reason{color:#c6d0dc}.group-count{font-size:11px;color:var(--muted);margin-top:5px}.snapshot-controls{display:flex;align-items:center;gap:7px;margin-top:14px}.snapshot-controls button{padding:7px 11px}.snapshot-controls .snapshot-toggle{margin-top:0}.snapshot-controls .spacer{flex:1}.frame-overview{margin:14px 0 16px;border:1px solid var(--line);border-radius:8px;overflow-y:auto;overflow-x:hidden;max-height:42vh}.frame-overview h3{font-size:14px;margin:0;padding:11px 13px;background:var(--panel);position:sticky;top:0;z-index:1}.frame-row{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;background:transparent;padding:10px 13px;font-weight:400}.frame-row:hover,.frame-row.active{background:var(--panel2)}.frame-heading{display:flex;justify-content:space-between;gap:10px;font-size:12px}.frame-reason{white-space:pre-wrap;overflow-wrap:anywhere;color:#d1dae5;font-size:12px;margin-top:5px}.group-thumb{display:block;max-width:100%;max-height:180px;object-fit:contain;margin:9px auto 2px;border-radius:5px}.group-evidence-actions{padding:8px 10px;flex-wrap:wrap;background:var(--panel);border-bottom:1px solid var(--line)}.group-evidence-actions button{font-size:11px;padding:6px 8px}.group-actions{padding:10px 0 0;color:var(--muted);font-size:11px}
 .tag.keep{color:#82dfb9;background:#173a30}.tag.reject{color:#ffaaaa;background:#48292d}
 .detail{padding:22px;max-width:1100px;width:100%;margin:auto}.empty{padding:50px 15px;text-align:center;color:var(--muted)}
-h2{font-size:21px;margin:0}.sub{color:var(--muted);font-size:12px}.snapshot-toggle{margin-top:14px}.evidence{margin:10px 0 16px;background:#090c10;border:1px solid var(--line);border-radius:9px;min-height:170px;max-height:52vh;display:flex;align-items:center;justify-content:center;overflow:hidden}.evidence[hidden]{display:none}.evidence img{max-width:100%;max-height:52vh;object-fit:contain}.missing{color:var(--muted);padding:38px;text-align:center}.decision-state{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:7px;padding:9px 12px;font-weight:700}.decision-state.keep{color:#82dfb9;background:#173a30}.decision-state.reject{color:#ffaaaa;background:#48292d}
+h2{font-size:21px;margin:0}.sub{color:var(--muted);font-size:12px}.snapshot-toggle{margin-top:14px}.bulk-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}.bulk-actions button{font-size:11px;padding:6px 8px}.bulk-status{font-size:11px;color:var(--muted);margin-top:7px}.thumb{display:block;max-width:100%;max-height:110px;object-fit:contain;margin:8px auto 2px;border-radius:5px}.shared-note{margin:0 0 12px;padding:9px 11px;border:1px solid #465b75;border-radius:7px;color:#c7d9ef;background:#172333;font-size:12px}.evidence{margin:10px 0 16px;background:#090c10;border:1px solid var(--line);border-radius:9px;min-height:170px;max-height:52vh;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:auto}.evidence[hidden]{display:none}.evidence img{max-width:100%;max-height:52vh;object-fit:contain}.evidence .shared-note{width:100%;flex:none}.missing{color:var(--muted);padding:38px;text-align:center}.decision-state{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:7px;padding:9px 12px;font-weight:700}.decision-state.keep{color:#82dfb9;background:#173a30}.decision-state.reject{color:#ffaaaa;background:#48292d}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.field,.review{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:11px;min-width:0}.field.wide{grid-column:1/-1}.field label,.review label{display:block;color:var(--muted);font-size:11px;text-transform:uppercase;margin-bottom:4px}.field p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .review{margin-top:14px;padding:15px}.review h3{font-size:14px;margin:0 0 10px}.reviewgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}textarea{width:100%;min-height:70px;resize:vertical}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}button{border:1px solid var(--line);background:#293545;color:var(--text);padding:9px 14px;border-radius:7px;font:inherit;font-weight:600;cursor:pointer}button.keep{background:#174536}button.reject{background:#512d32}button.clear{background:transparent}#status{font-size:12px;color:var(--muted);margin-left:auto}
 @media(max-width:780px){main{grid-template-columns:1fr}aside{border-right:0;border-bottom:1px solid var(--line)}#items{max-height:32vh}.detail{padding:14px}.grid,.reviewgrid{grid-template-columns:1fr}.field.wide{grid-column:auto}}
 </style></head><body><header><h1>AEyes · Pass 1 Review</h1><p id="movie">Loading run…</p></header>
 <main><aside><div class="toolbar"><div class="counts"><span class="pill" id="total">0 observations</span><span class="pill" id="progress">0 reviewed</span></div>
-<select id="filter"><option value="all">All observations</option><option value="unreviewed">Unreviewed</option><option value="keep">Kept</option><option value="reject">Rejected</option></select>
-<div class="filters"><select id="category"><option value="all">All categories</option></select><select id="statusfilter"><option value="all">All assessments</option><option>qualifying</option><option>suspicious</option></select></div></div><div id="items"></div></aside>
+<select id="filter"><option value="all">All active groups</option><option value="unreviewed">Unreviewed</option><option value="keep">Kept</option><option value="reject">Rejected</option></select>
+<div class="filters"><select id="category"><option value="all">All categories</option></select><select id="statusfilter"><option value="all">All assessments</option><option>qualifying</option><option>suspicious</option></select></div><div class="bulk-actions"><button id="buildAll">Build all</button><button id="deleteAll" class="reject">Delete all</button><button id="showAll">Show all</button><button id="hideAll">Hide all</button></div><div class="bulk-status" id="evidenceStatus">Preparing evidence snapshots…</div></div><div id="items"></div></aside>
 <section class="detail" id="detail"><div class="empty">Select an observation to review.</div></section></main>
 <script>
-const TOKEN=__TOKEN__;let data=null,selected=null;const $=id=>document.getElementById(id);
+const TOKEN=__TOKEN__;let data=null,selected=null,selectedGroup=null,showAllSnapshots=false,shownEvidenceGroups=new Set();const $=id=>document.getElementById(id);
 const time=s=>{let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(n/3600),m=Math.floor(n%3600/60),v=(n%60).toFixed(3);return [h,m,v].map((x,i)=>String(x).padStart(i===2?6:2,'0')).join(':')};
 async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
 function current(){return data.items.find(x=>x.id===selected)}
-function filtered(){let f=$('filter').value,c=$('category').value,s=$('statusfilter').value;return data.items.filter(x=>(f==='all'||(f==='unreviewed'&&!x.decision)||(x.decision&&x.decision.outcome===f))&&(c==='all'||x.category===c)&&(s==='all'||x.status===s))}
-function list(){let host=$('items');host.replaceChildren();for(let x of filtered()){let el=document.createElement('div');el.className='item'+(x.id===selected?' active':'');el.onclick=()=>{selected=x.id;list();detail()};let top=document.createElement('div');top.className='itemtop';let t=document.createElement('span');t.className='time';t.textContent=time(x.timestamp);let tag=document.createElement('span');tag.className='tag '+(x.decision?.outcome||'');tag.textContent=x.decision?.outcome||'unreviewed';top.append(t,tag);let meta=document.createElement('div');meta.className='meta';meta.textContent=(x.category||'Uncategorized')+' · '+x.status;let reason=document.createElement('div');reason.className='reason';reason.textContent=x.reason;el.append(top,meta,reason);host.append(el)}}
+function groupItems(group){let byId=new Map(data.items.map(x=>[x.id,x]));return group.item_ids.map(id=>byId.get(id)).filter(Boolean)}
+function currentGroup(){return filteredGroups().find(g=>g.id===selectedGroup)||null}
+function filteredGroups(){
+ let f=$('filter').value,c=$('category').value,s=$('statusfilter').value;
+ const matches=x=>(c==='all'||x.category===c)&&(s==='all'||x.status===s)&&
+  (f==='all'||(f==='unreviewed'&&!x.decision)||(x.decision&&x.decision.outcome===f));
+ if(f==='reject')return data.items.filter(x=>x.decision?.outcome==='reject'&&matches(x)).map(x=>({id:'rejected:'+x.id,category:x.category,start_timestamp:x.timestamp,end_timestamp:x.timestamp,item_ids:[x.id],item_count:1,rejected_only:true}));
+ return data.groups.map(g=>({...g,visible_items:groupItems(g).filter(matches)})).filter(g=>g.visible_items.length);
+}
+function normalizeSelection(){
+ const groups=filteredGroups();
+ if(!groups.some(g=>g.id===selectedGroup)){
+  const containing=groups.find(g=>g.item_ids.includes(selected));
+  const next=containing||groups[0]||null;selectedGroup=next?.id||null;
+  selected=next?.visible_items?.some(x=>x.id===selected)?selected:(next?.visible_items?.[0]?.id||next?.item_ids?.[0]||null);
+ }else if(!groupItems(currentGroup()||{item_ids:[]}).some(x=>x.id===selected)){
+  const group=groups.find(g=>g.id===selectedGroup);selected=group?.visible_items?.[0]?.id||group?.item_ids?.[0]||null;
+ }
+}
+function list(){
+ let host=$('items');host.replaceChildren();
+ for(let g of filteredGroups()){
+  let members=groupItems(g),visible=g.visible_items||members;
+  let el=document.createElement('div');el.className='item'+(g.id===selectedGroup?' active':'');
+  el.onclick=()=>{selectedGroup=g.id;selected=visible[0]?.id||members[0]?.id||null;list();detail()};
+  let top=document.createElement('div');top.className='itemtop';
+  let t=document.createElement('span');t.className='time';t.textContent=time(g.start_timestamp)+(g.end_timestamp!==g.start_timestamp?' – '+time(g.end_timestamp):'');
+  let tag=document.createElement('span');tag.className='tag';let kept=members.filter(x=>x.decision?.outcome==='keep').length,remaining=members.filter(x=>!x.decision).length;
+  tag.textContent=g.rejected_only?'rejected':(remaining?remaining+' pending':kept+' kept');
+  top.append(t,tag);let meta=document.createElement('div');meta.className='meta';meta.textContent=(g.category||'Uncategorized')+' · '+members.length+' frame'+(members.length===1?'':'s');
+  let count=document.createElement('div');count.className='group-count';count.textContent=kept+' kept · '+remaining+' unreviewed';
+  el.append(top,meta,count);
+  let preview=visible[0]||members[0];
+  if(showAllSnapshots&&preview?.has_evidence){let img=document.createElement('img');img.className='thumb';img.loading='lazy';img.alt='Evidence preview for '+g.category+' group';img.src='/api/evidence/'+encodeURIComponent(preview.id)+'?token='+encodeURIComponent(TOKEN);el.append(img)}
+  host.append(el);
+ }}
 function field(label,value,wide=false){let d=document.createElement('div');d.className='field'+(wide?' wide':'');let l=document.createElement('label');l.textContent=label;let p=document.createElement('p');p.textContent=value??'—';d.append(l,p);return d}
 function detail(){let x=current(),host=$('detail');if(!x){host.innerHTML='<div class="empty">No observations match these filters.</div>';return}let root=document.createElement('div');
 let h=document.createElement('h2');h.textContent=time(x.timestamp);let sub=document.createElement('div');sub.className='sub';sub.textContent=(x.category||'Uncategorized')+(x.subcategory?' / '+x.subcategory:'')+' · '+x.status+' · '+x.id;root.append(h,sub);
-let reveal=document.createElement('button');reveal.className='snapshot-toggle';reveal.textContent='Show snapshot';reveal.setAttribute('aria-expanded','false');let ev=document.createElement('div');ev.className='evidence';ev.hidden=true;reveal.onclick=()=>{let opening=ev.hidden;ev.hidden=!opening;reveal.textContent=opening?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(opening));if(opening&&!ev.hasChildNodes()){if(x.has_evidence){let img=document.createElement('img');img.alt='Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);ev.append(img)}else{let m=document.createElement('div');m.className='missing';m.textContent='Evidence snapshot is missing.';ev.append(m);if(x.can_rebuild_evidence){let b=document.createElement('button');b.textContent='Rebuild snapshot';b.onclick=()=>rebuildSnapshot(x,b,ev);ev.append(b)}else{let note=document.createElement('div');note.className='missing';note.textContent='No cutsheet manifest record is available for individual reconstruction.';ev.append(note)}}}};root.append(reveal,ev);
+let controls=document.createElement('div');controls.className='snapshot-controls';let group=currentGroup();let members=group?(group.visible_items||groupItems(group)):[];let currentIndex=members.findIndex(frame=>frame.id===x.id);let previous=document.createElement('button');previous.type='button';previous.textContent='‹';previous.setAttribute('aria-label','Previous frame');previous.title='Previous frame';previous.disabled=currentIndex<=0;previous.onclick=()=>navigateFrame(-1);let next=document.createElement('button');next.type='button';next.textContent='›';next.setAttribute('aria-label','Next frame');next.title='Next frame';next.disabled=currentIndex<0||currentIndex>=members.length-1;next.onclick=()=>navigateFrame(1);let spacer=document.createElement('span');spacer.className='spacer';let reveal=document.createElement('button');reveal.className='snapshot-toggle';let ev=document.createElement('div');ev.className='evidence';let snapshotOpen=showAllSnapshots;ev.hidden=!snapshotOpen;reveal.textContent=snapshotOpen?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(snapshotOpen));const loadSnapshot=()=>{if(ev.hasChildNodes())return;if(x.has_evidence){let img=document.createElement('img');img.alt='Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);ev.append(img);if(x.shared_categories?.length){let note=document.createElement('div');note.className='shared-note';note.textContent='This image is also flagged for other content: '+x.shared_categories.join(', ')+'. It is retained because another finding still references it.';ev.append(note)}}else{let m=document.createElement('div');m.className='missing';m.textContent='Evidence snapshot is being prepared or is missing.';ev.append(m);if(x.can_rebuild_evidence){let b=document.createElement('button');b.textContent='Rebuild snapshot';b.onclick=()=>rebuildSnapshot(x,b,ev);ev.append(b)}}};reveal.onclick=()=>{snapshotOpen=ev.hidden;ev.hidden=!snapshotOpen;reveal.textContent=snapshotOpen?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(snapshotOpen));if(snapshotOpen)loadSnapshot()};if(snapshotOpen)loadSnapshot();controls.append(previous,next,spacer,reveal);root.append(controls,ev);
+let scrollTarget=null;
+if(group){
+ let overview=document.createElement('section');overview.className='frame-overview';let selectedRow=null;
+ let heading=document.createElement('h3');heading.textContent='Frame overview · '+group.item_count+' frame'+(group.item_count===1?'':'s');overview.append(heading);
+ for(let frame of groupItems(group)){
+  let row=document.createElement('button');row.className='frame-row'+(frame.id===x.id?' active':'');row.type='button';
+  row.onclick=()=>{selected=frame.id;list();detail()};
+  let line=document.createElement('div');line.className='frame-heading';
+  let left=document.createElement('strong');left.textContent=time(frame.timestamp)+' · Frame '+(frame.frame_index??'—')+' · Window '+(frame.window_index??'—');
+  let right=document.createElement('span');right.textContent=(frame.category||'Uncategorized')+' · '+frame.status+(frame.decision?' · '+frame.decision.outcome:' · unreviewed');
+  line.append(left,right);let reason=document.createElement('div');reason.className='frame-reason';reason.textContent=frame.reason||'No model explanation supplied.';
+  row.append(line,reason);
+  if(shownEvidenceGroups.has(group.id)&&frame.has_evidence){
+   let img=document.createElement('img');img.className='group-thumb';img.loading='lazy';img.alt='Evidence snapshot at '+time(frame.timestamp);img.src='/api/evidence/'+encodeURIComponent(frame.id)+'?token='+encodeURIComponent(TOKEN);row.append(img);
+  }
+  overview.append(row);
+  if(frame.id===x.id)selectedRow=row;
+ }
+ let evidenceActions=document.createElement('div');evidenceActions.className='actions group-evidence-actions';
+ for(let [label,action] of [['Build missing','build'],['Delete snapshots','delete'],['Show snapshots','show'],['Hide snapshots','hide']]){
+  let b=document.createElement('button');b.textContent=label;b.disabled=group.rejected_only&&action==='build';b.onclick=()=>groupEvidenceAction(action,group);evidenceActions.append(b);
+ }
+ overview.insertBefore(evidenceActions,overview.children[1]||null);
+ root.append(overview);if(selectedRow)scrollTarget={overview,row:selectedRow,heading};
+}
 let g=document.createElement('div');g.className='grid';g.append(field('Model explanation',x.reason,true),field('Model',x.model_id),field('Confidence',x.confidence??'Not supplied'),field('Source window','Window '+x.window_index+' · '+x.window_start+'s–'+x.window_end+'s'),field('Source frame',x.request_round===null?x.frame_index:x.frame_index+' · request round '+x.request_round),field('Artifact',x.artifact_path,true));root.append(g);
-let box=document.createElement('div');box.className='review';let title=document.createElement('h3');title.textContent='Human review';box.append(title);let rg=document.createElement('div');rg.className='reviewgrid';
+let box=document.createElement('div');box.className='review';let title=document.createElement('h3');title.textContent='Human review';box.append(title);
+if(group&&!group.rejected_only){
+ let pending=groupItems(group).filter(frame=>!frame.decision).length;
+ let groupActions=document.createElement('div');groupActions.className='actions';
+ for(let [outcome,label] of [['keep','Keep remaining frames'],['reject','Reject remaining frames']]){
+  let b=document.createElement('button');b.className=outcome;b.textContent=label+' ('+pending+')';b.disabled=pending===0;b.onclick=()=>saveGroup(outcome);groupActions.append(b);
+ }
+ let hint=document.createElement('div');hint.className='group-actions';hint.textContent='Group actions affect only unreviewed frames; existing individual decisions are preserved.';
+ box.append(groupActions,hint);
+}
+let rg=document.createElement('div');rg.className='reviewgrid';
 let nw=document.createElement('div'),nl=document.createElement('label'),note=document.createElement('textarea');nl.textContent='Reviewer note';note.id='note';note.placeholder='Optional context or reason…';note.value=x.decision?.note||'';nw.append(nl,note);
 let cw=document.createElement('div'),cl=document.createElement('label'),cat=document.createElement('select');cl.textContent='Corrected category (optional)';cat.id='corrected';let blank=document.createElement('option');blank.value='';blank.textContent='Keep model category';cat.append(blank);for(let c of ['nudity','sexual_activity','violence','gore']){let o=document.createElement('option');o.value=c;o.textContent=c;cat.append(o)}cat.value=x.decision?.corrected_category||'';cw.append(cl,cat);rg.append(nw,cw);box.append(rg);
 let actions=document.createElement('div');actions.className='actions';if(x.decision){let state=document.createElement('span');state.className='decision-state '+x.decision.outcome;state.textContent=x.decision.outcome==='keep'?'Kept finding':'Rejected finding';actions.append(state);let b=document.createElement('button');b.className='clear';b.textContent='Clear decision';b.onclick=clearDecision;actions.append(b)}else{for(let [outcome,label] of [['keep','Keep finding'],['reject','Reject finding']]){let b=document.createElement('button');b.className=outcome;b.textContent=label;b.onclick=()=>save(outcome);actions.append(b)}}
-let status=document.createElement('span');status.id='status';status.textContent=x.decision?'Saved '+new Date(x.decision.updated_at).toLocaleString():'Not yet reviewed';actions.append(status);box.append(actions);root.append(box);host.replaceChildren(root)}
-async function rebuildSnapshot(x,button,host){button.disabled=true;button.textContent='Rebuilding…';try{await api('/api/evidence/'+encodeURIComponent(x.id)+'/rebuild',{method:'POST'});x.has_evidence=true;host.replaceChildren();let img=document.createElement('img');img.alt='Rebuilt Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);host.append(img)}catch(e){button.disabled=false;button.textContent='Rebuild snapshot';alert('Could not rebuild snapshot: '+e.message)}}
-async function save(outcome){let x=current();try{let r=await api('/api/decisions/'+encodeURIComponent(x.id),{method:'PUT',body:JSON.stringify({outcome,note:$('note').value,corrected_category:$('corrected').value||null})});x.decision=r.decision;updateSummary();list();detail()}catch(e){alert('Could not save decision: '+e.message)}}
-async function clearDecision(){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'DELETE'});x.decision=null;updateSummary();list();detail()}catch(e){alert('Could not clear decision: '+e.message)}}
-function updateSummary(){let kept=data.items.filter(x=>x.decision?.outcome==='keep').length,rejected=data.items.filter(x=>x.decision?.outcome==='reject').length;$('total').textContent=data.item_count+' observations';$('progress').textContent=(kept+rejected)+' reviewed · '+(data.item_count-kept-rejected)+' remaining · '+data.completed_window_count+'/'+data.total_window_count+' windows'}
+let status=document.createElement('span');status.id='status';status.textContent=x.decision?'Saved '+new Date(x.decision.updated_at).toLocaleString():'Not yet reviewed';actions.append(status);box.append(actions);root.append(box);host.replaceChildren(root);if(scrollTarget)scrollFrameRowToTop(scrollTarget.overview,scrollTarget.row,scrollTarget.heading)}
+function scrollFrameRowToTop(container,row,stickyHeading){
+ if(!container||!row)return;
+ const containerRect=container.getBoundingClientRect();
+ const rowRect=row.getBoundingClientRect();
+ const headingHeight=stickyHeading?stickyHeading.getBoundingClientRect().height:0;
+ container.scrollTop+=rowRect.top-containerRect.top-headingHeight;
+}
+function navigateFrame(direction){let group=currentGroup();if(!group)return;let members=group.visible_items||groupItems(group);let index=members.findIndex(frame=>frame.id===selected);let next=members[index+direction];if(!next)return;selected=next.id;list();detail()}
+async function rebuildSnapshot(x,button,host){button.disabled=true;button.textContent='Rebuilding…';try{await api('/api/evidence/'+encodeURIComponent(x.id)+'/rebuild',{method:'POST'});x.has_evidence=true;host.replaceChildren();let img=document.createElement('img');img.alt='Rebuilt Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);host.append(img);if(x.shared_categories?.length){let note=document.createElement('div');note.className='shared-note';note.textContent='This image is also flagged for other content: '+x.shared_categories.join(', ')+'. It is retained because another finding still references it.';host.append(note)}}catch(e){button.disabled=false;button.textContent='Rebuild snapshot';alert('Could not rebuild snapshot: '+e.message)}}
+async function groupEvidenceAction(action,group){
+ const ids=group.item_ids.slice();
+ if(action==='show'){shownEvidenceGroups.add(group.id);list();detail();return}
+ if(action==='hide'){shownEvidenceGroups.delete(group.id);list();detail();return}
+ if(action==='delete'&&!confirm('Delete snapshots for this group? Images shared with findings outside this group will be preserved. Findings and review decisions will not be changed.'))return;
+ try{
+  if(action==='build'){
+   let r=await api('/api/evidence/group/build',{method:'POST',body:JSON.stringify({observation_ids:ids})});
+   data.evidence_management=r.evidence_management;
+   $('evidenceStatus').textContent='Queued '+r.queued+' missing snapshots for this group.';
+  }else{
+   let r=await api('/api/evidence/group/delete',{method:'POST',body:JSON.stringify({observation_ids:ids})});
+   for(let x of data.items)if(r.deleted_observation_ids.includes(x.id))x.has_evidence=false;
+   data.evidence_management=r.evidence_management;
+   $('evidenceStatus').textContent='Deleted '+r.deleted+' group snapshots; preserved '+r.preserved+' shared outside the group.';
+  }
+  list();detail();updateEvidenceStatus();
+ }catch(e){alert('Could not '+action+' group snapshots: '+e.message)}
+}
+async function buildAllSnapshots(){try{let r=await api('/api/evidence/build-all',{method:'POST'});updateEvidenceStatus();$('evidenceStatus').textContent='Queued '+r.queued+' missing snapshots for building.'}catch(e){alert('Could not queue snapshots: '+e.message)}}
+async function deleteAllSnapshots(){if(!confirm('Delete saved snapshots only when every finding that references them has been rejected? Snapshots still needed by pending or kept findings will be preserved. Findings and decisions will not be changed.'))return;try{let r=await api('/api/evidence/delete-all',{method:'POST'});for(let x of data.items){if(r.deleted_observation_ids.includes(x.id))x.has_evidence=false}data.evidence_management=r.evidence_management;list();detail();updateEvidenceStatus();$('evidenceStatus').textContent='Deleted '+r.deleted+' snapshots; preserved '+r.preserved+' still referenced by kept or unreviewed findings.'}catch(e){alert('Could not delete snapshots: '+e.message)}}
+async function saveGroup(outcome){
+ let group=currentGroup();if(!group)return;
+ let pending=groupItems(group).filter(frame=>!frame.decision);
+ if(!pending.length)return;
+ if(!confirm((outcome==='keep'?'Keep ':'Reject ')+pending.length+' unreviewed frame(s) in this '+group.category+' group? Existing individual decisions will be preserved.'))return;
+ try{
+  for(let frame of pending)await api('/api/decisions/'+encodeURIComponent(frame.id),{method:'PUT',body:JSON.stringify({outcome,note:'',corrected_category:null})});
+  data=await api('/api/session');normalizeSelection();updateSummary();updateHeader();updateCategories();list();detail();
+ }catch(e){data=await api('/api/session');normalizeSelection();list();detail();alert('Group review may be partially saved: '+e.message)}
+}
+async function save(outcome){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'PUT',body:JSON.stringify({outcome,note:$('note').value,corrected_category:$('corrected').value||null})});data=await api('/api/session');normalizeSelection();updateSummary();updateHeader();updateCategories();list();detail()}catch(e){alert('Could not save decision: '+e.message)}}
+async function clearDecision(){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'DELETE'});data=await api('/api/session');normalizeSelection();updateSummary();updateHeader();updateCategories();list();detail()}catch(e){alert('Could not clear decision: '+e.message)}}
+function updateSummary(){let kept=data.items.filter(x=>x.decision?.outcome==='keep').length,rejected=data.items.filter(x=>x.decision?.outcome==='reject').length;$('total').textContent=data.item_count+' observations';$('progress').textContent=(kept+rejected)+' reviewed · '+(data.item_count-kept-rejected)+' remaining · '+data.completed_window_count+'/'+data.total_window_count+' windows';updateEvidenceStatus()}
+function updateEvidenceStatus(){let e=data.evidence_management||{enabled:false};document.querySelector('.bulk-actions').hidden=!e.enabled;$('evidenceStatus').hidden=!e.enabled;if(!e.enabled)return;$('buildAll').disabled=false;$('deleteAll').disabled=false;$('showAll').disabled=false;$('hideAll').disabled=false;let worker=e.worker_alive?(e.worker_state||'unknown'):'not running';let batch=e.current_batch?(' · batch '+e.current_batch.completed+'/'+e.current_batch.total):'';let current=e.current_timestamp?(' · current '+time(e.current_timestamp)) : '';let stale=typeof e.last_progress_seconds_ago==='number'?(' · last progress '+e.last_progress_seconds_ago+'s ago'):'';let error=e.last_error?(' · last error: '+e.last_error):'';$('evidenceStatus').textContent=(e.completed??e.ready)+'/'+e.total+' needed snapshots completed · '+e.pending+' queued · '+e.building+' building · '+e.failed+' failed · '+e.not_needed+' rejected-only not needed · worker '+worker+batch+current+stale+error}
 function updateCategories(){for(let c of [...new Set(data.items.map(x=>x.category).filter(Boolean))]){if(![...$('category').options].some(o=>o.value===c)){let o=document.createElement('option');o.value=c;o.textContent=c;$('category').append(o)}}}
 function updateHeader(){$('movie').textContent=data.movie_path+' · '+data.run_status}
-function init(){updateSummary();updateHeader();updateCategories();selected=data.items[0]?.id||null;list();detail();for(let id of ['filter','category','statusfilter'])$(id).onchange=()=>{if(!filtered().some(x=>x.id===selected))selected=filtered()[0]?.id||null;list();detail()}}
-async function refreshSession(){if(document.hidden||!data)return;try{let fresh=await api('/api/session');data=fresh;updateSummary();updateHeader();updateCategories();list();if(!current()){selected=filtered()[0]?.id||null;detail()}}catch(e){console.warn('Review refresh failed:',e.message)}}
+function init(){updateSummary();updateHeader();updateCategories();normalizeSelection();list();detail();for(let id of ['filter','category','statusfilter'])$(id).onchange=()=>{normalizeSelection();list();detail()};$('buildAll').onclick=buildAllSnapshots;$('deleteAll').onclick=deleteAllSnapshots;$('showAll').onclick=()=>{showAllSnapshots=true;list();detail()};$('hideAll').onclick=()=>{showAllSnapshots=false;list();detail()}}
+async function refreshSession(){if(document.hidden||!data)return;try{let fresh=await api('/api/session');let previous=data;data=fresh;normalizeSelection();updateSummary();updateHeader();updateCategories();list();let oldItem=previous.items.find(x=>x.id===selected);if(!current()){detail()}else if(current().has_evidence&&!oldItem?.has_evidence||JSON.stringify(current().shared_categories)!==JSON.stringify(oldItem?.shared_categories)){detail()}}catch(e){console.warn('Review refresh failed:',e.message)}}
 async function start(){try{data=await api('/api/session');init();setInterval(refreshSession,5000)}catch(e){$('detail').textContent='Unable to load review session: '+e.message}}start();
 </script></body></html>"""
     return page.replace("__TOKEN__", token_json).encode("utf-8")
@@ -152,6 +710,9 @@ def create_review_server(session, *, token=None):
     initial_stat = manifest_path.stat()
     manifest_signature = (initial_stat.st_mtime_ns, initial_stat.st_size)
     refresh_lock = threading.RLock()
+    evidence_manager = (
+        _V3EvidenceManager(session) if hasattr(session, "completed_window_indices") else None
+    )
 
     def refresh_session():
         nonlocal manifest_signature
@@ -164,6 +725,8 @@ def create_review_server(session, *, token=None):
                     previous_session=session_state["value"],
                 )
                 session_state["value"] = latest
+                if evidence_manager is not None:
+                    evidence_manager.update_session(latest)
                 known.clear()
                 known.update({item.observation_id: item for item in latest.items})
                 manifest_signature = signature
@@ -221,7 +784,11 @@ def create_review_server(session, *, token=None):
                     active_session = refresh_session()
                     self.send_json(
                         200,
-                        _payload(active_session, load_review_decisions(active_session)),
+                        _payload(
+                            active_session,
+                            load_review_decisions(active_session),
+                            evidence_manager,
+                        ),
                     )
                 except (ReviewDataError, OSError) as exc:
                     self.send_json(409, {"error": str(exc)})
@@ -252,21 +819,90 @@ def create_review_server(session, *, token=None):
         def do_POST(self):
             if not self.authorized():
                 return
-            prefix = "/api/evidence/"
             path = urlparse(self.path).path
-            suffix = "/rebuild"
-            if not path.startswith(prefix) or not path.endswith(suffix):
-                self.send_json(404, {"error": "Not found."})
-                return
-            observation_id = unquote(path.removeprefix(prefix).removesuffix(suffix))
             try:
-                rebuilt = rebuild_review_evidence(refresh_session(), observation_id)
+                if path == "/api/evidence/build-all":
+                    if evidence_manager is None:
+                        self.send_json(
+                            409,
+                            {"error": "Bulk evidence management is available for Pass 1 v3 runs."},
+                        )
+                        return
+                    refresh_session()
+                    queued = evidence_manager.build_all()
+                    self.send_json(
+                        202,
+                        {
+                            "queued": queued,
+                            "evidence_management": evidence_manager.status(),
+                        },
+                    )
+                    return
+                if path == "/api/evidence/delete-all":
+                    if evidence_manager is None:
+                        self.send_json(
+                            409,
+                            {"error": "Bulk evidence management is available for Pass 1 v3 runs."},
+                        )
+                        return
+                    refresh_session()
+                    result = evidence_manager.delete_all()
+                    self.send_json(
+                        200,
+                        {**result, "evidence_management": evidence_manager.status()},
+                    )
+                    return
+                if path in {"/api/evidence/group/build", "/api/evidence/group/delete"}:
+                    if evidence_manager is None:
+                        self.send_json(
+                            409,
+                            {"error": "Group evidence management is available for Pass 1 v3 runs."},
+                        )
+                        return
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length <= 0 or length > MAX_BODY:
+                        raise ValueError("Request body must be between 1 byte and 64 KiB.")
+                    body = json.loads(self.rfile.read(length))
+                    if not isinstance(body, dict) or not isinstance(
+                        body.get("observation_ids"), list
+                    ):
+                        raise TypeError("Request body must contain an observation_ids array.")
+                    refresh_session()
+                    if path.endswith("/build"):
+                        queued = evidence_manager.build_group(body["observation_ids"])
+                        self.send_json(
+                            202,
+                            {
+                                "queued": queued,
+                                "evidence_management": evidence_manager.status(),
+                            },
+                        )
+                    else:
+                        result = evidence_manager.delete_group(body["observation_ids"])
+                        self.send_json(
+                            200,
+                            {**result, "evidence_management": evidence_manager.status()},
+                        )
+                    return
+                prefix = "/api/evidence/"
+                suffix = "/rebuild"
+                if not path.startswith(prefix) or not path.endswith(suffix):
+                    self.send_json(404, {"error": "Not found."})
+                    return
+                observation_id = unquote(path.removeprefix(prefix).removesuffix(suffix))
+                rebuilt = (
+                    evidence_manager.rebuild(observation_id)
+                    if evidence_manager is not None
+                    else rebuild_review_evidence(refresh_session(), observation_id)
+                )
                 self.send_json(200, {"rebuilt": True, "filename": rebuilt.name})
+            except (ValueError, TypeError) as exc:
+                self.send_json(400, {"error": str(exc)})
             except ReviewDataError as exc:
                 self.send_json(409, {"error": str(exc)})
             except OSError as exc:
-                LOGGER.exception("Unable to rebuild review evidence")
-                self.send_json(500, {"error": f"Unable to rebuild snapshot: {exc}"})
+                LOGGER.exception("Unable to update review evidence")
+                self.send_json(500, {"error": f"Unable to update snapshot: {exc}"})
 
         def do_PUT(self):
             if not self.authorized():
@@ -286,13 +922,16 @@ def create_review_server(session, *, token=None):
                 category = body.get("corrected_category")
                 if category is not None:
                     category = normalize_category(category).value
+                active_session = refresh_session()
                 decision = save_review_decision(
-                    refresh_session(),
+                    active_session,
                     observation_id,
                     ReviewOutcome(body.get("outcome")),
                     note=body.get("note", ""),
                     corrected_category=category,
                 )
+                if evidence_manager is not None:
+                    evidence_manager.update_session(active_session)
                 self.send_json(
                     200,
                     {
@@ -319,7 +958,10 @@ def create_review_server(session, *, token=None):
                 return
             observation_id = unquote(urlparse(self.path).path.removeprefix(prefix))
             try:
-                clear_review_decision(refresh_session(), observation_id)
+                active_session = refresh_session()
+                clear_review_decision(active_session, observation_id)
+                if evidence_manager is not None:
+                    evidence_manager.update_session(active_session)
                 self.send_json(200, {"cleared": True})
             except ReviewDataError as exc:
                 self.send_json(400, {"error": str(exc)})
@@ -330,6 +972,7 @@ def create_review_server(session, *, token=None):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
     server.review_token = access_token
+    server.evidence_manager = evidence_manager
     return server
 
 
@@ -361,6 +1004,8 @@ def serve_review_session(run_directory, *, open_browser=True):
     finally:
         server.shutdown()
         server.server_close()
+        if server.evidence_manager is not None:
+            server.evidence_manager.close()
 
 
 def main():

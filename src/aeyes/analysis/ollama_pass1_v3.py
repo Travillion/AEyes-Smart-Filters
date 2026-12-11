@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 
-from aeyes.analysis.iterative import INITIAL_IMAGE_BUDGET
 from aeyes.analysis.ollama import (
     DEFAULT_IMAGE_MAX_SIDE,
     DEFAULT_JPEG_QUALITY,
@@ -24,9 +23,8 @@ from aeyes.analysis.pass1_prompts_v3 import (
 from aeyes.analysis.windows import AnalysisWindow
 from aeyes.video.sampler import SampledFrame
 
-# Follow-up images are requested in a separate model turn and do not enlarge
-# the initial window's 12-image attachment budget.
-PASS1_V3_MAX_IMAGES = INITIAL_IMAGE_BUDGET
+DEFAULT_PASS1_V3_MAX_IMAGES = 12
+PASS1_V3_MAX_IMAGES = DEFAULT_PASS1_V3_MAX_IMAGES
 
 
 @dataclass(frozen=True)
@@ -53,12 +51,15 @@ class LocalOllamaPass1V3Analyzer(LocalOllamaAnalyzer):
         timeout_seconds: float = 600,
         image_max_side: int = DEFAULT_IMAGE_MAX_SIDE,
         jpeg_quality: int = DEFAULT_JPEG_QUALITY,
+        max_images: int = DEFAULT_PASS1_V3_MAX_IMAGES,
     ) -> None:
+        if isinstance(max_images, bool) or not isinstance(max_images, int) or max_images < 1:
+            raise ValueError("max_images must be a positive integer.")
         super().__init__(
             base_url=base_url,
             model=model,
             timeout_seconds=timeout_seconds,
-            max_images=PASS1_V3_MAX_IMAGES,
+            max_images=max_images,
             image_max_side=image_max_side,
             jpeg_quality=jpeg_quality,
         )
@@ -74,9 +75,9 @@ class LocalOllamaPass1V3Analyzer(LocalOllamaAnalyzer):
             window,
             primary_region_end=primary_region_end,
         )
-        if len(manifest.frames) > PASS1_V3_MAX_IMAGES:
+        if len(manifest.frames) > self.max_images:
             raise LocalOllamaError(
-                f"Pass 1 v3 supports a maximum of {PASS1_V3_MAX_IMAGES} attached images."
+                f"Pass 1 v3 supports a maximum of {self.max_images} attached images."
             )
 
         encoded_images = [
