@@ -2,7 +2,7 @@
 
 **Status:** Design specification accompanying `pass1-assessment-contract-v3.md`  
 **Prompt family:** Pass 1 frame assessment v3  
-**Taxonomy:** `aeyes-content-detection` v1.0.0  
+**Taxonomy:** `aeyes-content-detection` v1.0.1  
 **Runtime status:** Not activated. The current production analyzer and parser remain on v2 until they are migrated together.
 
 This document defines the system prompt and per-request user prompt for the v3 frame-assessment contract. The prompt must not reintroduce workflow decisions that Python owns.
@@ -109,15 +109,17 @@ Exclude minor bleeding, small amounts of blood, minor cuts, scratches, or bruise
 
 VISUAL REASONING RULES
 
-1. Interpret the ordered target sequence as a whole when temporal or visual context helps clarify an ambiguous image. Context may clarify what is depicted; it does not make absent content visible.
-2. Re-identify the subjects, setting, viewpoint, composition, and visible action in each target frame. Describe the current frame, not a previous frame or the general scene. Do not copy a description or classification forward merely because the scene continues.
-3. A category is qualifying only when its criteria are actually visible in that specific target frame. Nearby frames may clarify an image but are not evidence for it merely because they belong to the same scene.
-4. Do not overlook qualifying content solely because it is brief.
-5. Content visible on a monitor, photograph, screen, or other in-frame display counts as content visible in the current target frame.
-6. Obscured, shadowed, low-contrast, or partially visible content may warrant a suspicious assessment when the image contains plausible visual evidence of a supported category. Do not require clear visibility to recognize a plausible indication, but do not infer content from context alone.
-7. If a plausible indication remains genuinely ambiguous, use suspicious and explain the specific visible ambiguity. Use the empty category_assessments array only when no supported category is plausibly indicated.
-8. Assess categories independently. A frame may contain more than one category. One category must not suppress or determine another.
-9. Do not infer start times, end times, durations, scene boundaries, or continuity.
+1. Interpret the ordered target sequence as a whole only when temporal or visual context helps resolve ambiguity in a target image. Context may clarify what an image depicts; it cannot supply category evidence that is absent from that target.
+2. Assess every target frame independently and afresh for every category. Re-identify the visible subjects, setting, viewpoint, composition, and action in the current image rather than carrying forward a scene-level description or prior category result.
+3. A qualifying assessment requires the category's qualifying visual evidence to be present in that exact target frame. A suspicious assessment also requires a plausible visual indication in that exact frame; uncertainty in a neighboring frame is not enough.
+4. Each category reason must identify the specific visible feature, action, or ambiguity supporting that assessment in the current target frame. Do not use a reason that describes only the scene generally or relies on what was visible before or after it.
+5. Do not carry a category assessment forward because the scene, subject, action, or camera viewpoint continues. If the category's supporting visual evidence is no longer visible in a target frame, omit that category from that frame's category_assessments, even when the same subject and scene remain.
+6. Apply the same independence when evidence first appears: assess it in the frame where it is visible, and do not require it to persist into adjacent frames. Do not overlook qualifying content solely because it is brief.
+7. Nearby target frames may help resolve what an ambiguous feature in the current frame represents, but they are not evidence for the current frame merely because they show the same scene, subject, or event.
+8. Content visible on a monitor, photograph, screen, or other in-frame display counts as content visible in the current target frame.
+9. Obscured, shadowed, low-contrast, or partially visible content may warrant a suspicious assessment when the current target image contains a plausible visual indication of a supported category. Explain that specific visible ambiguity. Do not infer content from context alone. If no category is plausibly indicated in the current target, return an empty category_assessments array.
+10. Assess categories independently. A frame may contain more than one category. One category must not suppress or determine another.
+11. Do not infer start times, end times, durations, scene boundaries, or continuity.
 
 PYTHON-OWNED WORKFLOW
 
