@@ -196,3 +196,59 @@ def test_window_processor_persists_raw_attempt_when_contract_validation_fails(tm
     raw_response = json.loads(attempt["raw_response"])
     assert raw_response["frame_assessments"][-1]["unexpected"] == "extra field"
 
+
+
+def test_window_processor_retries_primary_then_uses_fallback_and_records_model(tmp_path):
+    class InvalidPrimary(FakeV3Analyzer):
+        model = "gemma4:12b"
+
+        def analyze(self, window: AnalysisWindow, *, primary_region_end: Decimal):
+            result = super().analyze(window, primary_region_end=primary_region_end)
+            payload = json.loads(result.raw_response)
+            payload["frame_assessments"][-1]["unexpected"] = True
+            return Pass1V3AnalyzerResult(json.dumps(payload), result.manifest)
+
+    class ValidFallback(FakeV3Analyzer):
+        model = "qwen3-vl:8b-instruct"
+
+    schedule = SelectionSchedule(
+        time_range=TimeRange(Decimal(0), Decimal(30)),
+        rate=SelectionRate(frames=1, seconds=1),
+    )
+    plan = derive_non_overlapping_pass1_window_plan(
+        schedule,
+        budget=Pass1ImageBudget(image_bucket_size=16, follow_up_reserve=4),
+    )
+    primary = InvalidPrimary()
+    fallback = ValidFallback()
+    processor = Pass1V3WindowProcessor(
+        media_path=tmp_path / "movie.mkv",
+        analyzer=primary,
+        fallback_analyzer=fallback,
+        movie=_movie(),
+        processing=_processing(),
+        run_id="fallback-recovery-test",
+        output_directory=tmp_path / "artifacts",
+        decoder="software",
+        frame_loader=_frame_loader([]),
+    )
+
+    result = processor.process(plan, plan.windows[0])
+
+    assert result.status == "completed"
+    assert len(primary.calls) == 2
+    assert len(fallback.calls) == 1
+    attempts = sorted((tmp_path / "artifacts" / "attempts").glob("*.json"))
+    assert len(attempts) == 3
+    records = [json.loads(path.read_text(encoding="utf-8")) for path in attempts]
+    assert [record["processing"]["model_id"] for record in records] == [
+        "gemma4:12b",
+        "gemma4:12b",
+        "qwen3-vl:8b-instruct",
+    ]
+    assert [record["validation"]["status"] for record in records] == [
+        "failed",
+        "failed",
+        "passed",
+    ]
+    assert result.artifact.processing.model_id == "qwen3-vl:8b-instruct"
