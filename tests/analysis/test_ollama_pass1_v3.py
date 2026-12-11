@@ -57,6 +57,15 @@ def test_user_prompt_embeds_exact_request_manifest_in_attachment_order():
     assert "Reassess every target from the supplied images" in prompt
 
 
+def test_v3_nudity_prompt_preserves_anatomical_exclusions():
+    assert "visible male nipples" in PASS1_V3_SYSTEM_PROMPT
+    assert "even when the chest is otherwise bare" in PASS1_V3_SYSTEM_PROMPT
+    assert "An exposed abdomen, stomach, or midriff is not nudity" in PASS1_V3_SYSTEM_PROMPT
+    assert "Female nipples or areolas visibly discernible through a sheer covering" in PASS1_V3_SYSTEM_PROMPT
+    assert "Pubic hair visibly discernible through a sheer covering" in PASS1_V3_SYSTEM_PROMPT
+    assert "nipples/areolas, and pubic hair" not in PASS1_V3_SYSTEM_PROMPT
+
+
 def test_prompt_builder_rejects_non_manifest_input():
     with pytest.raises(TypeError, match="Pass1InputManifest"):
         build_pass1_v3_user_prompt("not a manifest")
