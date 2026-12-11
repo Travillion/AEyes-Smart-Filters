@@ -3,6 +3,7 @@ from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
+import pytest
 
 from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
 from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
@@ -143,3 +144,51 @@ def test_window_processor_uses_manifest_index_for_revision_allocated_window(tmp_
 
     assert result.window_index == 17
     assert result.artifact.window_index == 17
+
+def test_window_processor_persists_raw_attempt_when_contract_validation_fails(tmp_path):
+    class InvalidResponseAnalyzer(FakeV3Analyzer):
+        def analyze(self, window: AnalysisWindow, *, primary_region_end: Decimal):
+            result = super().analyze(window, primary_region_end=primary_region_end)
+            payload = json.loads(result.raw_response)
+            payload["frame_assessments"][-1]["unexpected"] = "extra field"
+            return Pass1V3AnalyzerResult(
+                raw_response=json.dumps(payload),
+                manifest=result.manifest,
+            )
+
+    schedule = SelectionSchedule(
+        time_range=TimeRange(Decimal(0), Decimal(30)),
+        rate=SelectionRate(frames=1, seconds=1),
+    )
+    plan = derive_non_overlapping_pass1_window_plan(
+        schedule,
+        budget=Pass1ImageBudget(image_bucket_size=16, follow_up_reserve=4),
+    )
+    processor = Pass1V3WindowProcessor(
+        media_path=tmp_path / "movie.mkv",
+        analyzer=InvalidResponseAnalyzer(),
+        movie=_movie(),
+        processing=_processing(),
+        run_id="invalid-response-attempt-test",
+        output_directory=tmp_path / "artifacts",
+        decoder="software",
+        frame_loader=_frame_loader([]),
+    )
+
+    with pytest.raises(ValueError, match="Frame assessment 11"):
+        processor.process(plan, plan.windows[0])
+
+    attempt_path = (
+        tmp_path
+        / "artifacts"
+        / "attempts"
+        / "window-000000-attempt-01.json"
+    )
+    attempt = json.loads(attempt_path.read_text(encoding="utf-8"))
+    assert attempt["validation"]["status"] == "failed"
+    assert attempt["validation"]["error"]["type"] == "AssessmentContractError"
+    assert attempt["validation"]["error"]["error_class"] == "invalid_frame_record"
+    assert attempt["processing"]["model_id"] == "gemma4:12b"
+    assert attempt["input_manifest"]["images"][-1]["frame_id"] == "F012"
+    assert json.loads(attempt["raw_response"])["frame_assessments"][-1]["unexpected"] == "extra field"
+
