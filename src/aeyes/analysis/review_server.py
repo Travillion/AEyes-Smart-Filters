@@ -114,6 +114,89 @@ class _V3EvidenceManager:
             retry_failed=True,
         )
 
+    def build_group(self, observation_ids):
+        """Queue missing snapshots for the selected review group."""
+        with self._lock:
+            session = self._session
+            generation = self._generation
+        known_ids = {item.observation_id for item in session.items}
+        requested = set(observation_ids)
+        if not requested or not requested <= known_ids:
+            raise ReviewDataError("The selected group contains unknown or missing observations.")
+        items = tuple(
+            item
+            for item in self._eligible_items(session)
+            if item.observation_id in requested
+        )
+        return self._enqueue(items, generation=generation, retry_failed=True)
+
+    def delete_group(self, observation_ids):
+        """Delete group snapshots unless any observation outside the group shares them."""
+        requested = set(observation_ids)
+        with self._work_lock:
+            with self._lock:
+                session = self._session
+                known_ids = {item.observation_id for item in session.items}
+                if not requested or not requested <= known_ids:
+                    raise ReviewDataError(
+                        "The selected group contains unknown or missing observations."
+                    )
+                self._generation += 1
+                self._pending.clear()
+                generation = self._generation
+            while True:
+                try:
+                    self._queue.get_nowait()
+                    self._queue.task_done()
+                except queue.Empty:
+                    break
+
+            by_path = {}
+            for item in session.items:
+                by_path.setdefault(self._path(item), []).append(item)
+            group_paths = {
+                self._path(item)
+                for item in session.items
+                if item.observation_id in requested
+            }
+            evidence_root = (session.run_directory / "review" / "evidence").resolve()
+            deleted = 0
+            preserved = 0
+            deleted_ids = []
+            for path in group_paths:
+                references = by_path[path]
+                if path.parent != evidence_root or path.suffix.lower() != ".png":
+                    continue
+                if any(item.observation_id not in requested for item in references):
+                    if path.is_file():
+                        preserved += 1
+                    continue
+                try:
+                    if path.is_file():
+                        path.unlink()
+                        deleted += 1
+                        deleted_ids.extend(item.observation_id for item in references)
+                except OSError:
+                    LOGGER.exception("Unable to delete group review evidence snapshot %s", path)
+                    raise
+
+            eligible_items = self._eligible_items(session)
+            with self._lock:
+                self._failed = {
+                    path: error for path, error in self._failed.items()
+                    if path not in group_paths
+                }
+                self._enqueue(
+                    eligible_items,
+                    generation=generation,
+                    retry_failed=False,
+                )
+            return {
+                "deleted": deleted,
+                "deleted_observation_ids": deleted_ids,
+                "preserved": preserved,
+            }
+
     def delete_all(self):
         """Delete only snapshots whose every finding has been rejected.
 
