@@ -484,8 +484,6 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
 
         if status == "superseded":
             continue
-        if status == "needs_attention":
-            continue
 
         if status == "completed":
             artifact_value = window.get("artifact")
@@ -543,7 +541,7 @@ def reconcile_movie_run_manifest(path: str | Path) -> list[int]:
         and window["status"] != "superseded"
     ]
     for window in active_windows:
-        if window["status"] in {"pending", "needs_attention"}:
+        if window["status"] == "pending":
             pending_seen = True
         elif pending_seen:
             raise ValueError(
@@ -670,9 +668,6 @@ def resume_movie_run_manifest(
     reconcile_movie_run_manifest(target)
     manifest = _read(target)
     manifest["status"] = "running"
-    for window in manifest.get("windows", []):
-        if window.get("status") == "needs_attention":
-            window["status"] = "pending"
     manifest["sessions"] = manifest.get("sessions", [])
     session_number = len(manifest["sessions"]) + 1
     session = {
@@ -893,8 +888,8 @@ def record_movie_window_needs_attention(path: str | Path, *, window_index: int) 
     target = Path(path)
     manifest = _read(target)
     window = _window_for_index(manifest, window_index)
-    if window.get("status") != "pending":
-        raise ValueError("Only pending windows can be marked needs_attention.")
+    if window.get("status") not in {"pending", "needs_attention"}:
+        raise ValueError("Only unfinished windows can be marked needs_attention.")
     window["status"] = "needs_attention"
     manifest["updated_at"] = _now()
     _write(target, manifest)
