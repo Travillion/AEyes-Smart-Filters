@@ -849,7 +849,7 @@ def finish_movie_run_manifest(
         completed_count = sum(window.get("status") == "completed" for window in active_windows)
         unresolved_count = sum(window.get("status") == "needs_attention" for window in active_windows)
         if completed_count + unresolved_count != manifest["expected_window_count"]:
-            raise ValueError("Cannot finish a movie run while windows remain unprocessed.")
+            raise ValueError("Cannot complete a movie run while expected windows remain incomplete.")
         if status == "completed" and unresolved_count:
             raise ValueError("Use completed_with_exceptions when windows need attention.")
         if status == "completed_with_exceptions" and not unresolved_count:
