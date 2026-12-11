@@ -143,7 +143,9 @@ def run_pass1_v3_movie(
         manifest = read_movie_run_manifest(manifest_path)
         if manifest.get("run_id") != run_id:
             raise ValueError("Resume run_id does not match the existing manifest.")
-        if manifest.get("status") not in {"running", "failed", "interrupted", "completed_with_exceptions"}:
+        if manifest.get("status") not in {
+            "running", "failed", "interrupted", "completed_with_exceptions"
+        }:
             raise ValueError(f"Cannot resume movie run with status {manifest.get('status')!r}.")
         restored = read_pass1_v3_movie_window_plan(manifest_path)
         if plan is not None and plan != restored.plan:
