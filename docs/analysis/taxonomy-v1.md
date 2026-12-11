@@ -27,9 +27,11 @@ This document defines what each detection category means. It is the semantic sou
 - Bare buttocks, even when genitalia are not visible.
 - Female breast exposure when the majority of the breast is visible.
 - Side or partial breast exposure when it meets that majority-visible threshold; a visible nipple outline through a sheer covering is a qualifying example.
-- Nipples or areolas visibly discernible through a sheer covering.
+- Female nipples or areolas visibly discernible through a sheer covering.
 - Pubic hair visibly discernible through a sheer covering.
 - Brief exposure; there is no minimum duration requirement.
+
+Visible male nipples do not qualify as nudity, including when the chest is otherwise bare.
 
 ### Exclude
 
@@ -37,7 +39,10 @@ This document defines what each detection category means. It is the semantic sou
 - Swimwear and ordinary underwear when intimate anatomy is concealed.
 - Cleavage alone.
 - Partial breast exposure or ordinary side-boob that does not meet the majority-visible threshold.
-- Exposed midriff, legs, or back.
+- A bare male chest or torso, including visible male nipples.
+- An exposed abdomen, stomach, or midriff, regardless of apparent sex.
+- Exposed waist, sides, hips, arms, legs, or back when qualifying intimate anatomy is not visible.
+- Visible skin or body hair that does not independently meet an inclusion criterion.
 - Implied nudity or a person who merely appears to be nude while anatomy remains obscured.
 
 ### Subcategory labels
