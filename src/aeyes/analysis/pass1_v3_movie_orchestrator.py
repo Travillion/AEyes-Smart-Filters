@@ -14,6 +14,11 @@ from aeyes.analysis.movie_run_manifest import (
     reconcile_movie_run_manifest,
     resume_movie_run_manifest,
     start_movie_window_attempt,
+    start_movie_run_session,
+    record_movie_window_needs_attention,
+    record_movie_session_unresolved,
+    record_movie_session_success,
+    finish_movie_run_session,
 )
 from aeyes.analysis.pass1_v3_movie_manifest import (
     Pass1V3MovieWindowPlan,
@@ -118,6 +123,8 @@ def run_pass1_v3_movie(
     configuration: dict[str, Any],
     resume: bool = False,
     progress_callback: ProgressCallback | None = None,
+    max_consecutive_unresolved: int = 3,
+    max_total_unresolved: int = 10,
 ) -> Pass1V3MovieRunResult:
     """Run the saved Pass 1 v3 plan sequentially, persisting each window outcome.
 
@@ -126,6 +133,8 @@ def run_pass1_v3_movie(
     Configuration and processing metadata remain immutable in this first
     orchestration milestone.
     """
+    if max_consecutive_unresolved < 1 or max_total_unresolved < 1:
+        raise ValueError("Circuit-breaker limits must be positive integers.")
     output = Path(output_directory).expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)
     manifest_path = output / "run-manifest.json"
@@ -196,6 +205,7 @@ def run_pass1_v3_movie(
         )
         window_plan = read_pass1_v3_movie_window_plan(manifest_path)
         completed_before = []
+        start_movie_run_session(manifest_path)
 
     # Reconcile once before selecting work. A canonical artifact published
     # before a crash is promoted to completed by the manifest layer.
@@ -212,6 +222,7 @@ def run_pass1_v3_movie(
     if resume and not set(completed_before).issubset(completed_indexes):
         raise RuntimeError("Resume reconciliation lost previously completed window state.")
 
+    circuit_breaker_triggered = False
     try:
         for manifest_index, planned_window in zip(
             window_plan.manifest_window_indices,
@@ -228,16 +239,33 @@ def run_pass1_v3_movie(
                     planned_window,
                     window_index=manifest_index,
                 )
-                if result.status != "completed" or result.artifact_path is None:
+                if result.status == "needs_attention":
+                    fail_movie_window_attempt(
+                        manifest_path,
+                        window_index=manifest_index,
+                        error=result.reason or "All model attempts failed validation.",
+                    )
+                    record_movie_window_needs_attention(
+                        manifest_path,
+                        window_index=manifest_index,
+                    )
+                    circuit_breaker_triggered = record_movie_session_unresolved(
+                        manifest_path,
+                        consecutive_limit=max_consecutive_unresolved,
+                        total_limit=max_total_unresolved,
+                    )
+                elif result.status == "completed" and result.artifact_path is not None:
+                    mark_movie_window_completed(
+                        manifest_path,
+                        window_index=manifest_index,
+                        artifact_path=result.artifact_path,
+                    )
+                    record_movie_session_success(manifest_path)
+                else:
                     raise RuntimeError(
                         "A manifest-owned v3 window did not produce a durable artifact: "
                         f"status={result.status!r}, reason={result.reason!r}."
                     )
-                mark_movie_window_completed(
-                    manifest_path,
-                    window_index=manifest_index,
-                    artifact_path=result.artifact_path,
-                )
             except BaseException as exc:
                 fail_movie_window_attempt(
                     manifest_path,
@@ -247,7 +275,8 @@ def run_pass1_v3_movie(
                 )
                 raise
 
-            completed_indexes.add(manifest_index)
+            if result.status == "completed":
+                completed_indexes.add(manifest_index)
             if progress_callback is not None:
                 progress_callback(
                     len(completed_indexes),
@@ -255,9 +284,34 @@ def run_pass1_v3_movie(
                     manifest_index,
                     result,
                 )
+            if circuit_breaker_triggered:
+                break
 
-        finish_movie_run_manifest(manifest_path, status="completed")
+        finish_movie_run_session(
+            manifest_path,
+            circuit_breaker_triggered=circuit_breaker_triggered,
+        )
+        manifest_after_session = read_movie_run_manifest(manifest_path)
+        active_windows = [
+            item for item in manifest_after_session["windows"]
+            if item.get("configuration_revision") == window_plan.revision
+            and item.get("status") != "superseded"
+        ]
+        unresolved_count = sum(item.get("status") == "needs_attention" for item in active_windows)
+        pending_count = sum(item.get("status") == "pending" for item in active_windows)
+        if circuit_breaker_triggered or pending_count:
+            finish_movie_run_manifest(
+                manifest_path,
+                status="failed",
+                error="Circuit breaker stopped processing after unresolved windows."
+                if circuit_breaker_triggered else "Processing ended with pending windows.",
+            )
+        elif unresolved_count:
+            finish_movie_run_manifest(manifest_path, status="completed_with_exceptions")
+        else:
+            finish_movie_run_manifest(manifest_path, status="completed")
     except Exception as exc:
+        finish_movie_run_session(manifest_path)
         finish_movie_run_manifest(
             manifest_path,
             status="failed",
@@ -265,6 +319,7 @@ def run_pass1_v3_movie(
         )
         raise
     except BaseException as exc:
+        finish_movie_run_session(manifest_path)
         finish_movie_run_manifest(
             manifest_path,
             status="interrupted",
