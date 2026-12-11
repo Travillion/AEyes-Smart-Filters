@@ -356,3 +356,60 @@ def test_circuit_breaker_stops_session_and_resume_resets_counters(tmp_path):
     assert len(resumed_manifest["sessions"]) == 2
     assert resumed_manifest["sessions"][1]["unresolved_window_count"] == 0
     assert resumed_manifest["sessions"][1]["consecutive_unresolved_window_count"] == 0
+
+
+def test_completed_with_exceptions_can_resume_only_unresolved_windows(tmp_path):
+    class InvalidFirstWindow(FakeV3Analyzer):
+        model = "gemma4:12b"
+
+        def analyze(self, window: AnalysisWindow, *, primary_region_end: Decimal):
+            result = super().analyze(window, primary_region_end=primary_region_end)
+            if window.index == 0:
+                payload = json.loads(result.raw_response)
+                payload["frame_assessments"][-1]["unexpected"] = True
+                return Pass1V3AnalyzerResult(json.dumps(payload), result.manifest)
+            return result
+
+    _, movie, processing, plan, output, processor = _run_context(
+        tmp_path,
+        analyzer=InvalidFirstWindow(),
+    )
+    processor.fallback_analyzer = InvalidFirstWindow()
+
+    first = run_pass1_v3_movie(
+        processor=processor,
+        plan=plan,
+        run_id=processor.run_id,
+        movie=movie,
+        processing=processing,
+        output_directory=output,
+        configuration={"decoder": "software"},
+    )
+    first_manifest = read_movie_run_manifest(first.manifest_path)
+    assert first_manifest["status"] == "completed_with_exceptions"
+    assert [window["status"] for window in first_manifest["windows"]] == [
+        "needs_attention",
+        "completed",
+        "completed",
+    ]
+
+    processor.analyzer = FakeV3Analyzer()
+    processor.fallback_analyzer = None
+    resumed = run_pass1_v3_movie(
+        processor=processor,
+        plan=None,
+        run_id=processor.run_id,
+        movie=movie,
+        processing=processing,
+        output_directory=output,
+        configuration={"decoder": "software"},
+        resume=True,
+    )
+    resumed_manifest = read_movie_run_manifest(resumed.manifest_path)
+    assert resumed_manifest["status"] == "completed"
+    assert [window["status"] for window in resumed_manifest["windows"]] == [
+        "completed",
+        "completed",
+        "completed",
+    ]
+    assert resumed.previously_completed_window_count == 2
