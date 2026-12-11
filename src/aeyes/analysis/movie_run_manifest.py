@@ -205,7 +205,9 @@ def append_movie_run_configuration_revision(
     target = Path(path)
     migrate_movie_run_manifest_revisions(target)
     manifest = _read(target)
-    if manifest.get("status") not in {"running", "failed", "interrupted", "completed_with_exceptions"}:
+    if manifest.get("status") not in {
+        "running", "failed", "interrupted", "completed_with_exceptions"
+    }:
         raise ValueError("Cannot revise a movie run that is not resumable.")
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError("Configuration revision reason must be non-empty.")
@@ -858,9 +860,13 @@ def finish_movie_run_manifest(
             and window.get("status") != "superseded"
         ]
         completed_count = sum(window.get("status") == "completed" for window in active_windows)
-        unresolved_count = sum(window.get("status") == "needs_attention" for window in active_windows)
+        unresolved_count = sum(
+            window.get("status") == "needs_attention" for window in active_windows
+        )
         if completed_count + unresolved_count != manifest["expected_window_count"]:
-            raise ValueError("Cannot complete a movie run while expected windows remain incomplete.")
+            raise ValueError(
+                "Cannot complete a movie run while expected windows remain incomplete."
+            )
         if status == "completed" and unresolved_count:
             raise ValueError("Use completed_with_exceptions when windows need attention.")
         if status == "completed_with_exceptions" and not unresolved_count:
@@ -906,12 +912,20 @@ def record_movie_window_needs_attention(path: str | Path, *, window_index: int) 
     _write(target, manifest)
 
 
-def record_movie_session_unresolved(path: str | Path, *, consecutive_limit: int, total_limit: int) -> bool:
+def record_movie_session_unresolved(
+    path: str | Path,
+    *,
+    consecutive_limit: int,
+    total_limit: int,
+) -> bool:
     """Increment session-scoped circuit-breaker counters; return whether to stop."""
     target = Path(path)
     manifest = _read(target)
     session_id = manifest.get("active_session_id")
-    session = next((item for item in manifest.get("sessions", []) if item.get("session_id") == session_id), None)
+    session = next(
+        (item for item in manifest.get("sessions", []) if item.get("session_id") == session_id),
+        None,
+    )
     if session is None:
         raise ValueError("Movie run has no active processing session.")
     session["unresolved_window_count"] += 1
