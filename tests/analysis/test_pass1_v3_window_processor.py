@@ -145,6 +145,7 @@ def test_window_processor_uses_manifest_index_for_revision_allocated_window(tmp_
     assert result.window_index == 17
     assert result.artifact.window_index == 17
 
+
 def test_window_processor_persists_raw_attempt_when_contract_validation_fails(tmp_path):
     class InvalidResponseAnalyzer(FakeV3Analyzer):
         def analyze(self, window: AnalysisWindow, *, primary_region_end: Decimal):
@@ -190,5 +191,6 @@ def test_window_processor_persists_raw_attempt_when_contract_validation_fails(tm
     assert attempt["validation"]["error"]["error_class"] == "invalid_frame_record"
     assert attempt["processing"]["model_id"] == "gemma4:12b"
     assert attempt["input_manifest"]["images"][-1]["frame_id"] == "F012"
-    assert json.loads(attempt["raw_response"])["frame_assessments"][-1]["unexpected"] == "extra field"
+    raw_response = json.loads(attempt["raw_response"])
+    assert raw_response["frame_assessments"][-1]["unexpected"] == "extra field"
 
