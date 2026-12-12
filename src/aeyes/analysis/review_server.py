@@ -134,7 +134,12 @@ class _V3EvidenceManager:
                     raise ReviewDataError(
                         "The selected group contains unknown or missing observations."
                     )
+                pending_paths = set(self._pending)
+                pending_items = tuple(
+                    item for item in session.items if self._path(item) in pending_paths
+                )
                 self._generation += 1
+                generation = self._generation
                 self._pending.clear()
             while True:
                 try:
@@ -174,6 +179,13 @@ class _V3EvidenceManager:
                 self._failed = {
                     path: error for path, error in self._failed.items() if path not in group_paths
                 }
+                # Preserve only work that was already explicitly queued by the
+                # user; do not enqueue any other missing evidence after deletion.
+                self._enqueue(
+                    tuple(item for item in pending_items if self._path(item) not in group_paths),
+                    generation=generation,
+                    retry_failed=False,
+                )
             return {
                 "deleted": deleted,
                 "deleted_observation_ids": deleted_ids,
