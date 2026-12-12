@@ -3,6 +3,8 @@ from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
+import pytest
+from PIL import Image
 
 from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
 from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
@@ -118,6 +120,7 @@ def test_window_processor_decodes_only_one_window_and_persists_v3_artifact(tmp_p
     assert result.artifact.attempt_number == 1
     assert not list((tmp_path / "artifacts" / "attempts").glob("*.json"))
     assert result.artifact.submitted_frames[-1]["role"] == "target"
+    assert not (tmp_path / "artifacts" / "review" / "evidence").exists()
 
 
 def test_window_processor_uses_manifest_index_for_revision_allocated_window(tmp_path):
@@ -247,3 +250,128 @@ def test_window_processor_retries_primary_then_uses_fallback_and_records_model(t
         "passed",
     ]
     assert result.artifact.processing.model_id == "qwen3-vl:8b-instruct"
+
+
+def test_window_processor_persists_only_flagged_frames_from_decoded_arrays(tmp_path):
+    class OneFlaggedFrameAnalyzer(FakeV3Analyzer):
+        def analyze(self, window: AnalysisWindow, *, primary_region_end: Decimal):
+            self.calls.append((window, primary_region_end))
+            manifest = build_pass1_input_manifest(
+                window,
+                primary_region_end=primary_region_end,
+            )
+            frame_assessments = [
+                {
+                    "frame_id": frame_id,
+                    "category_assessments": (
+                        [
+                            {
+                                "category": "nudity",
+                                "assessment": "suspicious",
+                                "reason": "Possible visible nudity.",
+                            }
+                        ]
+                        if index == 2
+                        else []
+                    ),
+                }
+                for index, frame_id in enumerate(manifest.target_frame_ids)
+            ]
+            return Pass1V3AnalyzerResult(
+                raw_response=json.dumps({"frame_assessments": frame_assessments}),
+                manifest=manifest,
+            )
+
+    schedule = SelectionSchedule(
+        time_range=TimeRange(Decimal(0), Decimal(30)),
+        rate=SelectionRate(frames=1, seconds=1),
+    )
+    plan = derive_non_overlapping_pass1_window_plan(schedule)
+    decoded_images = {}
+
+    def load_frames(media_path, selection_schedule, decoder):
+        frames = []
+        for index, target in enumerate(selection_schedule.targets):
+            timestamp = Decimal(target.numerator) / Decimal(target.denominator)
+            image = np.full((2, 2, 3), index, dtype=np.uint8)
+            decoded_images[index] = image
+            frames.append(
+                SampledFrame(
+                    index=index,
+                    requested_timestamp=timestamp,
+                    timestamp=timestamp,
+                    pts=index,
+                    time_base=Fraction(1, 1000),
+                    width=2,
+                    height=2,
+                    image=image,
+                )
+            )
+        return frames
+
+    processor = Pass1V3WindowProcessor(
+        media_path=tmp_path / "movie.mkv",
+        analyzer=OneFlaggedFrameAnalyzer(),
+        movie=_movie(),
+        processing=_processing(),
+        run_id="flagged-evidence-test",
+        output_directory=tmp_path / "run",
+        decoder="software",
+        frame_loader=load_frames,
+    )
+
+    result = processor.process(plan, plan.windows[0])
+
+    evidence_directory = tmp_path / "run" / "review" / "evidence"
+    saved = list(evidence_directory.glob("*.png"))
+    assert result.status == "completed"
+    assert len(saved) == 1
+    assert saved[0].is_file()
+    assert saved[0].stat().st_size > 0
+    with Image.open(saved[0]) as evidence_image:
+        persisted_pixels = np.asarray(evidence_image.convert("RGB"))
+    np.testing.assert_array_equal(persisted_pixels, decoded_images[2])
+    assert result.artifact_path is not None and result.artifact_path.is_file()
+
+
+def test_evidence_persistence_failure_prevents_window_artifact_publication(tmp_path, monkeypatch):
+    import aeyes.analysis.pass1_v3_window_processor as processor_module
+
+    schedule = SelectionSchedule(
+        time_range=TimeRange(Decimal(0), Decimal(30)),
+        rate=SelectionRate(frames=1, seconds=1),
+    )
+    plan = derive_non_overlapping_pass1_window_plan(schedule)
+
+    class FlaggedAnalyzer(FakeV3Analyzer):
+        def analyze(self, window: AnalysisWindow, *, primary_region_end: Decimal):
+            result = super().analyze(window, primary_region_end=primary_region_end)
+            payload = json.loads(result.raw_response)
+            payload["frame_assessments"][0]["category_assessments"] = [
+                {
+                    "category": "nudity",
+                    "assessment": "qualifying",
+                    "reason": "Visible nudity.",
+                }
+            ]
+            return Pass1V3AnalyzerResult(json.dumps(payload), result.manifest)
+
+    monkeypatch.setattr(
+        processor_module,
+        "persist_pass1_v3_window_evidence",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("disk full")),
+    )
+    processor = Pass1V3WindowProcessor(
+        media_path=tmp_path / "movie.mkv",
+        analyzer=FlaggedAnalyzer(),
+        movie=_movie(),
+        processing=_processing(),
+        run_id="evidence-write-failure-test",
+        output_directory=tmp_path / "run",
+        decoder="software",
+        frame_loader=_frame_loader([]),
+    )
+
+    with pytest.raises(OSError, match="disk full"):
+        processor.process(plan, plan.windows[0])
+    assert not list((tmp_path / "run").glob("window-*.json"))

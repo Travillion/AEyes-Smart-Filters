@@ -20,6 +20,7 @@ from aeyes.analysis.pass1_artifacts_v3 import (
 )
 from aeyes.analysis.pass1_assessment_v3 import AssessmentContractError
 from aeyes.analysis.pass1_evidence_v3 import parse_pass1_v3_analyzer_result
+from aeyes.analysis.review_v3 import persist_pass1_v3_window_evidence
 from aeyes.analysis.selection_planner import (
     PlannedSelectionWindow,
     SelectionWindowPlan,
@@ -371,6 +372,19 @@ class Pass1V3WindowProcessor:
             window=analysis_window,
             processing=successful_processing,
             attempt_number=attempt_number,
+        )
+        # Persist only flagged target frames from the RGB arrays already decoded
+        # and submitted to the model. Do this before publishing the canonical
+        # artifact; the orchestrator marks the window complete only afterward.
+        decoded_by_frame_id = {
+            entry.frame_id: entry.frame
+            for entry in analyzer_result.manifest.entries
+            if entry.frame_id is not None
+        }
+        persist_pass1_v3_window_evidence(
+            self.output_directory,
+            artifact,
+            decoded_by_frame_id,
         )
         artifact_path = write_pass1_v3_window_artifact(
             self.output_directory,

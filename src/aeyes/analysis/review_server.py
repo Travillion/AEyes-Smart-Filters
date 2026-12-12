@@ -42,7 +42,7 @@ def _default(value):
 
 
 class _V3EvidenceManager:
-    """Build and manage the v3 review evidence cache without changing Pass 1 artifacts."""
+    """Manage v3 review evidence; reconstruction occurs only after explicit user action."""
 
     def __init__(self, session):
         self._session = session
@@ -53,7 +53,7 @@ class _V3EvidenceManager:
         self._pending = {}
         self._building = set()
         self._failed = {}
-        self._worker_state = "starting"
+        self._worker_state = "idle"
         self._current_batch = None
         self._current_timestamp = None
         self._last_progress_at = time.monotonic()
@@ -77,14 +77,9 @@ class _V3EvidenceManager:
         )
 
     def update_session(self, session):
-        eligible_items = self._eligible_items(session)
+        """Refresh review data without implicitly rebuilding missing evidence."""
         with self._lock:
             self._session = session
-            self._enqueue(
-                eligible_items,
-                generation=self._generation,
-                retry_failed=False,
-            )
 
     def _enqueue(self, items, *, generation, retry_failed):
         queued = 0
@@ -139,9 +134,13 @@ class _V3EvidenceManager:
                     raise ReviewDataError(
                         "The selected group contains unknown or missing observations."
                     )
+                pending_paths = set(self._pending)
+                pending_items = tuple(
+                    item for item in session.items if self._path(item) in pending_paths
+                )
                 self._generation += 1
-                self._pending.clear()
                 generation = self._generation
+                self._pending.clear()
             while True:
                 try:
                     self._queue.get_nowait()
@@ -159,6 +158,7 @@ class _V3EvidenceManager:
             deleted = 0
             preserved = 0
             deleted_ids = []
+            excluded_paths = set()
             for path in group_paths:
                 references = by_path[path]
                 if path.parent != evidence_root or path.suffix.lower() != ".png":
@@ -167,6 +167,7 @@ class _V3EvidenceManager:
                     if path.is_file():
                         preserved += 1
                     continue
+                excluded_paths.add(path)
                 try:
                     if path.is_file():
                         path.unlink()
@@ -176,13 +177,14 @@ class _V3EvidenceManager:
                     LOGGER.exception("Unable to delete group review evidence snapshot %s", path)
                     raise
 
-            eligible_items = self._eligible_items(session)
             with self._lock:
                 self._failed = {
                     path: error for path, error in self._failed.items() if path not in group_paths
                 }
+                # Preserve only work that was already explicitly queued by the
+                # user; do not enqueue any other missing evidence after deletion.
                 self._enqueue(
-                    tuple(item for item in eligible_items if self._path(item) not in group_paths),
+                    tuple(item for item in pending_items if self._path(item) not in excluded_paths),
                     generation=generation,
                     retry_failed=False,
                 )
@@ -239,17 +241,8 @@ class _V3EvidenceManager:
                 except OSError:
                     LOGGER.exception("Unable to delete review evidence snapshot %s", path)
                     raise
-            eligible_items = self._eligible_items(session)
-            eligible_paths = {self._path(item) for item in eligible_items}
             with self._lock:
-                self._failed = {
-                    path: error for path, error in self._failed.items() if path in eligible_paths
-                }
-                self._enqueue(
-                    eligible_items,
-                    generation=self._generation,
-                    retry_failed=False,
-                )
+                self._failed.clear()
             return {
                 "deleted": deleted,
                 "deleted_observation_ids": deleted_observation_ids,
@@ -491,9 +484,6 @@ def _payload(session, decisions, evidence_manager=None):
                 "category": item.category if is_v3 else obs.category,
                 "subcategory": None if is_v3 else obs.subcategory,
                 "reason": item.reason if is_v3 else obs.reason,
-                "confidence": (
-                    None if is_v3 or obs.confidence is None else format(obs.confidence, "f")
-                ),
                 "model_id": item.model_id if is_v3 else obs.model_id,
                 "window_index": item.window_index if is_v3 else obs.source_window_index,
                 "frame_index": item.frame_index if is_v3 else obs.source_frame_index,
@@ -632,7 +622,7 @@ if(group){
  overview.insertBefore(evidenceActions,overview.children[1]||null);
  root.append(overview);if(selectedRow)scrollTarget={overview,row:selectedRow,heading};
 }
-let g=document.createElement('div');g.className='grid';g.append(field('Model explanation',x.reason,true),field('Model',x.model_id),field('Confidence',x.confidence??'Not supplied'),field('Source window','Window '+x.window_index+' · '+x.window_start+'s–'+x.window_end+'s'),field('Source frame',x.request_round===null?x.frame_index:x.frame_index+' · request round '+x.request_round),field('Artifact',x.artifact_path,true));root.append(g);
+let g=document.createElement('div');g.className='grid';g.append(field('Model explanation',x.reason,true),field('Model',x.model_id),field('Source window','Window '+x.window_index+' · '+x.window_start+'s–'+x.window_end+'s'),field('Source frame',x.request_round===null?x.frame_index:x.frame_index+' · request round '+x.request_round),field('Artifact',x.artifact_path,true));root.append(g);
 let box=document.createElement('div');box.className='review';let title=document.createElement('h3');title.textContent='Human review';box.append(title);
 if(group&&!group.rejected_only){
  let pending=groupItems(group).filter(frame=>!frame.decision).length;

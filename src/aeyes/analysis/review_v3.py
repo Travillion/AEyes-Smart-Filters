@@ -12,9 +12,12 @@ from pathlib import Path
 from PIL import Image
 
 from aeyes.analysis.movie_run_manifest import read_movie_run_manifest
-from aeyes.analysis.pass1_artifacts_v3 import read_pass1_v3_window_artifact
+from aeyes.analysis.pass1_artifacts_v3 import (
+    Pass1V3WindowArtifact,
+    read_pass1_v3_window_artifact,
+)
 from aeyes.analysis.review import ReviewDataError
-from aeyes.video.sampler import iter_frames_at_timestamps
+from aeyes.video.sampler import SampledFrame, iter_frames_at_timestamps
 
 
 @dataclass(frozen=True)
@@ -36,7 +39,6 @@ class Pass1V3ReviewItem:
     evidence_path: Path
     frame_metadata: Mapping[str, object]
     subcategory: str | None = None
-    confidence: Decimal | None = None
     request_round: int | None = None
 
 
@@ -70,6 +72,61 @@ def _artifact_relative_path(window_record: Mapping[str, object]) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ReviewDataError("Completed Pass 1 v3 window has no artifact path.")
     return value
+
+
+def pass1_v3_evidence_relative_path(window_index: int, frame_id: str) -> str:
+    """Return the stable review/evidence path for one assessed target frame."""
+    evidence_key = hashlib.sha256(f"{window_index}".encode()).hexdigest()[:12]
+    frame_key = f"{window_index}:{frame_id}"
+    frame_hash = hashlib.sha256(frame_key.encode("utf-8")).hexdigest()[:16]
+    return f"review/evidence/window-{evidence_key}-{frame_hash}.png"
+
+
+def persist_pass1_v3_window_evidence(
+    output_directory: str | Path,
+    artifact: Pass1V3WindowArtifact,
+    frames_by_id: Mapping[str, SampledFrame],
+) -> tuple[Path, ...]:
+    """Persist flagged target frames from the decoded RGB arrays used for inference.
+
+    This runs before the window artifact is published, so the orchestrator cannot
+    mark the window completed until every required evidence image is durable.
+    Frames with no category assessments are clear and are intentionally omitted.
+    """
+    root = Path(output_directory)
+    submitted = {
+        frame["frame_id"]: frame
+        for frame in artifact.submitted_frames
+        if frame.get("role") == "target" and isinstance(frame.get("frame_id"), str)
+    }
+    written = []
+    for assessment in artifact.frame_assessments:
+        frame_id = assessment["frame_id"]
+        categories = assessment["category_assessments"]
+        if not categories:
+            continue
+        metadata = submitted.get(frame_id)
+        frame = frames_by_id.get(frame_id)
+        if metadata is None or frame is None:
+            raise ReviewDataError(f"Cannot persist evidence for unknown target frame {frame_id!r}.")
+        time_base = frame.time_base
+        if (
+            frame.index != metadata["source_frame_index"]
+            or frame.timestamp != Decimal(str(metadata["actual_timestamp"]))
+            or frame.pts != metadata["pts"]
+            or time_base.numerator != metadata["time_base_numerator"]
+            or time_base.denominator != metadata["time_base_denominator"]
+            or frame.width != metadata["width"]
+            or frame.height != metadata["height"]
+        ):
+            raise ReviewDataError(
+                "Decoded evidence frame does not match the validated artifact metadata."
+            )
+        target = root / pass1_v3_evidence_relative_path(artifact.window_index, frame_id)
+        if not target.is_file():
+            _write_evidence_image(target, frame.image)
+        written.append(target)
+    return tuple(written)
 
 
 def load_review_session_v3(
@@ -152,7 +209,6 @@ def load_review_session_v3(
             for frame in artifact.submitted_frames
             if frame.get("role") == "target" and isinstance(frame.get("frame_id"), str)
         }
-        evidence_key = hashlib.sha256(f"{window_index}".encode()).hexdigest()[:12]
         for frame in target_frames.values():
             analyzed_frames.append(
                 (
@@ -172,11 +228,9 @@ def load_review_session_v3(
                     f"for unknown target frame {frame_id!r}."
                 )
             timestamp = Decimal(str(frame_assessment["timestamp"]))
-            frame_key = f"{window_index}:{frame_id}"
-            frame_hash = hashlib.sha256(frame_key.encode("utf-8")).hexdigest()[:16]
             evidence_path = _safe_child(
                 root,
-                f"review/evidence/window-{evidence_key}-{frame_hash}.png",
+                pass1_v3_evidence_relative_path(window_index, frame_id),
             )
             for category_assessment in frame_assessment["category_assessments"]:
                 category = category_assessment["category"]
