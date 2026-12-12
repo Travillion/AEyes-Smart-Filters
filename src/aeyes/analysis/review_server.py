@@ -42,7 +42,7 @@ def _default(value):
 
 
 class _V3EvidenceManager:
-    """Build and manage the v3 review evidence cache without changing Pass 1 artifacts."""
+    """Manage v3 review evidence; reconstruction occurs only after explicit user action."""
 
     def __init__(self, session):
         self._session = session
