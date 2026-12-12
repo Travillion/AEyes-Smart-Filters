@@ -158,6 +158,7 @@ class _V3EvidenceManager:
             deleted = 0
             preserved = 0
             deleted_ids = []
+            excluded_paths = set()
             for path in group_paths:
                 references = by_path[path]
                 if path.parent != evidence_root or path.suffix.lower() != ".png":
@@ -166,6 +167,7 @@ class _V3EvidenceManager:
                     if path.is_file():
                         preserved += 1
                     continue
+                excluded_paths.add(path)
                 try:
                     if path.is_file():
                         path.unlink()
@@ -182,7 +184,7 @@ class _V3EvidenceManager:
                 # Preserve only work that was already explicitly queued by the
                 # user; do not enqueue any other missing evidence after deletion.
                 self._enqueue(
-                    tuple(item for item in pending_items if self._path(item) not in group_paths),
+                    tuple(item for item in pending_items if self._path(item) not in excluded_paths),
                     generation=generation,
                     retry_failed=False,
                 )
