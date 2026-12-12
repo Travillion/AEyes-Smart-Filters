@@ -745,8 +745,7 @@ def test_v3_group_delete_preserves_snapshots_shared_outside_group(tmp_path, monk
         server.evidence_manager.close()
 
 
-
-def test_v3_missing_evidence_stays_missing_across_refresh_and_decision_changes(tmp_path, monkeypatch):
+def test_v3_missing_evidence_stays_missing_across_refresh_and_decisions(tmp_path, monkeypatch):
     import aeyes.analysis.review_server as server_module
 
     context = _run_context(tmp_path, analyzer=_Analyzer())
@@ -777,7 +776,11 @@ def test_v3_missing_evidence_stays_missing_across_refresh_and_decision_changes(t
         ):
             status, _ = _request(
                 server,
-                f"/api/decisions/{item.observation_id}" if method != "GET" else "/api/session",
+                (
+                    f"/api/decisions/{item.observation_id}"
+                    if method != "GET"
+                    else "/api/session"
+                ),
                 token="review-no-auto-build",
                 method=method,
                 body=body,
