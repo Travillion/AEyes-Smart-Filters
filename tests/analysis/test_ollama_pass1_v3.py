@@ -54,7 +54,9 @@ def test_user_prompt_embeds_exact_request_manifest_in_attachment_order():
         '{"role":"target","frame_id":"F002"},{"role":"target","frame_id":"F003"}]}'
     ) in prompt
     assert "Return exactly one frame_assessments record for every attached image" in prompt
-    assert "Reassess every target from the supplied images" in prompt
+    assert "Examine every target independently" in prompt
+    assert "Do not carry a scene interpretation, visual feature, or category assessment from one target into another" in prompt
+    assert "no supported category is visibly present or specifically indicated by visual evidence" in prompt
 
 
 def test_v3_nudity_prompt_preserves_anatomical_exclusions():
@@ -71,16 +73,25 @@ def test_v3_nudity_prompt_preserves_anatomical_exclusions():
 
 def test_v3_prompt_requires_frame_local_evidence_and_prevents_temporal_carryover():
     required_rules = (
-        "Assess every target frame independently and afresh for every category.",
-        "A suspicious assessment also requires a plausible visual indication in that exact frame",
-        "Each category reason must identify the specific visible feature, action, or ambiguity",
-        "If the category's supporting visual evidence is no longer visible in a target frame, omit that category",
-        "do not require it to persist into adjacent frames",
-        "Nearby target frames may help resolve what an ambiguous feature in the current frame represents",
+        "Treat every target frame as an independent visual observation.",
+        "Use sequence context only when it helps clarify a specific visual feature",
+        "A suspicious assessment requires a specific, identifiable visual feature in the current target frame",
+        "A person's clothing, state of undress, or exposed skin when no qualifying anatomy is visible",
+        "Do not infer concealed genitalia merely because the relevant anatomy is outside the frame",
+        "Do not apply the contextual interpretation broadly or automatically.",
+        "If the category's supporting visual evidence is no longer visible or indicated in a target frame",
+        "Do not overlook brief evidence.",
+        "The mere possibility that qualifying content exists behind an obstruction or outside the visible composition is insufficient.",
     )
 
     for rule in required_rules:
         assert rule in PASS1_V3_SYSTEM_PROMPT
+
+
+def test_v3_prompt_preserves_sheer_covering_criteria_with_underwear_exclusion():
+    assert "Female nipples or areolas visibly discernible through a sheer covering" in PASS1_V3_SYSTEM_PROMPT
+    assert "Pubic hair visibly discernible through a sheer covering" in PASS1_V3_SYSTEM_PROMPT
+    assert "When intimate anatomy is concealed, underwear and lingerie remain excluded." in PASS1_V3_SYSTEM_PROMPT
 
 
 def test_prompt_builder_rejects_non_manifest_input():
