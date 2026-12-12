@@ -12,9 +12,12 @@ from pathlib import Path
 from PIL import Image
 
 from aeyes.analysis.movie_run_manifest import read_movie_run_manifest
-from aeyes.analysis.pass1_artifacts_v3 import read_pass1_v3_window_artifact
+from aeyes.analysis.pass1_artifacts_v3 import (
+    Pass1V3WindowArtifact,
+    read_pass1_v3_window_artifact,
+)
 from aeyes.analysis.review import ReviewDataError
-from aeyes.video.sampler import iter_frames_at_timestamps
+from aeyes.video.sampler import SampledFrame, iter_frames_at_timestamps
 
 
 @dataclass(frozen=True)
@@ -82,8 +85,8 @@ def pass1_v3_evidence_relative_path(window_index: int, frame_id: str) -> str:
 
 def persist_pass1_v3_window_evidence(
     output_directory: str | Path,
-    artifact,
-    frames_by_id: Mapping[str, object],
+    artifact: Pass1V3WindowArtifact,
+    frames_by_id: Mapping[str, SampledFrame],
 ) -> tuple[Path, ...]:
     """Persist flagged target frames from the decoded RGB arrays used for inference.
 
