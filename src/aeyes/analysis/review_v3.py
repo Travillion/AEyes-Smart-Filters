@@ -108,9 +108,7 @@ def persist_pass1_v3_window_evidence(
         metadata = submitted.get(frame_id)
         frame = frames_by_id.get(frame_id)
         if metadata is None or frame is None:
-            raise ReviewDataError(
-                f"Cannot persist evidence for unknown target frame {frame_id!r}."
-            )
+            raise ReviewDataError(f"Cannot persist evidence for unknown target frame {frame_id!r}.")
         time_base = frame.time_base
         if (
             frame.index != metadata["source_frame_index"]

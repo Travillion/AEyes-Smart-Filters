@@ -251,7 +251,6 @@ def test_window_processor_retries_primary_then_uses_fallback_and_records_model(t
     assert result.artifact.processing.model_id == "qwen3-vl:8b-instruct"
 
 
-
 def test_window_processor_persists_only_flagged_frames_from_decoded_arrays(tmp_path):
     class OneFlaggedFrameAnalyzer(FakeV3Analyzer):
         def analyze(self, window: AnalysisWindow, *, primary_region_end: Decimal):

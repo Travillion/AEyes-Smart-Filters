@@ -799,4 +799,3 @@ def test_v3_deleted_evidence_stays_missing_across_refresh_and_decisions(tmp_path
         server.server_close()
         thread.join()
         server.evidence_manager.close()
-
