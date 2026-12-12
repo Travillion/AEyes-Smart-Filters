@@ -136,7 +136,6 @@ class _V3EvidenceManager:
                     )
                 self._generation += 1
                 self._pending.clear()
-                generation = self._generation
             while True:
                 try:
                     self._queue.get_nowait()
