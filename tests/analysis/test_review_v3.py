@@ -175,6 +175,7 @@ def test_v3_review_items_are_category_scoped_and_decisions_are_persisted(tmp_pat
     assert {item.category for item in same_frame} == {"nudity", "gore"}
     assert len({item.observation_id for item in same_frame}) == 2
     assert same_frame[0].evidence_path == same_frame[1].evidence_path
+    assert all(item.evidence_path.is_file() for item in session.items)
     assert all(item.observation_id.startswith("v3:") for item in session.items)
     sequence_by_timestamp = {}
     for item in session.items:
@@ -194,6 +195,7 @@ def test_v3_review_snapshot_rebuild_verifies_the_source_frame(tmp_path, monkeypa
     _run_pass1(context)
     session = load_review_session(context[3])
     item = session.items[0]
+    item.evidence_path.unlink()
     metadata = item.frame_metadata
     frame = SimpleNamespace(
         timestamp=item.timestamp,
@@ -224,6 +226,8 @@ def test_v3_batch_snapshot_rebuild_extracts_each_unique_timestamp_once(tmp_path,
     _run_pass1(context)
     session = load_review_session(context[3])
     expected_paths = {item.evidence_path for item in session.items}
+    for path in expected_paths:
+        path.unlink()
     by_timestamp = {}
     for item in session.items:
         by_timestamp.setdefault(item.timestamp, item)
@@ -319,7 +323,7 @@ def test_review_server_refreshes_newly_completed_v3_windows(tmp_path, monkeypatc
         server.evidence_manager.close()
 
 
-def test_v3_review_server_auto_builds_deduplicated_snapshots_and_reports_shared_categories(
+def test_v3_review_server_builds_only_on_explicit_request_and_reports_shared_categories(
     tmp_path, monkeypatch
 ):
     import time
@@ -358,10 +362,29 @@ def test_v3_review_server_auto_builds_deduplicated_snapshots_and_reports_shared_
     same_frame = [item for item in session.items if item.timestamp == first_timestamp]
     nudity = next(item for item in same_frame if item.category == "nudity")
     gore = next(item for item in same_frame if item.category == "gore")
+    for path in expected_paths:
+        path.unlink()
     server = create_review_server(session, token="review-v3-evidence")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
+        status, body = _request(server, "/api/session", token="review-v3-evidence")
+        assert status == 200
+        initial = json.loads(body)["evidence_management"]
+        assert initial["ready"] == 0
+        assert initial["pending"] == 0
+        assert initial["worker_state"] == "idle"
+        assert built == set()
+
+        status, body = _request(
+            server,
+            "/api/evidence/build-all",
+            token="review-v3-evidence",
+            method="POST",
+        )
+        assert status == 202
+        assert json.loads(body)["queued"] == len(expected_paths)
+
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             with built_lock:
@@ -513,6 +536,7 @@ def test_v3_individual_snapshot_rebuild_uses_v3_extractor(tmp_path, monkeypatch)
     _run_pass1(context)
     session = load_review_session(context[3])
     item = session.items[0]
+    item.evidence_path.unlink()
     calls = []
 
     def fake_rebuild(active_session, observation_id):
@@ -556,6 +580,8 @@ def test_v3_bulk_build_retries_failed_snapshots_and_reuses_existing_files(tmp_pa
     _run_pass1(context)
     session = load_review_session(context[3])
     expected_paths = {item.evidence_path for item in session.items}
+    for path in expected_paths:
+        path.unlink()
     calls = []
     retry_enabled = {"value": False}
 
@@ -578,6 +604,23 @@ def test_v3_bulk_build_retries_failed_snapshots_and_reuses_existing_files(tmp_pa
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
+        status, body = _request(server, "/api/session", token="review-v3-build")
+        assert status == 200
+        initial_evidence = json.loads(body)["evidence_management"]
+        assert initial_evidence["pending"] == 0
+        assert initial_evidence["failed"] == 0
+        assert initial_evidence["ready"] == 0
+        assert calls == []
+
+        status, body = _request(
+            server,
+            "/api/evidence/build-all",
+            token="review-v3-build",
+            method="POST",
+        )
+        assert status == 202
+        assert json.loads(body)["queued"] == len(expected_paths)
+
         deadline = time.monotonic() + 5
         failed_count = 0
         while time.monotonic() < deadline:
