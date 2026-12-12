@@ -743,3 +743,50 @@ def test_v3_group_delete_preserves_snapshots_shared_outside_group(tmp_path, monk
         server.server_close()
         thread.join()
         server.evidence_manager.close()
+
+
+
+def test_v3_missing_evidence_stays_missing_across_refresh_and_decision_changes(tmp_path, monkeypatch):
+    import aeyes.analysis.review_server as server_module
+
+    context = _run_context(tmp_path, analyzer=_Analyzer())
+    _run_pass1(context)
+    session = load_review_session(context[3])
+    item = session.items[0]
+    item.evidence_path.unlink()
+    rebuild_calls = []
+
+    def unexpected_rebuild(*args, **kwargs):
+        rebuild_calls.append((args, kwargs))
+        raise AssertionError("implicit evidence reconstruction must not run")
+
+    monkeypatch.setattr(
+        server_module,
+        "rebuild_review_evidence_v3_batch",
+        unexpected_rebuild,
+    )
+    server = create_review_server(session, token="review-no-auto-build")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        for method, body in (
+            ("GET", None),
+            ("PUT", {"outcome": "keep"}),
+            ("DELETE", None),
+            ("GET", None),
+        ):
+            status, _ = _request(
+                server,
+                f"/api/decisions/{item.observation_id}" if method != "GET" else "/api/session",
+                token="review-no-auto-build",
+                method=method,
+                body=body,
+            )
+            assert status == 200
+            assert not item.evidence_path.exists()
+        assert rebuild_calls == []
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+        server.evidence_manager.close()
