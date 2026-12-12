@@ -128,6 +128,18 @@ Each category assessment has exactly three fields:
 
 The taxonomy's detailed content definitions and distinctions remain part of classification guidance, but there are no taxonomy subcategories. Numerical confidence is omitted because it would imply calibration that has not been demonstrated and add another failure point.
 
+### 4.3 Frame-local visual evidence
+
+A suspicious assessment requires a specific, identifiable visual feature in the current target frame that plausibly indicates the supported category. Uncertainty alone is not evidence. In particular:
+
+- The possibility that qualifying anatomy exists beneath clothing, underwear, or another covering is insufficient when no relevant feature is visible.
+- A person's clothing, state of undress, or exposed skin when no qualifying anatomy is visible does not by itself support suspicion.
+- Do not infer concealed genitalia merely because the relevant anatomy is outside the frame, covered by clothing, or obscured by an overlay. This rule applies regardless of the subject's gender.
+- A shadow, silhouette, reflection, body contour, texture, or obstruction is not sufficient by itself; suspicion must be grounded in a specific visible feature.
+- Context from another target frame may clarify an ambiguous feature already visible in the current frame, but must not supply an otherwise absent feature or be applied broadly or automatically across the sequence.
+
+If no specific positive visual indication can be identified in the current target frame, the category must be omitted. If no category is indicated, the frame's `category_assessments` array is empty.
+
 ## 5. Frame identity and coverage invariants
 
 For every model turn:
