@@ -3,6 +3,7 @@ from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
+import pytest
 
 from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
 from aeyes.analysis.ollama_pass1_v3 import Pass1V3AnalyzerResult
@@ -346,10 +347,6 @@ def test_evidence_persistence_failure_prevents_window_artifact_publication(tmp_p
         frame_loader=_frame_loader([]),
     )
 
-    import pytest
-
     with pytest.raises(OSError, match="disk full"):
         processor.process(plan, plan.windows[0])
-    assert not list((tmp_path / "run" / "windows").glob("*.json")) if (
-        tmp_path / "run" / "windows"
-    ).exists() else True
+    assert not list((tmp_path / "run").glob("window-*.json"))
