@@ -209,7 +209,6 @@ def load_review_session_v3(
             for frame in artifact.submitted_frames
             if frame.get("role") == "target" and isinstance(frame.get("frame_id"), str)
         }
-        evidence_key = hashlib.sha256(f"{window_index}".encode()).hexdigest()[:12]
         for frame in target_frames.values():
             analyzed_frames.append(
                 (
@@ -229,8 +228,6 @@ def load_review_session_v3(
                     f"for unknown target frame {frame_id!r}."
                 )
             timestamp = Decimal(str(frame_assessment["timestamp"]))
-            frame_key = f"{window_index}:{frame_id}"
-            frame_hash = hashlib.sha256(frame_key.encode("utf-8")).hexdigest()[:16]
             evidence_path = _safe_child(
                 root,
                 pass1_v3_evidence_relative_path(window_index, frame_id),
