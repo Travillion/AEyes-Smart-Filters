@@ -53,7 +53,7 @@ class _V3EvidenceManager:
         self._pending = {}
         self._building = set()
         self._failed = {}
-        self._worker_state = "starting"
+        self._worker_state = "idle"
         self._current_batch = None
         self._current_timestamp = None
         self._last_progress_at = time.monotonic()
@@ -77,14 +77,9 @@ class _V3EvidenceManager:
         )
 
     def update_session(self, session):
-        eligible_items = self._eligible_items(session)
+        """Refresh review data without implicitly rebuilding missing evidence."""
         with self._lock:
             self._session = session
-            self._enqueue(
-                eligible_items,
-                generation=self._generation,
-                retry_failed=False,
-            )
 
     def _enqueue(self, items, *, generation, retry_failed):
         queued = 0
@@ -176,16 +171,10 @@ class _V3EvidenceManager:
                     LOGGER.exception("Unable to delete group review evidence snapshot %s", path)
                     raise
 
-            eligible_items = self._eligible_items(session)
             with self._lock:
                 self._failed = {
                     path: error for path, error in self._failed.items() if path not in group_paths
                 }
-                self._enqueue(
-                    tuple(item for item in eligible_items if self._path(item) not in group_paths),
-                    generation=generation,
-                    retry_failed=False,
-                )
             return {
                 "deleted": deleted,
                 "deleted_observation_ids": deleted_ids,
@@ -239,17 +228,8 @@ class _V3EvidenceManager:
                 except OSError:
                     LOGGER.exception("Unable to delete review evidence snapshot %s", path)
                     raise
-            eligible_items = self._eligible_items(session)
-            eligible_paths = {self._path(item) for item in eligible_items}
             with self._lock:
-                self._failed = {
-                    path: error for path, error in self._failed.items() if path in eligible_paths
-                }
-                self._enqueue(
-                    eligible_items,
-                    generation=self._generation,
-                    retry_failed=False,
-                )
+                self._failed.clear()
             return {
                 "deleted": deleted,
                 "deleted_observation_ids": deleted_observation_ids,
