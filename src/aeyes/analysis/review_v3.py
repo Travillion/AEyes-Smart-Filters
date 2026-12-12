@@ -72,7 +72,6 @@ def _artifact_relative_path(window_record: Mapping[str, object]) -> str:
     return value
 
 
-
 def pass1_v3_evidence_relative_path(window_index: int, frame_id: str) -> str:
     """Return the stable review/evidence path for one assessed target frame."""
     evidence_key = hashlib.sha256(f"{window_index}".encode()).hexdigest()[:12]
@@ -128,6 +127,7 @@ def persist_pass1_v3_window_evidence(
             _write_evidence_image(target, frame.image)
         written.append(target)
     return tuple(written)
+
 
 def load_review_session_v3(
     run_directory: str | Path,
