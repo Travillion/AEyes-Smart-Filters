@@ -119,12 +119,16 @@ def load_directed_review_session(run_directory: str | Path) -> DirectedReviewSes
     raw_frames = manifest.get("frames")
     if not isinstance(run_id, str) or not run_id.strip():
         raise DirectedReviewError("Directed run manifest is missing run_id.")
-    if not isinstance(movie, Mapping) or not isinstance(movie.get("source_path"), str):
+    if (
+        not isinstance(movie, Mapping)
+        or not isinstance(movie.get("source_path"), str)
+        or not movie["source_path"].strip()
+    ):
         raise DirectedReviewError("Directed run manifest is missing movie identity.")
     if not isinstance(scene, Mapping) or not isinstance(analysis, Mapping):
         raise DirectedReviewError("Directed run manifest is missing scene or analysis metadata.")
-    if not isinstance(raw_frames, list):
-        raise DirectedReviewError("Directed run manifest frames must be a list.")
+    if not isinstance(raw_frames, list) or not raw_frames:
+        raise DirectedReviewError("Directed run manifest must contain a non-empty frames list.")
     experiment_root = root.parent.parent if root.parent.name == "runs" else root
 
     scene_id = scene.get("id")
@@ -166,6 +170,10 @@ def load_directed_review_session(run_directory: str | Path) -> DirectedReviewSes
         if not start <= requested < end:
             raise DirectedReviewError(
                 f"Frame {frame_id!r} requested timestamp is outside the strict scene range."
+            )
+        if not requested <= actual < end:
+            raise DirectedReviewError(
+                f"Frame {frame_id!r} decoded timestamp is outside its requested scene range."
             )
         if previous_timestamp is not None and requested <= previous_timestamp:
             raise DirectedReviewError("Frame records must be in strictly increasing timestamp order.")
