@@ -249,6 +249,26 @@ def evaluate_directed_run(
             "sample_interval_seconds": str(_sample_interval(session)),
             "false_positive_runs": sum(run["type"] == "false_positive" for run in error_runs),
             "false_negative_runs": sum(run["type"] == "false_negative" for run in error_runs),
+            "total_false_positive_duration_seconds": str(
+                sum(
+                    (
+                        Decimal(run["duration_seconds"])
+                        for run in error_runs
+                        if run["type"] == "false_positive"
+                    ),
+                    Decimal(0),
+                )
+            ),
+            "total_false_negative_duration_seconds": str(
+                sum(
+                    (
+                        Decimal(run["duration_seconds"])
+                        for run in error_runs
+                        if run["type"] == "false_negative"
+                    ),
+                    Decimal(0),
+                )
+            ),
             "longest_false_positive_run_frames": max(
                 (run["frame_count"] for run in error_runs if run["type"] == "false_positive"),
                 default=0,
