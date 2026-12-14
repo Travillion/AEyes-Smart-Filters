@@ -649,3 +649,139 @@ def test_resume_rejects_changed_model_or_batch_size(tmp_path, monkeypatch):
         assert "model, batch size" in str(exc)
     else:
         raise AssertionError("Expected resume with a different batch size to be rejected.")
+
+def test_resume_migrates_legacy_batch_records_and_retries_only_failed_batch(
+    tmp_path, monkeypatch
+):
+    import aeyes.analysis.directed_scene as module
+
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"test movie bytes")
+    spec_path = _scene_spec(tmp_path / "scene.json")
+    monkeypatch.setattr(
+        module,
+        "probe_media",
+        lambda _path: SimpleNamespace(primary_video=object(), duration=Decimal(10)),
+    )
+    monkeypatch.setattr(module, "iter_scheduled_frames", _fake_frames)
+    archive_manifest = prepare_directed_scene_archive(
+        media,
+        spec_path,
+        tmp_path / "experiment",
+        fps=4,
+        decoder="software",
+    )
+
+    initial_calls = 0
+
+    def _valid_response(payload):
+        prompt = payload["messages"][1]["content"]
+        frame_ids = re.findall(r"frame_id=(frame_\\d+)", prompt)
+        return {
+            "message": {
+                "content": json.dumps(
+                    {
+                        "frame_assessments": [
+                            {
+                                "frame_id": frame_id,
+                                "visible": False,
+                                "reason": "No qualifying wall picture is visible.",
+                            }
+                            for frame_id in frame_ids
+                        ]
+                    }
+                )
+            }
+        }
+
+    class InitiallyFailingAnalyzer:
+        def __init__(self, **_kwargs):
+            pass
+
+        def check_available(self):
+            return None
+
+        def _request_json(self, _method, _path, payload):
+            nonlocal initial_calls
+            initial_calls += 1
+            if initial_calls <= 2:
+                raise RuntimeError("simulated legacy batch failure")
+            return _valid_response(payload)
+
+    monkeypatch.setattr(module, "LocalOllamaAnalyzer", InitiallyFailingAnalyzer)
+    run_directory = archive_manifest.parent / "runs" / "qwen-legacy-resume"
+    manifest_path = run_directed_scene_assessment(
+        archive_manifest,
+        run_directory,
+        model="qwen-test",
+        batch_size=2,
+    )
+    original = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert [item["status"] for item in original["batch_results"]] == [
+        "failed",
+        "completed",
+    ]
+
+    # Convert the modern fixture to the exact legacy batch-record shape:
+    # frame membership remains on frame.batch_index, not batch_results.frame_ids.
+    for index, batch in enumerate(original["batch_results"]):
+        batch.pop("frame_ids")
+        batch.pop("attempts")
+        for key in (
+            "last_attempt_number",
+            "expected_assessment_count",
+            "actual_assessment_count",
+            "response_received",
+            "last_failure_kind",
+            "successful_attempt_number",
+            "error",
+        ):
+            batch.pop(key, None)
+        batch["artifact"] = f"responses/batch-{index + 1:04d}.json"
+    original.pop("sessions")
+    for response_path in (run_directory / "responses").glob(
+        "batch-*-attempt-*.json"
+    ):
+        response_path.unlink()
+    manifest_path.write_text(json.dumps(original), encoding="utf-8")
+
+    resume_calls = 0
+
+    class ResumeAnalyzer:
+        def __init__(self, **_kwargs):
+            pass
+
+        def check_available(self):
+            return None
+
+        def _request_json(self, _method, _path, payload):
+            nonlocal resume_calls
+            resume_calls += 1
+            return _valid_response(payload)
+
+    monkeypatch.setattr(module, "LocalOllamaAnalyzer", ResumeAnalyzer)
+    resumed_path = run_directed_scene_assessment(
+        archive_manifest,
+        run_directory,
+        model="qwen-test",
+        batch_size=2,
+        resume=True,
+    )
+    resumed = json.loads(resumed_path.read_text(encoding="utf-8"))
+
+    assert resume_calls == 1
+    assert resumed["status"] == "completed"
+    assert resumed["counts"] == {"flagged": 0, "cleared": 4, "unassessed": 0}
+    assert [item["frame_ids"] for item in resumed["batch_results"]] == [
+        ["frame_000001", "frame_000002"],
+        ["frame_000003", "frame_000004"],
+    ]
+    assert [item["status"] for item in resumed["batch_results"]] == [
+        "completed",
+        "completed",
+    ]
+    assert len(resumed["batch_results"][0]["attempts"]) == 1
+    assert resumed["batch_results"][0]["attempts"][0]["attempt_number"] == 1
+    assert resumed["batch_results"][1]["attempts"] == []
+    assert len(resumed["sessions"]) == 1
+    assert resumed["sessions"][0]["resumed"] is True
