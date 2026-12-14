@@ -707,6 +707,14 @@ def run_directed_scene_assessment(
             batch_result.setdefault("attempts", []).append(attempt_summary)
             batch_result["artifact"] = attempt_summary["artifact"]
             batch_result["last_attempt_number"] = attempt_number
+            batch_result["expected_assessment_count"] = response_record[
+                "expected_assessment_count"
+            ]
+            batch_result["actual_assessment_count"] = response_record[
+                "actual_assessment_count"
+            ]
+            batch_result["response_received"] = response_record["response_received"]
+            batch_result["last_failure_kind"] = failure_kind
             batch_result["status"] = "completed" if succeeded else "retrying"
             batch_result["error"] = None if succeeded else last_error
             if succeeded:
