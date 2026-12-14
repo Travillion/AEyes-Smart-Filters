@@ -324,15 +324,19 @@ def _parse_assessment(content: str, expected_frame_ids: list[str]) -> list[dict[
 def _batch_summary(batch_result: Mapping[str, Any]) -> dict[str, Any]:
     attempts = batch_result.get("attempts", [])
     first_success = any(
-        item.get("attempt_number") == 1 and item.get("status") == "completed"
+        item.get("session_number") == 1
+        and item.get("attempt_number") == 1
+        and item.get("status") == "completed"
         for item in attempts
     )
     automatic_retry_success = any(
-        item.get("attempt_number") == 2 and item.get("status") == "completed"
+        item.get("session_number") == 1
+        and item.get("attempt_number", 0) > 1
+        and item.get("status") == "completed"
         for item in attempts
     )
     resume_retry_success = any(
-        item.get("attempt_number", 0) >= 3 and item.get("status") == "completed"
+        item.get("session_number", 1) > 1 and item.get("status") == "completed"
         for item in attempts
     )
     return {
@@ -598,7 +602,19 @@ def run_directed_scene_assessment(
         # retry. A resumed invocation gives only unresolved batches a new pair
         # of attempts; completed batches are never resubmitted.
         for _session_attempt in range(2):
-            attempt_number = len(batch_result.get("attempts", [])) + 1
+            recorded_attempts = len(batch_result.get("attempts", []))
+            existing_attempt_files = responses_directory.glob(
+                f"batch-{batch_index + 1:04d}-attempt-*.json"
+            )
+            file_attempt_numbers = [
+                int(path.stem.rsplit("-attempt-", 1)[1])
+                for path in existing_attempt_files
+                if path.stem.rsplit("-attempt-", 1)[-1].isdigit()
+            ]
+            attempt_number = max(
+                recorded_attempts + 1,
+                max(file_attempt_numbers, default=0) + 1,
+            )
             response_record: dict[str, Any] = {
                 "batch_index": batch_index,
                 "attempt_number": attempt_number,
