@@ -46,6 +46,7 @@ class DirectedFrame:
 class DirectedReviewSession:
     run_directory: Path
     run_id: str
+    archive_id: str
     movie_path: str
     movie_fingerprint: str | None
     scene_id: str
@@ -113,12 +114,15 @@ def load_directed_review_session(run_directory: str | Path) -> DirectedReviewSes
     if manifest.get("schema_version") != DIRECTED_RUN_SCHEMA_VERSION:
         raise DirectedReviewError("Unsupported directed run manifest schema version.")
     run_id = manifest.get("run_id")
+    archive_id = manifest.get("archive_id")
     movie = manifest.get("movie")
     scene = manifest.get("scene")
     analysis = manifest.get("analysis")
     raw_frames = manifest.get("frames")
     if not isinstance(run_id, str) or not run_id.strip():
         raise DirectedReviewError("Directed run manifest is missing run_id.")
+    if not isinstance(archive_id, str) or not archive_id.strip():
+        raise DirectedReviewError("Directed run manifest is missing archive_id.")
     if (
         not isinstance(movie, Mapping)
         or not isinstance(movie.get("source_path"), str)
@@ -239,6 +243,7 @@ def load_directed_review_session(run_directory: str | Path) -> DirectedReviewSes
     return DirectedReviewSession(
         run_directory=root,
         run_id=run_id,
+        archive_id=archive_id,
         movie_path=movie["source_path"],
         movie_fingerprint=movie.get("fingerprint"),
         scene_id=scene_id,
@@ -274,6 +279,7 @@ def load_human_decisions(session: DirectedReviewSession) -> dict[str, HumanFrame
         raise DirectedReviewError("Unsupported directed review decisions schema version.")
     expected_identity = {
         "run_id": session.run_id,
+        "archive_id": session.archive_id,
         "movie_fingerprint": session.movie_fingerprint,
         "scene_id": session.scene_id,
         "scene_start_seconds": str(session.scene_start),
@@ -309,6 +315,7 @@ def _write_decisions(
     payload = {
         "schema_version": DIRECTED_REVIEW_SCHEMA_VERSION,
         "run_id": session.run_id,
+        "archive_id": session.archive_id,
         "movie_fingerprint": session.movie_fingerprint,
         "scene_id": session.scene_id,
         "scene_start_seconds": str(session.scene_start),
@@ -410,6 +417,7 @@ def export_human_reference(session: DirectedReviewSession) -> dict[str, Any]:
     frames = {frame.frame_key: frame for frame in session.frames}
     return {
         "schema_version": DIRECTED_REVIEW_SCHEMA_VERSION,
+        "archive_id": session.archive_id,
         "movie_fingerprint": session.movie_fingerprint,
         "scene_id": session.scene_id,
         "scene_start_seconds": str(session.scene_start),
