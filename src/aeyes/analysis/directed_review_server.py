@@ -142,9 +142,11 @@ function render(){
  }
 }
 async function refresh(){
+ const previousScroll=window.scrollY;
  data=await api('/api/session');
  $('run').textContent=data.movie_path+' · '+data.scene_title+' · '+time(data.scene_start)+'–'+time(data.scene_end)+' · '+data.model_id+' · '+data.sampling_rate+' · batch '+data.batch_size;
  render();
+ window.scrollTo(0,previousScroll);
 }
 async function frameDecision(key,action){
  try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});await refresh()}
@@ -167,7 +169,8 @@ $('exportReference').onclick=async()=>{
   const reference=await api('/api/reference');
   const blob=new Blob([JSON.stringify(reference,null,2)],{type:'application/json'});
   const url=URL.createObjectURL(blob);const anchor=document.createElement('a');
-  anchor.href=url;anchor.download='human-reference.json';anchor.click();URL.revokeObjectURL(url);
+  anchor.href=url;anchor.download='human-reference.json';document.body.append(anchor);anchor.click();anchor.remove();
+  window.setTimeout(()=>URL.revokeObjectURL(url),1000);
  }catch(e){alert('Could not export ground truth: '+e.message)}
 };
 refresh().catch(e=>{$('groups').innerHTML='<div class="empty">Unable to load review session: '+esc(e.message)+'</div>'});
@@ -185,11 +188,11 @@ def create_directed_review_server(session, *, token=None):
         def log_message(self, fmt, *args):
             LOGGER.info("directed review server: " + fmt, *args)
 
-        def send_bytes(self, status, body, content_type):
+        def send_bytes(self, status, body, content_type, cache_control="no-store"):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache_control)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header(
@@ -314,7 +317,12 @@ def create_directed_review_server(session, *, token=None):
                     self.send_json(415, {"error": "Unsupported frame image type."})
                     return
                 try:
-                    self.send_bytes(200, frame.image_path.read_bytes(), kind)
+                    self.send_bytes(
+                        200,
+                        frame.image_path.read_bytes(),
+                        kind,
+                        cache_control="private, max-age=3600",
+                    )
                 except OSError:
                     self.send_json(404, {"error": "Frame image is unavailable."})
                 return
