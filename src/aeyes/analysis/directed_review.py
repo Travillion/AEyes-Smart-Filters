@@ -331,8 +331,11 @@ def save_human_classification(
 ) -> HumanFrameDecision:
     if not isinstance(classification, str) or classification not in HUMAN_CLASSIFICATIONS:
         raise DirectedReviewError("Human classification must be 'flagged' or 'cleared'.")
-    if frame_key not in {frame.frame_key for frame in session.frames}:
+    frames_by_key = {frame.frame_key: frame for frame in session.frames}
+    if frame_key not in frames_by_key:
         raise DirectedReviewError(f"Unknown directed frame key: {frame_key!r}.")
+    if frames_by_key[frame_key].model_classification == "unassessed":
+        raise DirectedReviewError("Unassessed frames cannot receive human classifications.")
     with _DECISIONS_LOCK:
         decisions = load_human_decisions(session)
         decision = HumanFrameDecision(frame_key, classification, _now())
@@ -421,9 +424,11 @@ def save_human_classifications(
     classifications: Mapping[str, str],
 ) -> dict[str, HumanFrameDecision]:
     """Persist multiple human labels with one atomic write."""
-    known_keys = {frame.frame_key for frame in session.frames}
-    if not classifications or not set(classifications) <= known_keys:
+    frames_by_key = {frame.frame_key: frame for frame in session.frames}
+    if not classifications or not set(classifications) <= set(frames_by_key):
         raise DirectedReviewError("Bulk human decisions contain unknown or missing frame keys.")
+    if any(frames_by_key[key].model_classification == "unassessed" for key in classifications):
+        raise DirectedReviewError("Unassessed frames cannot receive human classifications.")
     if any(
         not isinstance(value, str) or value not in HUMAN_CLASSIFICATIONS
         for value in classifications.values()
