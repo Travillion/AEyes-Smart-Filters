@@ -15,7 +15,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--archive-manifest", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path, help="Run directory under <experiment>/runs/.")
     parser.add_argument("--model", default=DEFAULT_MODEL)
-    parser.add_argument("--batch-size", type=int, required=True, choices=(4, 8, 16))
+    parser.add_argument("--batch-size", type=int, required=True, choices=(4, 8, 12, 16))
     parser.add_argument("--ollama-url", default=DEFAULT_OLLAMA_URL)
     parser.add_argument("--timeout", type=float, default=900)
     return parser
