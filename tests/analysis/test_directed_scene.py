@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 from decimal import Decimal
@@ -91,7 +92,107 @@ def test_prepare_archive_decodes_only_explicit_schedule_and_persists_canonical_j
     ]
     assert all((tmp_path / "experiment" / frame["image_path"]).is_file() for frame in manifest["frames"])
     assert all(frame["width"] == 1280 and frame["height"] == 720 for frame in manifest["frames"])
+    assert all(
+        frame["image_sha256"]
+        == hashlib.sha256((tmp_path / "experiment" / frame["image_path"]).read_bytes()).hexdigest()
+        for frame in manifest["frames"]
+    )
 
+
+
+def test_archive_hash_mismatch_is_rejected_before_model_request(tmp_path, monkeypatch):
+    import aeyes.analysis.directed_scene as module
+
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"test movie bytes")
+    spec_path = _scene_spec(tmp_path / "scene.json")
+    monkeypatch.setattr(
+        module,
+        "probe_media",
+        lambda _path: SimpleNamespace(primary_video=object(), duration=Decimal(10)),
+    )
+    monkeypatch.setattr(module, "iter_scheduled_frames", _fake_frames)
+    archive_manifest = prepare_directed_scene_archive(
+        media, spec_path, tmp_path / "experiment", fps=4, decoder="software"
+    )
+    manifest = json.loads(archive_manifest.read_text(encoding="utf-8"))
+    image_path = archive_manifest.parent / manifest["frames"][0]["image_path"]
+    image_path.write_bytes(image_path.read_bytes() + b"tampered")
+
+    class AnalyzerMustNotRun:
+        def __init__(self, **_kwargs):
+            raise AssertionError("Model client must not be created for a corrupt archive.")
+
+    monkeypatch.setattr(module, "LocalOllamaAnalyzer", AnalyzerMustNotRun)
+    try:
+        run_directed_scene_assessment(
+            archive_manifest,
+            archive_manifest.parent / "runs" / "qwen-batch2",
+            model="qwen-test",
+            batch_size=2,
+        )
+    except module.DirectedSceneError as exc:
+        assert "integrity check failed" in str(exc)
+    else:
+        raise AssertionError("Expected modified archived JPEG to be rejected.")
+
+
+def test_legacy_archive_without_image_hashes_remains_usable(tmp_path, monkeypatch):
+    import aeyes.analysis.directed_scene as module
+
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"test movie bytes")
+    spec_path = _scene_spec(tmp_path / "scene.json")
+    monkeypatch.setattr(
+        module,
+        "probe_media",
+        lambda _path: SimpleNamespace(primary_video=object(), duration=Decimal(10)),
+    )
+    monkeypatch.setattr(module, "iter_scheduled_frames", _fake_frames)
+    archive_manifest = prepare_directed_scene_archive(
+        media, spec_path, tmp_path / "experiment", fps=4, decoder="software"
+    )
+    manifest = json.loads(archive_manifest.read_text(encoding="utf-8"))
+    for frame in manifest["frames"]:
+        frame.pop("image_sha256", None)
+    archive_manifest.write_text(json.dumps(manifest), encoding="utf-8")
+
+    class SuccessfulAnalyzer:
+        def __init__(self, **_kwargs):
+            pass
+
+        def check_available(self):
+            return None
+
+        def _request_json(self, _method, _path, payload):
+            frame_ids = re.findall(
+                r"frame_id=(frame_\\d+)", payload["messages"][1]["content"]
+            )
+            return {
+                "message": {
+                    "content": json.dumps(
+                        {
+                            "frame_assessments": [
+                                {
+                                    "frame_id": frame_id,
+                                    "visible": False,
+                                    "reason": "No qualifying target is visible.",
+                                }
+                                for frame_id in frame_ids
+                            ]
+                        }
+                    )
+                }
+            }
+
+    monkeypatch.setattr(module, "LocalOllamaAnalyzer", SuccessfulAnalyzer)
+    run_directory = archive_manifest.parent / "runs" / "legacy-batch2"
+    run_manifest = run_directed_scene_assessment(
+        archive_manifest, run_directory, model="qwen-test", batch_size=2
+    )
+    result = json.loads(run_manifest.read_text(encoding="utf-8"))
+    assert result["status"] == "completed"
+    assert result["counts"]["cleared"] == 4
 
 def test_assessment_reuses_archive_and_records_every_frame_classification(tmp_path, monkeypatch):
     import aeyes.analysis.directed_scene as module
