@@ -272,8 +272,16 @@ def load_human_decisions(session: DirectedReviewSession) -> dict[str, HumanFrame
         raise DirectedReviewError("Human review decisions root must be an object.")
     if payload.get("schema_version") != DIRECTED_REVIEW_SCHEMA_VERSION:
         raise DirectedReviewError("Unsupported directed review decisions schema version.")
-    if payload.get("run_id") != session.run_id:
-        raise DirectedReviewError("Human review decisions belong to a different run.")
+    expected_identity = {
+        "run_id": session.run_id,
+        "movie_fingerprint": session.movie_fingerprint,
+        "scene_id": session.scene_id,
+        "scene_start_seconds": str(session.scene_start),
+        "scene_end_seconds": str(session.scene_end),
+        "sampling_rate": session.sampling_rate,
+    }
+    if any(payload.get(field) != value for field, value in expected_identity.items()):
+        raise DirectedReviewError("Human review decisions belong to a different run or scene.")
     raw_decisions = payload.get("decisions")
     if not isinstance(raw_decisions, Mapping):
         raise DirectedReviewError("Human review decisions must contain a decisions object.")
@@ -303,6 +311,9 @@ def _write_decisions(
         "run_id": session.run_id,
         "movie_fingerprint": session.movie_fingerprint,
         "scene_id": session.scene_id,
+        "scene_start_seconds": str(session.scene_start),
+        "scene_end_seconds": str(session.scene_end),
+        "sampling_rate": session.sampling_rate,
         "updated_at": _now(),
         "decisions": {
             key: {"classification": value.classification, "updated_at": value.updated_at}
