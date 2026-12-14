@@ -489,6 +489,11 @@ def test_resume_retries_only_unresolved_batches_and_preserves_attempt_history(tm
         fps=4,
         decoder="software",
     )
+    # Simulate the original pre-hash archive format; resume must remain compatible.
+    legacy_manifest = json.loads(archive_manifest.read_text(encoding="utf-8"))
+    for frame in legacy_manifest["frames"]:
+        frame.pop("image_sha256", None)
+    archive_manifest.write_text(json.dumps(legacy_manifest), encoding="utf-8")
     calls = {"initial": 0, "resume": 0}
 
     class InitiallyFailingAnalyzer:
