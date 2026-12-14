@@ -117,6 +117,27 @@ def _movie_fingerprint(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _verify_archive_image_hash(frame: Mapping[str, Any], image_path: Path) -> None:
+    """Verify an archived image when its manifest includes a hash.
+
+    Archives created before per-image hashes were introduced remain supported:
+    a missing hash is treated as legacy metadata, not as an integrity failure.
+    """
+    expected_hash = frame.get("image_sha256")
+    if expected_hash is None:
+        return
+    if not isinstance(expected_hash, str) or len(expected_hash) != 64:
+        raise DirectedSceneError(
+            f"Frame {frame.get('frame_id', '<unknown>')} has an invalid image_sha256."
+        )
+    actual_hash = hashlib.sha256(image_path.read_bytes()).hexdigest()
+    if actual_hash != expected_hash.lower():
+        raise DirectedSceneError(
+            f"Archived image integrity check failed for {frame.get('frame_id', '<unknown>')}: "
+            "the JPEG bytes do not match archive-manifest.json."
+        )
+
+
 def prepare_directed_scene_archive(
     media_path: str | Path,
     scene_spec_path: str | Path,
@@ -213,6 +234,7 @@ def prepare_directed_scene_archive(
                     "time_base_numerator": time_base_numerator,
                     "time_base_denominator": time_base_denominator,
                     "image_path": f"frame-archive/{image_name}",
+                    "image_sha256": hashlib.sha256(image_path.read_bytes()).hexdigest(),
                     "width": image.width,
                     "height": image.height,
                 }
@@ -443,6 +465,7 @@ def run_directed_scene_assessment(
             ) from None
         if not image_path.is_file():
             raise FileNotFoundError(f"Canonical frame image not found: {image_path}")
+        _verify_archive_image_hash(raw, image_path)
         expected_frames.append(raw)
 
     expected_batches = [
@@ -486,6 +509,7 @@ def run_directed_scene_assessment(
             "time_base_numerator",
             "time_base_denominator",
             "image_path",
+            "image_sha256",
             "width",
             "height",
         )
