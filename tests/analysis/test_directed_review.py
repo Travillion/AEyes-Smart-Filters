@@ -202,6 +202,16 @@ def test_group_review_preserves_individual_decisions_and_individual_reject_overr
 
         status, body = _request(
             server,
+            f"/api/decisions/{raw_frames[0]['frame_key']}",
+            token="test-secret",
+            method="PUT",
+            body={"action": "confirm"},
+        )
+        assert status == 200
+        assert load_human_decisions(session)[raw_frames[0]["frame_key"]].classification == "flagged"
+
+        status, body = _request(
+            server,
             f"/api/decisions/{raw_frames[3]['frame_key']}",
             token="test-secret",
             method="PUT",
@@ -250,3 +260,16 @@ def test_directed_metrics_compare_every_model_frame_to_human_reference(tmp_path)
     assert result["metrics"]["false_negative_rate"] == 0.5
     assert result["temporal"]["false_positive_runs"] == 1
     assert result["temporal"]["false_negative_runs"] == 1
+
+
+def test_directed_review_page_has_only_flagged_and_cleared_filters():
+    from aeyes.analysis.directed_review_server import _page
+
+    page = _page("test-secret").decode("utf-8")
+
+    assert "All flagged" in page
+    assert "All cleared" in page
+    assert "Confirm remaining" in page
+    assert "Reject remaining" in page
+    assert "Export ground truth" in page
+    assert "event grouping" not in page.lower()
