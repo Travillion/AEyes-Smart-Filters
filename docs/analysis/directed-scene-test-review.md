@@ -158,7 +158,7 @@ Run each model/batch configuration against the same archive. Example:
 python tools/run_directed_scene_assessment.py --archive-manifest "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\archive-manifest.json" --output "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch4" --model "qwen3-vl:8b-instruct" --batch-size 4
 \`\`\`
 
-Repeat with batch sizes 8 and 16 and model gemma4:12b, changing only the output directory, model, and batch size. Each assessment request contains the complete scene specification and its own timestamped image batch. No previous request's model response is included in a later request.
+Repeat with batch sizes 8 and 16 and model gemma4:12b, changing only the output directory, model, and batch size. Each assessment request contains the complete scene specification and its own timestamped image batch. No previous request's model response is included in a later request. Batch size 12 is also supported for an optional follow-up experiment if the batch-16 response failures warrant testing an intermediate batch size; it is not part of the initial six-run matrix.
 
 Open the first run for human review:
 
@@ -178,4 +178,4 @@ The comparison reports confusion-matrix counts, accuracy, precision, recall, spe
 
 ## Experimental limitations
 
-The archive preparation and assessment commands are new experimental tooling. They do not change Pass 1. The initial implementation uses the existing scheduled decoder and local Ollama HTTP client. The assessment runner records a failed request batch as unassessed and continues with later batches; it does not silently retry or treat failure as a cleared result. A run can therefore complete with unassessed frames, but the human reference cannot be exported until every frame has been reviewed. The review interface intentionally does not offer an unassessed filter in this first rollout.
+The archive preparation and assessment commands are new experimental tooling. They do not change Pass 1. The initial implementation uses the existing scheduled decoder and local Ollama HTTP client. The assessment runner records a failed request batch as unassessed and continues with later batches; it does not silently retry or treat failure as a cleared result. Each batch artifact preserves the raw model response before validation, Ollama response metadata, expected and actual assessment counts, and any validation or request error. The run manifest also summarizes response receipt, assessment counts, and failure text for each batch. A run can therefore complete with unassessed frames, but the human reference cannot be exported until every frame has been reviewed. The review interface intentionally does not offer an unassessed filter in this first rollout.
