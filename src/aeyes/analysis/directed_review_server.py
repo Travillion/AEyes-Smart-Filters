@@ -124,10 +124,10 @@ function render(){
    }
    const actions=document.createElement('div');actions.className='actions';
    const confirmFrame=document.createElement('button');confirmFrame.className='confirm';
-   confirmFrame.textContent='Confirm';confirmFrame.disabled=Boolean(frame.human_classification);
+   confirmFrame.textContent='Confirm';
    confirmFrame.onclick=()=>frameDecision(frame.frame_key,'confirm');
    const rejectFrame=document.createElement('button');rejectFrame.className='reject';
-   rejectFrame.textContent='Reject';rejectFrame.disabled=Boolean(frame.human_classification);
+   rejectFrame.textContent='Reject';
    rejectFrame.onclick=()=>frameDecision(frame.frame_key,'reject');
    actions.append(confirmFrame,rejectFrame);
    if(frame.human_classification){
