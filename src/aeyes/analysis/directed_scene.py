@@ -461,10 +461,14 @@ def run_directed_scene_assessment(
         )
         _atomic_json(manifest_path, manifest)
 
-    manifest["status"] = "completed"
     manifest["counts"] = {
         classification: sum(frame["model_classification"] == classification for frame in frames)
         for classification in ("flagged", "cleared", "unassessed")
     }
+    manifest["status"] = (
+        "completed_with_unassessed"
+        if manifest["counts"]["unassessed"]
+        else "completed"
+    )
     _atomic_json(manifest_path, manifest)
     return manifest_path
