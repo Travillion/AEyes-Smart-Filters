@@ -25,8 +25,6 @@ dev = [
 aeyes = "aeyes.main:main"
 aeyes-review = "aeyes.analysis.review_server:main"
 aeyes-directed-review = "aeyes.analysis.directed_review_server:main"
-aeyes-directed-archive = "tools.prepare_directed_scene_archive:main"
-aeyes-directed-run = "tools.run_directed_scene_assessment:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
