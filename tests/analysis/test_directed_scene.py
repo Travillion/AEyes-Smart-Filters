@@ -208,7 +208,7 @@ def test_model_response_contract_rejects_missing_or_reordered_frames():
         raise AssertionError("Expected reordered frame assessments to be rejected.")
 
 
-def test_failed_model_batch_remains_unassessed_instead_of_becoming_cleared(tmp_path, monkeypatch):
+def test_failed_model_batch_is_retried_with_same_model_before_completion(tmp_path, monkeypatch):
     import aeyes.analysis.directed_scene as module
 
     media = tmp_path / "movie.mkv"
