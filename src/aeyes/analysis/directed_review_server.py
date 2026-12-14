@@ -190,7 +190,7 @@ async function clearDecision(key){
  catch(e){alert('Could not clear human decision: '+e.message)}
 }
 async function groupDecision(groupId,action){
- const label=action==='confirm'?'confirm':'reject';
+ const label=action==='confirm'?'confirm':action==='reject'?'reject':action==='mark_flagged'?'mark flagged':'mark cleared';
  if(!window.confirm(label.toUpperCase()+' all remaining frames in this group? Existing human decisions will be preserved.'))return;
  try{await api('/api/group-decisions',{method:'POST',body:JSON.stringify({group_id:groupId,action})});await refresh()}
  catch(e){alert('Could not save group decision: '+e.message)}
