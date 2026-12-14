@@ -260,17 +260,22 @@ def test_failed_model_batch_remains_unassessed_instead_of_becoming_cleared(tmp_p
     )
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
-    assert manifest["status"] == "completed_with_unassessed"
-    assert manifest["counts"] == {"flagged": 0, "cleared": 2, "unassessed": 2}
-    assert manifest["batch_results"][0]["status"] == "failed"
-    assert manifest["batch_results"][0]["expected_assessment_count"] == 2
-    assert manifest["batch_results"][0]["actual_assessment_count"] is None
-    assert manifest["batch_results"][0]["response_received"] is False
+    assert manifest["status"] == "completed"
+    assert manifest["counts"] == {"flagged": 0, "cleared": 4, "unassessed": 0}
+    first_batch = manifest["batch_results"][0]
+    assert first_batch["status"] == "completed"
+    assert len(first_batch["attempts"]) == 2
+    assert first_batch["attempts"][0]["status"] == "failed"
+    assert first_batch["attempts"][0]["failure_kind"] == "request"
+    assert first_batch["attempts"][1]["status"] == "completed"
+    assert first_batch["successful_attempt_number"] == 2
     assert manifest["batch_results"][1]["status"] == "completed"
+    assert manifest["reliability"]["automatic_retry_success_count"] == 1
+    assert manifest["reliability"]["response_failure_count"] == 1
     session = load_directed_review_session(run_directory)
     assert [frame.model_classification for frame in session.frames] == [
-        "unassessed",
-        "unassessed",
+        "cleared",
+        "cleared",
         "cleared",
         "cleared",
     ]
@@ -340,6 +345,8 @@ def test_malformed_response_preserves_raw_content_and_assessment_counts(tmp_path
     assert batch_result["expected_assessment_count"] == 2
     assert batch_result["actual_assessment_count"] == 1
     assert batch_result["response_received"] is True
+    assert len(batch_result["attempts"]) == 2
+    assert all(attempt["status"] == "failed" for attempt in batch_result["attempts"])
     assert "contains 1 frame assessments; expected 2" in batch_result["error"]
     assert response_record["raw_response_content"] == raw_content
     assert response_record["ollama_metadata"] == {
@@ -349,3 +356,166 @@ def test_malformed_response_preserves_raw_content_and_assessment_counts(tmp_path
     }
     assert response_record["expected_assessment_count"] == 2
     assert response_record["actual_assessment_count"] == 1
+
+
+def test_resume_retries_only_unresolved_batches_and_preserves_attempt_history(tmp_path, monkeypatch):
+    import aeyes.analysis.directed_scene as module
+
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"test movie bytes")
+    spec_path = _scene_spec(tmp_path / "scene.json")
+    monkeypatch.setattr(
+        module,
+        "probe_media",
+        lambda _path: SimpleNamespace(primary_video=object(), duration=Decimal(10)),
+    )
+    monkeypatch.setattr(module, "iter_scheduled_frames", _fake_frames)
+    archive_manifest = prepare_directed_scene_archive(
+        media,
+        spec_path,
+        tmp_path / "experiment",
+        fps=4,
+        decoder="software",
+    )
+    calls = {"initial": 0, "resume": 0}
+
+    class InitiallyFailingAnalyzer:
+        def __init__(self, **_kwargs):
+            pass
+
+        def check_available(self):
+            return None
+
+        def _request_json(self, _method, _path, _payload):
+            calls["initial"] += 1
+            if calls["initial"] <= 2:
+                raise RuntimeError("simulated persistent first-batch failure")
+            return _valid_response(_payload)
+
+    def _valid_response(payload):
+        prompt = payload["messages"][1]["content"]
+        frame_ids = re.findall(r"frame_id=(frame_\d+)", prompt)
+        assessments = [
+            {
+                "frame_id": frame_id,
+                "visible": False,
+                "reason": "No qualifying wall picture is visible.",
+            }
+            for frame_id in frame_ids
+        ]
+        return {"message": {"content": json.dumps({"frame_assessments": assessments})}}
+
+    monkeypatch.setattr(module, "LocalOllamaAnalyzer", InitiallyFailingAnalyzer)
+    run_directory = tmp_path / "experiment" / "runs" / "qwen-resume"
+    first_manifest_path = run_directed_scene_assessment(
+        archive_manifest,
+        run_directory,
+        model="qwen-test",
+        batch_size=2,
+    )
+    first_manifest = json.loads(first_manifest_path.read_text(encoding="utf-8"))
+    assert first_manifest["status"] == "completed_with_unassessed"
+    assert first_manifest["batch_results"][0]["status"] == "failed"
+    assert first_manifest["batch_results"][1]["status"] == "completed"
+    assert len(first_manifest["batch_results"][0]["attempts"]) == 2
+
+    class ResumeAnalyzer:
+        def __init__(self, **_kwargs):
+            pass
+
+        def check_available(self):
+            return None
+
+        def _request_json(self, _method, _path, payload):
+            calls["resume"] += 1
+            return _valid_response(payload)
+
+    monkeypatch.setattr(module, "LocalOllamaAnalyzer", ResumeAnalyzer)
+    resumed_manifest_path = run_directed_scene_assessment(
+        archive_manifest,
+        run_directory,
+        model="qwen-test",
+        batch_size=2,
+        resume=True,
+    )
+    resumed = json.loads(resumed_manifest_path.read_text(encoding="utf-8"))
+
+    assert calls["resume"] == 1
+    assert resumed["status"] == "completed"
+    assert resumed["counts"] == {"flagged": 0, "cleared": 4, "unassessed": 0}
+    assert len(resumed["batch_results"][0]["attempts"]) == 3
+    assert resumed["batch_results"][0]["attempts"][2]["session_number"] == 2
+    assert len(resumed["batch_results"][1]["attempts"]) == 1
+    assert resumed["batch_results"][0]["successful_attempt_number"] == 3
+    assert resumed["reliability"]["resume_retry_success_count"] == 1
+    assert len(resumed["sessions"]) == 2
+    assert resumed["sessions"][1]["resumed"] is True
+
+
+def test_resume_rejects_changed_model_or_batch_size(tmp_path, monkeypatch):
+    import aeyes.analysis.directed_scene as module
+
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"test movie bytes")
+    spec_path = _scene_spec(tmp_path / "scene.json")
+    monkeypatch.setattr(
+        module,
+        "probe_media",
+        lambda _path: SimpleNamespace(primary_video=object(), duration=Decimal(10)),
+    )
+    monkeypatch.setattr(module, "iter_scheduled_frames", _fake_frames)
+    archive_manifest = prepare_directed_scene_archive(
+        media,
+        spec_path,
+        tmp_path / "experiment",
+        fps=4,
+        decoder="software",
+    )
+
+    class SuccessfulAnalyzer:
+        def __init__(self, **_kwargs):
+            pass
+
+        def check_available(self):
+            return None
+
+        def _request_json(self, _method, _path, payload):
+            prompt = payload["messages"][1]["content"]
+            frame_ids = re.findall(r"frame_id=(frame_\d+)", prompt)
+            return {
+                "message": {
+                    "content": json.dumps(
+                        {
+                            "frame_assessments": [
+                                {
+                                    "frame_id": frame_id,
+                                    "visible": False,
+                                    "reason": "No qualifying wall picture is visible.",
+                                }
+                                for frame_id in frame_ids
+                            ]
+                        }
+                    )
+                }
+            }
+
+    monkeypatch.setattr(module, "LocalOllamaAnalyzer", SuccessfulAnalyzer)
+    run_directory = tmp_path / "experiment" / "runs" / "qwen-immutable"
+    run_directed_scene_assessment(
+        archive_manifest,
+        run_directory,
+        model="qwen-test",
+        batch_size=2,
+    )
+    try:
+        run_directed_scene_assessment(
+            archive_manifest,
+            run_directory,
+            model="other-model",
+            batch_size=2,
+            resume=True,
+        )
+    except module.DirectedSceneError as exc:
+        assert "model, batch size" in str(exc)
+    else:
+        raise AssertionError("Expected resume with a different model to be rejected.")
