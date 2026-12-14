@@ -162,48 +162,53 @@ def prepare_directed_scene_archive(
     temporary_archive = Path(tempfile.mkdtemp(prefix=".frame-archive-", dir=experiment))
     schedule = UniformFpsPolicy(fps).build_schedule(TimeRange(start, end))
     if not schedule.targets:
+        shutil.rmtree(temporary_archive, ignore_errors=True)
         raise DirectedSceneError("Scene range produced no sampling timestamps.")
     frames = []
     try:
-        selected_frames = iter_scheduled_frames(media, schedule, decoder)
-        for frame in selected_frames:
-        frame_id = f"frame_{frame.index + 1:06d}"
-        image_name = f"{frame_id}.jpg"
-        image_path = temporary_archive / image_name
-        image = Image.fromarray(frame.image).convert("RGB")
-        image.thumbnail((image_max_side, image_max_side), Image.Resampling.LANCZOS)
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{frame_id}.", suffix=".jpg", dir=temporary_archive
-        )
-        os.close(descriptor)
-        try:
-            image.save(temporary_name, format="JPEG", quality=jpeg_quality, optimize=False)
-            os.replace(temporary_name, image_path)
-        finally:
-            if os.path.exists(temporary_name):
-                os.unlink(temporary_name)
-        requested = frame.requested_timestamp
-        time_base_numerator = frame.time_base.numerator
-        time_base_denominator = frame.time_base.denominator
-        frames.append(
-            {
-                "frame_id": frame_id,
-                "frame_key": frame_key_for(
-                    requested,
-                    frame.pts,
-                    time_base_numerator,
-                    time_base_denominator,
-                ),
-                "requested_timestamp": str(requested),
-                "actual_timestamp": str(frame.timestamp),
-                "pts": frame.pts,
-                "time_base_numerator": time_base_numerator,
-                "time_base_denominator": time_base_denominator,
-                "image_path": f"frame-archive/{image_name}",
-                "width": image.width,
-                "height": image.height,
-            }
-        )
+        for frame in iter_scheduled_frames(media, schedule, decoder):
+            frame_id = f"frame_{frame.index + 1:06d}"
+            image_name = f"{frame_id}.jpg"
+            image_path = temporary_archive / image_name
+            image = Image.fromarray(frame.image).convert("RGB")
+            image.thumbnail((image_max_side, image_max_side), Image.Resampling.LANCZOS)
+            descriptor, temporary_name = tempfile.mkstemp(
+                prefix=f".{frame_id}.", suffix=".jpg", dir=temporary_archive
+            )
+            os.close(descriptor)
+            try:
+                image.save(
+                    temporary_name,
+                    format="JPEG",
+                    quality=jpeg_quality,
+                    optimize=False,
+                )
+                os.replace(temporary_name, image_path)
+            finally:
+                if os.path.exists(temporary_name):
+                    os.unlink(temporary_name)
+            requested = frame.requested_timestamp
+            time_base_numerator = frame.time_base.numerator
+            time_base_denominator = frame.time_base.denominator
+            frames.append(
+                {
+                    "frame_id": frame_id,
+                    "frame_key": frame_key_for(
+                        requested,
+                        frame.pts,
+                        time_base_numerator,
+                        time_base_denominator,
+                    ),
+                    "requested_timestamp": str(requested),
+                    "actual_timestamp": str(frame.timestamp),
+                    "pts": frame.pts,
+                    "time_base_numerator": time_base_numerator,
+                    "time_base_denominator": time_base_denominator,
+                    "image_path": f"frame-archive/{image_name}",
+                    "width": image.width,
+                    "height": image.height,
+                }
+            )
 
         if len(frames) != len(schedule.targets):
             raise DirectedSceneError(
