@@ -50,6 +50,11 @@ button:disabled{opacity:.45;cursor:not-allowed}
 button.confirm{background:#244d39;border-color:#397b5b}
 button.reject{background:#572d30;border-color:#a84e4e}
 button.clear{background:transparent}
+dialog#imageDialog{width:min(96vw,1500px);max-width:1500px;max-height:94vh;padding:14px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px}
+dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}
+#largeImage{display:block;max-width:100%;max-height:76vh;margin:auto;object-fit:contain}
+.dialogbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}
+#largeCaption{color:var(--muted);flex:1;min-width:220px}
 .summary{margin-left:auto;color:var(--muted);font-size:13px}
 .group{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin:14px 0;padding:14px}
 .grouphead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
@@ -76,10 +81,20 @@ button.clear{background:transparent}
 <main><div class="toolbar"><div class="tabs">
 <button class="tab active" id="flaggedTab" data-filter="flagged">All flagged</button>
 <button class="tab" id="clearedTab" data-filter="cleared">All cleared</button>
+<button class="tab" id="unassessedTab" data-filter="unassessed">Unassessed</button>
 </div><button id="exportReference" disabled>Export ground truth</button><span class="summary" id="summary">Loading classifications…</span></div>
 <div id="groups"></div></main>
+<dialog id="imageDialog">
+ <img id="largeImage" alt="Enlarged review frame">
+ <div class="dialogbar">
+  <button id="previousImage">← Previous</button>
+  <span id="largeCaption"></span>
+  <button id="nextImage">Next →</button>
+  <button id="closeImage">Close</button>
+ </div>
+</dialog>
 <script>
-const TOKEN=__TOKEN__;let data=null,filter='flagged';
+const TOKEN=__TOKEN__;let data=null,filter='flagged',imageIndex=0;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function time(s){let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(n/3600),m=Math.floor(n%3600/60),v=(n%60).toFixed(3);return [h,m,v].map((x,i)=>String(x).padStart(i===2?6:2,'0')).join(':')}
@@ -101,19 +116,29 @@ function render(){
   meta.textContent=group.frame_count+' frames · '+group.reviewed_count+' reviewed';
   const controls=document.createElement('div');controls.className='groupactions';
   const confirmButton=document.createElement('button');confirmButton.className='confirm';
-  confirmButton.textContent='Confirm remaining';
-  confirmButton.disabled=group.reviewed_count===group.frame_count;
-  confirmButton.onclick=()=>groupDecision(group.id,'confirm');
   const rejectButton=document.createElement('button');rejectButton.className='reject';
-  rejectButton.textContent='Reject remaining';
+  if(filter==='unassessed'){
+   confirmButton.textContent='Mark remaining flagged';
+   rejectButton.textContent='Mark remaining cleared';
+   confirmButton.onclick=()=>groupDecision(group.id,'mark_flagged');
+   rejectButton.onclick=()=>groupDecision(group.id,'mark_cleared');
+  }else{
+   confirmButton.textContent='Confirm remaining';
+   rejectButton.textContent='Reject remaining';
+   confirmButton.onclick=()=>groupDecision(group.id,'confirm');
+   rejectButton.onclick=()=>groupDecision(group.id,'reject');
+  }
+  confirmButton.disabled=group.reviewed_count===group.frame_count;
   rejectButton.disabled=group.reviewed_count===group.frame_count;
-  rejectButton.onclick=()=>groupDecision(group.id,'reject');
   controls.append(confirmButton,rejectButton);head.append(title,meta,controls);section.append(head);
   const grid=document.createElement('div');grid.className='frames';
   for(const frame of group.frames){
    const card=document.createElement('article');card.className='frame'+(frame.human_classification?' human':'');
    const image=document.createElement('img');image.loading='lazy';image.alt='Frame '+frame.frame_id;
    image.src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);
+   image.tabIndex=0;image.style.cursor='zoom-in';
+   image.onclick=()=>openImage(frame.frame_key);
+   image.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openImage(frame.frame_key)}};
    const timestamp=document.createElement('div');timestamp.className='time';
    timestamp.textContent='Requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp);
    const labels=document.createElement('div');labels.className='labels';
@@ -125,11 +150,18 @@ function render(){
    }
    const actions=document.createElement('div');actions.className='actions';
    const confirmFrame=document.createElement('button');confirmFrame.className='confirm';
-   confirmFrame.textContent='Confirm';
-   confirmFrame.onclick=()=>frameDecision(frame.frame_key,'confirm');
    const rejectFrame=document.createElement('button');rejectFrame.className='reject';
-   rejectFrame.textContent='Reject';
-   rejectFrame.onclick=()=>frameDecision(frame.frame_key,'reject');
+   if(filter==='unassessed'){
+    confirmFrame.textContent='Mark flagged';
+    rejectFrame.textContent='Mark cleared';
+    confirmFrame.onclick=()=>frameDecision(frame.frame_key,'mark_flagged');
+    rejectFrame.onclick=()=>frameDecision(frame.frame_key,'mark_cleared');
+   }else{
+    confirmFrame.textContent='Confirm';
+    rejectFrame.textContent='Reject';
+    confirmFrame.onclick=()=>frameDecision(frame.frame_key,'confirm');
+    rejectFrame.onclick=()=>frameDecision(frame.frame_key,'reject');
+   }
    actions.append(confirmFrame,rejectFrame);
    if(frame.human_classification){
     const clear=document.createElement('button');clear.className='clear';clear.textContent='Clear';
@@ -165,6 +197,27 @@ async function groupDecision(groupId,action){
 }
 $('flaggedTab').onclick=()=>setFilter('flagged');
 $('clearedTab').onclick=()=>setFilter('cleared');
+$('unassessedTab').onclick=()=>setFilter('unassessed');
+function activeFrames(){return (data?.groups?.[filter]||[]).flatMap(group=>group.frames)}
+function showImageAt(index){
+ const frames=activeFrames();if(!frames.length)return;
+ imageIndex=(index+frames.length)%frames.length;
+ const frame=frames[imageIndex];
+ $('largeImage').src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);
+ $('largeCaption').textContent=frame.frame_id+' · requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp)+' · '+(imageIndex+1)+' of '+frames.length;
+ $('previousImage').disabled=frames.length<2;$('nextImage').disabled=frames.length<2;
+}
+function openImage(frameKey){
+ const frames=activeFrames();const index=frames.findIndex(frame=>frame.frame_key===frameKey);
+ if(index<0)return;showImageAt(index);$('imageDialog').showModal();
+}
+$('previousImage').onclick=()=>showImageAt(imageIndex-1);
+$('nextImage').onclick=()=>showImageAt(imageIndex+1);
+$('closeImage').onclick=()=>$('imageDialog').close();
+$('imageDialog').addEventListener('keydown',event=>{
+ if(event.key==='ArrowLeft'){event.preventDefault();showImageAt(imageIndex-1)}
+ if(event.key==='ArrowRight'){event.preventDefault();showImageAt(imageIndex+1)}
+});
 $('exportReference').onclick=async()=>{
  try{
   const reference=await api('/api/reference');
@@ -237,7 +290,7 @@ def create_directed_review_server(session, *, token=None):
                         active = session
                         decisions = load_human_decisions(active)
                         groups = {}
-                        for classification in ("flagged", "cleared"):
+                        for classification in ("flagged", "cleared", "unassessed"):
                             records = review_groups(
                                 active,
                                 decisions,
@@ -352,17 +405,26 @@ def create_directed_review_server(session, *, token=None):
             try:
                 body = self._read_body()
                 action = body.get("action")
-                if action not in {"confirm", "reject"}:
-                    raise ValueError("Action must be 'confirm' or 'reject'.")
+                if action not in {"confirm", "reject", "mark_flagged", "mark_cleared"}:
+                    raise ValueError("Action must be confirm, reject, mark_flagged, or mark_cleared.")
                 with lock:
                     frame = next((item for item in session.frames if item.frame_key == frame_key), None)
                     if frame is None:
                         raise DirectedReviewError(f"Unknown frame key: {frame_key!r}.")
-                    if frame.model_classification not in {"flagged", "cleared"}:
-                        raise DirectedReviewError("Unassessed frames cannot be confirmed or rejected.")
-                    classification = frame.model_classification
-                    if action == "reject":
-                        classification = "cleared" if classification == "flagged" else "flagged"
+                    if frame.model_classification == "unassessed":
+                        if action not in {"mark_flagged", "mark_cleared"}:
+                            raise DirectedReviewError(
+                                "Unassessed frames require an explicit Mark flagged or Mark cleared decision."
+                            )
+                        classification = "flagged" if action == "mark_flagged" else "cleared"
+                    else:
+                        if action not in {"confirm", "reject"}:
+                            raise DirectedReviewError(
+                                "Mark flagged/cleared actions are reserved for unassessed frames."
+                            )
+                        classification = frame.model_classification
+                        if action == "reject":
+                            classification = "cleared" if classification == "flagged" else "flagged"
                     decision = save_human_classification(session, frame_key, classification)
                 self.send_json(
                     200,
@@ -384,13 +446,15 @@ def create_directed_review_server(session, *, token=None):
                 body = self._read_body()
                 group_id = body.get("group_id")
                 action = body.get("action")
-                if not isinstance(group_id, str) or action not in {"confirm", "reject"}:
-                    raise ValueError("A group_id and confirm/reject action are required.")
+                if not isinstance(group_id, str) or action not in {
+                    "confirm", "reject", "mark_flagged", "mark_cleared"
+                }:
+                    raise ValueError("A group_id and valid review action are required.")
                 with lock:
                     decisions = load_human_decisions(session)
                     records = {
                         record["id"]: record
-                        for classification in ("flagged", "cleared")
+                        for classification in ("flagged", "cleared", "unassessed")
                         for record in review_groups(
                             session,
                             decisions,
@@ -401,15 +465,27 @@ def create_directed_review_server(session, *, token=None):
                     record = records.get(group_id)
                     if record is None:
                         raise DirectedReviewError(f"Unknown review group: {group_id!r}.")
+                    is_unassessed_group = record["model_classification"] == "unassessed"
+                    if is_unassessed_group and action not in {"mark_flagged", "mark_cleared"}:
+                        raise DirectedReviewError(
+                            "Unassessed groups require Mark flagged or Mark cleared."
+                        )
+                    if not is_unassessed_group and action not in {"confirm", "reject"}:
+                        raise DirectedReviewError(
+                            "Mark flagged/cleared actions are reserved for unassessed groups."
+                        )
                     frames_by_key = {frame.frame_key: frame for frame in session.frames}
                     classifications = {}
                     for frame_key in record["frame_keys"]:
                         if frame_key in decisions:
                             continue
                         frame = frames_by_key[frame_key]
-                        classification = frame.model_classification
-                        if action == "reject":
-                            classification = "cleared" if classification == "flagged" else "flagged"
+                        if is_unassessed_group:
+                            classification = "flagged" if action == "mark_flagged" else "cleared"
+                        else:
+                            classification = frame.model_classification
+                            if action == "reject":
+                                classification = "cleared" if classification == "flagged" else "flagged"
                         classifications[frame_key] = classification
                     updated = (
                         save_human_classifications(session, classifications)
