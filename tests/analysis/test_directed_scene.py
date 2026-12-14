@@ -263,6 +263,9 @@ def test_failed_model_batch_remains_unassessed_instead_of_becoming_cleared(tmp_p
     assert manifest["status"] == "completed_with_unassessed"
     assert manifest["counts"] == {"flagged": 0, "cleared": 2, "unassessed": 2}
     assert manifest["batch_results"][0]["status"] == "failed"
+    assert manifest["batch_results"][0]["expected_assessment_count"] == 2
+    assert manifest["batch_results"][0]["actual_assessment_count"] is None
+    assert manifest["batch_results"][0]["response_received"] is False
     assert manifest["batch_results"][1]["status"] == "completed"
     session = load_directed_review_session(run_directory)
     assert [frame.model_classification for frame in session.frames] == [
@@ -271,7 +274,6 @@ def test_failed_model_batch_remains_unassessed_instead_of_becoming_cleared(tmp_p
         "cleared",
         "cleared",
     ]
-
 
 
 def test_malformed_response_preserves_raw_content_and_assessment_counts(tmp_path, monkeypatch):
@@ -330,7 +332,8 @@ def test_malformed_response_preserves_raw_content_and_assessment_counts(tmp_path
     )
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     batch_result = manifest["batch_results"][0]
-    response_record = json.loads((run_directory / batch_result["artifact"]).read_text(encoding="utf-8"))
+    response_path = run_directory / batch_result["artifact"]
+    response_record = json.loads(response_path.read_text(encoding="utf-8"))
 
     assert manifest["status"] == "completed_with_unassessed"
     assert manifest["counts"] == {"flagged": 0, "cleared": 0, "unassessed": 4}
