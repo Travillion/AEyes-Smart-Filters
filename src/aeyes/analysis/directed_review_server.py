@@ -111,7 +111,7 @@ function render(){
  for(const group of groups){
   const section=document.createElement('section');section.className='group';
   const head=document.createElement('div');head.className='grouphead';
-  const title=document.createElement('h2');title.textContent=(filter==='flagged'?'Flagged':'Cleared')+' group '+(group.index+1);
+  const title=document.createElement('h2');title.textContent=(filter==='flagged'?'Flagged':filter==='cleared'?'Cleared':'Unassessed')+' group '+(group.index+1);
   const meta=document.createElement('span');meta.className='groupmeta';
   meta.textContent=group.frame_count+' frames · '+group.reviewed_count+' reviewed';
   const controls=document.createElement('div');controls.className='groupactions';
