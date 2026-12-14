@@ -271,3 +271,78 @@ def test_failed_model_batch_remains_unassessed_instead_of_becoming_cleared(tmp_p
         "cleared",
         "cleared",
     ]
+
+
+
+def test_malformed_response_preserves_raw_content_and_assessment_counts(tmp_path, monkeypatch):
+    import aeyes.analysis.directed_scene as module
+
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"test movie bytes")
+    spec_path = _scene_spec(tmp_path / "scene.json")
+    monkeypatch.setattr(
+        module,
+        "probe_media",
+        lambda _path: SimpleNamespace(primary_video=object(), duration=Decimal(10)),
+    )
+    monkeypatch.setattr(module, "iter_scheduled_frames", _fake_frames)
+    archive_manifest = prepare_directed_scene_archive(
+        media,
+        spec_path,
+        tmp_path / "experiment",
+        fps=4,
+        decoder="software",
+    )
+    raw_content = json.dumps(
+        {
+            "frame_assessments": [
+                {
+                    "frame_id": "frame_000001",
+                    "visible": True,
+                    "reason": "The target is visible.",
+                }
+            ]
+        }
+    )
+
+    class ShortResponseAnalyzer:
+        def __init__(self, **_kwargs):
+            pass
+
+        def check_available(self):
+            return None
+
+        def _request_json(self, _method, _path, _payload):
+            return {
+                "message": {"content": raw_content},
+                "done": True,
+                "done_reason": "stop",
+                "eval_count": 123,
+            }
+
+    monkeypatch.setattr(module, "LocalOllamaAnalyzer", ShortResponseAnalyzer)
+    run_directory = tmp_path / "experiment" / "runs" / "qwen-short-response"
+    manifest_path = run_directed_scene_assessment(
+        archive_manifest,
+        run_directory,
+        model="qwen-test",
+        batch_size=2,
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    batch_result = manifest["batch_results"][0]
+    response_record = json.loads((run_directory / batch_result["artifact"]).read_text(encoding="utf-8"))
+
+    assert manifest["status"] == "completed_with_unassessed"
+    assert manifest["counts"] == {"flagged": 0, "cleared": 0, "unassessed": 4}
+    assert batch_result["expected_assessment_count"] == 2
+    assert batch_result["actual_assessment_count"] == 1
+    assert batch_result["response_received"] is True
+    assert "contains 1 frame assessments; expected 2" in batch_result["error"]
+    assert response_record["raw_response_content"] == raw_content
+    assert response_record["ollama_metadata"] == {
+        "done": True,
+        "done_reason": "stop",
+        "eval_count": 123,
+    }
+    assert response_record["expected_assessment_count"] == 2
+    assert response_record["actual_assessment_count"] == 1
