@@ -399,8 +399,9 @@ def run_directed_scene_assessment(
 
     Every batch receives at most two attempts per invocation: the initial request
     plus one fresh same-model retry. Resume skips completed batches and gives
-    unresolved batches another two attempts. The canonical archive and all run
-    configuration are immutable across resume sessions.
+    unresolved batches another two attempts. Archive, movie/scene identity,
+    model, sampling, prompt version, and batch size are immutable; timeout
+    settings may be adjusted and are recorded per session.
     """
     archive_path = Path(archive_manifest_path).expanduser().resolve()
     archive_manifest = _read_json(archive_path, "canonical archive manifest")
