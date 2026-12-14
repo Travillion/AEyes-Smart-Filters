@@ -234,6 +234,71 @@ def test_group_review_preserves_individual_decisions_and_individual_reject_overr
         thread.join()
 
 
+
+def test_unassessed_frames_can_be_human_labeled_and_exported(tmp_path):
+    run, raw_frames = _write_run(
+        tmp_path, "unassessed", ["unassessed", "unassessed", "flagged"]
+    )
+    session = load_directed_review_session(run)
+    groups = review_groups(
+        session, {}, model_filter="unassessed", group_size=12
+    )
+    assert len(groups) == 1
+    assert groups[0]["frame_count"] == 2
+
+    save_human_classification(session, raw_frames[0]["frame_key"], "flagged")
+    save_human_classification(session, raw_frames[1]["frame_key"], "cleared")
+    reference = export_human_reference(session)
+    assert reference["frame_count"] == 3
+    assert reference["labels"][raw_frames[0]["frame_key"]]["classification"] == "flagged"
+    assert reference["labels"][raw_frames[1]["frame_key"]]["classification"] == "cleared"
+
+
+def test_unassessed_review_api_requires_explicit_human_classification(tmp_path):
+    run, raw_frames = _write_run(
+        tmp_path, "unassessed-api", ["unassessed", "unassessed"]
+    )
+    session = load_directed_review_session(run)
+    server = create_directed_review_server(session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _request(
+            server,
+            f"/api/decisions/{raw_frames[0]['frame_key']}",
+            token="test-secret",
+            method="PUT",
+            body={"action": "mark_cleared"},
+        )
+        assert status == 200
+        assert json.loads(body)["human_classification"] == "cleared"
+
+        status, body = _request(
+            server,
+            "/api/group-decisions",
+            token="test-secret",
+            method="POST",
+            body={"group_id": "unassessed:0", "action": "mark_flagged"},
+        )
+        assert status == 200
+        assert json.loads(body)["updated"] == 1
+        decisions = load_human_decisions(session)
+        assert decisions[raw_frames[0]["frame_key"]].classification == "cleared"
+        assert decisions[raw_frames[1]["frame_key"]].classification == "flagged"
+
+        status, body = _request(
+            server,
+            f"/api/decisions/{raw_frames[0]['frame_key']}",
+            token="test-secret",
+            method="PUT",
+            body={"action": "confirm"},
+        )
+        assert status == 400
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
 def test_directed_metrics_compare_every_model_frame_to_human_reference(tmp_path):
     from aeyes.analysis.directed_metrics import evaluate_directed_run
     from aeyes.analysis.directed_review import export_human_reference, save_human_classification
@@ -278,6 +343,11 @@ def test_directed_review_page_has_only_flagged_and_cleared_filters():
 
     assert "All flagged" in page
     assert "All cleared" in page
+    assert "Unassessed" in page
+    assert "Mark flagged" in page
+    assert "Mark cleared" in page
+    assert "imageDialog" in page
+    assert "previousImage" in page
     assert "Confirm remaining" in page
     assert "Reject remaining" in page
     assert "Export ground truth" in page
