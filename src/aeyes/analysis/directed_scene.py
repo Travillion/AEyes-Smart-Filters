@@ -751,6 +751,7 @@ def run_directed_scene_assessment(
 
     session_record["ended_at"] = datetime.now(UTC).isoformat()
     pending = sum(item.get("status") == "pending" for item in batch_results)
+    unresolved = any(item.get("status") != "completed" for item in batch_results)
     _update_run_counts(manifest)
     if circuit_breaker_triggered or pending:
         manifest["status"] = "interrupted_with_unassessed"
