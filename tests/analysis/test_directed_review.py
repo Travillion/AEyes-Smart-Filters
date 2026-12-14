@@ -212,3 +212,40 @@ def test_group_review_preserves_individual_decisions_and_individual_reject_overr
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def test_directed_metrics_compare_every_model_frame_to_human_reference(tmp_path):
+    from aeyes.analysis.directed_metrics import evaluate_directed_run
+    from aeyes.analysis.directed_review import export_human_reference, save_human_classification
+
+    run, raw_frames = _write_run(
+        tmp_path,
+        "metrics",
+        ["flagged", "flagged", "cleared", "cleared"],
+    )
+    session = load_directed_review_session(run)
+    human_labels = ["flagged", "cleared", "flagged", "cleared"]
+    for frame, classification in zip(raw_frames, human_labels, strict=True):
+        save_human_classification(session, frame["frame_key"], classification)
+    reference_path = tmp_path / "human-reference.json"
+    reference_path.write_text(
+        json.dumps(export_human_reference(session)),
+        encoding="utf-8",
+    )
+
+    result = evaluate_directed_run(run, reference_path)
+
+    assert result["counts"] == {
+        "true_positive": 1,
+        "false_positive": 1,
+        "true_negative": 1,
+        "false_negative": 1,
+        "unassessed": 0,
+    }
+    assert result["metrics"]["accuracy"] == 0.5
+    assert result["metrics"]["precision"] == 0.5
+    assert result["metrics"]["recall"] == 0.5
+    assert result["metrics"]["false_positive_rate"] == 0.5
+    assert result["metrics"]["false_negative_rate"] == 0.5
+    assert result["temporal"]["false_positive_runs"] == 1
+    assert result["temporal"]["false_negative_runs"] == 1
