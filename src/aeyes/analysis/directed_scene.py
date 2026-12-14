@@ -299,8 +299,13 @@ def _parse_assessment(content: str, expected_frame_ids: list[str]) -> list[dict[
     if not isinstance(payload, dict) or set(payload) != {"frame_assessments"}:
         raise DirectedSceneError("Model response must contain only frame_assessments.")
     assessments = payload["frame_assessments"]
-    if not isinstance(assessments, list) or len(assessments) != len(expected_frame_ids):
-        raise DirectedSceneError("Model response does not assess every submitted frame exactly once.")
+    if not isinstance(assessments, list):
+        raise DirectedSceneError("Model response frame_assessments must be a list.")
+    if len(assessments) != len(expected_frame_ids):
+        raise DirectedSceneError(
+            f"Model response contains {len(assessments)} frame assessments; "
+            f"expected {len(expected_frame_ids)}."
+        )
     parsed = []
     for index, item in enumerate(assessments):
         if not isinstance(item, dict) or set(item) != {"frame_id", "visible", "reason"}:
@@ -413,6 +418,9 @@ def run_directed_scene_assessment(
         response_record: dict[str, Any] = {
             "batch_index": batch_index,
             "frame_ids": [frame["frame_id"] for frame in batch],
+            "expected_assessment_count": len(batch),
+            "actual_assessment_count": None,
+            "response_received": False,
             "system_prompt": system_prompt,
             "user_prompt": user_prompt,
         }
@@ -433,12 +441,29 @@ def run_directed_scene_assessment(
                     ],
                 },
             )
+            response_record["response_received"] = True
+            response_record["ollama_metadata"] = {
+                key: value for key, value in response.items() if key != "message"
+            }
             message = response.get("message")
             content = message.get("content") if isinstance(message, dict) else None
+            if isinstance(content, str):
+                # Preserve the exact model output before any parsing or validation can fail.
+                response_record["raw_response_content"] = content
+                try:
+                    decoded_content = json.loads(content)
+                    assessments_value = (
+                        decoded_content.get("frame_assessments")
+                        if isinstance(decoded_content, dict)
+                        else None
+                    )
+                    if isinstance(assessments_value, list):
+                        response_record["actual_assessment_count"] = len(assessments_value)
+                except json.JSONDecodeError:
+                    pass
             if not isinstance(content, str) or not content.strip():
                 raise DirectedSceneError("Ollama returned an empty or non-text response.")
             assessments = _parse_assessment(content, [frame["frame_id"] for frame in batch])
-            response_record["raw_response"] = content
             for frame, assessment in zip(batch, assessments, strict=True):
                 frame["model_classification"] = "flagged" if assessment["visible"] else "cleared"
                 frame["reason"] = assessment["reason"]
@@ -457,6 +482,10 @@ def run_directed_scene_assessment(
                 "frame_count": len(batch),
                 "status": "failed" if "error" in response_record else "completed",
                 "artifact": f"responses/{response_path.name}",
+                "expected_assessment_count": response_record["expected_assessment_count"],
+                "actual_assessment_count": response_record["actual_assessment_count"],
+                "response_received": response_record["response_received"],
+                **({"error": response_record["error"]} if "error" in response_record else {}),
             }
         )
         _atomic_json(manifest_path, manifest)
