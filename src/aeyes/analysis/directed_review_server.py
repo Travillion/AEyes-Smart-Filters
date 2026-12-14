@@ -21,6 +21,7 @@ from aeyes.analysis.directed_review import (
     review_groups,
     save_human_classification,
     save_human_classifications,
+    write_human_reference,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -302,7 +303,9 @@ def create_directed_review_server(session, *, token=None):
             if parsed.path == "/api/reference":
                 try:
                     with lock:
-                        self.send_json(200, export_human_reference(session))
+                        reference = export_human_reference(session)
+                        write_human_reference(session)
+                        self.send_json(200, reference)
                 except DirectedReviewError as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
