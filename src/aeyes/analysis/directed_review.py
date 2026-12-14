@@ -380,8 +380,6 @@ def review_groups(
                 "model_classification": model_filter,
                 "frame_keys": [frame.frame_key for frame in members],
                 "frame_count": len(members),
-                "start_timestamp": str(members[0].requested_timestamp),
-                "end_timestamp": str(members[-1].requested_timestamp),
                 "reviewed_count": sum(frame.frame_key in decisions for frame in members),
             }
         )
