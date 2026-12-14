@@ -178,4 +178,18 @@ The comparison reports confusion-matrix counts, accuracy, precision, recall, spe
 
 ## Experimental limitations
 
-The archive preparation and assessment commands are new experimental tooling. They do not change Pass 1. The initial implementation uses the existing scheduled decoder and local Ollama HTTP client. The assessment runner records a failed request batch as unassessed and continues with later batches; it does not silently retry or treat failure as a cleared result. Each batch artifact preserves the raw model response before validation, Ollama response metadata, expected and actual assessment counts, and any validation or request error. The run manifest also summarizes response receipt, assessment counts, and failure text for each batch. A run can therefore complete with unassessed frames, but the human reference cannot be exported until every frame has been reviewed. The review interface intentionally does not offer an unassessed filter in this first rollout.
+The archive preparation and assessment commands are new experimental tooling. They do not change Pass 1. The initial implementation uses the existing scheduled decoder and local Ollama HTTP client. The assessment runner validates each batch as an indivisible experimental unit. A batch is accepted only when the response contains exactly one valid assessment for every submitted frame ID, in the expected order. Any request or contract failure rejects the entire batch; partial assessments are never accepted.
+
+Each batch receives an initial request and one automatic fresh retry using the same model, exact same prompt, and exact same canonical JPEG bytes. No fallback model is configured. Both attempts are preserved as separate files under `responses/`, including raw model content when received, Ollama metadata, expected and actual assessment counts, validation status, and request/validation errors. The run manifest records the attempt history and distinguishes first-attempt success, automatic-retry success, and success after an explicit resume.
+
+A run can be resumed with `--resume`. The runner verifies that the canonical archive, movie/scene identity, model, sampling rate, prompt version, and batch size match the original run. Completed batches are skipped and never submitted again. Only pending or failed batches are retried, with up to two fresh same-model attempts during that resume session. The runner reads the archived JPEGs directly; it does not decode the movie again. Each resume session is recorded in the manifest.
+
+Circuit breakers stop a session after three consecutive unresolved batches or ten unresolved batches total by default. These limits can be changed with `--max-consecutive-unresolved` and `--max-total-unresolved`. A stopped run retains completed work and unresolved/pending batch state for a later resume.
+
+Example resume command after a run has unresolved batches:
+
+```powershell
+python tools/run_directed_scene_assessment.py --archive-manifest "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\archive-manifest.json" --output "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch16" --model "qwen3-vl:8b-instruct" --batch-size 16 --resume
+```
+
+The manifest reports batch counts, total attempts, request failures, validation failures, first-attempt successes, automatic-retry successes, and resume-retry successes. Unresolved frames remain `unassessed`; they are never converted to cleared. The human reference cannot be exported until every frame has been reviewed. The review interface intentionally does not offer an unassessed filter in this first rollout.
