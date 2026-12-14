@@ -165,10 +165,11 @@ def test_directed_review_server_requires_token_and_returns_all_frames(tmp_path):
         status, body = _request(server, "/api/session", token="test-secret")
         assert status == 200
         payload = json.loads(body)
-        assert len(payload["frames"]) == 2
+        assert payload["counts"]["total"] == 2
         assert payload["counts"]["flagged"] == 1
         assert payload["counts"]["cleared"] == 1
         assert payload["groups"]["flagged"][0]["frames"][0]["frame_key"] == raw_frames[0]["frame_key"]
+        assert payload["groups"]["cleared"][0]["frames"][0]["frame_key"] == raw_frames[1]["frame_key"]
     finally:
         server.shutdown()
         server.server_close()
