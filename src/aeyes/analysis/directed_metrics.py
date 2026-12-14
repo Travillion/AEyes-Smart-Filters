@@ -165,6 +165,7 @@ def _transition_recovery(session, labels: Mapping[str, str]) -> list[dict[str, A
         )
     return transitions
 
+
 def evaluate_directed_run(
     run_directory: str | Path,
     reference_path: str | Path,
