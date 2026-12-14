@@ -239,7 +239,7 @@ def test_failed_model_batch_remains_unassessed_instead_of_becoming_cleared(tmp_p
             self.request_count += 1
             if self.request_count == 1:
                 raise RuntimeError("simulated Ollama request failure")
-            frame_ids = re.findall(r"frame_id=(frame_\\d+)", payload["messages"][1]["content"])
+            frame_ids = re.findall(r"frame_id=(frame_\d+)", payload["messages"][1]["content"])
             assessments = [
                 {
                     "frame_id": frame_id,
