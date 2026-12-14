@@ -164,6 +164,19 @@ def test_assessment_reuses_archive_and_records_every_frame_classification(tmp_pa
     ]
     assert all(frame.image_path.is_file() for frame in session.frames)
 
+    second_run = tmp_path / "experiment" / "runs" / "qwen-batch4"
+    second_manifest_path = run_directed_scene_assessment(
+        archive_manifest,
+        second_run,
+        model="qwen-test",
+        batch_size=4,
+    )
+    second_session = load_directed_review_session(second_run)
+    assert len(json.loads(second_manifest_path.read_text(encoding="utf-8"))["frames"]) == 4
+    assert [frame.frame_key for frame in second_session.frames] == [
+        frame.frame_key for frame in session.frames
+    ]
+
 
 def test_model_response_contract_rejects_missing_or_reordered_frames():
     from aeyes.analysis.directed_scene import DirectedSceneError, _parse_assessment
