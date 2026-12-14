@@ -1,0 +1,195 @@
+import json
+import re
+from decimal import Decimal
+from fractions import Fraction
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+
+from aeyes.analysis.directed_review import load_directed_review_session
+from aeyes.analysis.directed_scene import (
+    prepare_directed_scene_archive,
+    run_directed_scene_assessment,
+)
+
+
+def _scene_spec(path: Path):
+    payload = {
+        "schema_version": "1.0.0",
+        "scene": {
+            "id": "test-scene",
+            "title": "Test scene",
+            "start_seconds": 1,
+            "end_seconds": 2,
+            "description": "People in a room; a specified wall picture may be visible.",
+            "filters": [
+                {
+                    "category": "nudity",
+                    "instructions": "Flag frames where the specified wall picture is visible.",
+                    "exclusions": ["Do not infer visibility from another frame."],
+                }
+            ],
+        },
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def _fake_frames(_media, schedule, _decoder):
+    for index, target in enumerate(schedule.targets):
+        timestamp = Decimal(target.numerator) / Decimal(target.denominator)
+        yield SimpleNamespace(
+            index=index,
+            requested_timestamp=timestamp,
+            timestamp=timestamp,
+            pts=index * 250 + 1000,
+            time_base=Fraction(1, 1000),
+            image=np.zeros((720, 1280, 3), dtype=np.uint8),
+        )
+
+
+def test_prepare_archive_decodes_only_explicit_schedule_and_persists_canonical_jpegs(
+    tmp_path, monkeypatch
+):
+    import aeyes.analysis.directed_scene as module
+
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"test movie bytes")
+    spec_path = _scene_spec(tmp_path / "scene.json")
+    monkeypatch.setattr(
+        module,
+        "probe_media",
+        lambda _path: SimpleNamespace(primary_video=object(), duration=Decimal(10)),
+    )
+    calls = []
+    monkeypatch.setattr(
+        module,
+        "iter_scheduled_frames",
+        lambda media_path, schedule, decoder: (
+            calls.append((media_path, schedule, decoder)) or _fake_frames(media_path, schedule, decoder)
+        ),
+    )
+
+    manifest_path = prepare_directed_scene_archive(
+        media,
+        spec_path,
+        tmp_path / "experiment",
+        fps=4,
+        decoder="software",
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    assert len(calls) == 1
+    assert calls[0][2] == "software"
+    assert len(manifest["frames"]) == 4
+    assert [frame["requested_timestamp"] for frame in manifest["frames"]] == [
+        "1.0",
+        "1.25",
+        "1.5",
+        "1.75",
+    ]
+    assert all((tmp_path / "experiment" / frame["image_path"]).is_file() for frame in manifest["frames"])
+    assert all(frame["width"] == 1280 and frame["height"] == 720 for frame in manifest["frames"])
+
+
+def test_assessment_reuses_archive_and_records_every_frame_classification(tmp_path, monkeypatch):
+    import aeyes.analysis.directed_scene as module
+
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"test movie bytes")
+    spec_path = _scene_spec(tmp_path / "scene.json")
+    monkeypatch.setattr(
+        module,
+        "probe_media",
+        lambda _path: SimpleNamespace(primary_video=object(), duration=Decimal(10)),
+    )
+    monkeypatch.setattr(module, "iter_scheduled_frames", _fake_frames)
+    archive_manifest = prepare_directed_scene_archive(
+        media,
+        spec_path,
+        tmp_path / "experiment",
+        fps=4,
+        decoder="software",
+    )
+
+    class FakeAnalyzer:
+        def __init__(self, *, model, **_kwargs):
+            self.model = model
+            self.request_count = 0
+
+        def check_available(self):
+            return None
+
+        def _request_json(self, _method, _path, payload):
+            self.request_count += 1
+            user_prompt = payload["messages"][1]["content"]
+            frame_ids = re.findall(r"frame_id=(frame_\\d+)", user_prompt)
+            assessments = [
+                {
+                    "frame_id": frame_id,
+                    "visible": frame_id.endswith(("1", "3")),
+                    "reason": (
+                        "The specified wall picture is visible."
+                        if frame_id.endswith(("1", "3"))
+                        else "No qualifying wall picture is visible."
+                    ),
+                }
+                for frame_id in frame_ids
+            ]
+            return {"message": {"content": json.dumps({"frame_assessments": assessments})}}
+
+    monkeypatch.setattr(module, "LocalOllamaAnalyzer", FakeAnalyzer)
+    run_directory = tmp_path / "experiment" / "runs" / "qwen-batch2"
+    manifest_path = run_directed_scene_assessment(
+        archive_manifest,
+        run_directory,
+        model="qwen-test",
+        batch_size=2,
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    assert manifest["status"] == "completed"
+    assert manifest["analysis"]["batch_size"] == 2
+    assert manifest["counts"] == {"flagged": 2, "cleared": 2, "unassessed": 0}
+    assert len(manifest["batch_results"]) == 2
+    assert all((run_directory / item["artifact"]).is_file() for item in manifest["batch_results"])
+    session = load_directed_review_session(run_directory)
+    assert len(session.frames) == 4
+    assert [frame.model_classification for frame in session.frames] == [
+        "flagged",
+        "cleared",
+        "flagged",
+        "cleared",
+    ]
+    assert all(frame.image_path.is_file() for frame in session.frames)
+
+
+def test_model_response_contract_rejects_missing_or_reordered_frames():
+    from aeyes.analysis.directed_scene import DirectedSceneError, _parse_assessment
+
+    expected = ["frame_000001", "frame_000002"]
+    valid = json.dumps(
+        {
+            "frame_assessments": [
+                {"frame_id": expected[0], "visible": True, "reason": "Target visible."},
+                {"frame_id": expected[1], "visible": False, "reason": "Target absent."},
+            ]
+        }
+    )
+    assert len(_parse_assessment(valid, expected)) == 2
+
+    invalid = json.dumps(
+        {
+            "frame_assessments": [
+                {"frame_id": expected[1], "visible": True, "reason": "Target visible."},
+                {"frame_id": expected[0], "visible": False, "reason": "Target absent."},
+            ]
+        }
+    )
+    try:
+        _parse_assessment(invalid, expected)
+    except DirectedSceneError as exc:
+        assert "unexpected frame_id" in str(exc)
+    else:
+        raise AssertionError("Expected reordered frame assessments to be rejected.")
