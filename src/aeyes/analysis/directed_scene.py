@@ -321,6 +321,64 @@ def _parse_assessment(content: str, expected_frame_ids: list[str]) -> list[dict[
     return parsed
 
 
+def _batch_summary(batch_result: Mapping[str, Any]) -> dict[str, Any]:
+    attempts = batch_result.get("attempts", [])
+    first_success = any(
+        item.get("attempt_number") == 1 and item.get("status") == "completed"
+        for item in attempts
+    )
+    automatic_retry_success = any(
+        item.get("attempt_number") == 2 and item.get("status") == "completed"
+        for item in attempts
+    )
+    resume_retry_success = any(
+        item.get("attempt_number", 0) >= 3 and item.get("status") == "completed"
+        for item in attempts
+    )
+    return {
+        "first_attempt_success": first_success,
+        "automatic_retry_success": automatic_retry_success,
+        "resume_retry_success": resume_retry_success,
+        "attempt_count": len(attempts),
+    }
+
+
+def _update_run_counts(manifest: dict[str, Any]) -> None:
+    frames = manifest["frames"]
+    manifest["counts"] = {
+        classification: sum(
+            frame["model_classification"] == classification for frame in frames
+        )
+        for classification in ("flagged", "cleared", "unassessed")
+    }
+    batches = manifest["batch_results"]
+    manifest["reliability"] = {
+        "batch_count": len(batches),
+        "completed_batch_count": sum(item["status"] == "completed" for item in batches),
+        "unresolved_batch_count": sum(item["status"] != "completed" for item in batches),
+        "first_attempt_success_count": sum(
+            _batch_summary(item)["first_attempt_success"] for item in batches
+        ),
+        "automatic_retry_success_count": sum(
+            _batch_summary(item)["automatic_retry_success"] for item in batches
+        ),
+        "resume_retry_success_count": sum(
+            _batch_summary(item)["resume_retry_success"] for item in batches
+        ),
+        "total_attempts": sum(len(item.get("attempts", [])) for item in batches),
+        "response_failure_count": sum(
+            attempt.get("failure_kind") == "request"
+            for item in batches
+            for attempt in item.get("attempts", [])
+        ),
+        "validation_failure_count": sum(
+            attempt.get("failure_kind") == "validation"
+            for item in batches
+            for attempt in item.get("attempts", [])
+        ),
+    }
+
+
 def run_directed_scene_assessment(
     archive_manifest_path: str | Path,
     output_directory: str | Path,
@@ -329,8 +387,17 @@ def run_directed_scene_assessment(
     batch_size: int,
     ollama_url: str = DEFAULT_OLLAMA_URL,
     timeout_seconds: float = 900,
+    resume: bool = False,
+    max_consecutive_unresolved: int = 3,
+    max_total_unresolved: int = 10,
 ) -> Path:
-    """Assess every archived frame once, in chronological batches, using local Ollama."""
+    """Run or resume a deterministic directed-scene batch plan using one local model.
+
+    Every batch receives at most two attempts per invocation: the initial request
+    plus one fresh same-model retry. Resume skips completed batches and gives
+    unresolved batches another two attempts. The canonical archive and all run
+    configuration are immutable across resume sessions.
+    """
     archive_path = Path(archive_manifest_path).expanduser().resolve()
     archive_manifest = _read_json(archive_path, "canonical archive manifest")
     if archive_manifest.get("schema_version") != DIRECTED_RUN_SCHEMA_VERSION:
@@ -348,14 +415,17 @@ def run_directed_scene_assessment(
         raise ValueError("model must be non-empty text.")
     if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
         raise ValueError("batch_size must be a positive integer.")
+    if max_consecutive_unresolved < 1 or max_total_unresolved < 1:
+        raise ValueError("Circuit-breaker limits must be positive integers.")
 
     output = Path(output_directory).expanduser().resolve()
     runs_directory = experiment / "runs"
     if output.parent != runs_directory:
-        raise DirectedSceneError("Run output must be a direct child of the experiment's runs directory.")
-    if output.exists() and any(output.iterdir()):
-        raise FileExistsError(f"Run output directory is not empty: {output}")
-    frames = []
+        raise DirectedSceneError(
+            "Run output must be a direct child of the experiment's runs directory."
+        )
+    manifest_path = output / "run-manifest.json"
+    expected_frames = []
     for raw in raw_frames:
         if not isinstance(raw, dict):
             raise DirectedSceneError("Canonical archive contains a malformed frame record.")
@@ -363,19 +433,121 @@ def run_directed_scene_assessment(
         try:
             image_path.relative_to(experiment)
         except ValueError:
-            raise DirectedSceneError("Canonical archive image path escapes the experiment directory.") from None
+            raise DirectedSceneError(
+                "Canonical archive image path escapes the experiment directory."
+            ) from None
         if not image_path.is_file():
             raise FileNotFoundError(f"Canonical frame image not found: {image_path}")
-        frames.append(
+        expected_frames.append(raw)
+
+    expected_batches = [
+        [frame["frame_id"] for frame in expected_frames[offset : offset + batch_size]]
+        for offset in range(0, len(expected_frames), batch_size)
+    ]
+    if resume:
+        if not manifest_path.is_file():
+            raise FileNotFoundError(f"Cannot resume; run manifest does not exist: {manifest_path}")
+        manifest = _read_json(manifest_path, "existing directed run manifest")
+        if manifest.get("schema_version") != DIRECTED_RUN_SCHEMA_VERSION:
+            raise DirectedSceneError("Unsupported existing directed run manifest schema.")
+        analysis = manifest.get("analysis")
+        if not isinstance(analysis, dict):
+            raise DirectedSceneError("Existing run manifest has invalid analysis metadata.")
+        immutable = {
+            "model_id": model,
+            "sampling_rate": sampling["sampling_rate"],
+            "batch_size": batch_size,
+            "prompt_version": DIRECTED_PROMPT_VERSION,
+            "ollama_url": ollama_url,
+        }
+        if any(analysis.get(key) != value for key, value in immutable.items()):
+            raise DirectedSceneError(
+                "Cannot resume: model, batch size, sampling, prompt, or Ollama URL differs "
+                "from the original run."
+            )
+        if manifest.get("archive_id") != archive_manifest.get("archive_id"):
+            raise DirectedSceneError("Cannot resume with a different canonical archive.")
+        if manifest.get("movie") != movie or manifest.get("scene") != scene:
+            raise DirectedSceneError("Cannot resume with different movie or scene metadata.")
+        saved_frames = manifest.get("frames")
+        if not isinstance(saved_frames, list) or len(saved_frames) != len(expected_frames):
+            raise DirectedSceneError("Existing run frame list differs from the canonical archive.")
+        identity_fields = (
+            "frame_id",
+            "frame_key",
+            "requested_timestamp",
+            "actual_timestamp",
+            "pts",
+            "time_base_numerator",
+            "time_base_denominator",
+            "image_path",
+            "width",
+            "height",
+        )
+        for saved, expected in zip(saved_frames, expected_frames, strict=True):
+            if any(saved.get(key) != expected.get(key) for key in identity_fields):
+                raise DirectedSceneError("Existing run frame identity differs from the archive.")
+            if saved.get("model_id") != model:
+                raise DirectedSceneError("Existing run contains a different model identity.")
+        frames = saved_frames
+        batch_results = manifest.get("batch_results")
+        if not isinstance(batch_results, list) or len(batch_results) != len(expected_batches):
+            raise DirectedSceneError("Existing run batch plan differs from the requested batch size.")
+        for index, (result, frame_ids) in enumerate(
+            zip(batch_results, expected_batches, strict=True)
+        ):
+            if result.get("batch_index") != index or result.get("frame_ids") != frame_ids:
+                raise DirectedSceneError("Existing run batch boundaries differ from the original plan.")
+    else:
+        if output.exists() and any(output.iterdir()):
+            raise FileExistsError(f"Run output directory is not empty: {output}")
+        frames = [
             {
                 **raw,
                 "model_classification": "unassessed",
                 "reason": "Not yet assessed.",
                 "model_id": model,
-                "batch_index": 0,
+                "batch_index": index // batch_size,
             }
-        )
+            for index, raw in enumerate(expected_frames)
+        ]
+        run_id = f"directed-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S.%fZ')}"
+        batch_results = [
+            {
+                "batch_index": index,
+                "frame_count": len(frame_ids),
+                "frame_ids": frame_ids,
+                "status": "pending",
+                "attempts": [],
+                "artifact": None,
+                "error": None,
+            }
+            for index, frame_ids in enumerate(expected_batches)
+        ]
+        manifest = {
+            "schema_version": DIRECTED_RUN_SCHEMA_VERSION,
+            "run_id": run_id,
+            "status": "running",
+            "movie": movie,
+            "scene": scene,
+            "analysis": {
+                "model_id": model,
+                "sampling_rate": sampling["sampling_rate"],
+                "batch_size": batch_size,
+                "prompt_version": DIRECTED_PROMPT_VERSION,
+                "timeout_seconds": timeout_seconds,
+                "ollama_url": ollama_url,
+                "automatic_retries": 1,
+                "fallback_model": None,
+            },
+            "archive_id": archive_manifest.get("archive_id"),
+            "frames": frames,
+            "batch_results": batch_results,
+            "sessions": [],
+        }
 
+    # Validate every image before opening the model connection. A resumed run
+    # always reads the same canonical JPEG bytes; no movie decoding is involved.
     analyzer = LocalOllamaAnalyzer(
         base_url=ollama_url,
         model=model,
@@ -385,119 +557,184 @@ def run_directed_scene_assessment(
     analyzer.check_available()
     output.mkdir(parents=True, exist_ok=True)
     responses_directory = output / "responses"
-    responses_directory.mkdir()
-    run_id = f"directed-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S.%fZ')}"
-    manifest = {
-        "schema_version": DIRECTED_RUN_SCHEMA_VERSION,
-        "run_id": run_id,
-        "status": "running",
-        "movie": movie,
-        "scene": scene,
-        "analysis": {
-            "model_id": model,
-            "sampling_rate": sampling["sampling_rate"],
-            "batch_size": batch_size,
-            "prompt_version": DIRECTED_PROMPT_VERSION,
-            "timeout_seconds": timeout_seconds,
-            "ollama_url": ollama_url,
-        },
-        "archive_id": archive_manifest.get("archive_id"),
-        "frames": frames,
-        "batch_results": [],
+    responses_directory.mkdir(exist_ok=True)
+
+    session_number = len(manifest.get("sessions", [])) + 1
+    session_record = {
+        "session_number": session_number,
+        "started_at": datetime.now(UTC).isoformat(),
+        "resumed": resume,
+        "model_id": model,
+        "batch_size": batch_size,
+        "completed_batch_indices": [],
+        "unresolved_batch_indices": [],
     }
-    manifest_path = output / "run-manifest.json"
+    manifest.setdefault("sessions", []).append(session_record)
+    manifest["status"] = "running"
+    manifest["last_session_started_at"] = session_record["started_at"]
+    _update_run_counts(manifest)
     _atomic_json(manifest_path, manifest)
 
-    for batch_index, offset in enumerate(range(0, len(frames), batch_size)):
+    consecutive_unresolved = 0
+    total_unresolved_this_session = 0
+    circuit_breaker_triggered = False
+
+    for batch_index, batch_result in enumerate(batch_results):
+        if batch_result.get("status") == "completed":
+            session_record["completed_batch_indices"].append(batch_index)
+            continue
+
+        offset = batch_index * batch_size
         batch = frames[offset : offset + batch_size]
         system_prompt, user_prompt = _build_prompt(scene, batch)
         image_payloads = [
             base64.b64encode((experiment / frame["image_path"]).read_bytes()).decode("ascii")
             for frame in batch
         ]
-        response_record: dict[str, Any] = {
-            "batch_index": batch_index,
-            "frame_ids": [frame["frame_id"] for frame in batch],
-            "expected_assessment_count": len(batch),
-            "actual_assessment_count": None,
-            "response_received": False,
-            "system_prompt": system_prompt,
-            "user_prompt": user_prompt,
-        }
-        try:
-            response = analyzer._request_json(
-                "POST",
-                "/api/chat",
-                {
-                    "model": model,
-                    "stream": False,
-                    "format": "json",
-                    "think": False,
-                    "keep_alive": "10m",
-                    "options": {"temperature": 0},
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt, "images": image_payloads},
-                    ],
-                },
-            )
-            response_record["response_received"] = True
-            response_record["ollama_metadata"] = {
-                key: value for key, value in response.items() if key != "message"
-            }
-            message = response.get("message")
-            content = message.get("content") if isinstance(message, dict) else None
-            if isinstance(content, str):
-                # Preserve the exact model output before any parsing or validation can fail.
-                response_record["raw_response_content"] = content
-                try:
-                    decoded_content = json.loads(content)
-                    assessments_value = (
-                        decoded_content.get("frame_assessments")
-                        if isinstance(decoded_content, dict)
-                        else None
-                    )
-                    if isinstance(assessments_value, list):
-                        response_record["actual_assessment_count"] = len(assessments_value)
-                except json.JSONDecodeError:
-                    pass
-            if not isinstance(content, str) or not content.strip():
-                raise DirectedSceneError("Ollama returned an empty or non-text response.")
-            assessments = _parse_assessment(content, [frame["frame_id"] for frame in batch])
-            for frame, assessment in zip(batch, assessments, strict=True):
-                frame["model_classification"] = "flagged" if assessment["visible"] else "cleared"
-                frame["reason"] = assessment["reason"]
-                frame["batch_index"] = batch_index
-        except Exception as exc:  # noqa: BLE001 - retain batch failure as explicit unassessed data.
-            response_record["error"] = f"{type(exc).__name__}: {exc}"
-            for frame in batch:
-                frame["model_classification"] = "unassessed"
-                frame["reason"] = response_record["error"]
-                frame["batch_index"] = batch_index
-        response_path = responses_directory / f"batch-{batch_index + 1:04d}.json"
-        _atomic_json(response_path, response_record)
-        manifest["batch_results"].append(
-            {
+        succeeded = False
+        last_error = None
+
+        # A normal invocation performs an initial request and one automatic
+        # retry. A resumed invocation gives only unresolved batches a new pair
+        # of attempts; completed batches are never resubmitted.
+        for _session_attempt in range(2):
+            attempt_number = len(batch_result.get("attempts", [])) + 1
+            response_record: dict[str, Any] = {
                 "batch_index": batch_index,
-                "frame_count": len(batch),
-                "status": "failed" if "error" in response_record else "completed",
-                "artifact": f"responses/{response_path.name}",
+                "attempt_number": attempt_number,
+                "session_number": session_number,
+                "frame_ids": [frame["frame_id"] for frame in batch],
+                "expected_assessment_count": len(batch),
+                "actual_assessment_count": None,
+                "response_received": False,
+                "system_prompt": system_prompt,
+                "user_prompt": user_prompt,
+            }
+            failure_kind = None
+            try:
+                response = analyzer._request_json(
+                    "POST",
+                    "/api/chat",
+                    {
+                        "model": model,
+                        "stream": False,
+                        "format": "json",
+                        "think": False,
+                        "keep_alive": "10m",
+                        "options": {"temperature": 0},
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt, "images": image_payloads},
+                        ],
+                    },
+                )
+                response_record["response_received"] = True
+                response_record["ollama_metadata"] = {
+                    key: value for key, value in response.items() if key != "message"
+                }
+                message = response.get("message")
+                content = message.get("content") if isinstance(message, dict) else None
+                if isinstance(content, str):
+                    response_record["raw_response_content"] = content
+                    try:
+                        decoded_content = json.loads(content)
+                        assessments_value = (
+                            decoded_content.get("frame_assessments")
+                            if isinstance(decoded_content, dict)
+                            else None
+                        )
+                        if isinstance(assessments_value, list):
+                            response_record["actual_assessment_count"] = len(assessments_value)
+                    except json.JSONDecodeError:
+                        pass
+                if not isinstance(content, str) or not content.strip():
+                    raise DirectedSceneError("Ollama returned an empty or non-text response.")
+                assessments = _parse_assessment(
+                    content,
+                    [frame["frame_id"] for frame in batch],
+                )
+                for frame, assessment in zip(batch, assessments, strict=True):
+                    frame["model_classification"] = (
+                        "flagged" if assessment["visible"] else "cleared"
+                    )
+                    frame["reason"] = assessment["reason"]
+                    frame["batch_index"] = batch_index
+                response_record["validation_status"] = "passed"
+                succeeded = True
+            except Exception as exc:  # noqa: BLE001 - preserve each complete batch attempt.
+                failure_kind = (
+                    "validation"
+                    if response_record["response_received"]
+                    else "request"
+                )
+                last_error = f"{type(exc).__name__}: {exc}"
+                response_record["error"] = last_error
+                response_record["failure_kind"] = failure_kind
+                response_record["validation_status"] = "failed"
+
+            response_name = (
+                f"batch-{batch_index + 1:04d}-attempt-{attempt_number:04d}.json"
+            )
+            response_path = responses_directory / response_name
+            _atomic_json(response_path, response_record)
+            attempt_summary = {
+                "attempt_number": attempt_number,
+                "session_number": session_number,
+                "status": "completed" if succeeded else "failed",
+                "artifact": f"responses/{response_name}",
+                "response_received": response_record["response_received"],
                 "expected_assessment_count": response_record["expected_assessment_count"],
                 "actual_assessment_count": response_record["actual_assessment_count"],
-                "response_received": response_record["response_received"],
-                **({"error": response_record["error"]} if "error" in response_record else {}),
+                "failure_kind": failure_kind,
+                **({"error": last_error} if last_error else {}),
             }
-        )
-        _atomic_json(manifest_path, manifest)
+            batch_result.setdefault("attempts", []).append(attempt_summary)
+            batch_result["artifact"] = attempt_summary["artifact"]
+            batch_result["last_attempt_number"] = attempt_number
+            batch_result["status"] = "completed" if succeeded else "retrying"
+            batch_result["error"] = None if succeeded else last_error
+            if succeeded:
+                batch_result["successful_attempt_number"] = attempt_number
+            _update_run_counts(manifest)
+            _atomic_json(manifest_path, manifest)
+            if succeeded:
+                break
 
-    manifest["counts"] = {
-        classification: sum(frame["model_classification"] == classification for frame in frames)
-        for classification in ("flagged", "cleared", "unassessed")
-    }
-    manifest["status"] = (
-        "completed_with_unassessed"
-        if manifest["counts"]["unassessed"]
-        else "completed"
-    )
+        if succeeded:
+            consecutive_unresolved = 0
+            session_record["completed_batch_indices"].append(batch_index)
+        else:
+            batch_result["status"] = "failed"
+            batch_result["error"] = last_error
+            for frame in batch:
+                frame["model_classification"] = "unassessed"
+                frame["reason"] = last_error or "Batch exhausted its attempts."
+                frame["batch_index"] = batch_index
+            consecutive_unresolved += 1
+            total_unresolved_this_session += 1
+            session_record["unresolved_batch_indices"].append(batch_index)
+            _update_run_counts(manifest)
+            _atomic_json(manifest_path, manifest)
+            if (
+                consecutive_unresolved >= max_consecutive_unresolved
+                or total_unresolved_this_session >= max_total_unresolved
+            ):
+                circuit_breaker_triggered = True
+                break
+
+    session_record["ended_at"] = datetime.now(UTC).isoformat()
+    unresolved = sum(item.get("status") != "completed" for item in batch_results)
+    pending = sum(item.get("status") == "pending" for item in batch_results)
+    _update_run_counts(manifest)
+    if circuit_breaker_triggered or pending:
+        manifest["status"] = "interrupted_with_unassessed"
+        manifest["circuit_breaker_triggered"] = circuit_breaker_triggered
+    elif unresolved:
+        manifest["status"] = "completed_with_unassessed"
+        manifest["circuit_breaker_triggered"] = False
+    else:
+        manifest["status"] = "completed"
+        manifest["circuit_breaker_triggered"] = False
+    manifest["last_session_ended_at"] = session_record["ended_at"]
     _atomic_json(manifest_path, manifest)
     return manifest_path
