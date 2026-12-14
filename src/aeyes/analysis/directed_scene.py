@@ -135,9 +135,17 @@ def prepare_directed_scene_archive(
         raise ValueError("fps must be a positive integer.")
     if decoder not in {"d3d11va", "software"}:
         raise ValueError("decoder must be 'd3d11va' or 'software'.")
-    if isinstance(image_max_side, bool) or image_max_side < 1:
+    if (
+        isinstance(image_max_side, bool)
+        or not isinstance(image_max_side, int)
+        or image_max_side < 1
+    ):
         raise ValueError("image_max_side must be a positive integer.")
-    if isinstance(jpeg_quality, bool) or not 1 <= jpeg_quality <= 100:
+    if (
+        isinstance(jpeg_quality, bool)
+        or not isinstance(jpeg_quality, int)
+        or not 1 <= jpeg_quality <= 100
+    ):
         raise ValueError("jpeg_quality must be between 1 and 100.")
 
     experiment = Path(experiment_directory).expanduser().resolve()
@@ -159,8 +167,8 @@ def prepare_directed_scene_archive(
     if end > media_info.duration:
         raise DirectedSceneError("Scene end boundary exceeds the movie duration.")
 
-    temporary_archive = Path(tempfile.mkdtemp(prefix=".frame-archive-", dir=experiment))
     schedule = UniformFpsPolicy(fps).build_schedule(TimeRange(start, end))
+    temporary_archive = Path(tempfile.mkdtemp(prefix=".frame-archive-", dir=experiment))
     if not schedule.targets:
         shutil.rmtree(temporary_archive, ignore_errors=True)
         raise DirectedSceneError("Scene range produced no sampling timestamps.")
