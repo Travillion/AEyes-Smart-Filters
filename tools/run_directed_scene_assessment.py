@@ -18,6 +18,23 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--batch-size", type=int, required=True, choices=(4, 8, 12, 16))
     parser.add_argument("--ollama-url", default=DEFAULT_OLLAMA_URL)
     parser.add_argument("--timeout", type=float, default=900)
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume an existing run, skipping completed batches and retrying unresolved batches.",
+    )
+    parser.add_argument(
+        "--max-consecutive-unresolved",
+        type=int,
+        default=3,
+        help="Stop after this many consecutive batches exhaust their attempts (default: 3).",
+    )
+    parser.add_argument(
+        "--max-total-unresolved",
+        type=int,
+        default=10,
+        help="Stop after this many batches exhaust their attempts in this session (default: 10).",
+    )
     return parser
 
 
@@ -25,6 +42,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.timeout <= 0:
         raise SystemExit("--timeout must be positive.")
+    if args.max_consecutive_unresolved < 1 or args.max_total_unresolved < 1:
+        raise SystemExit("Circuit-breaker limits must be positive.")
     manifest_path = run_directed_scene_assessment(
         args.archive_manifest,
         args.output,
@@ -32,6 +51,9 @@ def main(argv: list[str] | None = None) -> int:
         batch_size=args.batch_size,
         ollama_url=args.ollama_url,
         timeout_seconds=args.timeout,
+        resume=args.resume,
+        max_consecutive_unresolved=args.max_consecutive_unresolved,
+        max_total_unresolved=args.max_total_unresolved,
     )
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     print(f"Directed assessment: {manifest_path}")
@@ -40,6 +62,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Sampling: {manifest['analysis']['sampling_rate']}")
     print(f"Batch size: {manifest['analysis']['batch_size']}")
     print(f"Results: {manifest['counts']}")
+    print(f"Reliability: {manifest['reliability']}")
+    print(f"Status: {manifest['status']}")
     print("Local-only inference; image bytes are sent only to the configured loopback Ollama API.")
     return 0
 
