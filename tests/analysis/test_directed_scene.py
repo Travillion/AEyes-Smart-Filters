@@ -676,7 +676,7 @@ def test_resume_migrates_legacy_batch_records_and_retries_only_failed_batch(
 
     def _valid_response(payload):
         prompt = payload["messages"][1]["content"]
-        frame_ids = re.findall(r"frame_id=(frame_\\d+)", prompt)
+        frame_ids = re.findall(r"frame_id=(frame_\d+)", prompt)
         return {
             "message": {
                 "content": json.dumps(
