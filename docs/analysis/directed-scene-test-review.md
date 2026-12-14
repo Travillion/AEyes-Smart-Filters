@@ -132,3 +132,50 @@ The server binds only to \`127.0.0.1\`, requires a random per-session token, and
 - No boundary refinement or EDL output.
 - No modification of Pass 1 review or artifact schemas.
 - No model-to-model comparison in the review interface; comparison is performed after the reference mapping is established.
+
+
+## Initial Alien wall-picture experiment
+
+The committed scene specification is:
+
+\`\`\`text
+experiments/directed-scene-test-001/scene-specification.json
+\`\`\`
+
+It defines the strict half-open interval 4919–4981 seconds (01:21:59–01:23:01), including the one-second margins around the requested 01:22:00–01:23:00 scene. The experiment uses 4 fps only. This yields 248 requested timestamps when the schedule is anchored at the scene start and excludes the end boundary.
+
+Prepare the canonical archive once:
+
+\`\`\`powershell
+python tools/prepare_directed_scene_archive.py --media "D:\\Temp Projects\\ALIEN\\Alien.mkv" --scene-spec "experiments\\directed-scene-test-001\\scene-specification.json" --experiment "D:\\Temp Projects\\ALIEN\\directed-scene-test-001" --fps 4 --decoder d3d11va
+\`\`\`
+
+The archive defaults to the existing Ollama image defaults: 1280-pixel maximum side and JPEG quality 90. It decodes only the explicit scheduled timestamps and saves only those decoded images. The archive manifest records requested timestamp, actual PTS/time base, image dimensions, and stable frame key.
+
+Run each model/batch configuration against the same archive. Example:
+
+\`\`\`powershell
+python tools/run_directed_scene_assessment.py --archive-manifest "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\archive-manifest.json" --output "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch4" --model "qwen3-vl:8b-instruct" --batch-size 4
+\`\`\`
+
+Repeat with batch sizes 8 and 16 and model gemma4:12b, changing only the output directory, model, and batch size. Each assessment request contains the complete scene specification and its own timestamped image batch. No previous request's model response is included in a later request.
+
+Open the first run for human review:
+
+\`\`\`powershell
+aeyes-directed-review "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch4"
+\`\`\`
+
+Review all flagged and cleared groups. Individual decisions can be changed directly; group actions affect only frames that have no human decision. When every frame has a human classification, use Export ground truth to save human-reference.json.
+
+Compare all six runs against that reference:
+
+\`\`\`powershell
+python tools/compare_directed_scene_runs.py --reference "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\human-reference.json" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch4" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch8" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch16" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\gemma-batch4" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\gemma-batch8" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\gemma-batch16" --output "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\comparison.json"
+\`\`\`
+
+The comparison reports confusion-matrix counts, accuracy, precision, recall, specificity, false-positive/false-negative rates, coverage, consecutive error runs, and recovery lag after human-label transitions. Unassessed model frames are excluded from the confusion-matrix denominators and counted separately.
+
+## Experimental limitations
+
+The archive preparation and assessment commands are new experimental tooling. They do not change Pass 1. The initial implementation uses the existing scheduled decoder and local Ollama HTTP client. The assessment runner records a failed request batch as unassessed and continues with later batches; it does not silently retry or treat failure as a cleared result. A run can therefore complete with unassessed frames, but the human reference cannot be exported until every frame has been reviewed. The review interface intentionally does not offer an unassessed filter in this first rollout.
