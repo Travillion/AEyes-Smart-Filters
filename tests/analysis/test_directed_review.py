@@ -50,6 +50,7 @@ def _write_run(tmp_path, name, classifications):
     manifest = {
         "schema_version": "1.0.0",
         "run_id": f"run-{name}",
+        "archive_id": "canonical-archive-001",
         "status": "completed",
         "movie": {
             "source_path": "E:/Movies/Alien.mkv",
