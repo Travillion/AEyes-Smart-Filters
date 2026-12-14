@@ -67,7 +67,7 @@ directed-scene-test/
 
 The run manifest's \`frames\` list is complete and chronological. Its \`image_path\` values are relative to the experiment root, for example \`frame-archive/frame_000001.jpg\`. Run directories are direct children of \`runs/\`; the review reader resolves and validates image paths within the experiment root.
 
-A frame key is the SHA-256 digest of the requested timestamp, decoded PTS, and decoded time base. This makes the key independent of model identity, request batch size, and model classification while still binding it to the canonical decoded frame identity.
+A frame key is the SHA-256 digest of the requested timestamp, decoded PTS, and decoded time base. This makes the key independent of model identity, request batch size, and model classification. The separate archive ID ensures the human reference is only reused with runs created from the same canonical extraction.
 
 The first fully reviewed run can export \`human-reference.json\`. Export is permitted only after every frame has a human classification. The reference includes movie fingerprint, scene ID and strict time range, sampling rate, frame count, requested and actual timestamps, PTS/time base, and human classification.
 
