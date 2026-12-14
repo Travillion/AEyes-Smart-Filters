@@ -319,7 +319,7 @@ def save_human_classification(
     frame_key: str,
     classification: str,
 ) -> HumanFrameDecision:
-    if classification not in HUMAN_CLASSIFICATIONS:
+    if not isinstance(classification, str) or classification not in HUMAN_CLASSIFICATIONS:
         raise DirectedReviewError("Human classification must be 'flagged' or 'cleared'.")
     if frame_key not in {frame.frame_key for frame in session.frames}:
         raise DirectedReviewError(f"Unknown directed frame key: {frame_key!r}.")
@@ -500,7 +500,7 @@ def apply_human_reference(
         if any(label.get(field) != value for field, value in identity.items()):
             raise DirectedReviewError(f"Human reference identity mismatch for frame {frame_key!r}.")
         classification = label.get("classification")
-        if classification not in HUMAN_CLASSIFICATIONS:
+        if not isinstance(classification, str) or classification not in HUMAN_CLASSIFICATIONS:
             raise DirectedReviewError(f"Human reference classification for {frame_key!r} is invalid.")
         classifications[frame_key] = classification
     save_human_classifications(session, classifications)
