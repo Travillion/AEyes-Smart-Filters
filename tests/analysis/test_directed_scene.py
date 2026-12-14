@@ -193,3 +193,67 @@ def test_model_response_contract_rejects_missing_or_reordered_frames():
         assert "unexpected frame_id" in str(exc)
     else:
         raise AssertionError("Expected reordered frame assessments to be rejected.")
+
+
+def test_failed_model_batch_remains_unassessed_instead_of_becoming_cleared(tmp_path, monkeypatch):
+    import aeyes.analysis.directed_scene as module
+
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"test movie bytes")
+    spec_path = _scene_spec(tmp_path / "scene.json")
+    monkeypatch.setattr(
+        module,
+        "probe_media",
+        lambda _path: SimpleNamespace(primary_video=object(), duration=Decimal(10)),
+    )
+    monkeypatch.setattr(module, "iter_scheduled_frames", _fake_frames)
+    archive_manifest = prepare_directed_scene_archive(
+        media,
+        spec_path,
+        tmp_path / "experiment",
+        fps=4,
+        decoder="software",
+    )
+
+    class FailingFirstBatchAnalyzer:
+        def __init__(self, **_kwargs):
+            self.request_count = 0
+
+        def check_available(self):
+            return None
+
+        def _request_json(self, _method, _path, payload):
+            self.request_count += 1
+            if self.request_count == 1:
+                raise RuntimeError("simulated Ollama request failure")
+            frame_ids = re.findall(r"frame_id=(frame_\\d+)", payload["messages"][1]["content"])
+            assessments = [
+                {
+                    "frame_id": frame_id,
+                    "visible": False,
+                    "reason": "No qualifying wall picture is visible.",
+                }
+                for frame_id in frame_ids
+            ]
+            return {"message": {"content": json.dumps({"frame_assessments": assessments})}}
+
+    monkeypatch.setattr(module, "LocalOllamaAnalyzer", FailingFirstBatchAnalyzer)
+    run_directory = tmp_path / "experiment" / "runs" / "qwen-failed-batch"
+    manifest_path = run_directed_scene_assessment(
+        archive_manifest,
+        run_directory,
+        model="qwen-test",
+        batch_size=2,
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    assert manifest["counts"] == {"flagged": 0, "cleared": 2, "unassessed": 2}
+    assert manifest["batch_results"][0]["status"] == "failed"
+    assert manifest["batch_results"][1]["status"] == "completed"
+    session = load_directed_review_session(run_directory)
+    assert [frame.model_classification for frame in session.frames] == [
+        "unassessed",
+        "unassessed",
+        "cleared",
+        "cleared",
+    ]
