@@ -166,7 +166,7 @@ def test_legacy_archive_without_image_hashes_remains_usable(tmp_path, monkeypatc
 
         def _request_json(self, _method, _path, payload):
             frame_ids = re.findall(
-                r"frame_id=(frame_\\d+)", payload["messages"][1]["content"]
+                r"frame_id=(frame_\d+)", payload["messages"][1]["content"]
             )
             return {
                 "message": {
