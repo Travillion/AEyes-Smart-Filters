@@ -444,8 +444,6 @@ def save_human_classifications(
     frames_by_key = {frame.frame_key: frame for frame in session.frames}
     if not classifications or not set(classifications) <= set(frames_by_key):
         raise DirectedReviewError("Bulk human decisions contain unknown or missing frame keys.")
-    if any(frames_by_key[key].model_classification == "unassessed" for key in classifications):
-        raise DirectedReviewError("Unassessed frames cannot receive human classifications.")
     if any(
         not isinstance(value, str) or value not in HUMAN_CLASSIFICATIONS
         for value in classifications.values()
