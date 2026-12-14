@@ -346,11 +346,11 @@ def create_directed_review_server(session, *, token=None):
                     frame = next((item for item in session.frames if item.frame_key == frame_key), None)
                     if frame is None:
                         raise DirectedReviewError(f"Unknown frame key: {frame_key!r}.")
+                    if frame.model_classification not in {"flagged", "cleared"}:
+                        raise DirectedReviewError("Unassessed frames cannot be confirmed or rejected.")
                     classification = frame.model_classification
                     if action == "reject":
                         classification = "cleared" if classification == "flagged" else "flagged"
-                    if classification == "unassessed":
-                        raise DirectedReviewError("Unassessed frames cannot be confirmed or rejected.")
                     decision = save_human_classification(session, frame_key, classification)
                 self.send_json(
                     200,
