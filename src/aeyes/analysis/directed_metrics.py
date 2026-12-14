@@ -30,6 +30,7 @@ def _load_reference(path: str | Path) -> dict[str, Any]:
 
 def _validate_reference(session, reference: Mapping[str, Any]) -> dict[str, str]:
     expected = {
+        "archive_id": session.archive_id,
         "movie_fingerprint": session.movie_fingerprint,
         "scene_id": session.scene_id,
         "scene_start_seconds": str(session.scene_start),
