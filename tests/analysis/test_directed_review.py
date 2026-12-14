@@ -249,6 +249,11 @@ def test_unassessed_frames_can_be_human_labeled_and_exported(tmp_path):
     save_human_classification(session, raw_frames[0]["frame_key"], "flagged")
     save_human_classification(session, raw_frames[1]["frame_key"], "cleared")
     save_human_classification(session, raw_frames[2]["frame_key"], "flagged")
+    assert [frame.model_classification for frame in session.frames] == [
+        "unassessed",
+        "unassessed",
+        "flagged",
+    ]
     reference = export_human_reference(session)
     assert reference["frame_count"] == 3
     assert reference["labels"][raw_frames[0]["frame_key"]]["classification"] == "flagged"
