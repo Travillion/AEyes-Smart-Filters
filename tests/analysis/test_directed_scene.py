@@ -228,6 +228,8 @@ def test_failed_model_batch_is_retried_with_same_model_before_completion(tmp_pat
         decoder="software",
     )
 
+    attempt_payloads = []
+
     class FailingFirstBatchAnalyzer:
         def __init__(self, **_kwargs):
             self.request_count = 0
@@ -236,6 +238,7 @@ def test_failed_model_batch_is_retried_with_same_model_before_completion(tmp_pat
             return None
 
         def _request_json(self, _method, _path, payload):
+            attempt_payloads.append(payload)
             self.request_count += 1
             if self.request_count == 1:
                 raise RuntimeError("simulated Ollama request failure")
@@ -272,6 +275,9 @@ def test_failed_model_batch_is_retried_with_same_model_before_completion(tmp_pat
     assert manifest["batch_results"][1]["status"] == "completed"
     assert manifest["reliability"]["automatic_retry_success_count"] == 1
     assert manifest["reliability"]["response_failure_count"] == 1
+    assert attempt_payloads[0]["model"] == attempt_payloads[1]["model"] == "qwen-test"
+    assert attempt_payloads[0]["messages"] == attempt_payloads[1]["messages"]
+    assert attempt_payloads[0]["messages"][1]["images"] == attempt_payloads[1]["messages"][1]["images"]
     session = load_directed_review_session(run_directory)
     assert [frame.model_classification for frame in session.frames] == [
         "cleared",
