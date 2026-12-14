@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -142,6 +143,7 @@ def prepare_directed_scene_archive(
     experiment = Path(experiment_directory).expanduser().resolve()
     archive_directory = experiment / "frame-archive"
     manifest_path = experiment / "archive-manifest.json"
+    experiment.mkdir(parents=True, exist_ok=True)
     if manifest_path.exists() or archive_directory.exists():
         raise FileExistsError(
             f"Canonical frame archive already exists at {experiment}; choose a new directory."
@@ -157,19 +159,21 @@ def prepare_directed_scene_archive(
     if end > media_info.duration:
         raise DirectedSceneError("Scene end boundary exceeds the movie duration.")
 
-    archive_directory.mkdir(parents=True)
+    temporary_archive = Path(tempfile.mkdtemp(prefix=".frame-archive-", dir=experiment))
     schedule = UniformFpsPolicy(fps).build_schedule(TimeRange(start, end))
     if not schedule.targets:
         raise DirectedSceneError("Scene range produced no sampling timestamps.")
     frames = []
-    for frame in iter_scheduled_frames(media, schedule, decoder):
+    try:
+        selected_frames = iter_scheduled_frames(media, schedule, decoder)
+        for frame in selected_frames:
         frame_id = f"frame_{frame.index + 1:06d}"
         image_name = f"{frame_id}.jpg"
-        image_path = archive_directory / image_name
+        image_path = temporary_archive / image_name
         image = Image.fromarray(frame.image).convert("RGB")
         image.thumbnail((image_max_side, image_max_side), Image.Resampling.LANCZOS)
         descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{frame_id}.", suffix=".jpg", dir=archive_directory
+            prefix=f".{frame_id}.", suffix=".jpg", dir=temporary_archive
         )
         os.close(descriptor)
         try:
@@ -201,10 +205,14 @@ def prepare_directed_scene_archive(
             }
         )
 
-    if len(frames) != len(schedule.targets):
-        raise DirectedSceneError(
-            f"Decoder returned {len(frames)} frames for {len(schedule.targets)} requested timestamps."
-        )
+        if len(frames) != len(schedule.targets):
+            raise DirectedSceneError(
+                f"Decoder returned {len(frames)} frames for {len(schedule.targets)} requested timestamps."
+            )
+        os.replace(temporary_archive, archive_directory)
+    except Exception:
+        shutil.rmtree(temporary_archive, ignore_errors=True)
+        raise
     stat = media.stat()
     movie = {
         "source_path": str(media),
@@ -329,10 +337,6 @@ def run_directed_scene_assessment(
         raise DirectedSceneError("Run output must be a direct child of the experiment's runs directory.")
     if output.exists() and any(output.iterdir()):
         raise FileExistsError(f"Run output directory is not empty: {output}")
-    output.mkdir(parents=True, exist_ok=True)
-    responses_directory = output / "responses"
-    responses_directory.mkdir()
-
     frames = []
     for raw in raw_frames:
         if not isinstance(raw, dict):
@@ -361,6 +365,9 @@ def run_directed_scene_assessment(
         max_images=batch_size,
     )
     analyzer.check_available()
+    output.mkdir(parents=True, exist_ok=True)
+    responses_directory = output / "responses"
+    responses_directory.mkdir()
     run_id = f"directed-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S.%fZ')}"
     manifest = {
         "schema_version": DIRECTED_RUN_SCHEMA_VERSION,
