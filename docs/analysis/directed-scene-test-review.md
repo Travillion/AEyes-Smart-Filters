@@ -166,12 +166,12 @@ Open the first run for human review:
 aeyes-directed-review "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch4"
 \`\`\`
 
-Review all flagged and cleared groups. Individual decisions can be changed directly; group actions affect only frames that have no human decision. When every frame has a human classification, use Export ground truth to save human-reference.json.
+Review all flagged and cleared groups. Individual decisions can be changed directly; group actions affect only frames that have no human decision. When every frame has a human classification, use Export ground truth to save human-reference.json under the reviewed run's review directory (the browser also downloads a copy).
 
 Compare all six runs against that reference:
 
 \`\`\`powershell
-python tools/compare_directed_scene_runs.py --reference "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\human-reference.json" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch4" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch8" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch16" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\gemma-batch4" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\gemma-batch8" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\gemma-batch16" --output "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\comparison.json"
+python tools/compare_directed_scene_runs.py --reference "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch4\\review\\human-reference.json" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch4" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch8" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch16" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\gemma-batch4" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\gemma-batch8" --run "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\gemma-batch16" --output "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\comparison.json"
 \`\`\`
 
 The comparison reports confusion-matrix counts, accuracy, precision, recall, specificity, false-positive/false-negative rates, coverage, consecutive error runs, and recovery lag after human-label transitions. Unassessed model frames are excluded from the confusion-matrix denominators and counted separately.
