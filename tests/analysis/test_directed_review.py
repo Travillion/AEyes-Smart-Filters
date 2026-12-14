@@ -219,6 +219,15 @@ def test_group_review_preserves_individual_decisions_and_individual_reject_overr
         )
         assert status == 200
         assert load_human_decisions(session)[raw_frames[3]["frame_key"]].classification == "flagged"
+
+        status, body = _request(
+            server,
+            "/api/reference",
+            token="test-secret",
+        )
+        assert status == 200
+        assert json.loads(body)["archive_id"] == "canonical-archive-001"
+        assert (run / "review" / "human-reference.json").is_file()
     finally:
         server.shutdown()
         server.server_close()
