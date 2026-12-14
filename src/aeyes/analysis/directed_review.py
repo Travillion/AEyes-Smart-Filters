@@ -203,6 +203,8 @@ def load_directed_review_session(run_directory: str | Path) -> DirectedReviewSes
         if not isinstance(frame_model, str) or not frame_model:
             raise DirectedReviewError(f"Frame {frame_id!r} has an invalid model_id.")
         image_path = _safe_image_path(experiment_root, raw.get("image_path"))
+        if not image_path.is_file():
+            raise DirectedReviewError(f"Frame image is missing: {image_path}")
         frames.append(
             DirectedFrame(
                 frame_id=frame_id,
