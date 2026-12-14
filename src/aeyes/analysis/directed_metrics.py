@@ -122,16 +122,24 @@ def _format_error_run(error_type, frames, interval):
 
 def _transition_recovery(session, labels: Mapping[str, str]) -> list[dict[str, Any]]:
     frames = session.frames
+    transition_indices = [
+        index
+        for index in range(1, len(frames))
+        if labels[frames[index - 1].frame_key] != labels[frames[index].frame_key]
+    ]
     transitions = []
-    for index in range(1, len(frames)):
+    for transition_position, index in enumerate(transition_indices):
         old_truth = labels[frames[index - 1].frame_key]
         new_truth = labels[frames[index].frame_key]
-        if old_truth == new_truth:
-            continue
+        next_transition = (
+            transition_indices[transition_position + 1]
+            if transition_position + 1 < len(transition_indices)
+            else len(frames)
+        )
         recovered_at = next(
             (
                 candidate
-                for candidate in range(index, len(frames))
+                for candidate in range(index, next_transition)
                 if frames[candidate].model_classification == new_truth
             ),
             None,
@@ -155,7 +163,6 @@ def _transition_recovery(session, labels: Mapping[str, str]) -> list[dict[str, A
             }
         )
     return transitions
-
 
 def evaluate_directed_run(
     run_directory: str | Path,
@@ -201,6 +208,16 @@ def evaluate_directed_run(
         else None
     )
     transitions = _transition_recovery(session, labels)
+    stable_truth_model_toggles = sum(
+        1
+        for index in range(1, len(session.frames))
+        if labels[session.frames[index - 1].frame_key]
+        == labels[session.frames[index].frame_key]
+        and session.frames[index - 1].model_classification
+        != session.frames[index].model_classification
+        and session.frames[index - 1].model_classification != "unassessed"
+        and session.frames[index].model_classification != "unassessed"
+    )
     recovery_lags = [
         Decimal(item["recovery_lag_seconds"])
         for item in transitions
@@ -239,6 +256,7 @@ def evaluate_directed_run(
                 (run["frame_count"] for run in error_runs if run["type"] == "false_negative"),
                 default=0,
             ),
+            "model_toggles_while_human_label_stable": stable_truth_model_toggles,
             "mean_transition_recovery_lag_seconds": (
                 str(sum(recovery_lags, Decimal(0)) / len(recovery_lags))
                 if recovery_lags
