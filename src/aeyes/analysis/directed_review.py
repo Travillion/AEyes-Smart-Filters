@@ -194,7 +194,7 @@ def load_directed_review_session(run_directory: str | Path) -> DirectedReviewSes
         if frame_key != expected_key:
             raise DirectedReviewError(f"Frame {frame_id!r} has an invalid frame_key.")
         classification = raw.get("model_classification")
-        if classification not in MODEL_CLASSIFICATIONS:
+        if not isinstance(classification, str) or classification not in MODEL_CLASSIFICATIONS:
             raise DirectedReviewError(f"Frame {frame_id!r} has an invalid model_classification.")
         reason = raw.get("reason", "")
         if not isinstance(reason, str):
@@ -274,7 +274,7 @@ def load_human_decisions(session: DirectedReviewSession) -> dict[str, HumanFrame
             raise DirectedReviewError(f"Human decision references an unknown frame: {frame_key!r}.")
         classification = raw.get("classification")
         updated_at = raw.get("updated_at")
-        if classification not in HUMAN_CLASSIFICATIONS:
+        if not isinstance(classification, str) or classification not in HUMAN_CLASSIFICATIONS:
             raise DirectedReviewError(f"Human decision for {frame_key!r} is invalid.")
         if not isinstance(updated_at, str) or not updated_at:
             raise DirectedReviewError(f"Human decision for {frame_key!r} has no updated_at.")
@@ -416,7 +416,10 @@ def save_human_classifications(
     known_keys = {frame.frame_key for frame in session.frames}
     if not classifications or not set(classifications) <= known_keys:
         raise DirectedReviewError("Bulk human decisions contain unknown or missing frame keys.")
-    if any(value not in HUMAN_CLASSIFICATIONS for value in classifications.values()):
+    if any(
+        not isinstance(value, str) or value not in HUMAN_CLASSIFICATIONS
+        for value in classifications.values()
+    ):
         raise DirectedReviewError("Bulk human classifications must be 'flagged' or 'cleared'.")
     with _DECISIONS_LOCK:
         decisions = load_human_decisions(session)
