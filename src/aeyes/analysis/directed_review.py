@@ -75,12 +75,12 @@ def _decimal(value: Any, field: str) -> Decimal:
     return result
 
 
-def _safe_image_path(root: Path, value: Any) -> Path:
+def _safe_image_path(experiment_root: Path, value: Any) -> Path:
     if not isinstance(value, str) or not value.strip():
         raise DirectedReviewError("Every frame must have a non-empty image_path.")
-    candidate = (root / value).resolve()
+    candidate = (experiment_root / value).resolve()
     try:
-        candidate.relative_to(root.resolve())
+        candidate.relative_to(experiment_root.resolve())
     except ValueError:
         raise DirectedReviewError("Frame image_path escapes the directed run directory.") from None
     if candidate.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}:
@@ -125,6 +125,7 @@ def load_directed_review_session(run_directory: str | Path) -> DirectedReviewSes
         raise DirectedReviewError("Directed run manifest is missing scene or analysis metadata.")
     if not isinstance(raw_frames, list):
         raise DirectedReviewError("Directed run manifest frames must be a list.")
+    experiment_root = root.parent.parent if root.parent.name == "runs" else root
 
     scene_id = scene.get("id")
     scene_title = scene.get("title", scene_id)
@@ -201,7 +202,7 @@ def load_directed_review_session(run_directory: str | Path) -> DirectedReviewSes
         frame_model = raw.get("model_id", model_id)
         if not isinstance(frame_model, str) or not frame_model:
             raise DirectedReviewError(f"Frame {frame_id!r} has an invalid model_id.")
-        image_path = _safe_image_path(root, raw.get("image_path"))
+        image_path = _safe_image_path(experiment_root, raw.get("image_path"))
         frames.append(
             DirectedFrame(
                 frame_id=frame_id,
