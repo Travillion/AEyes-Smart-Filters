@@ -16,10 +16,12 @@ from aeyes.analysis.directed_review import (
     DirectedReviewError,
     clear_human_classification,
     effective_classification,
+    export_human_reference,
     load_directed_review_session,
     load_human_decisions,
     review_groups,
     save_human_classification,
+    save_human_classifications,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -61,7 +63,7 @@ button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:
 <main><div class="toolbar"><div class="tabs">
 <button class="tab active" id="flaggedTab" data-filter="flagged">All flagged</button>
 <button class="tab" id="clearedTab" data-filter="cleared">All cleared</button>
-</div><span class="summary" id="summary">Loading classifications…</span></div>
+</div><button id="exportReference" disabled>Export ground truth</button><span class="summary" id="summary">Loading classifications…</span></div>
 <div id="groups"></div></main>
 <script>
 const TOKEN=__TOKEN__;let data=null,filter='flagged';
@@ -73,6 +75,7 @@ function setFilter(next){filter=next;document.querySelectorAll('.tab').forEach(x
 function render(){
  if(!data)return;
  const counts=data.counts;
+ $('exportReference').disabled=counts.human_reviewed!==counts.total;
  $('summary').textContent=counts.flagged+' flagged · '+counts.cleared+' cleared · '+counts.human_reviewed+' human reviewed · '+counts.unassessed+' unassessed';
  const host=$('groups');host.replaceChildren();
  const groups=data.groups[filter]||[];
@@ -114,6 +117,7 @@ async function frameDecision(key,action){try{await api('/api/decisions/'+encodeU
 async function clearDecision(key){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'DELETE'});await refresh()}catch(e){alert('Could not clear human decision: '+e.message)}}
 async function groupDecision(groupId,action){const label=action==='confirm'?'confirm':'reject';if(!confirm(' '+label.toUpperCase()+' all remaining frames in this group? Existing human decisions will be preserved.'))return;try{await api('/api/group-decisions',{method:'POST',body:JSON.stringify({group_id:groupId,action})});await refresh()}catch(e){alert('Could not save group decision: '+e.message)}}
 $('flaggedTab').onclick=()=>setFilter('flagged');$('clearedTab').onclick=()=>setFilter('cleared');
+$('exportReference').onclick=async()=>{try{const reference=await api('/api/reference');const blob=new Blob([JSON.stringify(reference,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='human-reference.json';a.click();URL.revokeObjectURL(url)}catch(e){alert('Could not export ground truth: '+e.message)}};
 refresh().catch(e=>{$('groups').innerHTML='<div class="empty">Unable to load review session: '+esc(e.message)+'</div>'});
 </script></body></html>"""
     return page.replace("__TOKEN__", token_json).encode("utf-8")
@@ -122,8 +126,6 @@ refresh().catch(e=>{$('groups').innerHTML='<div class="empty">Unable to load rev
 def create_directed_review_server(session, *, token=None):
     access_token = token or secrets.token_urlsafe(32)
     lock = threading.RLock()
-    groups_by_id = {}
-
     def current_session():
         return session
 
@@ -197,7 +199,6 @@ def create_directed_review_server(session, *, token=None):
                                 }
                             )
                         groups = {}
-                        groups_by_id.clear()
                         for classification in ("flagged", "cleared"):
                             records = review_groups(
                                 active,
@@ -228,7 +229,6 @@ def create_directed_review_server(session, *, token=None):
                                     }
                                     for frame in group_frames
                                 ]
-                                groups_by_id[record["id"]] = set(record["frame_keys"])
                                 enriched.append(record)
                             groups[classification] = enriched
                         self.send_json(
@@ -254,6 +254,13 @@ def create_directed_review_server(session, *, token=None):
                                 },
                             },
                         )
+                except DirectedReviewError as exc:
+                    self.send_json(409, {"error": str(exc)})
+                return
+            if parsed.path == "/api/reference":
+                try:
+                    with lock:
+                        self.send_json(200, export_human_reference(current_session()))
                 except DirectedReviewError as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
@@ -344,7 +351,7 @@ def create_directed_review_server(session, *, token=None):
                     if record is None:
                         raise DirectedReviewError(f"Unknown review group: {group_id!r}.")
                     frames_by_key = {frame.frame_key: frame for frame in active.frames}
-                    updated = 0
+                    classifications = {}
                     for frame_key in record["frame_keys"]:
                         if frame_key in decisions:
                             continue
@@ -354,9 +361,9 @@ def create_directed_review_server(session, *, token=None):
                         classification = frame.model_classification
                         if action == "reject":
                             classification = "cleared" if classification == "flagged" else "flagged"
-                        save_human_classification(active, frame_key, classification)
-                        updated += 1
-                self.send_json(200, {"updated": updated, "preserved_existing_human_decisions": True})
+                        classifications[frame_key] = classification
+                    updated = save_human_classifications(active, classifications) if classifications else {}
+                self.send_json(200, {"updated": len(updated), "preserved_existing_human_decisions": True})
             except (ValueError, TypeError, DirectedReviewError, json.JSONDecodeError) as exc:
                 self.send_json(400, {"error": str(exc)})
 
