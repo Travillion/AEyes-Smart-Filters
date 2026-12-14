@@ -570,6 +570,8 @@ def run_directed_scene_assessment(
         "resumed": resume,
         "model_id": model,
         "batch_size": batch_size,
+        "timeout_seconds": timeout_seconds,
+        "ollama_url": ollama_url,
         "completed_batch_indices": [],
         "unresolved_batch_indices": [],
     }
@@ -747,7 +749,6 @@ def run_directed_scene_assessment(
                 break
 
     session_record["ended_at"] = datetime.now(UTC).isoformat()
-    unresolved = sum(item.get("status") != "completed" for item in batch_results)
     pending = sum(item.get("status") == "pending" for item in batch_results)
     _update_run_counts(manifest)
     if circuit_breaker_triggered or pending:
