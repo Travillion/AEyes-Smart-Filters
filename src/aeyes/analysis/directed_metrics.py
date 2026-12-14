@@ -60,7 +60,7 @@ def _validate_reference(session, reference: Mapping[str, Any]) -> dict[str, str]
         if any(label.get(key) != value for key, value in identity.items()):
             raise DirectedReviewError(f"Human reference frame identity mismatch for {frame_key!r}.")
         classification = label.get("classification")
-        if classification not in {"flagged", "cleared"}:
+        if not isinstance(classification, str) or classification not in {"flagged", "cleared"}:
             raise DirectedReviewError(f"Human reference classification for {frame_key!r} is invalid.")
         result[frame_key] = classification
     return result
