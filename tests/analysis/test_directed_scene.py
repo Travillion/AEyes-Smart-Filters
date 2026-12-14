@@ -525,3 +525,16 @@ def test_resume_rejects_changed_model_or_batch_size(tmp_path, monkeypatch):
         assert "model, batch size" in str(exc)
     else:
         raise AssertionError("Expected resume with a different model to be rejected.")
+
+    try:
+        run_directed_scene_assessment(
+            archive_manifest,
+            run_directory,
+            model="qwen-test",
+            batch_size=4,
+            resume=True,
+        )
+    except module.DirectedSceneError as exc:
+        assert "model, batch size" in str(exc)
+    else:
+        raise AssertionError("Expected resume with a different batch size to be rejected.")
