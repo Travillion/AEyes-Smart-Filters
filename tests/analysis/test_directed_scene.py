@@ -84,7 +84,7 @@ def test_prepare_archive_decodes_only_explicit_schedule_and_persists_canonical_j
     assert calls[0][2] == "software"
     assert len(manifest["frames"]) == 4
     assert [frame["requested_timestamp"] for frame in manifest["frames"]] == [
-        "1.0",
+        "1",
         "1.25",
         "1.5",
         "1.75",
@@ -124,7 +124,7 @@ def test_assessment_reuses_archive_and_records_every_frame_classification(tmp_pa
         def _request_json(self, _method, _path, payload):
             self.request_count += 1
             user_prompt = payload["messages"][1]["content"]
-            frame_ids = re.findall(r"frame_id=(frame_\\d+)", user_prompt)
+            frame_ids = re.findall(r"frame_id=(frame_\d+)", user_prompt)
             assessments = [
                 {
                     "frame_id": frame_id,
