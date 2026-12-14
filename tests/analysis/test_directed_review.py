@@ -336,7 +336,7 @@ def test_directed_metrics_compare_every_model_frame_to_human_reference(tmp_path)
     assert result["temporal"]["false_negative_runs"] == 1
 
 
-def test_directed_review_page_has_only_flagged_and_cleared_filters():
+def test_directed_review_page_has_classification_filters_and_image_navigation():
     from aeyes.analysis.directed_review_server import _page
 
     page = _page("test-secret").decode("utf-8")
