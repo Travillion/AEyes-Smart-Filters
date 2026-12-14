@@ -516,5 +516,14 @@ def apply_human_reference(
         if not isinstance(classification, str) or classification not in HUMAN_CLASSIFICATIONS:
             raise DirectedReviewError(f"Human reference classification for {frame_key!r} is invalid.")
         classifications[frame_key] = classification
-    save_human_classifications(session, classifications)
+    with _DECISIONS_LOCK:
+        decisions = load_human_decisions(session)
+        updated_at = _now()
+        decisions.update(
+            {
+                key: HumanFrameDecision(key, classification, updated_at)
+                for key, classification in classifications.items()
+            }
+        )
+        _write_decisions(session, decisions)
     return len(classifications)
