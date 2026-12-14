@@ -352,8 +352,6 @@ def save_human_classification(
     frames_by_key = {frame.frame_key: frame for frame in session.frames}
     if frame_key not in frames_by_key:
         raise DirectedReviewError(f"Unknown directed frame key: {frame_key!r}.")
-    if frames_by_key[frame_key].model_classification == "unassessed":
-        raise DirectedReviewError("Unassessed frames cannot receive human classifications.")
     with _DECISIONS_LOCK:
         decisions = load_human_decisions(session)
         decision = HumanFrameDecision(frame_key, classification, _now())
@@ -387,8 +385,8 @@ def review_groups(
     group_size: int = DEFAULT_REVIEW_GROUP_SIZE,
 ) -> list[dict[str, Any]]:
     """Chunk matching frames for convenient bulk review; chunks have no temporal meaning."""
-    if model_filter not in {"flagged", "cleared"}:
-        raise DirectedReviewError("Review filter must be 'flagged' or 'cleared'.")
+    if model_filter not in {"flagged", "cleared", "unassessed"}:
+        raise DirectedReviewError("Review filter must be 'flagged', 'cleared', or 'unassessed'.")
     if isinstance(group_size, bool) or not isinstance(group_size, int) or group_size < 1:
         raise DirectedReviewError("Review group size must be a positive integer.")
     matching = [frame for frame in session.frames if frame.model_classification == model_filter]
