@@ -22,23 +22,28 @@ The effective classification is the human classification when present; otherwise
 
 ## Review filters and groups
 
-The interface has two filters:
+The interface has three filters:
 
 - All flagged: frames whose model classification is \`flagged\`.
 - All cleared: frames whose model classification is \`cleared\`.
+- Unassessed: frames whose model classification is \`unassessed\`.
 
-Unassessed frames are counted and reported separately. They are not silently placed in the cleared filter.
+Unassessed frames remain distinct from cleared frames. They can receive an explicit human label of \`flagged\` or \`cleared\` so a complete reference can still be created when a model batch repeatedly fails. This does not modify the model classification or turn a failed model response into a model-negative result.
 
 Within each filter, matching frames are divided into fixed-size review groups (12 by default) solely to make the interface and bulk actions manageable. These groups have no event, scene, temporal-continuity, or semantic meaning. A group may contain frames from different camera angles or separated portions of the supplied scene interval.
 
 ## Human actions
 
-Each frame has Confirm and Reject actions. Each group has Confirm remaining and Reject remaining actions.
+Flagged and cleared frames retain Confirm and Reject actions. Each group has Confirm remaining and Reject remaining actions.
 
-Actions are relative to the model classification:
+Unassessed frames instead provide explicit Mark flagged and Mark cleared actions, including equivalent bulk actions for the remaining frames in a group. There is no model classification to confirm or reject for an unassessed frame.
+
+For flagged and cleared frames, actions are relative to the model classification:
 
 - Confirm stores the same classification the model returned.
 - Reject stores the opposite classification (\`flagged\` becomes \`cleared\`; \`cleared\` becomes \`flagged\`).
+
+For unassessed frames, Mark flagged or Mark cleared stores the reviewer's direct human classification. The model classification remains \`unassessed\`.
 
 A group action applies only to frames without an existing human classification. It must preserve all prior individual human decisions. The persisted record contains only the resulting human classification and update timestamp; it does not record whether the reviewer acted through a group or individual control.
 
@@ -68,6 +73,8 @@ directed-scene-test/
 The run manifest's \`frames\` list is complete and chronological. Its \`image_path\` values are relative to the experiment root, for example \`frame-archive/frame_000001.jpg\`. Run directories are direct children of \`runs/\`; the review reader resolves and validates image paths within the experiment root.
 
 A frame key is the SHA-256 digest of the requested timestamp, decoded PTS, and decoded time base. This makes the key independent of model identity, request batch size, and model classification. The separate archive ID ensures the human reference is only reused with runs created from the same canonical extraction.
+
+New archives also store an `image_sha256` digest for each canonical JPEG. Before an assessment or resume, the runner verifies every image that has a recorded digest and refuses to send altered bytes to the model. For backward compatibility, `image_sha256` is optional when reading an archive. Existing archives created before this integrity field was introduced remain valid: missing hashes are not treated as corruption, the images are not rewritten, and batch-size 12/16 runs and resume operations can continue against the original JPEG files. New archives receive hashes automatically. The separate archive ID ensures the human reference is only reused with runs created from the same canonical extraction.
 
 The first fully reviewed run can export \`human-reference.json\`. Export is permitted only after every frame has a human classification. The reference includes movie fingerprint, scene ID and strict time range, sampling rate, frame count, requested and actual timestamps, PTS/time base, and human classification.
 
@@ -122,7 +129,7 @@ Launch with:
 aeyes-directed-review "D:\\Experiments\\Alien-Directed\\runs\\qwen-4fps-batch4"
 \`\`\`
 
-The server binds only to \`127.0.0.1\`, requires a random per-session token, and serves images from the validated experiment archive. It provides flagged/cleared filters, fixed-size review groups, individual and bulk Confirm/Reject actions, and an export-ground-truth action that becomes available only after every frame has a human classification.
+The server binds only to \`127.0.0.1\`, requires a random per-session token, and serves images from the validated experiment archive. It provides flagged/cleared/unassessed filters, fixed-size review groups, individual and bulk review actions, and an export-ground-truth action that becomes available only after every frame has a human classification. Clicking a thumbnail opens an enlarged image viewer with previous/next navigation and keyboard arrow-key support.
 
 ## Non-goals for this initial rollout
 
@@ -192,4 +199,4 @@ Example resume command after a run has unresolved batches:
 python tools/run_directed_scene_assessment.py --archive-manifest "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\archive-manifest.json" --output "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch16" --model "qwen3-vl:8b-instruct" --batch-size 16 --resume
 ```
 
-The manifest reports batch counts, total attempts, request failures, validation failures, first-attempt successes, automatic-retry successes, and resume-retry successes. Unresolved frames remain `unassessed`; they are never converted to cleared. The human reference cannot be exported until every frame has been reviewed. The review interface intentionally does not offer an unassessed filter in this first rollout.
+The manifest reports batch counts, total attempts, request failures, validation failures, first-attempt successes, automatic-retry successes, and resume-retry successes. Unresolved frames remain `unassessed`; they are never converted to cleared. The human reference cannot be exported until every frame has been reviewed. The review interface includes an unassessed filter so human ground truth can be completed even when a model cannot assess one or more batches.
