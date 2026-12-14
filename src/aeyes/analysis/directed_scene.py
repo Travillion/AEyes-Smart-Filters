@@ -522,11 +522,52 @@ def run_directed_scene_assessment(
         batch_results = manifest.get("batch_results")
         if not isinstance(batch_results, list) or len(batch_results) != len(expected_batches):
             raise DirectedSceneError("Existing run batch plan differs from the requested batch size.")
+        # The first experimental runs predate persisted batch frame_ids and
+        # attempt histories. Reconstruct membership from each frame's original
+        # batch_index, then validate it against the canonical sequential plan.
+        legacy_frame_ids_by_batch: dict[int, list[str]] = {
+            index: [] for index in range(len(expected_batches))
+        }
+        for frame in frames:
+            saved_batch_index = frame.get("batch_index")
+            if (
+                isinstance(saved_batch_index, bool)
+                or not isinstance(saved_batch_index, int)
+                or saved_batch_index not in legacy_frame_ids_by_batch
+            ):
+                raise DirectedSceneError(
+                    "Existing run frame has an invalid batch_index."
+                )
+            legacy_frame_ids_by_batch[saved_batch_index].append(frame["frame_id"])
+
         for index, (result, frame_ids) in enumerate(
             zip(batch_results, expected_batches, strict=True)
         ):
-            if result.get("batch_index") != index or result.get("frame_ids") != frame_ids:
-                raise DirectedSceneError("Existing run batch boundaries differ from the original plan.")
+            if not isinstance(result, dict) or result.get("batch_index") != index:
+                raise DirectedSceneError(
+                    "Existing run batch boundaries differ from the original plan."
+                )
+            saved_frame_ids = result.get("frame_ids")
+            if saved_frame_ids is None:
+                saved_frame_ids = legacy_frame_ids_by_batch[index]
+                result["frame_ids"] = saved_frame_ids
+            if (
+                saved_frame_ids != frame_ids
+                or result.get("frame_count") != len(frame_ids)
+                or legacy_frame_ids_by_batch[index] != frame_ids
+            ):
+                raise DirectedSceneError(
+                    "Existing run batch boundaries differ from the original plan."
+                )
+            # Legacy batch records did not persist per-attempt metadata. Completed
+            # batches remain untouched and skipped; unresolved batches start a
+            # new attempt history without altering their original response artifact.
+            attempts = result.setdefault("attempts", [])
+            if not isinstance(attempts, list):
+                raise DirectedSceneError(
+                    "Existing run batch attempt history is malformed."
+                )
+        manifest.setdefault("sessions", [])
     else:
         if output.exists() and any(output.iterdir()):
             raise FileExistsError(f"Run output directory is not empty: {output}")
