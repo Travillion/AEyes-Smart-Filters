@@ -114,7 +114,7 @@ function render(){
    const image=document.createElement('img');image.loading='lazy';image.alt='Frame '+frame.frame_id;
    image.src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);
    const timestamp=document.createElement('div');timestamp.className='time';
-   timestamp.textContent=time(frame.requested_timestamp);
+   timestamp.textContent='Requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp);
    const labels=document.createElement('div');labels.className='labels';
    const model=document.createElement('span');model.className='pill '+frame.model_classification;
    model.textContent='Model: '+frame.model_classification;labels.append(model);
@@ -252,6 +252,7 @@ def create_directed_review_server(session, *, token=None):
                                         "frame_id": frame.frame_id,
                                         "frame_key": frame.frame_key,
                                         "requested_timestamp": str(frame.requested_timestamp),
+                                        "actual_timestamp": str(frame.actual_timestamp),
                                         "model_classification": frame.model_classification,
                                         "human_classification": (
                                             decisions[frame.frame_key].classification
