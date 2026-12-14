@@ -82,7 +82,7 @@ def _safe_image_path(experiment_root: Path, value: Any) -> Path:
     try:
         candidate.relative_to(experiment_root.resolve())
     except ValueError:
-        raise DirectedReviewError("Frame image_path escapes the directed run directory.") from None
+        raise DirectedReviewError("Frame image_path escapes the experiment archive directory.") from None
     if candidate.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}:
         raise DirectedReviewError("Frame images must be JPEG, PNG, or WebP files.")
     return candidate
