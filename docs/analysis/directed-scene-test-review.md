@@ -102,6 +102,7 @@ Each frame record contains:
 - \`time_base_numerator\`
 - \`time_base_denominator\`
 - \`image_path\`
+- optional \`image_sha256\` (present in newly prepared archives; absent in legacy archives)
 - \`model_classification\`
 - \`reason\`
 - \`model_id\`
