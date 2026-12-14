@@ -97,7 +97,7 @@ function render(){
   const head=document.createElement('div');head.className='grouphead';
   const title=document.createElement('h2');title.textContent=(filter==='flagged'?'Flagged':'Cleared')+' group '+(group.index+1);
   const meta=document.createElement('span');meta.className='groupmeta';
-  meta.textContent=group.frame_count+' frames · '+time(group.start_timestamp)+' – '+time(group.end_timestamp)+' · '+group.reviewed_count+' reviewed';
+  meta.textContent=group.frame_count+' frames · '+group.reviewed_count+' reviewed';
   const controls=document.createElement('div');controls.className='groupactions';
   const confirmButton=document.createElement('button');confirmButton.className='confirm';
   confirmButton.textContent='Confirm remaining';
