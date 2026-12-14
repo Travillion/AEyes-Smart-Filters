@@ -186,13 +186,18 @@ def test_legacy_archive_without_image_hashes_remains_usable(tmp_path, monkeypatc
             }
 
     monkeypatch.setattr(module, "LocalOllamaAnalyzer", SuccessfulAnalyzer)
-    run_directory = archive_manifest.parent / "runs" / "legacy-batch2"
-    run_manifest = run_directed_scene_assessment(
-        archive_manifest, run_directory, model="qwen-test", batch_size=2
-    )
-    result = json.loads(run_manifest.read_text(encoding="utf-8"))
-    assert result["status"] == "completed"
-    assert result["counts"]["cleared"] == 4
+    for batch_size in (12, 16):
+        run_directory = archive_manifest.parent / "runs" / f"legacy-batch{batch_size}"
+        run_manifest = run_directed_scene_assessment(
+            archive_manifest,
+            run_directory,
+            model="qwen-test",
+            batch_size=batch_size,
+        )
+        result = json.loads(run_manifest.read_text(encoding="utf-8"))
+        assert result["status"] == "completed"
+        assert result["analysis"]["batch_size"] == batch_size
+        assert result["counts"]["cleared"] == 4
 
 def test_assessment_reuses_archive_and_records_every_frame_classification(tmp_path, monkeypatch):
     import aeyes.analysis.directed_scene as module
