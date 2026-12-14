@@ -3,7 +3,6 @@ import threading
 import urllib.error
 import urllib.request
 from decimal import Decimal
-from pathlib import Path
 
 from aeyes.analysis.directed_review import (
     apply_human_reference,
