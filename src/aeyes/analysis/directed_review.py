@@ -17,6 +17,7 @@ DIRECTED_REVIEW_SCHEMA_VERSION = "1.0.0"
 MODEL_CLASSIFICATIONS = frozenset({"flagged", "cleared", "unassessed"})
 HUMAN_CLASSIFICATIONS = frozenset({"flagged", "cleared"})
 DEFAULT_REVIEW_GROUP_SIZE = 12
+_DECISIONS_LOCK = threading.RLock()
 
 
 class DirectedReviewError(ValueError):
@@ -321,19 +322,21 @@ def save_human_classification(
         raise DirectedReviewError("Human classification must be 'flagged' or 'cleared'.")
     if frame_key not in {frame.frame_key for frame in session.frames}:
         raise DirectedReviewError(f"Unknown directed frame key: {frame_key!r}.")
-    decisions = load_human_decisions(session)
-    decision = HumanFrameDecision(frame_key, classification, _now())
-    decisions[frame_key] = decision
-    _write_decisions(session, decisions)
-    return decision
+    with _DECISIONS_LOCK:
+        decisions = load_human_decisions(session)
+        decision = HumanFrameDecision(frame_key, classification, _now())
+        decisions[frame_key] = decision
+        _write_decisions(session, decisions)
+        return decision
 
 
 def clear_human_classification(session: DirectedReviewSession, frame_key: str) -> None:
-    decisions = load_human_decisions(session)
-    if frame_key not in decisions:
-        raise DirectedReviewError(f"Frame {frame_key!r} has no human classification to clear.")
-    del decisions[frame_key]
-    _write_decisions(session, decisions)
+    with _DECISIONS_LOCK:
+        decisions = load_human_decisions(session)
+        if frame_key not in decisions:
+            raise DirectedReviewError(f"Frame {frame_key!r} has no human classification to clear.")
+        del decisions[frame_key]
+        _write_decisions(session, decisions)
 
 
 def effective_classification(
@@ -402,3 +405,99 @@ def export_human_reference(session: DirectedReviewSession) -> dict[str, Any]:
             for key in sorted(decisions)
         },
     }
+
+
+def save_human_classifications(
+    session: DirectedReviewSession,
+    classifications: Mapping[str, str],
+) -> dict[str, HumanFrameDecision]:
+    """Persist multiple human labels with one atomic write."""
+    known_keys = {frame.frame_key for frame in session.frames}
+    if not classifications or not set(classifications) <= known_keys:
+        raise DirectedReviewError("Bulk human decisions contain unknown or missing frame keys.")
+    if any(value not in HUMAN_CLASSIFICATIONS for value in classifications.values()):
+        raise DirectedReviewError("Bulk human classifications must be 'flagged' or 'cleared'.")
+    with _DECISIONS_LOCK:
+        decisions = load_human_decisions(session)
+        updated = {
+            key: HumanFrameDecision(key, value, _now())
+            for key, value in classifications.items()
+        }
+        decisions.update(updated)
+        _write_decisions(session, decisions)
+        return updated
+
+
+def human_reference_path(run_directory: str | Path) -> Path:
+    return Path(run_directory).expanduser().resolve() / "review" / "human-reference.json"
+
+
+def write_human_reference(session: DirectedReviewSession) -> Path:
+    """Write a complete, reusable ground-truth mapping after every frame is reviewed."""
+    reference = export_human_reference(session)
+    path = human_reference_path(session.run_directory)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=".human-reference.", suffix=".tmp", dir=path.parent
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+            json.dump(reference, stream, indent=2, ensure_ascii=False, allow_nan=False)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_name, path)
+    finally:
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)
+    return path
+
+
+def apply_human_reference(
+    session: DirectedReviewSession,
+    reference_path: str | Path,
+) -> int:
+    """Apply a reference mapping only when every canonical frame identity matches."""
+    try:
+        reference = json.loads(Path(reference_path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise DirectedReviewError(f"Unable to read human reference mapping: {exc}") from exc
+    if not isinstance(reference, Mapping):
+        raise DirectedReviewError("Human reference mapping root must be an object.")
+    expected = {
+        "movie_fingerprint": session.movie_fingerprint,
+        "scene_id": session.scene_id,
+        "scene_start_seconds": str(session.scene_start),
+        "scene_end_seconds": str(session.scene_end),
+        "sampling_rate": session.sampling_rate,
+        "frame_count": len(session.frames),
+    }
+    if reference.get("schema_version") != DIRECTED_REVIEW_SCHEMA_VERSION:
+        raise DirectedReviewError("Unsupported human reference schema version.")
+    for field, value in expected.items():
+        if reference.get(field) != value:
+            raise DirectedReviewError(f"Human reference does not match this run's {field}.")
+    labels = reference.get("labels")
+    if not isinstance(labels, Mapping) or set(labels) != {frame.frame_key for frame in session.frames}:
+        raise DirectedReviewError("Human reference frame identities do not exactly match this run.")
+    frames = {frame.frame_key: frame for frame in session.frames}
+    classifications = {}
+    for frame_key, label in labels.items():
+        if not isinstance(label, Mapping):
+            raise DirectedReviewError(f"Human reference label for {frame_key!r} is invalid.")
+        frame = frames[frame_key]
+        identity = {
+            "requested_timestamp": str(frame.requested_timestamp),
+            "actual_timestamp": str(frame.actual_timestamp),
+            "pts": frame.pts,
+            "time_base_numerator": frame.time_base_numerator,
+            "time_base_denominator": frame.time_base_denominator,
+        }
+        if any(label.get(field) != value for field, value in identity.items()):
+            raise DirectedReviewError(f"Human reference identity mismatch for frame {frame_key!r}.")
+        classification = label.get("classification")
+        if classification not in HUMAN_CLASSIFICATIONS:
+            raise DirectedReviewError(f"Human reference classification for {frame_key!r} is invalid.")
+        classifications[frame_key] = classification
+    save_human_classifications(session, classifications)
+    return len(classifications)
