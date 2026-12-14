@@ -247,6 +247,7 @@ def test_failed_model_batch_remains_unassessed_instead_of_becoming_cleared(tmp_p
     )
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
+    assert manifest["status"] == "completed_with_unassessed"
     assert manifest["counts"] == {"flagged": 0, "cleared": 2, "unassessed": 2}
     assert manifest["batch_results"][0]["status"] == "failed"
     assert manifest["batch_results"][1]["status"] == "completed"
