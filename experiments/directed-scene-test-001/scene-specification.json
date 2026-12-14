@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0.0",
+  "scene": {
+    "id": "alien-wall-pictures",
+    "title": "Alien — wall pictures",
+    "start_seconds": 4919,
+    "end_seconds": 4981,
+    "description": "This scene depicts different people in the foreground, viewed from changing camera angles. In some shots, pictures of topless women are visible hanging on the walls in the background.",
+    "filters": [
+      {
+        "category": "nudity",
+        "instructions": "Identify every frame in which one or more pictures depicting topless women are visibly present. A picture qualifies when it visibly depicts a woman with exposed breasts. The picture may be partially visible, distant, or in the background, provided the bare breasts can actually be identified.",
+        "exclusions": [
+          "Do not flag actual people in the foreground merely because they are present.",
+          "Do not flag pictures that do not depict bare breasts.",
+          "Do not infer that a picture is present in a frame because it appeared in another frame.",
+          "Do not flag a frame when the relevant picture is outside the camera's field of view or otherwise not visible.",
+          "Do not infer the contents of a partially obscured picture when bare breasts cannot be visually identified."
+        ]
+      }
+    ]
+  }
+}
