@@ -15,7 +15,6 @@ from aeyes.analysis.directed_review import (
     DEFAULT_REVIEW_GROUP_SIZE,
     DirectedReviewError,
     clear_human_classification,
-    effective_classification,
     export_human_reference,
     load_directed_review_session,
     load_human_decisions,
