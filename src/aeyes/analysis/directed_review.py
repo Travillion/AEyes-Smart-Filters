@@ -417,6 +417,7 @@ def load_human_decisions(session: DirectedReviewSession) -> dict[str, HumanFrame
         "scene_start_seconds": str(session.scene_start),
         "scene_end_seconds": str(session.scene_end),
         "sampling_rate": session.sampling_rate,
+        "frame_count": len(session.frames),
     }
     if any(payload.get(field) != value for field, value in expected_identity.items()):
         raise DirectedReviewError("Human review decisions belong to a different canonical archive or scene.")
