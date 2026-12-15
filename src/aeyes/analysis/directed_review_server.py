@@ -188,19 +188,27 @@ async function loadBlockBuilder(){
   d.blocks.forEach((block,i)=>{
    blockHtml+='<article class="block-card"><div class="block-cardhead"><h3>Block '+(i+1)+'</h3><span class="pill flagged">'+block.sequence_ids.length+' sequences</span></div>'+blockThumbs(block.frame_keys,frameMap)+'<div class="block-meta">'+time(block.start_timestamp)+' – '+time(block.end_timestamp)+' · '+block.frame_keys.length+' flagged frames</div><div class="block-meta">'+block.model_only_count+' model-only · '+block.human_overridden_count+' human-overridden</div></article>';
   });
+  let excludedHtml='';
+  d.excluded_frame_keys.forEach((key,i)=>{
+   const frame=frameMap.get(key);if(!frame)return;
+   excludedHtml+='<article class="block-card block-excluded" id="excluded-'+i+'"><h3>Kept in movie</h3>'+blockThumbs([key],frameMap)+'<label><input type="checkbox" data-restore-frame="'+esc(key)+'" checked> Keep this frame in the movie</label><div class="block-meta">'+time(frame.requested_timestamp)+' · model/human classification remains flagged</div></article>';
+  });
   let unresolvedHtml='';
   d.unresolved_frame_keys.forEach((key,i)=>{
    const frame=frameMap.get(key);if(!frame)return;
    unresolvedHtml+='<article class="block-card block-unresolved" id="unresolved-'+i+'"><h3>Unresolved frame</h3>'+blockThumbs([key],frameMap)+'<div class="block-meta">'+time(frame.requested_timestamp)+' · excluded as a hard boundary</div></article>';
   });
-  host.innerHTML='<section class="metrics"><h2>Block Builder</h2><div class="metric-grid"><div class="metric"><strong>'+d.sequences.length+'</strong><span>Flagged sequences</span></div><div class="metric"><strong>'+d.blocks.length+'</strong><span>Resulting blocks</span></div><div class="metric"><strong>'+d.gaps.length+'</strong><span>Cleared gaps</span></div><div class="metric"><strong>'+d.unresolved_frame_keys.length+'</strong><span>Unresolved frames</span></div><div class="metric"><strong>'+d.excluded_frame_keys.length+'</strong><span>Frames kept in movie</span></div></div><div class="metric-sub">Effective classifications use human decisions when present and otherwise the active model result. Model-only decisions are included; human review is optional.</div></section>'+
+  host.innerHTML='<section class="metrics"><h2>Block Builder</h2><div class="metric-grid"><div class="metric"><strong>'+d.sequences.length+'</strong><span>Flagged sequences</span></div><div class="metric"><strong>'+d.blocks.length+'</strong><span>Resulting blocks</span></div><div class="metric"><strong>'+d.gaps.length+'</strong><span>Separating gaps</span></div><div class="metric"><strong>'+d.unresolved_frame_keys.length+'</strong><span>Unresolved frames</span></div><div class="metric"><strong>'+d.excluded_frame_keys.length+'</strong><span>Frames kept in movie</span></div></div><div class="metric-sub">Effective classifications use human decisions when present and otherwise the active model result. Model-only decisions are included; human review is optional.</div></section>'+
    blockTimeline(d,frameMap)+
    '<section class="group"><div class="block-section-title"><h2>Detected sequences</h2><span class="groupmeta">Thumbnails open the full-size viewer</span></div><div class="block-grid">'+(sequenceHtml||'<div class="empty">No flagged sequences found.</div>')+'</div></section>'+
-   '<section class="group"><div class="block-section-title"><h2>Cleared gaps</h2><span class="groupmeta">Choose which gaps to bridge</span></div>'+(gapHtml||'<div class="empty">No cleared gaps connect adjacent flagged sequences.</div>')+'</section>'+
+   '<section class="group"><div class="block-section-title"><h2>Gaps and exclusions</h2><span class="groupmeta">Only cleared gaps can be bridged</span></div>'+(gapHtml||'<div class="empty">No cleared gaps connect adjacent flagged sequences.</div>')+'</section>'+
+   (excludedHtml?'<section class="group"><div class="block-section-title"><h2>Frames kept in movie</h2><span class="groupmeta">Uncheck to restore the frame to the cut</span></div><div class="block-grid">'+excludedHtml+'</div></section>':'')+
    (unresolvedHtml?'<section class="group"><h2>Unresolved frames</h2><div class="block-grid">'+unresolvedHtml+'</div></section>':'')+
    '<section class="group"><div class="block-section-title"><h2>Resulting blocks</h2><button id="saveBlockDraft" class="confirm">Save block revision</button></div><div class="block-grid">'+(blockHtml||'<div class="empty">No blocks to save.</div>')+'</div></section>';
   host.querySelectorAll('.thumb[data-frame-key]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.frameKey));
-  host.querySelectorAll('input[data-exclude-frame]').forEach(input=>input.onchange=()=>{const key=input.dataset.excludeFrame;if(input.checked){if(!excludedFrameKeys.includes(key))excludedFrameKeys.push(key)}else{excludedFrameKeys=excludedFrameKeys.filter(item=>item!==key)}mergeSelections=[];loadBlockBuilder()});
+  const updateExclusions=(key,keep)=>{if(keep){if(!excludedFrameKeys.includes(key))excludedFrameKeys.push(key)}else{excludedFrameKeys=excludedFrameKeys.filter(item=>item!==key)}mergeSelections=[];loadBlockBuilder()};
+  host.querySelectorAll('input[data-exclude-frame]').forEach(input=>input.onchange=()=>updateExclusions(input.dataset.excludeFrame,input.checked));
+  host.querySelectorAll('input[data-restore-frame]').forEach(input=>input.onchange=()=>updateExclusions(input.dataset.restoreFrame,input.checked));
   host.querySelectorAll('.timeline-segment[data-jump]').forEach(button=>button.onclick=()=>{const target=$(button.dataset.jump);if(target)target.scrollIntoView({behavior:'smooth',block:'center'})});
   host.querySelectorAll('.block-gap input').forEach(input=>input.onchange=()=>{const pair=[input.dataset.left,input.dataset.right];mergeSelections=mergeSelections.filter(item=>item.join('|')!==pair.join('|'));if(input.checked)mergeSelections.push(pair);loadBlockBuilder()});
   const save=$('saveBlockDraft');
