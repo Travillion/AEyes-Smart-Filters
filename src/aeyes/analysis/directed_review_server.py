@@ -351,7 +351,7 @@ def create_directed_review_server(session, *, token=None):
                             "cleared": sum(f.model_classification == "cleared" for f in active.frames),
                             "unassessed": sum(f.model_classification == "unassessed" for f in active.frames),
                             "human_reviewed": len(decisions),
-                            "errors": performance["false_positives"] + performance["false_rejections"],
+                            "errors": sum(group["frame_count"] for group in grouped["errors"]),
                         }
                         self.send_json(200, {
                             "run_id": active.run_id, "movie_path": active.movie_path,
