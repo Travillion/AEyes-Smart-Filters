@@ -282,6 +282,19 @@ def load_directed_review_session_from_archive(
         raise DirectedReviewError("Canonical archive must contain frame records.")
     if not all(isinstance(x, Mapping) for x in (movie, scene, sampling)):
         raise DirectedReviewError("Canonical archive is missing movie, scene, or sampling metadata.")
+    archive_id = archive.get("archive_id")
+    if not isinstance(archive_id, str) or not archive_id.strip():
+        raise DirectedReviewError("Canonical archive is missing archive_id.")
+    if not isinstance(movie.get("source_path"), str) or not movie["source_path"].strip():
+        raise DirectedReviewError("Canonical archive is missing movie source_path.")
+    if not isinstance(scene.get("id"), str) or not scene["id"].strip():
+        raise DirectedReviewError("Canonical archive is missing scene id.")
+    if not isinstance(sampling.get("sampling_rate"), str) or not sampling["sampling_rate"].strip():
+        raise DirectedReviewError("Canonical archive is missing sampling_rate.")
+    start = _decimal(scene.get("start_seconds"), "scene.start_seconds")
+    end = _decimal(scene.get("end_seconds"), "scene.end_seconds")
+    if start < 0 or end <= start:
+        raise DirectedReviewError("Canonical archive scene range is invalid.")
     for index, raw in enumerate(raw_frames):
         image_path = _safe_image_path(archive_root, raw.get("image_path"))
         if not image_path.is_file():
@@ -302,41 +315,44 @@ def load_directed_review_session_from_archive(
             raise DirectedReviewError("Selected model manifest belongs to a different canonical archive.")
         if model_session.movie_fingerprint != movie.get("fingerprint"):
             raise DirectedReviewError("Selected model manifest has a different movie fingerprint.")
-        if model_session.scene_id != scene.get("id") or model_session.scene_start != _decimal(scene.get("start_seconds"), "scene.start_seconds") or model_session.scene_end != _decimal(scene.get("end_seconds"), "scene.end_seconds"):
+        if (
+            model_session.scene_id != scene.get("id")
+            or model_session.scene_start != start
+            or model_session.scene_end != end
+        ):
             raise DirectedReviewError("Selected model manifest has a different scene identity or range.")
         if model_session.sampling_rate != sampling.get("sampling_rate"):
             raise DirectedReviewError("Selected model manifest has a different sampling rate.")
         if len(model_session.frames) != len(raw_frames):
             raise DirectedReviewError("Selected model manifest does not contain the complete canonical frame set.")
-        identity_fields = ("frame_id", "frame_key", "requested_timestamp", "actual_timestamp", "pts", "time_base_numerator", "time_base_denominator", "image_path", "width", "height")
+        identity_fields = (
+            "frame_id",
+            "frame_key",
+            "requested_timestamp",
+            "actual_timestamp",
+            "pts",
+            "time_base_numerator",
+            "time_base_denominator",
+            "width",
+            "height",
+        )
         for model_frame, archive_frame in zip(model_session.frames, raw_frames, strict=True):
             for field in identity_fields:
-                left = getattr(model_frame, field) if field not in {"image_path"} else str(Path("frame-archive") / Path(archive_frame.get("image_path", "")).name)
-                right = archive_frame.get(field)
-                if field == "image_path":
-                    if Path(model_frame.image_path).resolve() != (archive_root / str(right)).resolve():
-                        raise DirectedReviewError("Selected model manifest references different canonical image files.")
-                elif str(left) != str(right):
-                    raise DirectedReviewError(f"Selected model manifest frame identity differs at {field}.")
+                if str(getattr(model_frame, field)) != str(archive_frame.get(field)):
+                    raise DirectedReviewError(
+                        f"Selected model manifest frame identity differs at {field}."
+                    )
+            archive_image = _safe_image_path(archive_root, archive_frame.get("image_path"))
+            if model_frame.image_path.resolve() != archive_image:
+                raise DirectedReviewError(
+                    "Selected model manifest references different canonical image files."
+                )
         return replace(
             model_session,
             run_directory=archive_root,
             archive_directory=archive_root,
         )
 
-    archive_id = archive.get("archive_id")
-    if not isinstance(archive_id, str) or not archive_id.strip():
-        raise DirectedReviewError("Canonical archive is missing archive_id.")
-    if not isinstance(movie.get("source_path"), str) or not movie["source_path"].strip():
-        raise DirectedReviewError("Canonical archive is missing movie source_path.")
-    if not isinstance(scene.get("id"), str) or not scene["id"].strip():
-        raise DirectedReviewError("Canonical archive is missing scene id.")
-    if not isinstance(sampling.get("sampling_rate"), str) or not sampling["sampling_rate"].strip():
-        raise DirectedReviewError("Canonical archive is missing sampling_rate.")
-    start = _decimal(scene.get("start_seconds"), "scene.start_seconds")
-    end = _decimal(scene.get("end_seconds"), "scene.end_seconds")
-    if start < 0 or end <= start:
-        raise DirectedReviewError("Canonical archive scene range is invalid.")
     frames = []
     seen_ids: set[str] = set()
     seen_keys: set[str] = set()
