@@ -45,7 +45,7 @@ main{max-width:1600px;margin:auto;padding:18px}.toolbar{display:flex;flex-wrap:w
 .tabs{display:flex;gap:8px;flex-wrap:wrap}button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:8px 12px;cursor:pointer}
 button:disabled{opacity:.45;cursor:not-allowed}.tab.active{border-color:#85a9d7;background:#263c56}
 button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:#572d30;border-color:#a84e4e}button.clear{background:transparent}
-#manifestButton{margin-left:auto}.summary{color:var(--muted);font-size:13px;width:100%}
+#manifestButton{margin-left:auto}.summary{color:var(--muted);font-size:13px;width:100%}.review-legend{display:flex;gap:14px;flex-wrap:wrap;width:100%;color:var(--muted);font-size:12px}.review-legend span{display:inline-flex;align-items:center;gap:6px}.legend-mark{display:inline-block;width:13px;height:13px;border:1px solid var(--line);border-radius:3px}.legend-mark.agreement{border-left:4px solid #3f9b68}.legend-mark.disagreement{border-left:4px solid #d65b5b}.legend-mark.neutral{background:#11161d}.legend-mark.window{border-top:4px solid #d2a85d}
 .metrics{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0 18px}
 .metrics h2{font-size:16px;margin:0 0 10px}.metric-grid{display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:9px}
 .metric{background:#11161d;border-radius:8px;padding:10px}.metric strong{display:block;font-size:22px;font-variant-numeric:tabular-nums}
@@ -55,7 +55,7 @@ button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:
 .groupmeta{color:var(--muted);font-size:12px}.groupactions{display:flex;gap:8px;margin-left:auto}
 .frames{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
 .frame{background:#11161d;border:1px solid var(--line);border-radius:8px;padding:8px;min-width:0}
-.frame.human{border-color:#7396c5}.frame.window-start{border-top:4px solid #d2a85d}
+.frame.human{border-color:#7396c5}.frame.agreement{border-left:4px solid #3f9b68}.frame.disagreement{border-left:4px solid #d65b5b}.frame.window-start{border-top:4px solid #d2a85d}
 .frame img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#080a0d;border-radius:5px}
 .time{font-variant-numeric:tabular-nums;font-weight:650;margin-top:7px}.labels{display:flex;gap:6px;flex-wrap:wrap;margin:5px 0 8px}
 .pill{font-size:11px;padding:2px 7px;border-radius:20px;background:#303a48;color:#dce5f0}
@@ -76,7 +76,7 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 <button class="tab" data-filter="cleared">All cleared</button>
 </div>
 <button id="manifestButton">Load model manifest…</button><input id="manifestFile" type="file" accept=".json,application/json" hidden>
-<span class="summary" id="summary">Loading classifications…</span></div>
+<span class="summary" id="summary">Loading classifications…</span><div class="review-legend"><span><i class="legend-mark agreement"></i>Model and human agree</span><span><i class="legend-mark disagreement"></i>Model and human disagree</span><span><i class="legend-mark neutral"></i>Not yet comparable</span><span><i class="legend-mark window"></i>Model window start</span></div></div>
 <section class="metrics" id="metrics"><h2>Model performance against human review</h2><div id="metricContent">Load a model manifest and review frames to calculate performance.</div></section>
 <div id="groups"></div></main>
 <dialog id="imageDialog"><img id="largeImage" alt="Enlarged review frame"><div class="dialogbar">
@@ -118,7 +118,7 @@ function render(){
   controls.append(confirmButton,rejectButton);head.append(title,meta,controls);section.append(head);
   const grid=document.createElement('div');grid.className='frames';
   for(const frame of group.frames){
-   const card=document.createElement('article');card.className='frame'+(frame.human_classification?' human':'')+(frame.window_start?' window-start':'');
+   const card=document.createElement('article');card.className='frame'+(frame.human_classification?' human':'')+(frame.review_status==='agreement'?' agreement':frame.review_status==='disagreement'?' disagreement':'')+(frame.window_start?' window-start':'');
    const image=document.createElement('img');image.loading='lazy';image.alt='Frame '+frame.frame_id;image.src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);image.tabIndex=0;image.style.cursor='zoom-in';image.onclick=()=>openImage(frame.frame_key);image.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openImage(frame.frame_key)}};
    const timestamp=document.createElement('div');timestamp.className='time';timestamp.textContent='Requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp);
    const labels=document.createElement('div');labels.className='labels';const model=document.createElement('span');model.className='pill '+frame.model_classification;model.textContent='Model: '+frame.model_classification;labels.append(model);
@@ -192,6 +192,15 @@ def _frame_payload(frame, decisions, window_start):
         "actual_timestamp": str(frame.actual_timestamp),
         "model_classification": frame.model_classification,
         "human_classification": decisions[frame.frame_key].classification if frame.frame_key in decisions else None,
+        "review_status": (
+            "unassessed"
+            if frame.model_classification == "unassessed"
+            else "unreviewed"
+            if frame.frame_key not in decisions
+            else "agreement"
+            if decisions[frame.frame_key].classification == frame.model_classification
+            else "disagreement"
+        ),
         "reason": frame.reason,
         "batch_index": frame.batch_index,
         "window_start": window_start,
