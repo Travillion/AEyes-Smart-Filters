@@ -309,22 +309,61 @@ def load_directed_review_session_from_archive(
                     raise DirectedReviewError(f"Selected model manifest frame identity differs at {field}.")
         return replace(model_session, archive_directory=archive_root)
 
+    archive_id = archive.get("archive_id")
+    if not isinstance(archive_id, str) or not archive_id.strip():
+        raise DirectedReviewError("Canonical archive is missing archive_id.")
+    if not isinstance(movie.get("source_path"), str) or not movie["source_path"].strip():
+        raise DirectedReviewError("Canonical archive is missing movie source_path.")
+    if not isinstance(scene.get("id"), str) or not scene["id"].strip():
+        raise DirectedReviewError("Canonical archive is missing scene id.")
+    if not isinstance(sampling.get("sampling_rate"), str) or not sampling["sampling_rate"].strip():
+        raise DirectedReviewError("Canonical archive is missing sampling_rate.")
     start = _decimal(scene.get("start_seconds"), "scene.start_seconds")
     end = _decimal(scene.get("end_seconds"), "scene.end_seconds")
+    if start < 0 or end <= start:
+        raise DirectedReviewError("Canonical archive scene range is invalid.")
     frames = []
+    seen_ids: set[str] = set()
+    seen_keys: set[str] = set()
+    previous_timestamp = None
     for index, raw in enumerate(raw_frames):
+        frame_id, frame_key = raw.get("frame_id"), raw.get("frame_key")
+        if not isinstance(frame_id, str) or not frame_id.strip() or frame_id in seen_ids:
+            raise DirectedReviewError(f"Canonical frame {index} has a missing or duplicate frame_id.")
+        if not isinstance(frame_key, str) or not frame_key.strip() or frame_key in seen_keys:
+            raise DirectedReviewError(f"Canonical frame {index} has a missing or duplicate frame_key.")
+        requested = _decimal(raw.get("requested_timestamp"), f"frames[{index}].requested_timestamp")
+        actual = _decimal(raw.get("actual_timestamp"), f"frames[{index}].actual_timestamp")
+        if not start <= requested < end or not requested <= actual < end:
+            raise DirectedReviewError(f"Canonical frame {frame_id!r} is outside the scene time range.")
+        if previous_timestamp is not None and requested <= previous_timestamp:
+            raise DirectedReviewError("Canonical frames must be in strictly increasing timestamp order.")
+        previous_timestamp = requested
+        integer_fields = {}
+        for field, minimum in (("pts", 0), ("time_base_numerator", 1), ("time_base_denominator", 1), ("width", 1), ("height", 1)):
+            value = raw.get(field)
+            if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+                raise DirectedReviewError(f"Canonical frame {frame_id!r} has invalid {field}.")
+            integer_fields[field] = value
+        expected_key = frame_key_for(
+            requested, integer_fields["pts"], integer_fields["time_base_numerator"],
+            integer_fields["time_base_denominator"],
+        )
+        if frame_key != expected_key:
+            raise DirectedReviewError(f"Canonical frame {frame_id!r} has an invalid frame_key.")
         image_path = _safe_image_path(archive_root, raw.get("image_path"))
         if not image_path.is_file():
             raise DirectedReviewError(f"Canonical frame image is missing: {image_path}")
         frames.append(DirectedFrame(
-            frame_id=str(raw.get("frame_id")), frame_key=str(raw.get("frame_key")),
-            requested_timestamp=_decimal(raw.get("requested_timestamp"), f"frames[{index}].requested_timestamp"),
-            actual_timestamp=_decimal(raw.get("actual_timestamp"), f"frames[{index}].actual_timestamp"),
-            pts=int(raw.get("pts")), time_base_numerator=int(raw.get("time_base_numerator")),
-            time_base_denominator=int(raw.get("time_base_denominator")), image_path=image_path,
+            frame_id=frame_id, frame_key=frame_key, requested_timestamp=requested,
+            actual_timestamp=actual, pts=integer_fields["pts"],
+            time_base_numerator=integer_fields["time_base_numerator"],
+            time_base_denominator=integer_fields["time_base_denominator"], image_path=image_path,
             model_classification="unassessed", reason="", model_id="No model loaded",
-            batch_index=0, width=int(raw.get("width")), height=int(raw.get("height")),
+            batch_index=0, width=integer_fields["width"], height=integer_fields["height"],
         ))
+        seen_ids.add(frame_id)
+        seen_keys.add(frame_key)
     return DirectedReviewSession(
         run_directory=archive_root, run_id="archive-only", archive_id=str(archive.get("archive_id")),
         movie_path=str(movie.get("source_path", "")), movie_fingerprint=movie.get("fingerprint"),
