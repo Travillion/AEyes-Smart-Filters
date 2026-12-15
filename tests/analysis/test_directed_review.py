@@ -9,6 +9,7 @@ from aeyes.analysis.directed_review import (
     export_human_reference,
     frame_key_for,
     load_directed_review_session,
+    load_directed_review_session_from_archive,
     load_human_decisions,
     review_groups,
     save_human_classification,
@@ -70,6 +71,23 @@ def _write_run(tmp_path, name, classifications):
         "frames": frames,
     }
     (run / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    archive_manifest = {
+        "schema_version": "1.0.0",
+        "archive_id": "canonical-archive-001",
+        "movie": manifest["movie"],
+        "scene": manifest["scene"],
+        "sampling": {"sampling_rate": "4fps"},
+        "frames": [
+            {key: frame[key] for key in (
+                "frame_id", "frame_key", "requested_timestamp", "actual_timestamp", "pts",
+                "time_base_numerator", "time_base_denominator", "image_path", "width", "height"
+            )}
+            for frame in frames
+        ],
+    }
+    (experiment / "archive-manifest.json").write_text(
+        json.dumps(archive_manifest), encoding="utf-8"
+    )
     return run, frames
 
 
@@ -342,19 +360,265 @@ def test_directed_metrics_compare_every_model_frame_to_human_reference(tmp_path)
     assert result["temporal"]["false_negative_runs"] == 1
 
 
-def test_directed_review_page_has_classification_filters_and_image_navigation():
+def test_directed_review_page_has_chronological_archive_views_and_no_export_control():
     from aeyes.analysis.directed_review_server import _page
 
     page = _page("test-secret").decode("utf-8")
 
+    assert "All images" in page
     assert "All flagged" in page
     assert "All cleared" in page
-    assert "Unassessed" in page
+    assert "Errors" in page
+    assert "Load model manifest" in page
     assert "Mark flagged" in page
     assert "Mark cleared" in page
     assert "imageDialog" in page
     assert "previousImage" in page
     assert "Confirm remaining" in page
     assert "Reject remaining" in page
-    assert "Export ground truth" in page
+    assert "Export ground truth" not in page
     assert "event grouping" not in page.lower()
+
+
+def test_errors_filter_contains_only_assessed_model_human_disagreements(tmp_path):
+    run, raw_frames = _write_run(
+        tmp_path, "errors-filter", ["flagged", "flagged", "cleared", "cleared", "unassessed"]
+    )
+    session = load_directed_review_session(run)
+    for frame, label in zip(
+        raw_frames, ["cleared", "cleared", "cleared", "cleared", "flagged"], strict=True
+    ):
+        save_human_classification(session, frame["frame_key"], label)
+
+    server = create_directed_review_server(session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _request(server, "/api/session", token="test-secret")
+        assert status == 200
+        payload = json.loads(body)
+        error_frames = payload["groups"]["errors"][0]["frames"]
+        assert payload["counts"]["errors"] == 2
+        assert [frame["frame_key"] for frame in error_frames] == [
+            raw_frames[0]["frame_key"], raw_frames[1]["frame_key"]
+        ]
+        assert all(frame["review_status"] == "disagreement" for frame in error_frames)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_legacy_run_decisions_migrate_to_archive_store(tmp_path):
+    run, raw_frames = _write_run(tmp_path, "legacy-migration", ["flagged", "cleared"])
+    experiment = run.parent.parent
+    legacy_path = run / "review" / "decisions.json"
+    legacy_path.parent.mkdir(parents=True)
+    legacy_path.write_text(json.dumps({
+        "schema_version": "1.0.0",
+        "run_id": "run-legacy-migration",
+        "archive_id": "canonical-archive-001",
+        "movie_fingerprint": "movie-fingerprint",
+        "scene_id": "alien-wall-pictures",
+        "scene_start_seconds": "0",
+        "scene_end_seconds": "10",
+        "sampling_rate": "4fps",
+        "decisions": {
+            raw_frames[0]["frame_key"]: {
+                "classification": "cleared",
+                "updated_at": "2026-12-14T00:00:00+00:00",
+            }
+        },
+    }), encoding="utf-8")
+
+    session = load_directed_review_session_from_archive(experiment)
+    decisions = load_human_decisions(session)
+
+    assert decisions[raw_frames[0]["frame_key"]].classification == "cleared"
+    assert (experiment / "review" / "decisions.json").is_file()
+
+
+def test_legacy_run_decision_migration_rejects_conflicting_labels(tmp_path):
+    first_run, raw_frames = _write_run(tmp_path, "legacy-conflicts", ["flagged"])
+    experiment = first_run.parent.parent
+    second_run = experiment / "runs" / "run-two"
+    second_run.mkdir(parents=True)
+    manifest = json.loads((first_run / "run-manifest.json").read_text(encoding="utf-8"))
+    manifest["run_id"] = "run-two"
+    (second_run / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    for run, classification in ((first_run, "flagged"), (second_run, "cleared")):
+        path = run / "review" / "decisions.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "schema_version": "1.0.0",
+            "run_id": manifest["run_id"],
+            "archive_id": "canonical-archive-001",
+            "movie_fingerprint": "movie-fingerprint",
+            "scene_id": "alien-wall-pictures",
+            "scene_start_seconds": "0",
+            "scene_end_seconds": "10",
+            "sampling_rate": "4fps",
+            "decisions": {
+                raw_frames[0]["frame_key"]: {
+                    "classification": classification,
+                    "updated_at": "2026-12-14T00:00:00+00:00",
+                }
+            },
+        }), encoding="utf-8")
+
+    session = load_directed_review_session_from_archive(experiment)
+    try:
+        load_human_decisions(session)
+    except ValueError as exc:
+        assert "conflicting" in str(exc).lower()
+    else:
+        raise AssertionError("Expected conflicting legacy human labels to be rejected.")
+
+
+def test_browser_can_load_a_matching_run_manifest_into_archive_session(tmp_path):
+    run, _ = _write_run(tmp_path, "manifest-upload", ["flagged", "cleared"])
+    experiment = run.parent.parent
+    archive_session = load_directed_review_session_from_archive(experiment)
+    manifest = json.loads((run / "run-manifest.json").read_text(encoding="utf-8"))
+    server = create_directed_review_server(archive_session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _request(
+            server,
+            "/api/manifest",
+            token="test-secret",
+            method="POST",
+            body={"manifest": manifest},
+        )
+        assert status == 200
+        assert json.loads(body)["run_id"] == "run-manifest-upload"
+        status, body = _request(server, "/api/session", token="test-secret")
+        assert status == 200
+        assert json.loads(body)["model_id"] == "test-model"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_archive_only_session_exposes_canonical_frames_as_unassessed(tmp_path):
+    run, _ = _write_run(tmp_path, "archive-only", ["flagged", "cleared"])
+    experiment = run.parent.parent
+
+    session = load_directed_review_session_from_archive(experiment)
+
+    assert session.run_id == "archive-only"
+    assert session.model_id == "No model loaded"
+    assert [frame.model_classification for frame in session.frames] == ["unassessed", "unassessed"]
+    assert all(frame.image_path.is_file() for frame in session.frames)
+
+
+def test_all_images_view_is_chronological_and_marks_model_batch_starts(tmp_path):
+    run, raw_frames = _write_run(
+        tmp_path, "chronological-view", ["flagged" if i % 2 else "cleared" for i in range(13)]
+    )
+    session = load_directed_review_session(run)
+    server = create_directed_review_server(session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _request(server, "/api/session", token="test-secret")
+        assert status == 200
+        groups = json.loads(body)["groups"]["all"]
+        frames = [frame for group in groups for frame in group["frames"]]
+        assert [frame["frame_key"] for frame in frames] == [
+            frame["frame_key"] for frame in raw_frames
+        ]
+        assert [group["frame_count"] for group in groups] == [12, 1]
+        assert [
+            index for index, frame in enumerate(frames) if frame["window_start"]
+        ] == [0, 4, 8, 12]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_live_performance_summary_counts_human_reference_outcomes(tmp_path):
+    run, raw_frames = _write_run(
+        tmp_path, "live-metrics", ["flagged", "flagged", "cleared", "cleared"]
+    )
+    session = load_directed_review_session(run)
+    for frame, human in zip(
+        raw_frames, ["flagged", "cleared", "cleared", "flagged"], strict=True
+    ):
+        save_human_classification(session, frame["frame_key"], human)
+
+    server = create_directed_review_server(session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _request(server, "/api/session", token="test-secret")
+        assert status == 200
+        payload = json.loads(body)
+        assert payload["counts"]["true_hits"] == 1
+        assert payload["counts"]["true_rejections"] == 1
+        assert payload["counts"]["false_positives"] == 1
+        assert payload["counts"]["false_rejections"] == 1
+        assert payload["counts"]["human_reviewed"] == 4
+        assert payload["counts"]["errors"] == 2
+        assert payload["groups"]["errors"][0]["frame_count"] == 2
+        assert [frame["review_status"] for frame in payload["groups"]["errors"][0]["frames"]] == ["disagreement", "disagreement"]
+        assert payload["counts"]["review_coverage"] == 1.0
+        assert payload["metrics"]["accuracy"] == 0.5
+        assert payload["metrics"]["precision"] == 0.5
+        assert payload["metrics"]["recall"] == 0.5
+        assert payload["metrics"]["specificity"] == 0.5
+        assert payload["metrics"]["f1"] == 0.5
+        statuses = [
+            frame["review_status"]
+            for group in payload["groups"]["all"]
+            for frame in group["frames"]
+        ]
+        assert statuses == ["agreement", "disagreement", "agreement", "disagreement"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_archive_level_decisions_are_shared_when_switching_model_runs(tmp_path):
+    first_run, raw_frames = _write_run(tmp_path, "shared-archive", ["flagged", "cleared", "flagged"])
+    experiment = first_run.parent.parent
+    second_run = experiment / "runs" / "run-two"
+    second_run.mkdir(parents=True)
+    manifest = json.loads((first_run / "run-manifest.json").read_text(encoding="utf-8"))
+    manifest["run_id"] = "run-two"
+    manifest["analysis"]["model_id"] = "second-model"
+    manifest["frames"][0]["model_classification"] = "cleared"
+    manifest["frames"][1]["model_classification"] = "flagged"
+    for frame in manifest["frames"]:
+        frame["model_id"] = "second-model"
+    (second_run / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    first = load_directed_review_session_from_archive(experiment, first_run / "run-manifest.json")
+    second = load_directed_review_session_from_archive(experiment, second_run / "run-manifest.json")
+    save_human_classification(first, raw_frames[0]["frame_key"], "flagged")
+
+    decisions = load_human_decisions(second)
+    assert decisions[raw_frames[0]["frame_key"]].classification == "flagged"
+    assert (experiment / "review" / "decisions.json").is_file()
+    assert not (first_run / "review" / "decisions.json").exists()
+
+
+def test_archive_loader_rejects_a_run_with_different_canonical_frame_identity(tmp_path):
+    run, _ = _write_run(tmp_path, "archive-mismatch", ["flagged", "cleared"])
+    experiment = run.parent.parent
+    manifest = json.loads((run / "run-manifest.json").read_text(encoding="utf-8"))
+    manifest["frames"][0]["actual_timestamp"] = "0.125"
+    bad_run = experiment / "runs" / "bad-run"
+    bad_run.mkdir()
+    (bad_run / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    try:
+        load_directed_review_session_from_archive(experiment, bad_run / "run-manifest.json")
+    except ValueError as exc:
+        assert "identity" in str(exc).lower() or "different" in str(exc).lower()
+    else:
+        raise AssertionError("Expected mismatched canonical frame identity to be rejected.")
