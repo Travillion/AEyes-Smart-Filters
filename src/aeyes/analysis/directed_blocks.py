@@ -182,8 +182,12 @@ def build_block_draft(
         left_id, right_id = pair
         if left_id not in sequence_by_id or right_id not in sequence_by_id:
             raise DirectedBlockError(f"Merge selection references an unknown sequence: {pair!r}")
-        left_pos = next(i for i, sequence in enumerate(sequences) if sequence.sequence_id == left_id)
-        right_pos = next(i for i, sequence in enumerate(sequences) if sequence.sequence_id == right_id)
+        left_pos = next(
+            i for i, sequence in enumerate(sequences) if sequence.sequence_id == left_id
+        )
+        right_pos = next(
+            i for i, sequence in enumerate(sequences) if sequence.sequence_id == right_id
+        )
         if right_pos != left_pos + 1:
             raise DirectedBlockError("Only adjacent sequences can be merged.")
         if not any(g.left_sequence_id == left_id and g.right_sequence_id == right_id for g in gaps):
@@ -193,7 +197,10 @@ def build_block_draft(
     blocks: list[ObjectionableBlock] = []
     block_sequences: list[DetectedSequence] = []
     for sequence in sequences:
-        if block_sequences and (block_sequences[-1].sequence_id, sequence.sequence_id) not in valid_pairs:
+        previous_pair = (
+            block_sequences[-1].sequence_id, sequence.sequence_id
+        ) if block_sequences else None
+        if previous_pair is not None and previous_pair not in valid_pairs:
             blocks.append(_make_block(block_sequences, frame_by_key))
             block_sequences = []
         block_sequences.append(sequence)
