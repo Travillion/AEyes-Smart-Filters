@@ -166,9 +166,12 @@ document.querySelectorAll('.tab').forEach(x=>x.onclick=()=>setFilter(x.dataset.f
 $('manifestButton').onclick=()=>$('manifestFile').click();
 $('manifestFile').onchange=async()=>{const file=$('manifestFile').files[0];if(!file)return;try{const manifest=JSON.parse(await file.text());await api('/api/manifest',{method:'POST',body:JSON.stringify({manifest})});await refresh();}catch(e){alert('Could not load model manifest: '+e.message)}finally{$('manifestFile').value=''}};
 function activeFrames(){return (data?.groups?.[filter]||[]).flatMap(group=>group.frames)}
-function showImageAt(index){const frames=activeFrames();if(!frames.length)return;imageIndex=(index+frames.length)%frames.length;const frame=frames[imageIndex];$('largeImage').src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);$('largeCaption').textContent=frame.frame_id+' · requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp)+' · '+(imageIndex+1)+' of '+frames.length;$('previousImage').disabled=frames.length<2;$('nextImage').disabled=frames.length<2}
-function openImage(key){const frames=activeFrames(),index=frames.findIndex(x=>x.frame_key===key);if(index<0)return;showImageAt(index);$('imageDialog').showModal()}
-$('previousImage').onclick=()=>showImageAt(imageIndex-1);$('nextImage').onclick=()=>showImageAt(imageIndex+1);$('closeImage').onclick=()=>$('imageDialog').close();
+let imageFrames=null;
+function showImageAt(index,frames=activeFrames()){if(!frames.length)return;imageFrames=frames;imageIndex=(index+frames.length)%frames.length;const frame=frames[imageIndex];$('largeImage').src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);$('largeCaption').textContent=frame.frame_id+' · requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp)+' · '+(imageIndex+1)+' of '+frames.length;$('previousImage').disabled=frames.length<2;$('nextImage').disabled=frames.length<2}
+function openImage(key,frames=activeFrames()){const index=frames.findIndex(x=>x.frame_key===key);if(index<0)return;showImageAt(index,frames);$('imageDialog').showModal()}
+function allArchiveFrames(){return (data?.groups?.all||[]).flatMap(group=>group.frames)}
+function openBlockImage(key){openImage(key,allArchiveFrames())}
+$('previousImage').onclick=()=>showImageAt(imageIndex-1,imageFrames||activeFrames());$('nextImage').onclick=()=>showImageAt(imageIndex+1,imageFrames||activeFrames());$('closeImage').onclick=()=>$('imageDialog').close();
 $('imageDialog').addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){e.preventDefault();showImageAt(imageIndex-1)}if(e.key==='ArrowRight'){e.preventDefault();showImageAt(imageIndex+1)}});
 refresh().catch(e=>{$('groups').innerHTML='<div class="empty">Unable to load review session: '+esc(e.message)+'</div>'});
 </script></body></html>"""
