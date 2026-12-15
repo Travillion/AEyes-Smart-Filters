@@ -538,6 +538,12 @@ def test_live_performance_summary_counts_human_reference_outcomes(tmp_path):
         assert payload["metrics"]["recall"] == 0.5
         assert payload["metrics"]["specificity"] == 0.5
         assert payload["metrics"]["f1"] == 0.5
+        statuses = [
+            frame["review_status"]
+            for group in payload["groups"]["all"]
+            for frame in group["frames"]
+        ]
+        assert statuses == ["agreement", "disagreement", "agreement", "disagreement"]
     finally:
         server.shutdown()
         server.server_close()
