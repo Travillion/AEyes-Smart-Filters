@@ -142,7 +142,7 @@ The performance summary compares the active model run with saved human labels. I
 ## Non-goals for this initial rollout
 
 - No event grouping or continuity grouping.
-- No boundary refinement or EDL output.
+- No arbitrary timestamp-level boundary editing or EDL output; the current editorial refinement is frame-level inclusion/exclusion.
 - No modification of Pass 1 review or artifact schemas.
 - No simultaneous multi-model comparison in the review interface.
 
@@ -217,7 +217,7 @@ For each canonical frame, the effective classification is the saved human classi
 
 Consecutive effective `flagged` frames form a detected sequence. An effective `cleared` frame separates sequences and may be crossed only by an explicit merge decision. An effective `unassessed` frame is an unresolved boundary: it is preserved in the draft's unresolved-frame list, is not treated as clear, and cannot be crossed by a merge. If a human explicitly classifies an unassessed frame, that human classification becomes its effective classification without changing the model result.
 
-An objectionable block contains one or more detected sequences. When sequences are explicitly merged across a cleared gap, the block retains the sequence membership and the intervening gap remains represented separately; the cleared frames are not reclassified as flagged. The block records the contributing frame keys and provenance counts (model-only versus human-overridden).
+An objectionable block contains one or more detected sequences. When sequences are explicitly merged across a cleared gap, the block retains the sequence membership and the intervening gap remains represented separately; the cleared frames are not reclassified as flagged. The block records the contributing frame keys and provenance counts (model-only versus human-overridden).\n\nThe reviewer may also apply an editorial **Keep in movie** override to an effectively flagged frame. This is separate from model classification and human review: the source classification remains flagged, while the frame is omitted from the cut. An excluded frame splits a detected sequence, is recorded in `excluded_frame_keys`, and forms a non-bridgeable editorial gap when it separates two flagged runs. Exclusions are reversible in the Block Builder. Excluded frames at the beginning or end of the scene are still recorded and can be restored. Editorial exclusions are persisted in the immutable block revision, not in `decisions.json`.
 
 Drafts are archive-level, source-run-specific revisions stored under:
 
@@ -225,7 +225,7 @@ Drafts are archive-level, source-run-specific revisions stored under:
 review/block-configurations/revision-NNN.json
 ```
 
-Each revision records the archive ID, active source run ID, scene ID, a fingerprint of the model classifications and human decisions used to construct it, detected sequences, clear gaps, unresolved frame keys, explicit merge selections, and resulting blocks. A different active model run requires a newly generated draft; revisions are not silently reused across runs. Saving a draft never writes or fabricates a human review decision.
+Each revision records schema version 1.1.0, the archive ID, active source run ID, scene ID, a fingerprint of the model classifications and human decisions used to construct it, detected sequences, cleared and editorial-exclusion gaps, unresolved frame keys, explicitly excluded flagged frame keys, explicit merge selections, and resulting blocks. A different active model run requires a newly generated draft; revisions are not silently reused across runs. Saving a draft never writes or fabricates a human review decision.
 
 The Block Builder presents detected sequences, cleared gaps, resulting blocks, and unresolved frames as visual cards with chronological frame thumbnails. Thumbnails open the shared full-size image viewer. A scene timeline uses the scene's time range to position sequence, gap, and unresolved markers; selecting a marker scrolls to its corresponding detail card. Merge selections are cleared when a different model manifest is loaded.
 
