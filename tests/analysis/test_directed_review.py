@@ -379,6 +379,98 @@ def test_directed_review_page_has_chronological_archive_views_and_no_export_cont
     assert "event grouping" not in page.lower()
 
 
+def test_legacy_run_decisions_migrate_to_archive_store(tmp_path):
+    run, raw_frames = _write_run(tmp_path, "legacy-migration", ["flagged", "cleared"])
+    experiment = run.parent.parent
+    legacy_path = run / "review" / "decisions.json"
+    legacy_path.parent.mkdir(parents=True)
+    legacy_path.write_text(json.dumps({
+        "schema_version": "1.0.0",
+        "run_id": "run-legacy-migration",
+        "archive_id": "canonical-archive-001",
+        "movie_fingerprint": "movie-fingerprint",
+        "scene_id": "alien-wall-pictures",
+        "scene_start_seconds": "0",
+        "scene_end_seconds": "10",
+        "sampling_rate": "4fps",
+        "decisions": {
+            raw_frames[0]["frame_key"]: {
+                "classification": "cleared",
+                "updated_at": "2026-12-14T00:00:00+00:00",
+            }
+        },
+    }), encoding="utf-8")
+
+    session = load_directed_review_session_from_archive(experiment)
+    decisions = load_human_decisions(session)
+
+    assert decisions[raw_frames[0]["frame_key"]].classification == "cleared"
+    assert (experiment / "review" / "decisions.json").is_file()
+
+
+def test_legacy_run_decision_migration_rejects_conflicting_labels(tmp_path):
+    first_run, raw_frames = _write_run(tmp_path, "legacy-conflicts", ["flagged"])
+    experiment = first_run.parent.parent
+    second_run = experiment / "runs" / "run-two"
+    second_run.mkdir(parents=True)
+    manifest = json.loads((first_run / "run-manifest.json").read_text(encoding="utf-8"))
+    manifest["run_id"] = "run-two"
+    (second_run / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    for run, classification in ((first_run, "flagged"), (second_run, "cleared")):
+        path = run / "review" / "decisions.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "schema_version": "1.0.0",
+            "run_id": manifest["run_id"],
+            "archive_id": "canonical-archive-001",
+            "movie_fingerprint": "movie-fingerprint",
+            "scene_id": "alien-wall-pictures",
+            "scene_start_seconds": "0",
+            "scene_end_seconds": "10",
+            "sampling_rate": "4fps",
+            "decisions": {
+                raw_frames[0]["frame_key"]: {
+                    "classification": classification,
+                    "updated_at": "2026-12-14T00:00:00+00:00",
+                }
+            },
+        }), encoding="utf-8")
+
+    try:
+        load_directed_review_session_from_archive(experiment)
+    except ValueError as exc:
+        assert "conflicting" in str(exc).lower()
+    else:
+        raise AssertionError("Expected conflicting legacy human labels to be rejected.")
+
+
+def test_browser_can_load_a_matching_run_manifest_into_archive_session(tmp_path):
+    run, _ = _write_run(tmp_path, "manifest-upload", ["flagged", "cleared"])
+    experiment = run.parent.parent
+    archive_session = load_directed_review_session_from_archive(experiment)
+    manifest = json.loads((run / "run-manifest.json").read_text(encoding="utf-8"))
+    server = create_directed_review_server(archive_session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _request(
+            server,
+            "/api/manifest",
+            token="test-secret",
+            method="POST",
+            body={"manifest": manifest},
+        )
+        assert status == 200
+        assert json.loads(body)["run_id"] == "run-manifest-upload"
+        status, body = _request(server, "/api/session", token="test-secret")
+        assert status == 200
+        assert json.loads(body)["model_id"] == "test-model"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
 def test_archive_only_session_exposes_canonical_frames_as_unassessed(tmp_path):
     run, _ = _write_run(tmp_path, "archive-only", ["flagged", "cleared"])
     experiment = run.parent.parent
