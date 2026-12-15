@@ -148,8 +148,11 @@ def test_unassessed_gap_cannot_be_merged_and_draft_persists_as_new_revision(tmp_
     assert payload["source_run_id"] == session.run_id
     assert payload["unresolved_frame_keys"] == list(draft.unresolved_frame_keys)
 
+
 def test_editorially_excluded_flagged_frame_splits_sequence_and_is_preserved_in_draft(tmp_path):
-    run, frames = _write_run(tmp_path, ["flagged", "flagged", "flagged", "flagged", "flagged"])
+    run, frames = _write_run(
+        tmp_path, ["flagged", "flagged", "flagged", "flagged", "flagged"]
+    )
     session = load_directed_review_session(run)
     excluded_key = frames[2]["frame_key"]
 
@@ -185,7 +188,7 @@ def test_editorially_excluded_frame_cannot_be_bridged_by_gap_merge(tmp_path):
             (excluded_key,),
         )
     except DirectedBlockError as exc:
-        assert "cannot be merged" in str(exc).lower()
+            assert "cannot be merged" in str(exc).lower()
     else:
         raise AssertionError("An excluded flagged frame must never be merged back into a cut.")
 
