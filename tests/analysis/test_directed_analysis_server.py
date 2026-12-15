@@ -198,3 +198,4 @@ def test_analysis_page_explains_separate_read_only_workflow():
     assert "False negatives" in page
     assert "Human: not reviewed" in page
     assert "batch-start" in page
+    assert "refreshData" in page
