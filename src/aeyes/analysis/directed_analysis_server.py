@@ -23,6 +23,9 @@ IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 
 def _compatible_sessions(sessions):
+    run_ids = [session.run_id for session in sessions]
+    if len(run_ids) != len(set(run_ids)):
+        raise DirectedReviewError("The same run cannot be loaded more than once.")
     primary = sessions[0]
     primary_frames = {
         frame.frame_key: (
@@ -129,10 +132,10 @@ def _analysis_payload(sessions):
             prediction = result["classification"]
             if human_conflict:
                 result["comparison"] = "human_conflict"
-            elif human_classification is None:
-                result["comparison"] = "unreviewed"
             elif prediction == "unassessed":
                 result["comparison"] = "unassessed"
+            elif human_classification is None:
+                result["comparison"] = "unreviewed"
             elif prediction == human_classification:
                 result["comparison"] = "agreement"
             elif prediction == "flagged":
