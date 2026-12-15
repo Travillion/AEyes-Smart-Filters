@@ -386,7 +386,7 @@ def test_errors_filter_contains_only_assessed_model_human_disagreements(tmp_path
     )
     session = load_directed_review_session(run)
     for frame, label in zip(
-        raw_frames, ["cleared", "flagged", "cleared", "cleared", "flagged"], strict=True
+        raw_frames, ["cleared", "cleared", "cleared", "cleared", "flagged"], strict=True
     ):
         save_human_classification(session, frame["frame_key"], label)
 
