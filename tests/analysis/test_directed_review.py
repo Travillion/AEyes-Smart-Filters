@@ -385,6 +385,8 @@ def test_directed_review_page_has_chronological_archive_views_and_no_export_cont
     assert "previousImage" in page
     assert "Confirm remaining" in page
     assert "Reject remaining" in page
+    assert "Keep in movie" in page
+    assert "excluded_frame_keys" in page
     assert "Export ground truth" not in page
     assert "event grouping" not in page.lower()
 
@@ -648,3 +650,49 @@ def test_archive_loader_rejects_a_run_with_different_canonical_frame_identity(tm
         assert "identity" in str(exc).lower() or "different" in str(exc).lower()
     else:
         raise AssertionError("Expected mismatched canonical frame identity to be rejected.")
+
+def test_block_builder_api_accepts_editorial_exclusions_without_changing_review_labels(tmp_path):
+    run, raw_frames = _write_run(
+        tmp_path, "editorial-exclusions", ["flagged", "flagged", "flagged"]
+    )
+    session = load_directed_review_session(run)
+    server = create_directed_review_server(session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _request(
+            server,
+            "/api/blocks",
+            token="test-secret",
+            method="POST",
+            body={
+                "merged_sequence_pairs": [],
+                "excluded_frame_keys": [raw_frames[1]["frame_key"]],
+                "save": True,
+            },
+        )
+        assert status == 200
+        payload = json.loads(body)
+        draft = payload["draft"]
+        assert draft["excluded_frame_keys"] == [raw_frames[1]["frame_key"]]
+        assert len(draft["blocks"]) == 2
+        assert payload["path"].endswith("revision-001.json")
+        assert [frame.model_classification for frame in session.frames] == [
+            "flagged",
+            "flagged",
+            "flagged",
+        ]
+        saved = (
+            session.archive_directory
+            / "review"
+            / "block-configurations"
+            / "revision-001.json"
+        )
+        assert json.loads(saved.read_text(encoding="utf-8"))["excluded_frame_keys"] == [
+            raw_frames[1]["frame_key"]
+        ]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
