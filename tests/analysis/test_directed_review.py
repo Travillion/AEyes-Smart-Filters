@@ -379,6 +379,52 @@ def test_directed_review_page_has_chronological_archive_views_and_no_export_cont
     assert "event grouping" not in page.lower()
 
 
+def test_archive_only_session_exposes_canonical_frames_as_unassessed(tmp_path):
+    run, _ = _write_run(tmp_path, "archive-only", ["flagged", "cleared"])
+    experiment = run.parent.parent
+
+    session = load_directed_review_session_from_archive(experiment)
+
+    assert session.run_id == "archive-only"
+    assert session.model_id == "No model loaded"
+    assert [frame.model_classification for frame in session.frames] == ["unassessed", "unassessed"]
+    assert all(frame.image_path.is_file() for frame in session.frames)
+
+
+def test_live_performance_summary_counts_human_reference_outcomes(tmp_path):
+    run, raw_frames = _write_run(
+        tmp_path, "live-metrics", ["flagged", "flagged", "cleared", "cleared"]
+    )
+    session = load_directed_review_session(run)
+    for frame, human in zip(
+        raw_frames, ["flagged", "cleared", "cleared", "flagged"], strict=True
+    ):
+        save_human_classification(session, frame["frame_key"], human)
+
+    server = create_directed_review_server(session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _request(server, "/api/session", token="test-secret")
+        assert status == 200
+        payload = json.loads(body)
+        assert payload["counts"]["true_hits"] == 1
+        assert payload["counts"]["true_rejections"] == 1
+        assert payload["counts"]["false_positives"] == 1
+        assert payload["counts"]["false_rejections"] == 1
+        assert payload["counts"]["human_reviewed"] == 4
+        assert payload["counts"]["review_coverage"] == 1.0
+        assert payload["metrics"]["accuracy"] == 0.5
+        assert payload["metrics"]["precision"] == 0.5
+        assert payload["metrics"]["recall"] == 0.5
+        assert payload["metrics"]["specificity"] == 0.5
+        assert payload["metrics"]["f1"] == 0.5
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
 def test_archive_level_decisions_are_shared_when_switching_model_runs(tmp_path):
     first_run, raw_frames = _write_run(tmp_path, "shared-archive", ["flagged", "cleared", "flagged"])
     experiment = first_run.parent.parent
