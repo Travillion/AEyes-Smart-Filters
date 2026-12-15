@@ -318,7 +318,11 @@ def load_directed_review_session_from_archive(
                         raise DirectedReviewError("Selected model manifest references different canonical image files.")
                 elif str(left) != str(right):
                     raise DirectedReviewError(f"Selected model manifest frame identity differs at {field}.")
-        return replace(model_session, archive_directory=archive_root)
+        return replace(
+            model_session,
+            run_directory=archive_root,
+            archive_directory=archive_root,
+        )
 
     archive_id = archive.get("archive_id")
     if not isinstance(archive_id, str) or not archive_id.strip():
