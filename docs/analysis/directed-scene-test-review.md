@@ -119,13 +119,13 @@ Requested timestamps must be inside the strict half-open scene interval \`[start
 
 ## Human decisions
 
-Human decisions are stored in:
+Human decisions are stored once per canonical image archive:
 
-\`\`\`text
-<run-directory>/review/decisions.json
-\`\`\`
+```text
+<experiment-directory>/review/decisions.json
+```
 
-The file is versioned, run-scoped, and atomically replaced. Decisions are keyed by canonical \`frame_key\` and contain only the human classification and update timestamp. The original model classification, reason, and model response remain immutable in the run manifest.
+The file is versioned, archive-scoped, and atomically replaced. Decisions are keyed by canonical `frame_key` and contain only the human classification and update timestamp. They are independent of the currently loaded model run. When opening an older experiment, compatible per-run decision files are migrated into this store; conflicting legacy labels stop migration and must be resolved rather than silently overwritten.
 
 ## Local review interface
 
@@ -135,17 +135,16 @@ Launch with:
 aeyes-directed-review "D:\\Experiments\\Alien-Directed" --manifest "D:\\Experiments\\Alien-Directed\\runs\\qwen-4fps-batch4\\run-manifest.json"
 \`\`\`
 
-The server binds only to \`127.0.0.1\`, requires a random per-session token, and serves images from the validated experiment archive. It provides flagged/cleared/unassessed filters, fixed-size review groups, individual and bulk review actions, and an export-ground-truth action that becomes available only after every frame has a human classification. Clicking a thumbnail opens an enlarged image viewer with previous/next navigation and keyboard arrow-key support.
+The server binds only to `127.0.0.1`, requires a random per-session token, and serves images from the validated experiment archive. The viewer opens in All images (chronological order), All flagged, or All cleared. Each view retains individual and bulk human-review actions. Groups contain 12 frames; the All images view groups consecutive canonical frames, and model batch/window starts are marked on frame cards. A browser file picker can load another run manifest, which is validated against the canonical archive before replacing the active model overlay.
+
+The performance summary compares the active model run with saved human labels. It reports true hits, true rejections, false positives, false rejections, accuracy, precision, recall, specificity, F1, and human-review coverage. Unreviewed frames and model-unassessed frames are excluded from the confusion matrix. The review page no longer has an Export ground truth button; JSON reference helpers remain available for offline analysis tooling.
 
 ## Non-goals for this initial rollout
 
 - No event grouping or continuity grouping.
-- No chronological filmstrip requirement.
-- No automatic image selection after decoding.
 - No boundary refinement or EDL output.
 - No modification of Pass 1 review or artifact schemas.
-- No model-to-model comparison in the review interface; comparison is performed after the reference mapping is established.
-
+- No simultaneous multi-model comparison in the review interface.
 
 ## Initial Alien wall-picture experiment
 
@@ -173,13 +172,15 @@ python tools/run_directed_scene_assessment.py --archive-manifest "D:\\Temp Proje
 
 Repeat with batch sizes 8 and 16 and model gemma4:12b, changing only the output directory, model, and batch size. Each assessment request contains the complete scene specification and its own timestamped image batch. No previous request's model response is included in a later request. Batch size 12 is also supported for an optional follow-up experiment if the batch-16 response failures warrant testing an intermediate batch size; it is not part of the initial six-run matrix.
 
-Open the first run for human review:
+Open the canonical archive with a model run loaded:
 
-\`\`\`powershell
-aeyes-directed-review "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch4"
-\`\`\`
+```powershell
+aeyes-directed-review "D:\Temp Projects\ALIEN\directed-scene-test-001" --manifest "D:\Temp Projects\ALIEN\directed-scene-test-001\runs\qwen-batch4\run-manifest.json"
+```
 
-Review all flagged and cleared groups. Individual decisions can be changed directly; group actions affect only frames that have no human decision. When every frame has a human classification, use Export ground truth to save human-reference.json under the reviewed run's review directory (the browser also downloads a copy).
+Human decisions persist in the experiment-level review directory. Load another run manifest from the browser to evaluate it against the same labels. For legacy offline comparison scripts that still require a standalone reference JSON, the existing export helper remains available outside the browser workflow.
+
+Compare all six runs against that reference:
 
 Compare all six runs against that reference:
 
@@ -205,4 +206,4 @@ Example resume command after a run has unresolved batches:
 python tools/run_directed_scene_assessment.py --archive-manifest "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\archive-manifest.json" --output "D:\\Temp Projects\\ALIEN\\directed-scene-test-001\\runs\\qwen-batch16" --model "qwen3-vl:8b-instruct" --batch-size 16 --resume
 ```
 
-The manifest reports batch counts, total attempts, request failures, validation failures, first-attempt successes, automatic-retry successes, and resume-retry successes. Unresolved frames remain `unassessed`; they are never converted to cleared. The human reference cannot be exported until every frame has been reviewed. The review interface includes an unassessed filter so human ground truth can be completed even when a model cannot assess one or more batches.
+The manifest reports batch counts, total attempts, request failures, validation failures, first-attempt successes, automatic-retry successes, and resume-retry successes. Unresolved frames remain `unassessed`; they are never converted to cleared. They remain visible in the reviewer's All images view and can receive an explicit human classification.
