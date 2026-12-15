@@ -9,10 +9,10 @@
     "filters": [
       {
         "category": "nudity",
-        "instructions": "Identify every frame in which one or more pictures depicting topless women are visibly present. A picture qualifies when it visibly depicts a woman with exposed breasts. The picture may be partially visible, distant, or in the background, provided the bare breasts can actually be identified.",
+        "instructions": "Identify every frame in which one or more pictures depicting bare breasts are visibly present. A picture qualifies when it visibly depicts exposed breasts. The picture may be partially visible, distant, or in the background, provided the bare breasts can actually be identified.",
         "exclusions": [
           "Do not flag actual people in the foreground merely because they are present.",
-          "Do not flag pictures that do not depict bare breasts.",
+          "Do not flag pictures that do not depict bare breasts. Bras or obscured/covered breasts do not qualify.",
           "Do not infer that a picture is present in a frame because it appeared in another frame.",
           "Do not flag a frame when the relevant picture is outside the camera's field of view or otherwise not visible.",
           "Do not infer the contents of a partially obscured picture when bare breasts cannot be visually identified."
