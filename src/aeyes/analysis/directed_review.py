@@ -282,6 +282,17 @@ def load_directed_review_session_from_archive(
         raise DirectedReviewError("Canonical archive must contain frame records.")
     if not all(isinstance(x, Mapping) for x in (movie, scene, sampling)):
         raise DirectedReviewError("Canonical archive is missing movie, scene, or sampling metadata.")
+    for index, raw in enumerate(raw_frames):
+        image_path = _safe_image_path(archive_root, raw.get("image_path"))
+        if not image_path.is_file():
+            raise DirectedReviewError(f"Canonical frame image is missing: {image_path}")
+        expected_hash = raw.get("image_sha256")
+        if expected_hash is not None:
+            if not isinstance(expected_hash, str) or len(expected_hash) != 64:
+                raise DirectedReviewError(f"Canonical frame {index} has an invalid image_sha256.")
+            actual_hash = hashlib.sha256(image_path.read_bytes()).hexdigest()
+            if actual_hash != expected_hash.lower():
+                raise DirectedReviewError(f"Canonical frame image hash mismatch: {image_path}")
     if manifest_path is not None:
         selected = Path(manifest_path).expanduser().resolve()
         if selected.is_dir():
