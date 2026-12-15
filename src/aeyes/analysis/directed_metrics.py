@@ -23,7 +23,10 @@ def _load_reference(path: str | Path) -> dict[str, Any]:
         payload = json.loads(Path(path).expanduser().resolve().read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise DirectedReviewError(f"Unable to read human reference mapping: {exc}") from exc
-    if not isinstance(payload, dict) or payload.get("schema_version") != DIRECTED_REVIEW_SCHEMA_VERSION:
+    if (
+        not isinstance(payload, dict)
+        or payload.get("schema_version") != DIRECTED_REVIEW_SCHEMA_VERSION
+    ):
         raise DirectedReviewError("Invalid or unsupported human reference mapping.")
     return payload
 
@@ -62,7 +65,9 @@ def _validate_reference(session, reference: Mapping[str, Any]) -> dict[str, str]
             raise DirectedReviewError(f"Human reference frame identity mismatch for {frame_key!r}.")
         classification = label.get("classification")
         if not isinstance(classification, str) or classification not in {"flagged", "cleared"}:
-            raise DirectedReviewError(f"Human reference classification for {frame_key!r} is invalid.")
+            raise DirectedReviewError(
+                f"Human reference classification for {frame_key!r} is invalid."
+            )
         result[frame_key] = classification
     return result
 
@@ -96,7 +101,10 @@ def _error_runs(session, labels: Mapping[str, str]) -> list[dict[str, Any]]:
             current_frames
             and error_type == current_type
             and previous_timestamp is not None
-            and (interval == 0 or frame.requested_timestamp - previous_timestamp <= interval * Decimal("1.5"))
+            and (
+                interval == 0
+                or frame.requested_timestamp - previous_timestamp <= interval * Decimal("1.5")
+            )
         )
         if error_type is None or not contiguous:
             if current_frames:
@@ -213,8 +221,7 @@ def evaluate_directed_run(
     stable_truth_model_toggles = sum(
         1
         for index in range(1, len(session.frames))
-        if labels[session.frames[index - 1].frame_key]
-        == labels[session.frames[index].frame_key]
+        if labels[session.frames[index - 1].frame_key] == labels[session.frames[index].frame_key]
         and session.frames[index - 1].model_classification
         != session.frames[index].model_classification
         and session.frames[index - 1].model_classification != "unassessed"
@@ -284,9 +291,7 @@ def evaluate_directed_run(
             ),
             "model_toggles_while_human_label_stable": stable_truth_model_toggles,
             "mean_transition_recovery_lag_seconds": (
-                str(sum(recovery_lags, Decimal(0)) / len(recovery_lags))
-                if recovery_lags
-                else None
+                str(sum(recovery_lags, Decimal(0)) / len(recovery_lags)) if recovery_lags else None
             ),
             "transitions": transitions,
             "error_runs": error_runs,

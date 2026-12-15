@@ -97,7 +97,9 @@ def load_scene_specification(path: str | Path) -> dict[str, Any]:
         if not isinstance(item.get("instructions"), str) or not item["instructions"].strip():
             raise DirectedSceneError(f"Filter {index} requires instructions.")
         exclusions = item.get("exclusions", [])
-        if not isinstance(exclusions, list) or any(not isinstance(value, str) for value in exclusions):
+        if not isinstance(exclusions, list) or any(
+            not isinstance(value, str) for value in exclusions
+        ):
             raise DirectedSceneError(f"Filter {index} exclusions must be a list of strings.")
     scene["start_seconds"] = str(start)
     scene["end_seconds"] = str(end)
@@ -358,8 +360,7 @@ def _batch_summary(batch_result: Mapping[str, Any]) -> dict[str, Any]:
         for item in attempts
     )
     resume_retry_success = any(
-        item.get("session_number", 1) > 1 and item.get("status") == "completed"
-        for item in attempts
+        item.get("session_number", 1) > 1 and item.get("status") == "completed" for item in attempts
     )
     return {
         "first_attempt_success": first_success,
@@ -372,9 +373,7 @@ def _batch_summary(batch_result: Mapping[str, Any]) -> dict[str, Any]:
 def _update_run_counts(manifest: dict[str, Any]) -> None:
     frames = manifest["frames"]
     manifest["counts"] = {
-        classification: sum(
-            frame["model_classification"] == classification for frame in frames
-        )
+        classification: sum(frame["model_classification"] == classification for frame in frames)
         for classification in ("flagged", "cleared", "unassessed")
     }
     batches = manifest["batch_results"]
@@ -521,7 +520,9 @@ def run_directed_scene_assessment(
         frames = saved_frames
         batch_results = manifest.get("batch_results")
         if not isinstance(batch_results, list) or len(batch_results) != len(expected_batches):
-            raise DirectedSceneError("Existing run batch plan differs from the requested batch size.")
+            raise DirectedSceneError(
+                "Existing run batch plan differs from the requested batch size."
+            )
         # The first experimental runs predate persisted batch frame_ids and
         # attempt histories. Reconstruct membership from each frame's original
         # batch_index, then validate it against the canonical sequential plan.
@@ -535,9 +536,7 @@ def run_directed_scene_assessment(
                 or not isinstance(saved_batch_index, int)
                 or saved_batch_index not in legacy_frame_ids_by_batch
             ):
-                raise DirectedSceneError(
-                    "Existing run frame has an invalid batch_index."
-                )
+                raise DirectedSceneError("Existing run frame has an invalid batch_index.")
             legacy_frame_ids_by_batch[saved_batch_index].append(frame["frame_id"])
 
         for index, (result, frame_ids) in enumerate(
@@ -564,9 +563,7 @@ def run_directed_scene_assessment(
             # new attempt history without altering their original response artifact.
             attempts = result.setdefault("attempts", [])
             if not isinstance(attempts, list):
-                raise DirectedSceneError(
-                    "Existing run batch attempt history is malformed."
-                )
+                raise DirectedSceneError("Existing run batch attempt history is malformed.")
         manifest.setdefault("sessions", [])
     else:
         if output.exists() and any(output.iterdir()):
@@ -746,19 +743,13 @@ def run_directed_scene_assessment(
                 response_record["validation_status"] = "passed"
                 succeeded = True
             except Exception as exc:  # noqa: BLE001 - preserve each complete batch attempt.
-                failure_kind = (
-                    "validation"
-                    if response_record["response_received"]
-                    else "request"
-                )
+                failure_kind = "validation" if response_record["response_received"] else "request"
                 last_error = f"{type(exc).__name__}: {exc}"
                 response_record["error"] = last_error
                 response_record["failure_kind"] = failure_kind
                 response_record["validation_status"] = "failed"
 
-            response_name = (
-                f"batch-{batch_index + 1:04d}-attempt-{attempt_number:04d}.json"
-            )
+            response_name = f"batch-{batch_index + 1:04d}-attempt-{attempt_number:04d}.json"
             response_path = responses_directory / response_name
             _atomic_json(response_path, response_record)
             attempt_summary = {
@@ -775,12 +766,8 @@ def run_directed_scene_assessment(
             batch_result.setdefault("attempts", []).append(attempt_summary)
             batch_result["artifact"] = attempt_summary["artifact"]
             batch_result["last_attempt_number"] = attempt_number
-            batch_result["expected_assessment_count"] = response_record[
-                "expected_assessment_count"
-            ]
-            batch_result["actual_assessment_count"] = response_record[
-                "actual_assessment_count"
-            ]
+            batch_result["expected_assessment_count"] = response_record["expected_assessment_count"]
+            batch_result["actual_assessment_count"] = response_record["actual_assessment_count"]
             batch_result["response_received"] = response_record["response_received"]
             batch_result["last_failure_kind"] = failure_kind
             batch_result["status"] = "completed" if succeeded else "retrying"

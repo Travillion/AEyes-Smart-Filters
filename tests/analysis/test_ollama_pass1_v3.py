@@ -55,8 +55,14 @@ def test_user_prompt_embeds_exact_request_manifest_in_attachment_order():
     ) in prompt
     assert "Return exactly one frame_assessments record for every attached image" in prompt
     assert "Examine every target independently" in prompt
-    assert "Do not carry a scene interpretation, visual feature, or category assessment from one target into another" in prompt
-    assert "no supported category is visibly present or specifically indicated by visual evidence" in prompt
+    assert (
+        "Do not carry a scene interpretation, visual feature, or category assessment from one target into another"
+        in prompt
+    )
+    assert (
+        "no supported category is visibly present or specifically indicated by visual evidence"
+        in prompt
+    )
 
 
 def test_v3_nudity_prompt_preserves_anatomical_exclusions():
@@ -89,9 +95,15 @@ def test_v3_prompt_requires_frame_local_evidence_and_prevents_temporal_carryover
 
 
 def test_v3_prompt_preserves_sheer_covering_criteria_with_underwear_exclusion():
-    assert "Female nipples or areolas visibly discernible through a sheer covering" in PASS1_V3_SYSTEM_PROMPT
+    assert (
+        "Female nipples or areolas visibly discernible through a sheer covering"
+        in PASS1_V3_SYSTEM_PROMPT
+    )
     assert "Pubic hair visibly discernible through a sheer covering" in PASS1_V3_SYSTEM_PROMPT
-    assert "When intimate anatomy is concealed, underwear and lingerie remain excluded." in PASS1_V3_SYSTEM_PROMPT
+    assert (
+        "When intimate anatomy is concealed, underwear and lingerie remain excluded."
+        in PASS1_V3_SYSTEM_PROMPT
+    )
 
 
 def test_prompt_builder_rejects_non_manifest_input():

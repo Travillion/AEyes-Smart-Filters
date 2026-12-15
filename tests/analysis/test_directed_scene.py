@@ -68,7 +68,8 @@ def test_prepare_archive_decodes_only_explicit_schedule_and_persists_canonical_j
         module,
         "iter_scheduled_frames",
         lambda media_path, schedule, decoder: (
-            calls.append((media_path, schedule, decoder)) or _fake_frames(media_path, schedule, decoder)
+            calls.append((media_path, schedule, decoder))
+            or _fake_frames(media_path, schedule, decoder)
         ),
     )
 
@@ -90,14 +91,15 @@ def test_prepare_archive_decodes_only_explicit_schedule_and_persists_canonical_j
         "1.5",
         "1.75",
     ]
-    assert all((tmp_path / "experiment" / frame["image_path"]).is_file() for frame in manifest["frames"])
+    assert all(
+        (tmp_path / "experiment" / frame["image_path"]).is_file() for frame in manifest["frames"]
+    )
     assert all(frame["width"] == 1280 and frame["height"] == 720 for frame in manifest["frames"])
     assert all(
         frame["image_sha256"]
         == hashlib.sha256((tmp_path / "experiment" / frame["image_path"]).read_bytes()).hexdigest()
         for frame in manifest["frames"]
     )
-
 
 
 def test_archive_hash_mismatch_is_rejected_before_model_request(tmp_path, monkeypatch):
@@ -165,9 +167,7 @@ def test_legacy_archive_without_image_hashes_remains_usable(tmp_path, monkeypatc
             return None
 
         def _request_json(self, _method, _path, payload):
-            frame_ids = re.findall(
-                r"frame_id=(frame_\d+)", payload["messages"][1]["content"]
-            )
+            frame_ids = re.findall(r"frame_id=(frame_\d+)", payload["messages"][1]["content"])
             return {
                 "message": {
                     "content": json.dumps(
@@ -198,6 +198,7 @@ def test_legacy_archive_without_image_hashes_remains_usable(tmp_path, monkeypatc
         assert result["status"] == "completed"
         assert result["analysis"]["batch_size"] == batch_size
         assert result["counts"]["cleared"] == 4
+
 
 def test_assessment_reuses_archive_and_records_every_frame_classification(tmp_path, monkeypatch):
     import aeyes.analysis.directed_scene as module
@@ -383,7 +384,9 @@ def test_failed_model_batch_is_retried_with_same_model_before_completion(tmp_pat
     assert manifest["reliability"]["response_failure_count"] == 1
     assert attempt_payloads[0]["model"] == attempt_payloads[1]["model"] == "qwen-test"
     assert attempt_payloads[0]["messages"] == attempt_payloads[1]["messages"]
-    assert attempt_payloads[0]["messages"][1]["images"] == attempt_payloads[1]["messages"][1]["images"]
+    assert (
+        attempt_payloads[0]["messages"][1]["images"] == attempt_payloads[1]["messages"][1]["images"]
+    )
     session = load_directed_review_session(run_directory)
     assert [frame.model_classification for frame in session.frames] == [
         "cleared",
@@ -470,7 +473,9 @@ def test_malformed_response_preserves_raw_content_and_assessment_counts(tmp_path
     assert response_record["actual_assessment_count"] == 1
 
 
-def test_resume_retries_only_unresolved_batches_and_preserves_attempt_history(tmp_path, monkeypatch):
+def test_resume_retries_only_unresolved_batches_and_preserves_attempt_history(
+    tmp_path, monkeypatch
+):
     import aeyes.analysis.directed_scene as module
 
     media = tmp_path / "movie.mkv"
@@ -650,9 +655,8 @@ def test_resume_rejects_changed_model_or_batch_size(tmp_path, monkeypatch):
     else:
         raise AssertionError("Expected resume with a different batch size to be rejected.")
 
-def test_resume_migrates_legacy_batch_records_and_retries_only_failed_batch(
-    tmp_path, monkeypatch
-):
+
+def test_resume_migrates_legacy_batch_records_and_retries_only_failed_batch(tmp_path, monkeypatch):
     import aeyes.analysis.directed_scene as module
 
     media = tmp_path / "movie.mkv"
@@ -739,9 +743,7 @@ def test_resume_migrates_legacy_batch_records_and_retries_only_failed_batch(
             batch.pop(key, None)
         batch["artifact"] = f"responses/batch-{index + 1:04d}.json"
     original.pop("sessions")
-    for response_path in (run_directory / "responses").glob(
-        "batch-*-attempt-*.json"
-    ):
+    for response_path in (run_directory / "responses").glob("batch-*-attempt-*.json"):
         response_path.unlink()
     manifest_path.write_text(json.dumps(original), encoding="utf-8")
 

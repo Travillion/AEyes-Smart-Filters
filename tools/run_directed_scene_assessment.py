@@ -23,7 +23,9 @@ def build_parser() -> argparse.ArgumentParser:
         description="Assess a canonical directed-scene image archive with a local Ollama vision model."
     )
     parser.add_argument("--archive-manifest", required=True, type=Path)
-    parser.add_argument("--output", required=True, type=Path, help="Run directory under <experiment>/runs/.")
+    parser.add_argument(
+        "--output", required=True, type=Path, help="Run directory under <experiment>/runs/."
+    )
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument(
         "--batch-size",

@@ -5,8 +5,8 @@ from aeyes.analysis.directed_blocks import build_block_draft, save_block_draft
 from aeyes.analysis.directed_review import (
     frame_key_for,
     load_directed_review_session,
-    save_human_classification,
     load_human_decisions,
+    save_human_classification,
 )
 
 
@@ -23,45 +23,72 @@ def _write_run(tmp_path, classifications):
         key = frame_key_for(timestamp, pts, 1, 1000)
         name = f"frame_{index:04d}.jpg"
         (archive / name).write_bytes(b"image")
-        frames.append({
-            "frame_id": f"frame-{index}",
-            "frame_key": key,
-            "requested_timestamp": str(timestamp),
-            "actual_timestamp": str(timestamp),
-            "pts": pts,
-            "time_base_numerator": 1,
-            "time_base_denominator": 1000,
-            "image_path": f"frame-archive/{name}",
-            "model_classification": classification,
-            "reason": "",
-            "model_id": "test-model",
-            "batch_index": 0,
-            "width": 640,
-            "height": 360,
-        })
+        frames.append(
+            {
+                "frame_id": f"frame-{index}",
+                "frame_key": key,
+                "requested_timestamp": str(timestamp),
+                "actual_timestamp": str(timestamp),
+                "pts": pts,
+                "time_base_numerator": 1,
+                "time_base_denominator": 1000,
+                "image_path": f"frame-archive/{name}",
+                "model_classification": classification,
+                "reason": "",
+                "model_id": "test-model",
+                "batch_index": 0,
+                "width": 640,
+                "height": 360,
+            }
+        )
     movie = {"source_path": "movie.mkv", "fingerprint": "fingerprint"}
     scene = {"id": "scene", "title": "Scene", "start_seconds": "0", "end_seconds": "10"}
     manifest = {
-        "schema_version": "1.0.0", "run_id": "test-run", "archive_id": "archive",
-        "status": "completed", "movie": movie, "scene": scene,
+        "schema_version": "1.0.0",
+        "run_id": "test-run",
+        "archive_id": "archive",
+        "status": "completed",
+        "movie": movie,
+        "scene": scene,
         "analysis": {"model_id": "test-model", "sampling_rate": "4fps", "batch_size": 4},
         "frames": frames,
     }
     (run / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     archive_manifest = {
-        "schema_version": "1.0.0", "archive_id": "archive", "movie": movie, "scene": scene,
+        "schema_version": "1.0.0",
+        "archive_id": "archive",
+        "movie": movie,
+        "scene": scene,
         "sampling": {"sampling_rate": "4fps"},
-        "frames": [{key: frame[key] for key in (
-            "frame_id", "frame_key", "requested_timestamp", "actual_timestamp", "pts",
-            "time_base_numerator", "time_base_denominator", "image_path", "width", "height"
-        )} for frame in frames],
+        "frames": [
+            {
+                key: frame[key]
+                for key in (
+                    "frame_id",
+                    "frame_key",
+                    "requested_timestamp",
+                    "actual_timestamp",
+                    "pts",
+                    "time_base_numerator",
+                    "time_base_denominator",
+                    "image_path",
+                    "width",
+                    "height",
+                )
+            }
+            for frame in frames
+        ],
     }
-    (experiment / "archive-manifest.json").write_text(json.dumps(archive_manifest), encoding="utf-8")
+    (experiment / "archive-manifest.json").write_text(
+        json.dumps(archive_manifest), encoding="utf-8"
+    )
     return run, frames
 
 
 def test_model_only_flagged_frames_form_sequences_and_cleared_gap_is_not_auto_merged(tmp_path):
-    run, frames = _write_run(tmp_path, ["flagged", "flagged", "cleared", "flagged", "unassessed", "flagged"])
+    run, frames = _write_run(
+        tmp_path, ["flagged", "flagged", "cleared", "flagged", "unassessed", "flagged"]
+    )
     session = load_directed_review_session(run)
     draft = build_block_draft(session, {})
 
@@ -100,9 +127,7 @@ def test_only_explicit_merge_of_adjacent_sequences_across_cleared_gap_joins_bloc
 
     assert len(draft.blocks) == 2
     assert len(merged.blocks) == 1
-    assert merged.blocks[0].frame_keys == (
-        frames[0]["frame_key"], frames[2]["frame_key"]
-    )
+    assert merged.blocks[0].frame_keys == (frames[0]["frame_key"], frames[2]["frame_key"])
 
 
 def test_unassessed_gap_cannot_be_merged_and_draft_persists_as_new_revision(tmp_path):

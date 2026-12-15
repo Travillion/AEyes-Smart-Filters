@@ -4,10 +4,10 @@ import hashlib
 import json
 import os
 import tempfile
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Mapping
 
 from aeyes.analysis.directed_review import (
     DirectedFrame,
@@ -98,14 +98,8 @@ def _fingerprint(
     payload = {
         "run_id": session.run_id,
         "archive_id": session.archive_id,
-        "decisions": {
-            key: value.classification
-            for key, value in sorted(decisions.items())
-        },
-        "model": [
-            [frame.frame_key, frame.model_classification]
-            for frame in session.frames
-        ],
+        "decisions": {key: value.classification for key, value in sorted(decisions.items())},
+        "model": [[frame.frame_key, frame.model_classification] for frame in session.frames],
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -130,14 +124,16 @@ def build_block_draft(
         if not current:
             return
         keys = tuple(item.frame.frame_key for item in current)
-        sequences.append(DetectedSequence(
-            sequence_id=f"sequence-{len(sequences) + 1:04d}",
-            frame_keys=keys,
-            start_timestamp=str(current[0].frame.requested_timestamp),
-            end_timestamp=str(current[-1].frame.requested_timestamp),
-            model_only_count=sum(item.decision_source == "model" for item in current),
-            human_overridden_count=sum(item.decision_source == "human" for item in current),
-        ))
+        sequences.append(
+            DetectedSequence(
+                sequence_id=f"sequence-{len(sequences) + 1:04d}",
+                frame_keys=keys,
+                start_timestamp=str(current[0].frame.requested_timestamp),
+                end_timestamp=str(current[-1].frame.requested_timestamp),
+                model_only_count=sum(item.decision_source == "model" for item in current),
+                human_overridden_count=sum(item.decision_source == "human" for item in current),
+            )
+        )
         current.clear()
 
     for item in classified:
@@ -156,24 +152,24 @@ def build_block_draft(
     sequence_by_id = {sequence.sequence_id: sequence for sequence in sequences}
     frame_by_key = {item.frame.frame_key: item for item in classified}
     gaps: list[InterveningGap] = []
-    frame_positions = {
-        item.frame.frame_key: index for index, item in enumerate(classified)
-    }
+    frame_positions = {item.frame.frame_key: index for index, item in enumerate(classified)}
     for left, right in zip(sequences, sequences[1:]):
         left_index = frame_positions[left.frame_keys[-1]]
         right_index = frame_positions[right.frame_keys[0]]
-        between = classified[left_index + 1:right_index]
+        between = classified[left_index + 1 : right_index]
         if not between or any(item.classification != "cleared" for item in between):
             # Unassessed frames split sequences and are not bridgeable.
             continue
-        gaps.append(InterveningGap(
-            left_sequence_id=left.sequence_id,
-            right_sequence_id=right.sequence_id,
-            frame_keys=tuple(item.frame.frame_key for item in between),
-            start_timestamp=str(between[0].frame.requested_timestamp),
-            end_timestamp=str(between[-1].frame.requested_timestamp),
-            classification="cleared",
-        ))
+        gaps.append(
+            InterveningGap(
+                left_sequence_id=left.sequence_id,
+                right_sequence_id=right.sequence_id,
+                frame_keys=tuple(item.frame.frame_key for item in between),
+                start_timestamp=str(between[0].frame.requested_timestamp),
+                end_timestamp=str(between[-1].frame.requested_timestamp),
+                classification="cleared",
+            )
+        )
 
     valid_pairs = set()
     for pair in merged_sequence_pairs:
@@ -198,8 +194,8 @@ def build_block_draft(
     block_sequences: list[DetectedSequence] = []
     for sequence in sequences:
         previous_pair = (
-            block_sequences[-1].sequence_id, sequence.sequence_id
-        ) if block_sequences else None
+            (block_sequences[-1].sequence_id, sequence.sequence_id) if block_sequences else None
+        )
         if previous_pair is not None and previous_pair not in valid_pairs:
             blocks.append(_make_block(block_sequences, frame_by_key))
             block_sequences = []

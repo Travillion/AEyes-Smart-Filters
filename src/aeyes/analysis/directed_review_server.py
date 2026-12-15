@@ -178,15 +178,17 @@ def _session_groups(session, decisions):
     frames = session.frames
     all_groups = []
     for offset in range(0, len(frames), DEFAULT_REVIEW_GROUP_SIZE):
-        members = frames[offset:offset + DEFAULT_REVIEW_GROUP_SIZE]
-        all_groups.append({
-            "id": f"all:{offset // DEFAULT_REVIEW_GROUP_SIZE}",
-            "model_classification": "mixed",
-            "frame_keys": [frame.frame_key for frame in members],
-            "frame_count": len(members),
-            "reviewed_count": sum(frame.frame_key in decisions for frame in members),
-            "frames": members,
-        })
+        members = frames[offset : offset + DEFAULT_REVIEW_GROUP_SIZE]
+        all_groups.append(
+            {
+                "id": f"all:{offset // DEFAULT_REVIEW_GROUP_SIZE}",
+                "model_classification": "mixed",
+                "frame_keys": [frame.frame_key for frame in members],
+                "frame_count": len(members),
+                "reviewed_count": sum(frame.frame_key in decisions for frame in members),
+                "frames": members,
+            }
+        )
     result = {"all": all_groups}
     for classification in ("flagged", "cleared"):
         records = review_groups(session, decisions, model_filter=classification)
@@ -205,20 +207,23 @@ def _session_groups(session, decisions):
         record["index"] = len(result["unassessed"])
         result["unassessed"].append(record)
     error_frames = [
-        frame for frame in frames
+        frame
+        for frame in frames
         if frame.model_classification in {"flagged", "cleared"}
         and frame.frame_key in decisions
         and decisions[frame.frame_key].classification != frame.model_classification
     ]
     result["errors"] = []
     if error_frames:
-        result["errors"].append({
-            "id": "errors:0",
-            "index": 0,
-            "frame_count": len(error_frames),
-            "reviewed_count": len(error_frames),
-            "frames": error_frames,
-        })
+        result["errors"].append(
+            {
+                "id": "errors:0",
+                "index": 0,
+                "frame_count": len(error_frames),
+                "reviewed_count": len(error_frames),
+                "frames": error_frames,
+            }
+        )
     return result
 
 
@@ -229,7 +234,9 @@ def _frame_payload(frame, decisions, window_start):
         "requested_timestamp": str(frame.requested_timestamp),
         "actual_timestamp": str(frame.actual_timestamp),
         "model_classification": frame.model_classification,
-        "human_classification": decisions[frame.frame_key].classification if frame.frame_key in decisions else None,
+        "human_classification": decisions[frame.frame_key].classification
+        if frame.frame_key in decisions
+        else None,
         "review_status": (
             "unassessed"
             if frame.model_classification == "unassessed"
@@ -247,9 +254,7 @@ def _frame_payload(frame, decisions, window_start):
 
 def _performance(session, decisions):
     counts = {"true_hits": 0, "true_rejections": 0, "false_positives": 0, "false_rejections": 0}
-    model_unassessed = sum(
-        frame.model_classification == "unassessed" for frame in session.frames
-    )
+    model_unassessed = sum(frame.model_classification == "unassessed" for frame in session.frames)
     reviewed_model_unassessed = 0
     evaluated = 0
     for frame in session.frames:
@@ -268,7 +273,13 @@ def _performance(session, decisions):
             counts["false_positives"] += 1
         elif frame.model_classification == "cleared" and human.classification == "flagged":
             counts["false_rejections"] += 1
-    tp, tn, fp, fn = counts["true_hits"], counts["true_rejections"], counts["false_positives"], counts["false_rejections"]
+    tp, tn, fp, fn = (
+        counts["true_hits"],
+        counts["true_rejections"],
+        counts["false_positives"],
+        counts["false_rejections"],
+    )
+
     def ratio(numerator, denominator):
         return numerator / denominator if denominator else None
 
@@ -312,12 +323,19 @@ def create_directed_review_server(session, *, token=None):
             self.send_header("Cache-Control", cache_control)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+            )
             self.end_headers()
             self.wfile.write(body)
 
         def send_json(self, status, payload):
-            self.send_bytes(status, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+            self.send_bytes(
+                status,
+                json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                "application/json; charset=utf-8",
+            )
 
         def authorized(self, *, query=False):
             supplied = self.headers.get("X-AEyes-Token", "")
@@ -352,38 +370,70 @@ def create_directed_review_server(session, *, token=None):
                             for record in records:
                                 payload_frames = []
                                 for frame in record["frames"]:
-                                    window_start = (
-                                        active.model_id != "No model loaded"
-                                        and (previous_batch is None or frame.batch_index != previous_batch)
+                                    window_start = active.model_id != "No model loaded" and (
+                                        previous_batch is None
+                                        or frame.batch_index != previous_batch
                                     )
-                                    payload_frames.append(_frame_payload(frame, decisions, window_start))
+                                    payload_frames.append(
+                                        _frame_payload(frame, decisions, window_start)
+                                    )
                                     previous_batch = frame.batch_index
-                                enriched.append({
-                                    "id": record["id"],
-                                    "index": record.get("index", len(enriched)),
-                                    "frame_count": record["frame_count"],
-                                    "reviewed_count": record["reviewed_count"],
-                                    "frames": payload_frames,
-                                })
+                                enriched.append(
+                                    {
+                                        "id": record["id"],
+                                        "index": record.get("index", len(enriched)),
+                                        "frame_count": record["frame_count"],
+                                        "reviewed_count": record["reviewed_count"],
+                                        "frames": payload_frames,
+                                    }
+                                )
                             output_groups[name] = enriched
                         performance = _performance(active, decisions)
                         counts = {
                             "total": len(active.frames),
-                            "flagged": sum(f.model_classification == "flagged" for f in active.frames),
-                            "cleared": sum(f.model_classification == "cleared" for f in active.frames),
-                            "unassessed": sum(f.model_classification == "unassessed" for f in active.frames),
+                            "flagged": sum(
+                                f.model_classification == "flagged" for f in active.frames
+                            ),
+                            "cleared": sum(
+                                f.model_classification == "cleared" for f in active.frames
+                            ),
+                            "unassessed": sum(
+                                f.model_classification == "unassessed" for f in active.frames
+                            ),
                             "human_reviewed": len(decisions),
                             "errors": sum(group["frame_count"] for group in grouped["errors"]),
                         }
-                        self.send_json(200, {
-                            "run_id": active.run_id, "movie_path": active.movie_path,
-                            "scene_id": active.scene_id, "scene_title": active.scene_title,
-                            "scene_start": str(active.scene_start), "scene_end": str(active.scene_end),
-                            "model_id": active.model_id, "sampling_rate": active.sampling_rate,
-                            "batch_size": active.batch_size, "groups": output_groups,
-                            "counts": {**counts, **{k: performance[k] for k in ("true_hits", "true_rejections", "false_positives", "false_rejections", "evaluated", "model_unassessed", "review_coverage")}},
-                            "metrics": performance["metrics"],
-                        })
+                        self.send_json(
+                            200,
+                            {
+                                "run_id": active.run_id,
+                                "movie_path": active.movie_path,
+                                "scene_id": active.scene_id,
+                                "scene_title": active.scene_title,
+                                "scene_start": str(active.scene_start),
+                                "scene_end": str(active.scene_end),
+                                "model_id": active.model_id,
+                                "sampling_rate": active.sampling_rate,
+                                "batch_size": active.batch_size,
+                                "groups": output_groups,
+                                "counts": {
+                                    **counts,
+                                    **{
+                                        k: performance[k]
+                                        for k in (
+                                            "true_hits",
+                                            "true_rejections",
+                                            "false_positives",
+                                            "false_rejections",
+                                            "evaluated",
+                                            "model_unassessed",
+                                            "review_coverage",
+                                        )
+                                    },
+                                },
+                                "metrics": performance["metrics"],
+                            },
+                        )
                 except DirectedReviewError as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
@@ -419,7 +469,12 @@ def create_directed_review_server(session, *, token=None):
                         self.send_json(415, {"error": "Unsupported frame image type."})
                         return
                     try:
-                        self.send_bytes(200, frame.image_path.read_bytes(), kind, cache_control="private, max-age=3600")
+                        self.send_bytes(
+                            200,
+                            frame.image_path.read_bytes(),
+                            kind,
+                            cache_control="private, max-age=3600",
+                        )
                     except OSError:
                         self.send_json(404, {"error": "Frame image is unavailable."})
                 return
@@ -451,8 +506,12 @@ def create_directed_review_server(session, *, token=None):
                         runs.mkdir(parents=True, exist_ok=True)
                         temp_dir = Path(tempfile.mkdtemp(prefix=".review-manifest-", dir=runs))
                         try:
-                            (temp_dir / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-                            state["session"] = load_directed_review_session_from_archive(archive_root, temp_dir / "run-manifest.json")
+                            (temp_dir / "run-manifest.json").write_text(
+                                json.dumps(manifest), encoding="utf-8"
+                            )
+                            state["session"] = load_directed_review_session_from_archive(
+                                archive_root, temp_dir / "run-manifest.json"
+                            )
                         finally:
                             shutil.rmtree(temp_dir, ignore_errors=True)
                     self.send_json(200, {"loaded": True, "run_id": state["session"].run_id})
@@ -460,28 +519,48 @@ def create_directed_review_server(session, *, token=None):
                 if path == "/api/blocks":
                     pairs = body.get("merged_sequence_pairs", [])
                     if not isinstance(pairs, list) or any(
-                        not isinstance(pair, list) or len(pair) != 2
+                        not isinstance(pair, list)
+                        or len(pair) != 2
                         or not all(isinstance(value, str) for value in pair)
                         for pair in pairs
                     ):
-                        raise ValueError("merged_sequence_pairs must be a list of two-item sequence ID lists.")
+                        raise ValueError(
+                            "merged_sequence_pairs must be a list of two-item sequence ID lists."
+                        )
                     with lock:
                         active = state["session"]
                         draft = build_block_draft(
-                            active, load_human_decisions(active),
+                            active,
+                            load_human_decisions(active),
                             tuple((pair[0], pair[1]) for pair in pairs),
                         )
                         path = save_block_draft(active, draft) if body.get("save") is True else None
-                    self.send_json(200, {
-                        "draft": block_draft_payload(draft),
-                        "path": str(path.relative_to(active.archive_directory or active.run_directory)) if path else None,
-                    })
+                    self.send_json(
+                        200,
+                        {
+                            "draft": block_draft_payload(draft),
+                            "path": str(
+                                path.relative_to(active.archive_directory or active.run_directory)
+                            )
+                            if path
+                            else None,
+                        },
+                    )
                     return
                 if path != "/api/group-decisions":
                     self.send_json(404, {"error": "Not found."})
                     return
-                group_id, action, filter_name = body.get("group_id"), body.get("action"), body.get("filter")
-                if not isinstance(group_id, str) or action not in {"confirm", "reject", "mark_flagged", "mark_cleared"}:
+                group_id, action, filter_name = (
+                    body.get("group_id"),
+                    body.get("action"),
+                    body.get("filter"),
+                )
+                if not isinstance(group_id, str) or action not in {
+                    "confirm",
+                    "reject",
+                    "mark_flagged",
+                    "mark_cleared",
+                }:
                     raise ValueError("A group_id and valid review action are required.")
                 if filter_name is None:
                     filter_name = group_id.split(":", 1)[0]
@@ -500,18 +579,36 @@ def create_directed_review_server(session, *, token=None):
                             continue
                         if filter_name == "all" or frame.model_classification == "unassessed":
                             if action not in {"mark_flagged", "mark_cleared"}:
-                                raise DirectedReviewError("Mixed or unassessed groups require Mark flagged or Mark cleared.")
+                                raise DirectedReviewError(
+                                    "Mixed or unassessed groups require Mark flagged or Mark cleared."
+                                )
                             classification = "flagged" if action == "mark_flagged" else "cleared"
                         else:
                             if action not in {"confirm", "reject"}:
-                                raise DirectedReviewError("Flagged/cleared groups require Confirm or Reject.")
+                                raise DirectedReviewError(
+                                    "Flagged/cleared groups require Confirm or Reject."
+                                )
                             classification = frame.model_classification
                             if action == "reject":
-                                classification = "cleared" if classification == "flagged" else "flagged"
+                                classification = (
+                                    "cleared" if classification == "flagged" else "flagged"
+                                )
                         classifications[frame.frame_key] = classification
-                    updated = save_human_classifications(active, classifications) if classifications else {}
-                self.send_json(200, {"updated": len(updated), "preserved_existing_human_decisions": True})
-            except (ValueError, TypeError, DirectedReviewError, OSError, json.JSONDecodeError) as exc:
+                    updated = (
+                        save_human_classifications(active, classifications)
+                        if classifications
+                        else {}
+                    )
+                self.send_json(
+                    200, {"updated": len(updated), "preserved_existing_human_decisions": True}
+                )
+            except (
+                ValueError,
+                TypeError,
+                DirectedReviewError,
+                OSError,
+                json.JSONDecodeError,
+            ) as exc:
                 self.send_json(400, {"error": str(exc)})
 
         def do_PUT(self):
@@ -533,7 +630,9 @@ def create_directed_review_server(session, *, token=None):
                         raise DirectedReviewError(f"Unknown frame key: {key!r}.")
                     if frame.model_classification == "unassessed":
                         if action not in {"mark_flagged", "mark_cleared"}:
-                            raise DirectedReviewError("Unassessed frames require Mark flagged or Mark cleared.")
+                            raise DirectedReviewError(
+                                "Unassessed frames require Mark flagged or Mark cleared."
+                            )
                         classification = "flagged" if action == "mark_flagged" else "cleared"
                     else:
                         if action not in {"confirm", "reject"}:
@@ -542,7 +641,13 @@ def create_directed_review_server(session, *, token=None):
                         if action == "reject":
                             classification = "cleared" if classification == "flagged" else "flagged"
                     decision = save_human_classification(active, key, classification)
-                self.send_json(200, {"human_classification": decision.classification, "updated_at": decision.updated_at})
+                self.send_json(
+                    200,
+                    {
+                        "human_classification": decision.classification,
+                        "updated_at": decision.updated_at,
+                    },
+                )
             except (ValueError, TypeError, DirectedReviewError, json.JSONDecodeError) as exc:
                 self.send_json(400, {"error": str(exc)})
 
