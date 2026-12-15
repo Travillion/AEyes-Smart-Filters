@@ -1,7 +1,12 @@
 import json
 from decimal import Decimal
 
-from aeyes.analysis.directed_blocks import build_block_draft, save_block_draft
+from aeyes.analysis.directed_blocks import (
+    DirectedBlockError,
+    block_draft_payload,
+    build_block_draft,
+    save_block_draft,
+)
 from aeyes.analysis.directed_review import (
     frame_key_for,
     load_directed_review_session,
@@ -142,3 +147,45 @@ def test_unassessed_gap_cannot_be_merged_and_draft_persists_as_new_revision(tmp_
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert payload["source_run_id"] == session.run_id
     assert payload["unresolved_frame_keys"] == list(draft.unresolved_frame_keys)
+
+def test_editorially_excluded_flagged_frame_splits_sequence_and_is_preserved_in_draft(tmp_path):
+    run, frames = _write_run(tmp_path, ["flagged", "flagged", "flagged", "flagged", "flagged"])
+    session = load_directed_review_session(run)
+    excluded_key = frames[2]["frame_key"]
+
+    draft = build_block_draft(session, {}, excluded_frame_keys=(excluded_key,))
+
+    assert [sequence.frame_keys for sequence in draft.sequences] == [
+        (frames[0]["frame_key"], frames[1]["frame_key"]),
+        (frames[3]["frame_key"], frames[4]["frame_key"]),
+    ]
+    assert len(draft.blocks) == 2
+    assert len(draft.gaps) == 1
+    assert draft.gaps[0].classification == "excluded"
+    assert draft.gaps[0].frame_keys == (excluded_key,)
+    assert draft.excluded_frame_keys == (excluded_key,)
+    assert all(frame.model_classification == "flagged" for frame in session.frames)
+
+    payload = block_draft_payload(draft)
+    assert payload["schema_version"] == "1.1.0"
+    assert payload["excluded_frame_keys"] == [excluded_key]
+
+
+def test_editorially_excluded_frame_cannot_be_bridged_by_gap_merge(tmp_path):
+    run, frames = _write_run(tmp_path, ["flagged", "flagged", "flagged"])
+    session = load_directed_review_session(run)
+    excluded_key = frames[1]["frame_key"]
+    initial = build_block_draft(session, {}, excluded_frame_keys=(excluded_key,))
+
+    try:
+        build_block_draft(
+            session,
+            {},
+            ((initial.sequences[0].sequence_id, initial.sequences[1].sequence_id),),
+            (excluded_key,),
+        )
+    except DirectedBlockError as exc:
+        assert "cleared gap" in str(exc).lower()
+    else:
+        raise AssertionError("An excluded flagged frame must never be merged back into a cut.")
+
