@@ -144,20 +144,62 @@ function render(){
  }
 }
 async function refresh(){const y=window.scrollY;data=await api('/api/session');$('run').textContent=data.movie_path+' · '+data.scene_title+' · '+time(data.scene_start)+'–'+time(data.scene_end)+' · '+data.model_id+' · '+data.sampling_rate+' · batch '+data.batch_size;render();window.scrollTo(0,y)}
+function blockThumbs(keys,frameMap){
+ let html='<div class="thumbstrip">';
+ for(const key of keys){
+  const frame=frameMap.get(key);
+  if(!frame)continue;
+  html+='<button class="thumb" data-frame-key="'+esc(key)+'"><img loading="lazy" src="/api/image/'+encodeURIComponent(key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"><span>'+time(frame.requested_timestamp)+'</span></button>';
+ }
+ return html+'</div>';
+}
+function blockTimeline(d,frameMap){
+ const items=[];
+ const interval=.25,sceneStart=Number(data.scene_start),span=Math.max(.001,Number(data.scene_end)-sceneStart);
+ const add=(kind,target,start,end,label)=>{const left=Math.max(0,(Number(start)-sceneStart)/span*100);const width=Math.max(.4,(Number(end)-Number(start))/span*100);items.push({kind,target,left,width,label,start})};
+ d.sequences.forEach((s,i)=>add('sequence','sequence-'+i,s.start_timestamp,Number(s.end_timestamp)+interval,'Sequence '+(i+1)));
+ d.gaps.forEach((g,i)=>add('gap','gap-'+i,g.start_timestamp,Number(g.end_timestamp)+interval,'Cleared gap '+(i+1)));
+ d.unresolved_frame_keys.forEach((key,i)=>{const frame=frameMap.get(key);if(frame)add('unresolved','unresolved-'+i,frame.requested_timestamp,Number(frame.requested_timestamp)+interval,'Unresolved')});
+ items.sort((x,y)=>Number(x.start)-Number(y.start));
+ let html='<section class="block-timeline"><h2>Scene timeline</h2><div class="block-meta">'+time(data.scene_start)+' – '+time(data.scene_end)+' · Select a segment to jump to its details.</div><div class="timeline-track">';
+ for(const item of items)html+='<button class="timeline-segment '+item.kind+'" data-jump="'+item.target+'" style="left:'+item.left+'%;width:'+item.width+'%" title="'+esc(item.label)+' · '+time(item.start)+'"></button>';
+ return html+'</div><div class="timeline-legend">🟩 Flagged sequence　 ⬜ Cleared gap　 🟧 Unresolved</div></section>';
+}
 async function loadBlockBuilder(){
  try{
   const result=await api('/api/blocks',{method:'POST',body:JSON.stringify({merged_sequence_pairs:mergeSelections,save:false})});
-  const d=result.draft,host=$('groups');
-  const pairs=new Set((d.merged_sequence_pairs||[]).map(x=>x.join('|')));
-  const gapRows=(d.gaps||[]).map(g=>{
+  const d=result.draft,host=$('groups'),frames=allArchiveFrames(),frameMap=new Map(frames.map(frame=>[frame.frame_key,frame]));
+  const pairs=new Set(d.merged_sequence_pairs.map(pair=>pair.join('|')));
+  let sequenceHtml='';
+  d.sequences.forEach((s,i)=>{
+   sequenceHtml+='<article class="block-card" id="sequence-'+i+'"><div class="block-cardhead"><h3>Sequence '+(i+1)+'</h3><span class="pill flagged">'+s.frame_keys.length+' frames</span></div>'+blockThumbs(s.frame_keys,frameMap)+'<div class="block-meta">'+time(s.start_timestamp)+' – '+time(s.end_timestamp)+' · '+s.frame_keys.length+' frames</div><div class="block-meta">'+s.model_only_count+' model-only · '+s.human_overridden_count+' human-overridden</div></article>';
+  });
+  let gapHtml='';
+  d.gaps.forEach((g,i)=>{
    const pair=[g.left_sequence_id,g.right_sequence_id],key=pair.join('|');
-   return '<label class="block-gap"><input type="checkbox" data-left="'+esc(pair[0])+'" data-right="'+esc(pair[1])+'" '+(pairs.has(key)?'checked':'')+'> Merge across cleared gap · '+time(g.start_timestamp)+'–'+time(g.end_timestamp)+' ('+g.frame_keys.length+' clear frames)</label>';
-  }).join('');
-  const blockRows=(d.blocks||[]).map((b,i)=>'<article class="group"><div class="grouphead"><h2>Block '+(i+1)+'</h2><span class="groupmeta">'+time(b.start_timestamp)+'–'+time(b.end_timestamp)+'</span></div><div class="groupmeta">'+b.frame_keys.length+' flagged frames · '+b.model_only_count+' model-only · '+b.human_overridden_count+' human-overridden</div></article>').join('');
-  host.innerHTML='<section class="metrics"><h2>Block Builder</h2><div class="metric-sub">Detected '+d.sequences.length+' flagged sequences into '+d.blocks.length+' blocks. Model-only classifications are included; human review is optional.</div><div class="metric-sub">'+(d.unresolved_frame_keys.length?'<strong>'+d.unresolved_frame_keys.length+' unresolved frames</strong> remain as hard boundaries and are excluded from blocks.':'No unresolved frames in this run.')+'</div></section><section class="group"><div class="grouphead"><h2>Detected sequences</h2><span class="groupmeta">'+d.sequences.length+' sequences</span></div>'+(d.sequences.length?d.sequences.map((s,i)=>'<div class="block-sequence">Sequence '+(i+1)+' · '+time(s.start_timestamp)+'–'+time(s.end_timestamp)+' · '+s.frame_keys.length+' frames · '+s.model_only_count+' model-only · '+s.human_overridden_count+' human-overridden</div>').join(''):'<div class="empty">No flagged sequences found.</div>')+'</section><section class="group"><div class="grouphead"><h2>Join sequences</h2></div>'+(gapRows||'<div class="groupmeta">No cleared gaps connect adjacent flagged sequences.</div>')+'</section><div class="group"><div class="grouphead"><h2>Resulting blocks</h2><button id="saveBlockDraft" class="confirm">Save block revision</button></div>'+(blockRows||'<div class="empty">No blocks to save.</div>')+'</div>';
-  host.querySelectorAll('.block-gap input').forEach(input=>input.onchange=()=>{const pair=[input.dataset.left,input.dataset.right];mergeSelections=mergeSelections.filter(x=>x.join('|')!==pair.join('|'));if(input.checked)mergeSelections.push(pair);loadBlockBuilder()});
-  const save=$('saveBlockDraft');if(save)save.onclick=async()=>{try{const saved=await api('/api/blocks',{method:'POST',body:JSON.stringify({merged_sequence_pairs:mergeSelections,save:true})});alert('Saved '+saved.path)}catch(e){alert('Could not save block revision: '+e.message)}};
- }catch(e){$('groups').innerHTML='<div class="empty">Unable to build blocks: '+esc(e.message)+'</div>'}
+   gapHtml+='<article class="block-gap" id="gap-'+i+'"><label><input type="checkbox" data-left="'+esc(pair[0])+'" data-right="'+esc(pair[1])+'" '+(pairs.has(key)?'checked':'')+'> Merge adjacent sequences across this cleared gap</label>'+blockThumbs(g.frame_keys,frameMap)+'<div class="block-meta">'+time(g.start_timestamp)+' – '+time(g.end_timestamp)+' · '+g.frame_keys.length+' cleared frames</div></article>';
+  });
+  let blockHtml='';
+  d.blocks.forEach((block,i)=>{
+   blockHtml+='<article class="block-card"><div class="block-cardhead"><h3>Block '+(i+1)+'</h3><span class="pill flagged">'+block.sequence_ids.length+' sequences</span></div>'+blockThumbs(block.frame_keys,frameMap)+'<div class="block-meta">'+time(block.start_timestamp)+' – '+time(block.end_timestamp)+' · '+block.frame_keys.length+' flagged frames</div><div class="block-meta">'+block.model_only_count+' model-only · '+block.human_overridden_count+' human-overridden</div></article>';
+  });
+  let unresolvedHtml='';
+  d.unresolved_frame_keys.forEach((key,i)=>{
+   const frame=frameMap.get(key);if(!frame)return;
+   unresolvedHtml+='<article class="block-card block-unresolved" id="unresolved-'+i+'"><h3>Unresolved frame</h3>'+blockThumbs([key],frameMap)+'<div class="block-meta">'+time(frame.requested_timestamp)+' · excluded as a hard boundary</div></article>';
+  });
+  host.innerHTML='<section class="metrics"><h2>Block Builder</h2><div class="metric-grid"><div class="metric"><strong>'+d.sequences.length+'</strong><span>Flagged sequences</span></div><div class="metric"><strong>'+d.blocks.length+'</strong><span>Resulting blocks</span></div><div class="metric"><strong>'+d.gaps.length+'</strong><span>Cleared gaps</span></div><div class="metric"><strong>'+d.unresolved_frame_keys.length+'</strong><span>Unresolved frames</span></div></div><div class="metric-sub">Effective classifications use human decisions when present and otherwise the active model result. Model-only decisions are included; human review is optional.</div></section>'+
+   blockTimeline(d,frameMap)+
+   '<section class="group"><div class="block-section-title"><h2>Detected sequences</h2><span class="groupmeta">Thumbnails open the full-size viewer</span></div><div class="block-grid">'+(sequenceHtml||'<div class="empty">No flagged sequences found.</div>')+'</div></section>'+
+   '<section class="group"><div class="block-section-title"><h2>Cleared gaps</h2><span class="groupmeta">Choose which gaps to bridge</span></div>'+(gapHtml||'<div class="empty">No cleared gaps connect adjacent flagged sequences.</div>')+'</section>'+
+   (unresolvedHtml?'<section class="group"><h2>Unresolved frames</h2><div class="block-grid">'+unresolvedHtml+'</div></section>':'')+
+   '<section class="group"><div class="block-section-title"><h2>Resulting blocks</h2><button id="saveBlockDraft" class="confirm">Save block revision</button></div><div class="block-grid">'+(blockHtml||'<div class="empty">No blocks to save.</div>')+'</div></section>';
+  host.querySelectorAll('.thumb[data-frame-key]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.frameKey));
+  host.querySelectorAll('.timeline-segment[data-jump]').forEach(button=>button.onclick=()=>{const target=$(button.dataset.jump);if(target)target.scrollIntoView({behavior:'smooth',block:'center'})});
+  host.querySelectorAll('.block-gap input').forEach(input=>input.onchange=()=>{const pair=[input.dataset.left,input.dataset.right];mergeSelections=mergeSelections.filter(item=>item.join('|')!==pair.join('|'));if(input.checked)mergeSelections.push(pair);loadBlockBuilder()});
+  const save=$('saveBlockDraft');
+  if(save)save.onclick=async()=>{try{const saved=await api('/api/blocks',{method:'POST',body:JSON.stringify({merged_sequence_pairs:mergeSelections,save:true})});alert('Saved '+saved.path)}catch(error){alert('Could not save block revision: '+error.message)}};
+ }catch(error){$('groups').innerHTML='<div class="empty">Unable to build blocks: '+esc(error.message)+'</div>'}
 }
 async function frameDecision(key,action){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});await refresh()}catch(e){alert('Could not save human decision: '+e.message)}}
 async function clearDecision(key){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'DELETE'});await refresh()}catch(e){alert('Could not clear human decision: '+e.message)}}
