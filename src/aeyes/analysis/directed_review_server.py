@@ -346,7 +346,7 @@ def create_directed_review_server(session, *, token=None):
                         reference = export_human_reference(active)
                         write_human_reference(active)
                     self.send_json(200, reference)
-                except DirectedReviewError as exc:
+                except (DirectedReviewError, OSError) as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
             if parsed.path.startswith("/api/image/"):
@@ -434,7 +434,7 @@ def create_directed_review_server(session, *, token=None):
                         classifications[frame.frame_key] = classification
                     updated = save_human_classifications(active, classifications) if classifications else {}
                 self.send_json(200, {"updated": len(updated), "preserved_existing_human_decisions": True})
-            except (ValueError, TypeError, DirectedReviewError, json.JSONDecodeError) as exc:
+            except (ValueError, TypeError, DirectedReviewError, OSError, json.JSONDecodeError) as exc:
                 self.send_json(400, {"error": str(exc)})
 
         def do_PUT(self):
@@ -482,7 +482,7 @@ def create_directed_review_server(session, *, token=None):
                 with lock:
                     clear_human_classification(state["session"], key)
                 self.send_json(200, {"cleared": True})
-            except DirectedReviewError as exc:
+            except (DirectedReviewError, OSError) as exc:
                 self.send_json(400, {"error": str(exc)})
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
