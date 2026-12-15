@@ -227,4 +227,6 @@ review/block-configurations/revision-NNN.json
 
 Each revision records the archive ID, active source run ID, scene ID, a fingerprint of the model classifications and human decisions used to construct it, detected sequences, clear gaps, unresolved frame keys, explicit merge selections, and resulting blocks. A different active model run requires a newly generated draft; revisions are not silently reused across runs. Saving a draft never writes or fabricates a human review decision.
 
+The Block Builder presents detected sequences, cleared gaps, resulting blocks, and unresolved frames as visual cards with chronological frame thumbnails. Thumbnails open the shared full-size image viewer. A scene timeline uses the scene's time range to position sequence, gap, and unresolved markers; selecting a marker scrolls to its corresponding detail card. Merge selections are cleared when a different model manifest is loaded.
+
 The Pass 2 handoff must present an explicit confirmation before accepting any model-only decisions. The confirmation should summarize submitted block count, model-only and human-overridden frame counts, and unresolved intervals excluded from blocks. Confirming the handoff is an acceptance of the current model-derived inputs, not a claim that those frames were human-reviewed.
