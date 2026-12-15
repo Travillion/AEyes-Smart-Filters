@@ -183,7 +183,7 @@ def _session_groups(session, decisions):
     return result
 
 
-def _frame_payload(frame, decisions, previous_batch):
+def _frame_payload(frame, decisions, window_start):
     return {
         "frame_id": frame.frame_id,
         "frame_key": frame.frame_key,
@@ -193,7 +193,7 @@ def _frame_payload(frame, decisions, previous_batch):
         "human_classification": decisions[frame.frame_key].classification if frame.frame_key in decisions else None,
         "reason": frame.reason,
         "batch_index": frame.batch_index,
-        "window_start": previous_batch is None or frame.batch_index != previous_batch,
+        "window_start": window_start,
     }
 
 
@@ -292,14 +292,19 @@ def create_directed_review_server(session, *, token=None):
                         decisions = load_human_decisions(active)
                         grouped = _session_groups(active, decisions)
                         output_groups = {}
+                        window_starts = set()
+                        previous_batch = None
+                        if active.model_id != "No model loaded":
+                            for frame in active.frames:
+                                if previous_batch is None or frame.batch_index != previous_batch:
+                                    window_starts.add(frame.frame_key)
+                                previous_batch = frame.batch_index
                         for name, records in grouped.items():
                             enriched = []
                             for record in records:
-                                previous_batch = None
                                 payload_frames = []
                                 for frame in record["frames"]:
-                                    payload_frames.append(_frame_payload(frame, decisions, previous_batch))
-                                    previous_batch = frame.batch_index
+                                    payload_frames.append(_frame_payload(frame, decisions, frame.frame_key in window_starts))
                                 enriched.append({
                                     "id": record["id"],
                                     "index": record.get("index", len(enriched)),
