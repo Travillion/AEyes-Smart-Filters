@@ -166,6 +166,8 @@ function blockTimeline(d,frameMap){
  const add=(kind,target,start,end,label)=>{const left=Math.max(0,(Number(start)-sceneStart)/span*100);const width=Math.max(.4,(Number(end)-Number(start))/span*100);items.push({kind,target,left,width,label,start})};
  d.sequences.forEach((s,i)=>add('sequence','sequence-'+i,s.start_timestamp,Number(s.end_timestamp)+interval,'Sequence '+(i+1)));
  d.gaps.forEach((g,i)=>add(g.classification==='excluded'?'excluded':'gap','gap-'+i,g.start_timestamp,Number(g.end_timestamp)+interval,(g.classification==='excluded'?'Excluded flagged frame(s) ':'Cleared gap ')+(i+1)));
+ const excludedInGaps=new Set(d.gaps.filter(g=>g.classification==='excluded').flatMap(g=>g.frame_keys));
+ d.excluded_frame_keys.forEach((key,i)=>{const frame=frameMap.get(key);if(frame&&!excludedInGaps.has(key))add('excluded','excluded-'+i,frame.requested_timestamp,Number(frame.requested_timestamp)+interval,'Excluded frame kept in movie')});
  d.unresolved_frame_keys.forEach((key,i)=>{const frame=frameMap.get(key);if(frame)add('unresolved','unresolved-'+i,frame.requested_timestamp,Number(frame.requested_timestamp)+interval,'Unresolved')});
  items.sort((x,y)=>Number(x.start)-Number(y.start));
  let html='<section class="block-timeline"><h2>Scene timeline</h2><div class="block-meta">'+time(data.scene_start)+' – '+time(data.scene_end)+' · Select a segment to jump to its details.</div><div class="timeline-track">';
