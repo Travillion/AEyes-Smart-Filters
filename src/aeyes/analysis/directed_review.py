@@ -444,8 +444,8 @@ def _migrate_legacy_run_decisions(session: DirectedReviewSession) -> dict[str, H
             payload = json.loads(legacy_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise DirectedReviewError(f"Unable to migrate legacy decisions from {legacy_path}: {exc}") from exc
-        if not isinstance(payload, Mapping):
-            raise DirectedReviewError(f"Legacy decisions file is invalid: {legacy_path}")
+        if not isinstance(payload, Mapping) or payload.get("schema_version") != DIRECTED_REVIEW_SCHEMA_VERSION:
+            raise DirectedReviewError(f"Legacy decisions file is invalid or unsupported: {legacy_path}")
         expected = {
             "archive_id": session.archive_id,
             "movie_fingerprint": session.movie_fingerprint,
