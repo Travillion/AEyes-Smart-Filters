@@ -207,3 +207,24 @@ python tools/run_directed_scene_assessment.py --archive-manifest "D:\\Temp Proje
 ```
 
 The manifest reports batch counts, total attempts, request failures, validation failures, first-attempt successes, automatic-retry successes, and resume-retry successes. Unresolved frames remain `unassessed`; they are never converted to cleared. They remain visible in the reviewer's All images view and can receive an explicit human classification.
+
+
+## Block Builder — implementation contract
+
+The Block Builder is an editorial layer over the active model run and the archive-level human decisions. It does not change either source.
+
+For each canonical frame, the effective classification is the saved human classification when one exists; otherwise it is the active run's model classification. A model-only classification is a valid input to block construction. Human review is optional quality control, not a prerequisite for creating or later submitting blocks.
+
+Consecutive effective `flagged` frames form a detected sequence. An effective `cleared` frame separates sequences and may be crossed only by an explicit merge decision. An effective `unassessed` frame is an unresolved boundary: it is preserved in the draft's unresolved-frame list, is not treated as clear, and cannot be crossed by a merge. If a human explicitly classifies an unassessed frame, that human classification becomes its effective classification without changing the model result.
+
+An objectionable block contains one or more detected sequences. When sequences are explicitly merged across a cleared gap, the block retains the sequence membership and the intervening gap remains represented separately; the cleared frames are not reclassified as flagged. The block records the contributing frame keys and provenance counts (model-only versus human-overridden).
+
+Drafts are archive-level, source-run-specific revisions stored under:
+
+```text
+review/block-configurations/revision-NNN.json
+```
+
+Each revision records the archive ID, active source run ID, scene ID, a fingerprint of the model classifications and human decisions used to construct it, detected sequences, clear gaps, unresolved frame keys, explicit merge selections, and resulting blocks. A different active model run requires a newly generated draft; revisions are not silently reused across runs. Saving a draft never writes or fabricates a human review decision.
+
+The Pass 2 handoff must present an explicit confirmation before accepting any model-only decisions. The confirmation should summarize submitted block count, model-only and human-overridden frame counts, and unresolved intervals excluded from blocks. Confirming the handoff is an acceptance of the current model-derived inputs, not a claim that those frames were human-reviewed.
