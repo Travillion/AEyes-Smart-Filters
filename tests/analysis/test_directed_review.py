@@ -168,6 +168,7 @@ def test_directed_review_server_requires_token_and_returns_all_frames(tmp_path):
         assert payload["counts"]["total"] == 2
         assert payload["counts"]["flagged"] == 1
         assert payload["counts"]["cleared"] == 1
+        assert payload["counts"]["errors"] == 0
         assert payload["groups"]["flagged"][0]["frames"][0]["frame_key"] == raw_frames[0]["frame_key"]
         assert payload["groups"]["cleared"][0]["frames"][0]["frame_key"] == raw_frames[1]["frame_key"]
     finally:
@@ -342,6 +343,48 @@ def test_directed_metrics_compare_every_model_frame_to_human_reference(tmp_path)
     assert result["temporal"]["false_negative_runs"] == 1
 
 
+def test_directed_review_errors_filter_shows_only_model_human_disagreements(tmp_path):
+    run, raw_frames = _write_run(
+        tmp_path,
+        "errors",
+        ["flagged", "flagged", "cleared", "cleared", "unassessed"],
+    )
+    session = load_directed_review_session(run)
+    decisions = [("cleared", raw_frames[0]), ("flagged", raw_frames[2]), ("cleared", raw_frames[3]), ("flagged", raw_frames[4])]
+    for classification, frame in decisions:
+        save_human_classification(session, frame["frame_key"], classification)
+
+    server = create_directed_review_server(session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _request(server, "/api/session", token="test-secret")
+        assert status == 200
+        payload = json.loads(body)
+        errors = payload["groups"]["errors"]
+        assert payload["counts"]["errors"] == 3
+        assert errors[0]["frame_count"] == 3
+        assert [frame["frame_key"] for frame in errors[0]["frames"]] == [
+            raw_frames[0]["frame_key"],
+            raw_frames[2]["frame_key"],
+            raw_frames[3]["frame_key"],
+        ]
+        assert all(
+            frame["model_classification"] != frame["human_classification"]
+            for frame in errors[0]["frames"]
+        )
+        assert raw_frames[1]["frame_key"] not in {
+            frame["frame_key"] for frame in errors[0]["frames"]
+        }
+        assert raw_frames[4]["frame_key"] not in {
+            frame["frame_key"] for frame in errors[0]["frames"]
+        }
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
 def test_directed_review_page_has_classification_filters_and_image_navigation():
     from aeyes.analysis.directed_review_server import _page
 
@@ -350,6 +393,8 @@ def test_directed_review_page_has_classification_filters_and_image_navigation():
     assert "All flagged" in page
     assert "All cleared" in page
     assert "Unassessed" in page
+    assert "Errors" in page
+    assert "Disagreement" in page
     assert "Mark flagged" in page
     assert "Mark cleared" in page
     assert "imageDialog" in page
