@@ -483,6 +483,32 @@ def test_archive_only_session_exposes_canonical_frames_as_unassessed(tmp_path):
     assert all(frame.image_path.is_file() for frame in session.frames)
 
 
+def test_all_images_view_is_chronological_and_marks_model_batch_starts(tmp_path):
+    run, raw_frames = _write_run(
+        tmp_path, "chronological-view", ["flagged" if i % 2 else "cleared" for i in range(13)]
+    )
+    session = load_directed_review_session(run)
+    server = create_directed_review_server(session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _request(server, "/api/session", token="test-secret")
+        assert status == 200
+        groups = json.loads(body)["groups"]["all"]
+        frames = [frame for group in groups for frame in group["frames"]]
+        assert [frame["frame_key"] for frame in frames] == [
+            frame["frame_key"] for frame in raw_frames
+        ]
+        assert [group["frame_count"] for group in groups] == [12, 1]
+        assert [
+            index for index, frame in enumerate(frames) if frame["window_start"]
+        ] == [0, 4, 8, 12]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
 def test_live_performance_summary_counts_human_reference_outcomes(tmp_path):
     run, raw_frames = _write_run(
         tmp_path, "live-metrics", ["flagged", "flagged", "cleared", "cleared"]
