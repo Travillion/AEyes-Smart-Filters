@@ -153,7 +153,9 @@ function blockThumbs(keys,frameMap){
  }
  return html+'</div>';
 }
-function sequenceThumbs(keys,frameMap,excluded){\n let html='<div class="sequence-frames">';\n for(const key of keys){const frame=frameMap.get(key);if(!frame)continue;const checked=excluded.has(key);\n  html+='<div class="sequence-frame"><button class="thumb" data-frame-key="'+esc(key)+'"><img loading="lazy" src="/api/image/'+encodeURIComponent(key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"><span>'+time(frame.requested_timestamp)+'</span></button><label><input type="checkbox" data-exclude-frame="'+esc(key)+'" '+(checked?'checked':'')+'> Keep in movie</label></div>';\n }\n return html+'</div>';\n}\nfunction blockTimeline(d,frameMap){
+function sequenceThumbs(keys,frameMap,excluded){
+ let html='<div class="sequence-frames">';\n for(const key of keys){const frame=frameMap.get(key);if(!frame)continue;const checked=excluded.has(key);
+  html+='<div class="sequence-frame"><button class="thumb" data-frame-key="'+esc(key)+'"><img loading="lazy" src="/api/image/'+encodeURIComponent(key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"><span>'+time(frame.requested_timestamp)+'</span></button><label><input type="checkbox" data-exclude-frame="'+esc(key)+'" '+(checked?'checked':'')+'> Keep in movie</label></div>';\n }\n return html+'</div>';\n}\nfunction blockTimeline(d,frameMap){
  const items=[];
  const interval=.25,sceneStart=Number(data.scene_start),span=Math.max(.001,Number(data.scene_end)-sceneStart);
  const add=(kind,target,start,end,label)=>{const left=Math.max(0,(Number(start)-sceneStart)/span*100);const width=Math.max(.4,(Number(end)-Number(start))/span*100);items.push({kind,target,left,width,label,start})};
@@ -170,14 +172,17 @@ async function loadBlockBuilder(){
   const result=await api('/api/blocks',{method:'POST',body:JSON.stringify({merged_sequence_pairs:mergeSelections,excluded_frame_keys:excludedFrameKeys,save:false})});
   const d=result.draft,host=$('groups'),frames=allArchiveFrames(),frameMap=new Map(frames.map(frame=>[frame.frame_key,frame]));
   const pairs=new Set(d.merged_sequence_pairs.map(pair=>pair.join('|')));
+  const excluded=new Set(d.excluded_frame_keys);
+  excludedFrameKeys=d.excluded_frame_keys.slice();
   let sequenceHtml='';
   d.sequences.forEach((s,i)=>{
-   sequenceHtml+='<article class="block-card" id="sequence-'+i+'"><div class="block-cardhead"><h3>Sequence '+(i+1)+'</h3><span class="pill flagged">'+s.frame_keys.length+' frames</span></div>'+blockThumbs(s.frame_keys,frameMap)+'<div class="block-meta">'+time(s.start_timestamp)+' – '+time(s.end_timestamp)+' · '+s.frame_keys.length+' frames</div><div class="block-meta">'+s.model_only_count+' model-only · '+s.human_overridden_count+' human-overridden</div></article>';
+   sequenceHtml+='<article class="block-card" id="sequence-'+i+'"><div class="block-cardhead"><h3>Sequence '+(i+1)+'</h3><span class="pill flagged">'+s.frame_keys.length+' frames</span></div>'+sequenceThumbs(s.frame_keys,frameMap,excluded)+'<div class="block-meta">'+time(s.start_timestamp)+' – '+time(s.end_timestamp)+' · '+s.frame_keys.length+' frames</div><div class="block-meta">'+s.model_only_count+' model-only · '+s.human_overridden_count+' human-overridden</div></article>';
   });
   let gapHtml='';
   d.gaps.forEach((g,i)=>{
    const pair=[g.left_sequence_id,g.right_sequence_id],key=pair.join('|');
-   const excludedGap=g.classification==='excluded';\n   gapHtml+='<article class="block-gap '+(excludedGap?'block-excluded':'')+'" id="gap-'+i+'">' +(excludedGap?'<strong>Excluded flagged frame(s) — retained in the movie</strong>':'<label><input type="checkbox" data-left="'+esc(pair[0])+'" data-right="'+esc(pair[1])+'" '+(pairs.has(key)?'checked':'')+'> Merge adjacent sequences across this cleared gap</label>')+blockThumbs(g.frame_keys,frameMap)+'<div class="block-meta">'+time(g.start_timestamp)+' – '+time(g.end_timestamp)+' · '+g.frame_keys.length+(excludedGap?' excluded flagged frame(s)':' cleared frames')+'</div></article>';
+   const excludedGap=g.classification==='excluded';
+   gapHtml+='<article class="block-gap '+(excludedGap?'block-excluded':'')+'" id="gap-'+i+'">' +(excludedGap?'<strong>Excluded flagged frame(s) — retained in the movie</strong>':'<label><input type="checkbox" data-left="'+esc(pair[0])+'" data-right="'+esc(pair[1])+'" '+(pairs.has(key)?'checked':'')+'> Merge adjacent sequences across this cleared gap</label>')+blockThumbs(g.frame_keys,frameMap)+'<div class="block-meta">'+time(g.start_timestamp)+' – '+time(g.end_timestamp)+' · '+g.frame_keys.length+(excludedGap?' excluded flagged frame(s)':' cleared frames')+'</div></article>';
   });
   let blockHtml='';
   d.blocks.forEach((block,i)=>{
@@ -194,7 +199,8 @@ async function loadBlockBuilder(){
    '<section class="group"><div class="block-section-title"><h2>Cleared gaps</h2><span class="groupmeta">Choose which gaps to bridge</span></div>'+(gapHtml||'<div class="empty">No cleared gaps connect adjacent flagged sequences.</div>')+'</section>'+
    (unresolvedHtml?'<section class="group"><h2>Unresolved frames</h2><div class="block-grid">'+unresolvedHtml+'</div></section>':'')+
    '<section class="group"><div class="block-section-title"><h2>Resulting blocks</h2><button id="saveBlockDraft" class="confirm">Save block revision</button></div><div class="block-grid">'+(blockHtml||'<div class="empty">No blocks to save.</div>')+'</div></section>';
-  host.querySelectorAll('.thumb[data-frame-key]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.frameKey));\n  host.querySelectorAll('input[data-exclude-frame]').forEach(input=>input.onchange=()=>{const key=input.dataset.excludeFrame;if(input.checked){if(!excludedFrameKeys.includes(key))excludedFrameKeys.push(key)}else{excludedFrameKeys=excludedFrameKeys.filter(item=>item!==key)}mergeSelections=[];loadBlockBuilder()});
+  host.querySelectorAll('.thumb[data-frame-key]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.frameKey));
+  host.querySelectorAll('input[data-exclude-frame]').forEach(input=>input.onchange=()=>{const key=input.dataset.excludeFrame;if(input.checked){if(!excludedFrameKeys.includes(key))excludedFrameKeys.push(key)}else{excludedFrameKeys=excludedFrameKeys.filter(item=>item!==key)}mergeSelections=[];loadBlockBuilder()});
   host.querySelectorAll('.timeline-segment[data-jump]').forEach(button=>button.onclick=()=>{const target=$(button.dataset.jump);if(target)target.scrollIntoView({behavior:'smooth',block:'center'})});
   host.querySelectorAll('.block-gap input').forEach(input=>input.onchange=()=>{const pair=[input.dataset.left,input.dataset.right];mergeSelections=mergeSelections.filter(item=>item.join('|')!==pair.join('|'));if(input.checked)mergeSelections.push(pair);loadBlockBuilder()});
   const save=$('saveBlockDraft');
@@ -573,12 +579,18 @@ def create_directed_review_server(session, *, token=None):
                         raise ValueError(
                             "merged_sequence_pairs must be a list of two-item sequence ID lists."
                         )
+                    excluded = body.get("excluded_frame_keys", [])
+                    if not isinstance(excluded, list) or not all(
+                        isinstance(key, str) for key in excluded
+                    ):
+                        raise ValueError("excluded_frame_keys must be a list of frame-key strings.")
                     with lock:
                         active = state["session"]
                         draft = build_block_draft(
                             active,
                             load_human_decisions(active),
                             tuple((pair[0], pair[1]) for pair in pairs),
+                            tuple(excluded),
                         )
                         path = save_block_draft(active, draft) if body.get("save") is True else None
                     self.send_json(
