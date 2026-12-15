@@ -223,7 +223,7 @@ def _performance(session, decisions):
     precision = ratio(tp, tp + fp)
     recall = ratio(tp, tp + fn)
     specificity = ratio(tn, tn + fp)
-    f1 = 2 * precision * recall / (precision + recall) if precision is not None and recall is not None and precision + recall else None
+    f1 = ratio(2 * tp, 2 * tp + fp + fn)
     return {
         **counts,
         "total": len(session.frames),
