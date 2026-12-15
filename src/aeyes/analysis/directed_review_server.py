@@ -154,8 +154,10 @@ function blockThumbs(keys,frameMap){
  return html+'</div>';
 }
 function sequenceThumbs(keys,frameMap,excluded){
- let html='<div class="sequence-frames">';\n for(const key of keys){const frame=frameMap.get(key);if(!frame)continue;const checked=excluded.has(key);
-  html+='<div class="sequence-frame"><button class="thumb" data-frame-key="'+esc(key)+'"><img loading="lazy" src="/api/image/'+encodeURIComponent(key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"><span>'+time(frame.requested_timestamp)+'</span></button><label><input type="checkbox" data-exclude-frame="'+esc(key)+'" '+(checked?'checked':'')+'> Keep in movie</label></div>';\n }\n return html+'</div>';\n}\nfunction blockTimeline(d,frameMap){
+ let html='<div class="sequence-frames">';
+ for(const key of keys){const frame=frameMap.get(key);if(!frame)continue;const checked=excluded.has(key);
+  html+='<div class="sequence-frame"><button class="thumb" data-frame-key="'+esc(key)+'"><img loading="lazy" src="/api/image/'+encodeURIComponent(key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"><span>'+time(frame.requested_timestamp)+'</span></button><label><input type="checkbox" data-exclude-frame="'+esc(key)+'" '+(checked?'checked':'')+'> Keep in movie</label></div>';
+ }\n return html+'</div>';\n}\nfunction blockTimeline(d,frameMap){
  const items=[];
  const interval=.25,sceneStart=Number(data.scene_start),span=Math.max(.001,Number(data.scene_end)-sceneStart);
  const add=(kind,target,start,end,label)=>{const left=Math.max(0,(Number(start)-sceneStart)/span*100);const width=Math.max(.4,(Number(end)-Number(start))/span*100);items.push({kind,target,left,width,label,start})};
@@ -182,7 +184,7 @@ async function loadBlockBuilder(){
   d.gaps.forEach((g,i)=>{
    const pair=[g.left_sequence_id,g.right_sequence_id],key=pair.join('|');
    const excludedGap=g.classification==='excluded';
-   gapHtml+='<article class="block-gap '+(excludedGap?'block-excluded':'')+'" id="gap-'+i+'">' +(excludedGap?'<strong>Excluded flagged frame(s) — retained in the movie</strong>':'<label><input type="checkbox" data-left="'+esc(pair[0])+'" data-right="'+esc(pair[1])+'" '+(pairs.has(key)?'checked':'')+'> Merge adjacent sequences across this cleared gap</label>')+blockThumbs(g.frame_keys,frameMap)+'<div class="block-meta">'+time(g.start_timestamp)+' – '+time(g.end_timestamp)+' · '+g.frame_keys.length+(excludedGap?' excluded flagged frame(s)':' cleared frames')+'</div></article>';
+   gapHtml+='<article class="block-gap '+(excludedGap?'block-excluded':'')+'" id="gap-'+i+'">' +(excludedGap?'<strong>Excluded flagged frame(s) — retained in the movie</strong>':'<label><input type="checkbox" data-left="'+esc(pair[0])+'" data-right="'+esc(pair[1])+'" '+(pairs.has(key)?'checked':'')+'> Merge adjacent sequences across this cleared gap</label>')+(excludedGap?'':blockThumbs(g.frame_keys,frameMap))+'<div class="block-meta">'+time(g.start_timestamp)+' – '+time(g.end_timestamp)+' · '+g.frame_keys.length+(excludedGap?' excluded flagged frame(s)':' cleared frames')+'</div></article>';
   });
   let blockHtml='';
   d.blocks.forEach((block,i)=>{
