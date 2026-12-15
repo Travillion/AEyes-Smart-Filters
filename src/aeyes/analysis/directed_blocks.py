@@ -7,6 +7,7 @@ import tempfile
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 
 from aeyes.analysis.directed_review import (
@@ -153,7 +154,7 @@ def build_block_draft(
     frame_by_key = {item.frame.frame_key: item for item in classified}
     gaps: list[InterveningGap] = []
     frame_positions = {item.frame.frame_key: index for index, item in enumerate(classified)}
-    for left, right in zip(sequences, sequences[1:]):
+    for left, right in pairwise(sequences):
         left_index = frame_positions[left.frame_keys[-1]]
         right_index = frame_positions[right.frame_keys[0]]
         between = classified[left_index + 1 : right_index]
