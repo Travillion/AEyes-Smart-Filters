@@ -13,6 +13,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
+from aeyes.analysis.directed_blocks import (
+    block_draft_payload,
+    build_block_draft,
+    save_block_draft,
+)
 from aeyes.analysis.directed_review import (
     DEFAULT_REVIEW_GROUP_SIZE,
     DirectedReviewError,
@@ -75,6 +80,7 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 <button class="tab" data-filter="flagged">All flagged</button>
 <button class="tab" data-filter="cleared">All cleared</button>
 <button class="tab" data-filter="errors">Errors</button>
+<button class="tab" data-filter="blocks">Block Builder</button>
 </div>
 <button id="manifestButton">Load model manifest…</button><input id="manifestFile" type="file" accept=".json,application/json" hidden>
 <span class="summary" id="summary">Loading classifications…</span><div class="review-legend"><span><i class="legend-mark agreement"></i>Model and human agree</span><span><i class="legend-mark disagreement"></i>Model and human disagree</span><span><i class="legend-mark neutral"></i>Not yet comparable</span><span><i class="legend-mark window"></i>Model window start</span></div></div>
@@ -84,7 +90,7 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 <button id="previousImage">← Previous</button><span id="largeCaption"></span><button id="nextImage">Next →</button><button id="closeImage">Close</button>
 </div></dialog>
 <script>
-const TOKEN=__TOKEN__;let data=null,filter='all',imageIndex=0;
+const TOKEN=__TOKEN__;let data=null,filter='all',imageIndex=0,mergeSelections=[];
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function time(s){let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(n/3600),m=Math.floor(n%3600/60),v=(n%60).toFixed(3);return [h,m,v].map((x,i)=>String(x).padStart(i===2?6:2,'0')).join(':')}
@@ -102,6 +108,7 @@ function renderMetrics(){
 }
 function render(){
  if(!data)return;renderMetrics();
+ if(filter==='blocks'){ $('groups').innerHTML='<div class="empty">Building block preview…</div>';loadBlockBuilder();return; }
  const c=data.counts;$('summary').textContent=c.flagged+' flagged · '+c.cleared+' cleared · '+c.unassessed+' model-unassessed · '+c.human_reviewed+'/'+c.total+' human reviewed · '+c.errors+' disagreements';
  const host=$('groups');host.replaceChildren();const groups=data.groups[filter]||[];
  if(!groups.length){host.innerHTML='<div class="empty">No frames in this view.</div>';return}
@@ -136,6 +143,21 @@ function render(){
  }
 }
 async function refresh(){const y=window.scrollY;data=await api('/api/session');$('run').textContent=data.movie_path+' · '+data.scene_title+' · '+time(data.scene_start)+'–'+time(data.scene_end)+' · '+data.model_id+' · '+data.sampling_rate+' · batch '+data.batch_size;render();window.scrollTo(0,y)}
+async function loadBlockBuilder(){
+ try{
+  const result=await api('/api/blocks',{method:'POST',body:JSON.stringify({merged_sequence_pairs:mergeSelections,save:false})});
+  const d=result.draft,host=$('groups');
+  const pairs=new Set((d.merged_sequence_pairs||[]).map(x=>x.join('|')));
+  const gapRows=(d.gaps||[]).map(g=>{
+   const pair=[g.left_sequence_id,g.right_sequence_id],key=pair.join('|');
+   return '<label class="block-gap"><input type="checkbox" data-left="'+esc(pair[0])+'" data-right="'+esc(pair[1])+'" '+(pairs.has(key)?'checked':'')+'> Merge across cleared gap · '+time(g.start_timestamp)+'–'+time(g.end_timestamp)+' ('+g.frame_keys.length+' clear frames)</label>';
+  }).join('');
+  const blockRows=(d.blocks||[]).map((b,i)=>'<article class="group"><div class="grouphead"><h2>Block '+(i+1)+'</h2><span class="groupmeta">'+time(b.start_timestamp)+'–'+time(b.end_timestamp)+'</span></div><div class="groupmeta">'+b.frame_keys.length+' flagged frames · '+b.model_only_count+' model-only · '+b.human_overridden_count+' human-overridden</div></article>').join('');
+  host.innerHTML='<section class="metrics"><h2>Block Builder</h2><div class="metric-sub">Detected '+d.sequences.length+' flagged sequences into '+d.blocks.length+' blocks. Model-only classifications are included; human review is optional.</div><div class="metric-sub">'+(d.unresolved_frame_keys.length?'<strong>'+d.unresolved_frame_keys.length+' unresolved frames</strong> remain as hard boundaries and are excluded from blocks.':'No unresolved frames in this run.')+'</div></section><section class="group"><div class="grouphead"><h2>Detected sequences</h2><span class="groupmeta">'+d.sequences.length+' sequences</span></div>'+(d.sequences.length?d.sequences.map((s,i)=>'<div class="block-sequence">Sequence '+(i+1)+' · '+time(s.start_timestamp)+'–'+time(s.end_timestamp)+' · '+s.frame_keys.length+' frames · '+s.model_only_count+' model-only · '+s.human_overridden_count+' human-overridden</div>').join(''):'<div class="empty">No flagged sequences found.</div>')+'</section><section class="group"><div class="grouphead"><h2>Join sequences</h2></div>'+(gapRows||'<div class="groupmeta">No cleared gaps connect adjacent flagged sequences.</div>')+'</section><div class="group"><div class="grouphead"><h2>Resulting blocks</h2><button id="saveBlockDraft" class="confirm">Save block revision</button></div>'+(blockRows||'<div class="empty">No blocks to save.</div>')+'</div>';
+  host.querySelectorAll('.block-gap input').forEach(input=>input.onchange=()=>{const pair=[input.dataset.left,input.dataset.right];mergeSelections=mergeSelections.filter(x=>x.join('|')!==pair.join('|'));if(input.checked)mergeSelections.push(pair);loadBlockBuilder()});
+  const save=$('saveBlockDraft');if(save)save.onclick=async()=>{try{const saved=await api('/api/blocks',{method:'POST',body:JSON.stringify({merged_sequence_pairs:mergeSelections,save:true})});alert('Saved '+saved.path)}catch(e){alert('Could not save block revision: '+e.message)}};
+ }catch(e){$('groups').innerHTML='<div class="empty">Unable to build blocks: '+esc(e.message)+'</div>'}
+}
 async function frameDecision(key,action){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});await refresh()}catch(e){alert('Could not save human decision: '+e.message)}}
 async function clearDecision(key){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'DELETE'});await refresh()}catch(e){alert('Could not clear human decision: '+e.message)}}
 async function groupDecision(groupId,action){if(!window.confirm('Apply this decision to all remaining frames in this group? Existing human decisions will be preserved.'))return;try{await api('/api/group-decisions',{method:'POST',body:JSON.stringify({group_id:groupId,action,filter})});await refresh()}catch(e){alert('Could not save group decision: '+e.message)}}
@@ -365,6 +387,15 @@ def create_directed_review_server(session, *, token=None):
                 except DirectedReviewError as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
+            if parsed.path == "/api/blocks":
+                try:
+                    with lock:
+                        active = state["session"]
+                        draft = build_block_draft(active, load_human_decisions(active))
+                        self.send_json(200, {"draft": block_draft_payload(draft)})
+                except (DirectedReviewError, ValueError) as exc:
+                    self.send_json(409, {"error": str(exc)})
+                return
             if parsed.path == "/api/reference":
                 try:
                     with lock:
@@ -425,6 +456,26 @@ def create_directed_review_server(session, *, token=None):
                         finally:
                             shutil.rmtree(temp_dir, ignore_errors=True)
                     self.send_json(200, {"loaded": True, "run_id": state["session"].run_id})
+                    return
+                if path == "/api/blocks":
+                    pairs = body.get("merged_sequence_pairs", [])
+                    if not isinstance(pairs, list) or any(
+                        not isinstance(pair, list) or len(pair) != 2
+                        or not all(isinstance(value, str) for value in pair)
+                        for pair in pairs
+                    ):
+                        raise ValueError("merged_sequence_pairs must be a list of two-item sequence ID lists.")
+                    with lock:
+                        active = state["session"]
+                        draft = build_block_draft(
+                            active, load_human_decisions(active),
+                            tuple((pair[0], pair[1]) for pair in pairs),
+                        )
+                        path = save_block_draft(active, draft) if body.get("save") is True else None
+                    self.send_json(200, {
+                        "draft": block_draft_payload(draft),
+                        "path": str(path.relative_to(active.archive_directory or active.run_directory)) if path else None,
+                    })
                     return
                 if path != "/api/group-decisions":
                     self.send_json(404, {"error": "Not found."})
