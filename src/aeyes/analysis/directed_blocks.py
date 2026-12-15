@@ -16,7 +16,7 @@ from aeyes.analysis.directed_review import (
     HumanFrameDecision,
 )
 
-BLOCK_SCHEMA_VERSION = "1.0.0"
+BLOCK_SCHEMA_VERSION = "1.1.0"
 
 
 class DirectedBlockError(ValueError):
@@ -71,6 +71,7 @@ class BlockDraft:
     gaps: tuple[InterveningGap, ...]
     blocks: tuple[ObjectionableBlock, ...]
     merged_sequence_pairs: tuple[tuple[str, str], ...]
+    excluded_frame_keys: tuple[str, ...]
     unresolved_frame_keys: tuple[str, ...]
 
 
@@ -110,6 +111,7 @@ def build_block_draft(
     session: DirectedReviewSession,
     decisions: Mapping[str, HumanFrameDecision],
     merged_sequence_pairs: tuple[tuple[str, str], ...] = (),
+    excluded_frame_keys: tuple[str, ...] = (),
 ) -> BlockDraft:
     """Build flagged sequences and editorial blocks without changing review decisions.
 
@@ -117,6 +119,22 @@ def build_block_draft(
     boundaries and are never implicitly treated as clear or bridged.
     """
     classified = _effective_frames(session, decisions)
+    known_keys = {item.frame.frame_key for item in classified}
+    unknown_exclusions = set(excluded_frame_keys) - known_keys
+    if unknown_exclusions:
+        raise DirectedBlockError(
+            f"Editorial exclusions reference unknown frames: {sorted(unknown_exclusions)!r}"
+        )
+    effective_by_key = {item.frame.frame_key: item for item in classified}
+    invalid_exclusions = [
+        key for key in excluded_frame_keys if effective_by_key[key].classification != "flagged"
+    ]
+    if invalid_exclusions:
+        raise DirectedBlockError(
+            "Only effectively flagged frames can be excluded from the cut: "
+            f"{sorted(invalid_exclusions)!r}"
+        )
+    excluded = set(excluded_frame_keys)
     sequences: list[DetectedSequence] = []
     unresolved: list[str] = []
     current: list[ClassifiedFrame] = []
@@ -138,12 +156,15 @@ def build_block_draft(
         current.clear()
 
     for item in classified:
-        if item.classification == "flagged":
+        if item.classification == "flagged" and item.frame.frame_key not in excluded:
             current.append(item)
         else:
             finish_sequence()
             if item.classification == "unassessed":
                 unresolved.append(item.frame.frame_key)
+            elif item.classification == "flagged":
+                # Editorially excluded flagged frames are kept in the movie.
+                pass
             elif item.classification != "cleared":
                 raise DirectedBlockError(
                     f"Unsupported effective classification {item.classification!r}"
@@ -158,9 +179,16 @@ def build_block_draft(
         left_index = frame_positions[left.frame_keys[-1]]
         right_index = frame_positions[right.frame_keys[0]]
         between = classified[left_index + 1 : right_index]
-        if not between or any(item.classification != "cleared" for item in between):
+        if not between or any(
+            item.classification not in {"cleared", "flagged"}
+            or (item.classification == "flagged" and item.frame.frame_key not in excluded)
+            for item in between
+        ):
             # Unassessed frames split sequences and are not bridgeable.
             continue
+        gap_classification = (
+            "excluded" if any(item.frame.frame_key in excluded for item in between) else "cleared"
+        )
         gaps.append(
             InterveningGap(
                 left_sequence_id=left.sequence_id,
@@ -168,7 +196,7 @@ def build_block_draft(
                 frame_keys=tuple(item.frame.frame_key for item in between),
                 start_timestamp=str(between[0].frame.requested_timestamp),
                 end_timestamp=str(between[-1].frame.requested_timestamp),
-                classification="cleared",
+                classification=gap_classification,
             )
         )
 
@@ -187,7 +215,12 @@ def build_block_draft(
         )
         if right_pos != left_pos + 1:
             raise DirectedBlockError("Only adjacent sequences can be merged.")
-        if not any(g.left_sequence_id == left_id and g.right_sequence_id == right_id for g in gaps):
+        if not any(
+            g.left_sequence_id == left_id
+            and g.right_sequence_id == right_id
+            and g.classification == "cleared"
+            for g in gaps
+        ):
             raise DirectedBlockError("Sequences separated by unresolved frames cannot be merged.")
         valid_pairs.add((left_id, right_id))
 
@@ -213,6 +246,9 @@ def build_block_draft(
         gaps=tuple(gaps),
         blocks=tuple(blocks),
         merged_sequence_pairs=tuple(sorted(valid_pairs)),
+        excluded_frame_keys=tuple(
+            item.frame.frame_key for item in classified if item.frame.frame_key in excluded
+        ),
         unresolved_frame_keys=tuple(unresolved),
     )
 
@@ -246,6 +282,7 @@ def block_draft_payload(draft: BlockDraft) -> dict:
         "gaps": [asdict(item) for item in draft.gaps],
         "blocks": [asdict(item) for item in draft.blocks],
         "merged_sequence_pairs": [list(pair) for pair in draft.merged_sequence_pairs],
+        "excluded_frame_keys": list(draft.excluded_frame_keys),
         "unresolved_frame_keys": list(draft.unresolved_frame_keys),
     }
 
