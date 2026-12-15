@@ -64,6 +64,7 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}
 .frames{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
 .frame{background:#11161d;border:1px solid var(--line);border-radius:8px;padding:8px;min-width:0}
 .frame.human{border-color:#7396c5}
+.frame.error{border-color:#b75b5b;box-shadow:inset 0 0 0 1px #b75b5b}
 .frame img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#080a0d;border-radius:5px}
 .time{font-variant-numeric:tabular-nums;font-weight:650;margin-top:7px}
 .labels{display:flex;gap:6px;flex-wrap:wrap;margin:5px 0 8px}
@@ -82,6 +83,7 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}
 <button class="tab active" id="flaggedTab" data-filter="flagged">All flagged</button>
 <button class="tab" id="clearedTab" data-filter="cleared">All cleared</button>
 <button class="tab" id="unassessedTab" data-filter="unassessed">Unassessed</button>
+<button class="tab" id="errorsTab" data-filter="errors">Errors</button>
 </div><button id="exportReference" disabled>Export ground truth</button><span class="summary" id="summary">Loading classifications…</span></div>
 <div id="groups"></div></main>
 <dialog id="imageDialog">
@@ -104,14 +106,14 @@ function render(){
  if(!data)return;
  const counts=data.counts;
  $('exportReference').disabled=counts.human_reviewed!==counts.total;
- $('summary').textContent=counts.flagged+' flagged · '+counts.cleared+' cleared · '+counts.human_reviewed+' human reviewed · '+counts.unassessed+' unassessed';
+ $('summary').textContent=counts.flagged+' flagged · '+counts.cleared+' cleared · '+counts.human_reviewed+' human reviewed · '+counts.unassessed+' unassessed · '+counts.errors+' errors';
  const host=$('groups');host.replaceChildren();
  const groups=data.groups[filter]||[];
  if(!groups.length){host.innerHTML='<div class="empty">No '+filter+' frames in this run.</div>';return}
  for(const group of groups){
   const section=document.createElement('section');section.className='group';
   const head=document.createElement('div');head.className='grouphead';
-  const title=document.createElement('h2');title.textContent=(filter==='flagged'?'Flagged':filter==='cleared'?'Cleared':'Unassessed')+' group '+(group.index+1);
+  const title=document.createElement('h2');title.textContent=(filter==='flagged'?'Flagged':filter==='cleared'?'Cleared':filter==='errors'?'Disagreements':'Unassessed')+' group '+(group.index+1);
   const meta=document.createElement('span');meta.className='groupmeta';
   meta.textContent=group.frame_count+' frames · '+group.reviewed_count+' reviewed';
   const controls=document.createElement('div');controls.className='groupactions';
@@ -133,7 +135,8 @@ function render(){
   controls.append(confirmButton,rejectButton);head.append(title,meta,controls);section.append(head);
   const grid=document.createElement('div');grid.className='frames';
   for(const frame of group.frames){
-   const card=document.createElement('article');card.className='frame'+(frame.human_classification?' human':'');
+   const disagreement=Boolean(frame.human_classification && frame.human_classification!==frame.model_classification);
+   const card=document.createElement('article');card.className='frame'+(frame.human_classification?' human':'')+(disagreement?' error':'');
    const image=document.createElement('img');image.loading='lazy';image.alt='Frame '+frame.frame_id;
    image.src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);
    image.tabIndex=0;image.style.cursor='zoom-in';
@@ -147,6 +150,7 @@ function render(){
    if(frame.human_classification){
     const human=document.createElement('span');human.className='pill human';
     human.textContent='Human: '+frame.human_classification;labels.append(human);
+    if(disagreement){const error=document.createElement('span');error.className='pill flagged';error.textContent='Disagreement';labels.append(error)}
    }
    const actions=document.createElement('div');actions.className='actions';
    const confirmFrame=document.createElement('button');confirmFrame.className='confirm';
@@ -198,6 +202,7 @@ async function groupDecision(groupId,action){
 $('flaggedTab').onclick=()=>setFilter('flagged');
 $('clearedTab').onclick=()=>setFilter('cleared');
 $('unassessedTab').onclick=()=>setFilter('unassessed');
+$('errorsTab').onclick=()=>setFilter('errors');
 function activeFrames(){return (data?.groups?.[filter]||[]).flatMap(group=>group.frames)}
 function showImageAt(index){
  const frames=activeFrames();if(!frames.length)return;
@@ -321,6 +326,34 @@ def create_directed_review_server(session, *, token=None):
                                 ]
                                 enriched.append(record)
                             groups[classification] = enriched
+                        error_frames = [
+                            frame for frame in active.frames
+                            if frame.model_classification in {"flagged", "cleared"}
+                            and frame.frame_key in decisions
+                            and decisions[frame.frame_key].classification != frame.model_classification
+                        ]
+                        groups["errors"] = []
+                        if error_frames:
+                            groups["errors"].append(
+                                {
+                                    "id": "errors:0",
+                                    "index": 0,
+                                    "frame_count": len(error_frames),
+                                    "reviewed_count": len(error_frames),
+                                    "frames": [
+                                        {
+                                            "frame_id": frame.frame_id,
+                                            "frame_key": frame.frame_key,
+                                            "requested_timestamp": str(frame.requested_timestamp),
+                                            "actual_timestamp": str(frame.actual_timestamp),
+                                            "model_classification": frame.model_classification,
+                                            "human_classification": decisions[frame.frame_key].classification,
+                                            "reason": frame.reason,
+                                        }
+                                        for frame in error_frames
+                                    ],
+                                }
+                            )
                         counts = {
                             "total": len(active.frames),
                             "flagged": sum(
@@ -333,6 +366,7 @@ def create_directed_review_server(session, *, token=None):
                                 frame.model_classification == "unassessed" for frame in active.frames
                             ),
                             "human_reviewed": len(decisions),
+                            "errors": len(error_frames),
                         }
                         self.send_json(
                             200,
