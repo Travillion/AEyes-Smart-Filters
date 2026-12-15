@@ -17,12 +17,14 @@ from aeyes.analysis.directed_review import (
     DEFAULT_REVIEW_GROUP_SIZE,
     DirectedReviewError,
     clear_human_classification,
+    export_human_reference,
     load_directed_review_session,
     load_directed_review_session_from_archive,
     load_human_decisions,
     review_groups,
     save_human_classification,
     save_human_classifications,
+    write_human_reference,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -172,7 +174,12 @@ def _session_groups(session, decisions):
             record["index"] = len(groups)
             groups.append(record)
         result[classification] = groups
+    records = review_groups(session, decisions, model_filter="unassessed")
     result["unassessed"] = []
+    for record in records:
+        record["frames"] = [frame for frame in frames if frame.frame_key in record["frame_keys"]]
+        record["index"] = len(result["unassessed"])
+        result["unassessed"].append(record)
     return result
 
 
@@ -321,6 +328,16 @@ def create_directed_review_server(session, *, token=None):
                 except DirectedReviewError as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
+            if parsed.path == "/api/reference":
+                try:
+                    with lock:
+                        active = state["session"]
+                        reference = export_human_reference(active)
+                        write_human_reference(active)
+                    self.send_json(200, reference)
+                except DirectedReviewError as exc:
+                    self.send_json(409, {"error": str(exc)})
+                return
             if parsed.path.startswith("/api/image/"):
                 with lock:
                     active = state["session"]
@@ -378,6 +395,8 @@ def create_directed_review_server(session, *, token=None):
                 group_id, action, filter_name = body.get("group_id"), body.get("action"), body.get("filter")
                 if not isinstance(group_id, str) or action not in {"confirm", "reject", "mark_flagged", "mark_cleared"}:
                     raise ValueError("A group_id and valid review action are required.")
+                if filter_name is None:
+                    filter_name = group_id.split(":", 1)[0]
                 with lock:
                     active = state["session"]
                     decisions = load_human_decisions(active)
