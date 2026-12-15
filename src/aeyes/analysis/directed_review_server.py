@@ -91,6 +91,7 @@ async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes
 function setFilter(next){filter=next;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.filter===filter));render()}
 function metric(value){return value===null||value===undefined?'N/A':(value*100).toFixed(1)+'%'}
 function renderMetrics(){
+ if(data.model_id==='No model loaded'){$('metricContent').textContent='Load a model run manifest to calculate performance against the human review.';return}
  const c=data.counts,m=data.metrics;
  $('metricContent').innerHTML='<div class="metric-grid">'+
  [['True hits',c.true_hits],['True rejections',c.true_rejections],['False positives',c.false_positives],['False rejections',c.false_rejections]].map(x=>'<div class="metric"><strong>'+x[1]+'</strong><span>'+x[0]+'</span></div>').join('')+
