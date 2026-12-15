@@ -200,14 +200,17 @@ def _frame_payload(frame, decisions, window_start):
 
 def _performance(session, decisions):
     counts = {"true_hits": 0, "true_rejections": 0, "false_positives": 0, "false_rejections": 0}
-    model_unassessed = 0
+    model_unassessed = sum(
+        frame.model_classification == "unassessed" for frame in session.frames
+    )
+    reviewed_model_unassessed = 0
     evaluated = 0
     for frame in session.frames:
         human = decisions.get(frame.frame_key)
         if human is None:
             continue
         if frame.model_classification == "unassessed":
-            model_unassessed += 1
+            reviewed_model_unassessed += 1
             continue
         evaluated += 1
         if frame.model_classification == "flagged" and human.classification == "flagged":
@@ -233,6 +236,7 @@ def _performance(session, decisions):
         "review_coverage": ratio(len(decisions), len(session.frames)),
         "evaluated": evaluated,
         "model_unassessed": model_unassessed,
+        "reviewed_model_unassessed": reviewed_model_unassessed,
         "metrics": {
             "accuracy": ratio(tp + tn, evaluated),
             "precision": precision,
