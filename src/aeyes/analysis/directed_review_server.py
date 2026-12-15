@@ -219,7 +219,9 @@ def _performance(session, decisions):
         elif frame.model_classification == "cleared" and human.classification == "flagged":
             counts["false_rejections"] += 1
     tp, tn, fp, fn = counts["true_hits"], counts["true_rejections"], counts["false_positives"], counts["false_rejections"]
-    ratio = lambda n, d: n / d if d else None
+    def ratio(numerator, denominator):
+        return numerator / denominator if denominator else None
+
     precision = ratio(tp, tp + fp)
     recall = ratio(tp, tp + fn)
     specificity = ratio(tn, tn + fp)
