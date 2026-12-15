@@ -436,8 +436,9 @@ def test_legacy_run_decision_migration_rejects_conflicting_labels(tmp_path):
             },
         }), encoding="utf-8")
 
+    session = load_directed_review_session_from_archive(experiment)
     try:
-        load_directed_review_session_from_archive(experiment)
+        load_human_decisions(session)
     except ValueError as exc:
         assert "conflicting" in str(exc).lower()
     else:
