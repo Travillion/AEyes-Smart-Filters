@@ -344,6 +344,7 @@ def create_directed_review_server(session, *, token=None):
                                     "frames": payload_frames,
                                 })
                             output_groups[name] = enriched
+                        performance = _performance(active, decisions)
                         counts = {
                             "total": len(active.frames),
                             "flagged": sum(f.model_classification == "flagged" for f in active.frames),
@@ -352,7 +353,6 @@ def create_directed_review_server(session, *, token=None):
                             "human_reviewed": len(decisions),
                             "errors": performance["false_positives"] + performance["false_rejections"],
                         }
-                        performance = _performance(active, decisions)
                         self.send_json(200, {
                             "run_id": active.run_id, "movie_path": active.movie_path,
                             "scene_id": active.scene_id, "scene_title": active.scene_title,
