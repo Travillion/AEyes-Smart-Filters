@@ -8,6 +8,16 @@ from aeyes.analysis.directed_scene import run_directed_scene_assessment
 from aeyes.analysis.ollama import DEFAULT_MODEL, DEFAULT_OLLAMA_URL
 
 
+def _positive_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be an integer") from None
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return parsed
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Assess a canonical directed-scene image archive with a local Ollama vision model."
@@ -15,7 +25,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--archive-manifest", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path, help="Run directory under <experiment>/runs/.")
     parser.add_argument("--model", default=DEFAULT_MODEL)
-    parser.add_argument("--batch-size", type=int, required=True, choices=(4, 8, 12, 16))
+    parser.add_argument(
+        "--batch-size",
+        type=_positive_int,
+        required=True,
+        help="Number of images per model request (any positive integer).",
+    )
     parser.add_argument("--ollama-url", default=DEFAULT_OLLAMA_URL)
     parser.add_argument("--timeout", type=float, default=900)
     parser.add_argument(
