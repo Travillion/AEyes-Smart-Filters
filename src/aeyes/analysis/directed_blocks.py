@@ -11,7 +11,6 @@ from typing import Mapping
 
 from aeyes.analysis.directed_review import (
     DirectedFrame,
-    DirectedReviewError,
     DirectedReviewSession,
     HumanFrameDecision,
 )
@@ -157,9 +156,12 @@ def build_block_draft(
     sequence_by_id = {sequence.sequence_id: sequence for sequence in sequences}
     frame_by_key = {item.frame.frame_key: item for item in classified}
     gaps: list[InterveningGap] = []
+    frame_positions = {
+        item.frame.frame_key: index for index, item in enumerate(classified)
+    }
     for left, right in zip(sequences, sequences[1:]):
-        left_index = next(i for i, item in enumerate(classified) if item.frame.frame_key == left.frame_keys[-1])
-        right_index = next(i for i, item in enumerate(classified) if item.frame.frame_key == right.frame_keys[0])
+        left_index = frame_positions[left.frame_keys[-1]]
+        right_index = frame_positions[right.frame_keys[0]]
         between = classified[left_index + 1:right_index]
         if not between or any(item.classification != "cleared" for item in between):
             # Unassessed frames split sequences and are not bridgeable.
@@ -180,8 +182,8 @@ def build_block_draft(
         left_id, right_id = pair
         if left_id not in sequence_by_id or right_id not in sequence_by_id:
             raise DirectedBlockError(f"Merge selection references an unknown sequence: {pair!r}")
-        left_pos = next(i for i, s in enumerate(sequences) if s.sequence_id == left_id)
-        right_pos = next(i for i, s in enumerate(sequences) if s.sequence_id == right_id)
+        left_pos = next(i for i, sequence in enumerate(sequences) if sequence.sequence_id == left_id)
+        right_pos = next(i for i, sequence in enumerate(sequences) if sequence.sequence_id == right_id)
         if right_pos != left_pos + 1:
             raise DirectedBlockError("Only adjacent sequences can be merged.")
         if not any(g.left_sequence_id == left_id and g.right_sequence_id == right_id for g in gaps):
