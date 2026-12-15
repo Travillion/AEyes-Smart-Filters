@@ -682,8 +682,9 @@ def test_block_builder_api_accepts_editorial_exclusions_without_changing_review_
             "flagged",
             "flagged",
         ]
+        archive_root = session.archive_directory or session.run_directory
         saved = (
-            session.archive_directory
+            archive_root
             / "review"
             / "block-configurations"
             / "revision-001.json"
