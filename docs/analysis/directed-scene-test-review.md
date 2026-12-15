@@ -20,17 +20,17 @@ Each frame has:
 
 The effective classification is the human classification when present; otherwise it is the model classification. Human decisions are stored separately and never modify model output.
 
-## Review filters and groups
+## Review views and groups
 
-The interface has three filters:
+The interface has three views:
 
-- All flagged: frames whose model classification is \`flagged\`.
-- All cleared: frames whose model classification is \`cleared\`.
-- Unassessed: frames whose model classification is \`unassessed\`.
+- All images: every canonical frame in chronological order, including model-unassessed frames.
+- All flagged: frames whose current model classification is `flagged`.
+- All cleared: frames whose current model classification is `cleared`.
 
-Unassessed frames remain distinct from cleared frames. They can receive an explicit human label of \`flagged\` or \`cleared\` so a complete reference can still be created when a model batch repeatedly fails. This does not modify the model classification or turn a failed model response into a model-negative result.
+Unassessed frames remain visible in All images and can receive an explicit human label of `flagged` or `cleared`. They are never silently treated as model-cleared.
 
-Within each filter, matching frames are divided into fixed-size review groups (12 by default) solely to make the interface and bulk actions manageable. These groups have no event, scene, temporal-continuity, or semantic meaning. A group may contain frames from different camera angles or separated portions of the supplied scene interval.
+All images is divided into fixed-size groups of 12 consecutive canonical frames. The filtered views group their matching frames in sets of 12. These groups exist only to make review and bulk actions manageable; they have no event, scene, temporal-continuity, or semantic meaning. Model batch/window starts are identified on the relevant frame cards.
 
 ## Human actions
 
@@ -55,20 +55,23 @@ All model/batch configurations for one experiment reuse one canonical archive of
 
 Recommended layout:
 
-\`\`\`text
+```text
 directed-scene-test/
 ├── scene-specification.json
+├── archive-manifest.json
 ├── frame-archive/
 │   ├── frame_000001.jpg
 │   └── ...
+├── review/
+│   └── decisions.json
 └── runs/
     ├── qwen-4fps-batch4/
-    │   ├── run-manifest.json
-    │   └── review/
-    │       └── decisions.json
+    │   └── run-manifest.json
     └── gemma-4fps-batch4/
         └── run-manifest.json
-\`\`\`
+```
+
+
 
 The run manifest's \`frames\` list is complete and chronological. Its \`image_path\` values are relative to the experiment root, for example \`frame-archive/frame_000001.jpg\`. Run directories are direct children of \`runs/\`; the review reader resolves and validates image paths within the experiment root.
 
@@ -76,9 +79,11 @@ A frame key is the SHA-256 digest of the requested timestamp, decoded PTS, and d
 
 New archives also store an `image_sha256` digest for each canonical JPEG. Before an assessment or resume, the runner verifies every image that has a recorded digest and refuses to send altered bytes to the model. For backward compatibility, `image_sha256` is optional when reading an archive. Existing archives created before this integrity field was introduced remain valid: missing hashes are not treated as corruption, the images are not rewritten, and batch-size 12/16 runs and resume operations can continue against the original JPEG files. New archives receive hashes automatically. The separate archive ID ensures the human reference is only reused with runs created from the same canonical extraction.
 
-The first fully reviewed run can export \`human-reference.json\`. Export is permitted only after every frame has a human classification. The reference includes movie fingerprint, scene ID and strict time range, sampling rate, frame count, requested and actual timestamps, PTS/time base, and human classification.
+Human classifications are persisted once per canonical archive at `<experiment>/review/decisions.json`, independently of any model run. Switching the loaded manifest therefore preserves all human decisions. When opening an older experiment for the first time, compatible per-run decision files are migrated into the archive-level store; conflicting legacy labels are reported rather than silently resolved.
 
-A reference may be applied to another run only if movie fingerprint, scene identity/range, sampling rate, frame count, and the complete set of frame keys and frame timing identities match exactly. No nearest-timestamp or partial matching is performed.
+The review page calculates live human-reference performance for the currently loaded run: true hits, true rejections, false positives, false rejections, accuracy, precision, recall, specificity, and F1. Only human-reviewed frames are considered. Model-unassessed frames are reported separately and excluded from the confusion matrix. Review coverage is shown alongside the metrics. The older JSON reference export/import helpers remain available for offline tooling, but the browser review workflow no longer requires an export step.
+
+
 
 ## Run manifest shape
 
@@ -127,7 +132,7 @@ The file is versioned, run-scoped, and atomically replaced. Decisions are keyed 
 Launch with:
 
 \`\`\`powershell
-aeyes-directed-review "D:\\Experiments\\Alien-Directed\\runs\\qwen-4fps-batch4"
+aeyes-directed-review "D:\\Experiments\\Alien-Directed" --manifest "D:\\Experiments\\Alien-Directed\\runs\\qwen-4fps-batch4\\run-manifest.json"
 \`\`\`
 
 The server binds only to \`127.0.0.1\`, requires a random per-session token, and serves images from the validated experiment archive. It provides flagged/cleared/unassessed filters, fixed-size review groups, individual and bulk review actions, and an export-ground-truth action that becomes available only after every frame has a human classification. Clicking a thumbnail opens an enlarged image viewer with previous/next navigation and keyboard arrow-key support.
