@@ -74,6 +74,7 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 <button class="tab active" data-filter="all">All images</button>
 <button class="tab" data-filter="flagged">All flagged</button>
 <button class="tab" data-filter="cleared">All cleared</button>
+<button class="tab" data-filter="errors">Errors</button>
 </div>
 <button id="manifestButton">Load model manifest…</button><input id="manifestFile" type="file" accept=".json,application/json" hidden>
 <span class="summary" id="summary">Loading classifications…</span><div class="review-legend"><span><i class="legend-mark agreement"></i>Model and human agree</span><span><i class="legend-mark disagreement"></i>Model and human disagree</span><span><i class="legend-mark neutral"></i>Not yet comparable</span><span><i class="legend-mark window"></i>Model window start</span></div></div>
@@ -101,13 +102,13 @@ function renderMetrics(){
 }
 function render(){
  if(!data)return;renderMetrics();
- const c=data.counts;$('summary').textContent=c.flagged+' flagged · '+c.cleared+' cleared · '+c.unassessed+' model-unassessed · '+c.human_reviewed+'/'+c.total+' human reviewed';
+ const c=data.counts;$('summary').textContent=c.flagged+' flagged · '+c.cleared+' cleared · '+c.unassessed+' model-unassessed · '+c.human_reviewed+'/'+c.total+' human reviewed · '+c.errors+' disagreements';
  const host=$('groups');host.replaceChildren();const groups=data.groups[filter]||[];
  if(!groups.length){host.innerHTML='<div class="empty">No frames in this view.</div>';return}
  for(const group of groups){
   const section=document.createElement('section');section.className='group';
   const head=document.createElement('div');head.className='grouphead';
-  const title=document.createElement('h2');title.textContent=(filter==='all'?'Chronological group ':filter==='flagged'?'Flagged group ':'Cleared group ')+(group.index+1);
+  const title=document.createElement('h2');title.textContent=(filter==='all'?'Chronological group ':filter==='flagged'?'Flagged group ':filter==='errors'?'Disagreements':'Cleared group ')+(group.index+1);
   const meta=document.createElement('span');meta.className='groupmeta';meta.textContent=group.frame_count+' frames · '+group.reviewed_count+' reviewed';
   const controls=document.createElement('div');controls.className='groupactions';
   const confirmButton=document.createElement('button');confirmButton.className='confirm';
@@ -181,6 +182,21 @@ def _session_groups(session, decisions):
         record["frames"] = [frame for frame in frames if frame.frame_key in record["frame_keys"]]
         record["index"] = len(result["unassessed"])
         result["unassessed"].append(record)
+    error_frames = [
+        frame for frame in frames
+        if frame.model_classification in {"flagged", "cleared"}
+        and frame.frame_key in decisions
+        and decisions[frame.frame_key].classification != frame.model_classification
+    ]
+    result["errors"] = []
+    if error_frames:
+        result["errors"].append({
+            "id": "errors:0",
+            "index": 0,
+            "frame_count": len(error_frames),
+            "reviewed_count": len(error_frames),
+            "frames": error_frames,
+        })
     return result
 
 
@@ -334,6 +350,7 @@ def create_directed_review_server(session, *, token=None):
                             "cleared": sum(f.model_classification == "cleared" for f in active.frames),
                             "unassessed": sum(f.model_classification == "unassessed" for f in active.frames),
                             "human_reviewed": len(decisions),
+                            "errors": performance["false_positives"] + performance["false_rejections"],
                         }
                         performance = _performance(active, decisions)
                         self.send_json(200, {
