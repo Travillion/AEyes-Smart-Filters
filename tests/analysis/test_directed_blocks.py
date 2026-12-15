@@ -188,7 +188,7 @@ def test_editorially_excluded_frame_cannot_be_bridged_by_gap_merge(tmp_path):
             (excluded_key,),
         )
     except DirectedBlockError as exc:
-            assert "cannot be merged" in str(exc).lower()
+        assert "cannot be merged" in str(exc).lower()
     else:
         raise AssertionError("An excluded flagged frame must never be merged back into a cut.")
 
