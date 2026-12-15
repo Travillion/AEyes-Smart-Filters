@@ -157,7 +157,10 @@ function sequenceThumbs(keys,frameMap,excluded){
  let html='<div class="sequence-frames">';
  for(const key of keys){const frame=frameMap.get(key);if(!frame)continue;const checked=excluded.has(key);
   html+='<div class="sequence-frame"><button class="thumb" data-frame-key="'+esc(key)+'"><img loading="lazy" src="/api/image/'+encodeURIComponent(key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"><span>'+time(frame.requested_timestamp)+'</span></button><label><input type="checkbox" data-exclude-frame="'+esc(key)+'" '+(checked?'checked':'')+'> Keep in movie</label></div>';
- }\n return html+'</div>';\n}\nfunction blockTimeline(d,frameMap){
+ }
+ return html+'</div>';
+}
+function blockTimeline(d,frameMap){
  const items=[];
  const interval=.25,sceneStart=Number(data.scene_start),span=Math.max(.001,Number(data.scene_end)-sceneStart);
  const add=(kind,target,start,end,label)=>{const left=Math.max(0,(Number(start)-sceneStart)/span*100);const width=Math.max(.4,(Number(end)-Number(start))/span*100);items.push({kind,target,left,width,label,start})};
