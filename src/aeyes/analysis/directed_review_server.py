@@ -295,19 +295,18 @@ def create_directed_review_server(session, *, token=None):
                         decisions = load_human_decisions(active)
                         grouped = _session_groups(active, decisions)
                         output_groups = {}
-                        window_starts = set()
-                        previous_batch = None
-                        if active.model_id != "No model loaded":
-                            for frame in active.frames:
-                                if previous_batch is None or frame.batch_index != previous_batch:
-                                    window_starts.add(frame.frame_key)
-                                previous_batch = frame.batch_index
                         for name, records in grouped.items():
                             enriched = []
+                            previous_batch = None
                             for record in records:
                                 payload_frames = []
                                 for frame in record["frames"]:
-                                    payload_frames.append(_frame_payload(frame, decisions, frame.frame_key in window_starts))
+                                    window_start = (
+                                        active.model_id != "No model loaded"
+                                        and (previous_batch is None or frame.batch_index != previous_batch)
+                                    )
+                                    payload_frames.append(_frame_payload(frame, decisions, window_start))
+                                    previous_batch = frame.batch_index
                                 enriched.append({
                                     "id": record["id"],
                                     "index": record.get("index", len(enriched)),
