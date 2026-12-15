@@ -225,6 +225,7 @@ dialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:block;max-width:
 <option value="human_conflict">Conflicting human labels</option>
 </select>
 <label for="runFilter">Compare against</label><select id="runFilter"><option value="any">Any loaded run</option></select>
+<button id="refreshData" type="button">Refresh data</button>
 <span class="summary" id="summary">Loading frames…</span>
 </div>
 <div id="sequence" class="sequence"></div></main>
@@ -287,6 +288,7 @@ function showImageAt(index){
  $('previousImage').disabled=visibleFrames.length<2;$('nextImage').disabled=visibleFrames.length<2;
 }
 $('errorFilter').onchange=render;$('runFilter').onchange=render;
+$('refreshData').onclick=()=>refresh().catch(error=>alert('Could not refresh analysis: '+error.message));
 $('previousImage').onclick=()=>showImageAt(imageIndex-1);$('nextImage').onclick=()=>showImageAt(imageIndex+1);
 $('closeImage').onclick=()=>$('imageDialog').close();
 $('imageDialog').addEventListener('keydown',event=>{if(event.key==='ArrowLeft'){event.preventDefault();showImageAt(imageIndex-1)}if(event.key==='ArrowRight'){event.preventDefault();showImageAt(imageIndex+1)}});
