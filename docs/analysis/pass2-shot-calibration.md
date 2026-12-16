@@ -65,7 +65,7 @@ Rerun calibration after updating the reference. This makes the review effort pro
 - **Recall** is matched labeled hard cuts divided by all labeled hard cuts.
 - **Reviewed precision** is matched detections divided by matched detections plus explicitly reviewed false positives.
 - Unmatched accepted detections that have not been reviewed are excluded from precision. The report lists their count and timestamps separately.
-- Matching is one-to-one, with the closest timestamp pairs selected first. One detection cannot satisfy two reference cuts.
+- Matching is one-to-one: it maximizes the number of matches within tolerance, then minimizes total timestamp error. One detection cannot satisfy two reference cuts.
 - A labeled cut with no matching detection is reported as missed.
 
 A positive-only reference set measures recall but cannot establish precision by itself. Reviewed precision remains provisional until the unmatched accepted candidates have been inspected. Do not interpret a small single-scene sample as a statistically conclusive threshold calibration.
