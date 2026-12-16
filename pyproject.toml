@@ -25,6 +25,7 @@ dev = [
 aeyes = "aeyes.main:main"
 aeyes-review = "aeyes.analysis.review_server:main"
 aeyes-directed-review = "aeyes.analysis.directed_review_server:main"
+aeyes-shot-review = "aeyes.analysis.shot_calibration_review_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
