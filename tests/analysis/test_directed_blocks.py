@@ -190,3 +190,18 @@ def test_block_revision_persists_editorial_layer_and_source_fingerprint(tmp_path
     assert payload["cut_frame_keys"] == list(draft.cut_frame_keys)
     assert payload["keep_frame_keys"] == list(draft.keep_frame_keys)
     assert len(block_draft_payload(draft)["frames"]) == 3
+
+
+def test_final_window_ends_at_last_sample_plus_sampling_interval_not_scene_end(tmp_path):
+    run, frames = _write_run(tmp_path, ["cleared", "flagged", "flagged"])
+    session = load_directed_review_session(run)
+
+    draft = build_block_draft(session, {})
+
+    assert draft.blocks[0].frame_keys == (
+        frames[1]["frame_key"],
+        frames[2]["frame_key"],
+    )
+    assert draft.blocks[0].start_timestamp == "0.25"
+    assert draft.blocks[0].end_timestamp == "0.75"
+    assert draft.frames[-1].end_timestamp == "0.75"
