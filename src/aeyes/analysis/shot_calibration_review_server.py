@@ -187,6 +187,8 @@ def create_shot_calibration_server(
     *,
     token=None,
     minimum_change_score=0.42,
+    maximum_side_change_score=0.14,
+    minimum_consistency_ratio=3.0,
 ):
     """Create a token-protected loopback server for visual hard-cut annotation."""
     manifest, sampled_frames = load_archive_frames(archive_manifest_path)
@@ -210,7 +212,11 @@ def create_shot_calibration_server(
     if len(sampled_frames) != len(image_paths):
         raise ShotCalibrationError("Loaded image count does not match archive manifest.")
 
-    config = ShotDetectionConfig(minimum_change_score=minimum_change_score)
+    config = ShotDetectionConfig(
+        minimum_change_score=minimum_change_score,
+        maximum_side_change_score=maximum_side_change_score,
+        minimum_consistency_ratio=minimum_consistency_ratio,
+    )
     assessments = assess_shot_boundaries(sampled_frames, config)
     detected = {
         item.transition_timestamp
@@ -408,6 +414,8 @@ def create_shot_calibration_server(
     server.review_token = access_token
     server.reference_path = selected_reference
     server.minimum_change_score = config.minimum_change_score
+    server.maximum_side_change_score = config.maximum_side_change_score
+    server.minimum_consistency_ratio = config.minimum_consistency_ratio
     return server
 
 
@@ -417,17 +425,23 @@ def serve_shot_calibration_review(
     *,
     open_browser=True,
     minimum_change_score=0.42,
+    maximum_side_change_score=0.14,
+    minimum_consistency_ratio=3.0,
 ):
     server = create_shot_calibration_server(
         archive_manifest_path,
         reference_path,
         minimum_change_score=minimum_change_score,
+        maximum_side_change_score=maximum_side_change_score,
+        minimum_consistency_ratio=minimum_consistency_ratio,
     )
     url = f"http://127.0.0.1:{server.server_port}/?token={quote(server.review_token)}"
     print("AEyes Pass 2 Hard-Cut Review")
     print(f"Archive: {Path(archive_manifest_path).expanduser().resolve()}")
     print(f"Reference: {server.reference_path}")
     print(f"Minimum change score: {minimum_change_score:.3f}")
+    print(f"Maximum side change score: {maximum_side_change_score:.3f}")
+    print(f"Minimum consistency ratio: {minimum_consistency_ratio:.3f}")
     print("Local-only server; only this computer can connect.")
     print(f"Open: {url}")
     print("Selections are saved automatically. Press Ctrl+C here to stop the review server.")
@@ -458,13 +472,31 @@ def main(argv=None):
         default=0.42,
         help="Candidate score threshold for the review interface (0–1; default: 0.42).",
     )
+    parser.add_argument(
+        "--maximum-side-change-score",
+        type=float,
+        default=0.14,
+        help="Maximum within-shot change on either side (0–1; default: 0.14).",
+    )
+    parser.add_argument(
+        "--minimum-consistency-ratio",
+        type=float,
+        default=3.0,
+        help="Minimum cross-boundary to within-shot change ratio (default: 3.0).",
+    )
     args = parser.parse_args(argv)
     try:
-        ShotDetectionConfig(minimum_change_score=args.minimum_change_score)
+        ShotDetectionConfig(
+            minimum_change_score=args.minimum_change_score,
+            maximum_side_change_score=args.maximum_side_change_score,
+            minimum_consistency_ratio=args.minimum_consistency_ratio,
+        )
         serve_shot_calibration_review(
             args.archive_manifest,
             args.reference,
             minimum_change_score=args.minimum_change_score,
+            maximum_side_change_score=args.maximum_side_change_score,
+            minimum_consistency_ratio=args.minimum_consistency_ratio,
         )
     except (ShotCalibrationError, OSError, ValueError) as exc:
         parser.error(str(exc))
