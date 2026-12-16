@@ -2,6 +2,8 @@ import json
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
+from threading import Thread
+from urllib.request import Request, urlopen
 
 import numpy as np
 from PIL import Image
@@ -11,6 +13,7 @@ from aeyes.analysis.shot_calibration import (
     calibrate_hard_cuts,
     create_reference_template,
 )
+from aeyes.analysis.shot_calibration_review_server import create_shot_calibration_server
 from aeyes.analysis.shot_detection import (
     ShotDetectionStatus,
     assess_shot_boundaries,
@@ -144,3 +147,45 @@ def test_calibration_writes_json_and_html_and_reports_hard_cut_recall(tmp_path):
     assert result["metrics"]["reviewed_false_positive_count"] == 1
     assert result["metrics"]["reviewed_precision"] == 0.5
     assert output.with_suffix(".html").is_file()
+
+
+
+def test_visual_review_saves_exact_frame_timestamps_and_restores_labels(tmp_path):
+    archive_path = _write_test_archive(tmp_path)
+    server = create_shot_calibration_server(archive_path)
+    worker = Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    headers = {"X-AEyes-Token": server.review_token}
+
+    def request(path: str, method: str = "GET", payload=None):
+        body = json.dumps(payload).encode("utf-8") if payload is not None else None
+        req = Request(
+            base_url + path,
+            data=body,
+            headers=headers,
+            method=method,
+        )
+        with urlopen(req, timeout=5) as response:
+            return json.loads(response.read()) if response.headers.get_content_type() == "application/json" else response.read()
+
+    try:
+        session = request("/api/session")
+        assert len(session["frames"]) == 8
+        assert session["frames"][3]["timestamp"] == "0.3"
+        assert session["frames"][3]["detected"] is True
+
+        request("/api/label/0.3", "PUT", {"label": "hard_cut"})
+        request("/api/label/0.6", "PUT", {"label": "false_positive"})
+
+        refreshed = request("/api/session")
+        assert refreshed["frames"][3]["hard_cut"] is True
+        assert refreshed["frames"][6]["false_positive"] is True
+
+        reference = json.loads(Path(session["reference_path"]).read_text(encoding="utf-8"))
+        assert reference["hard_cuts"] == [{"timestamp": "0.3"}]
+        assert reference["reviewed_false_positives"] == ["0.6"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
