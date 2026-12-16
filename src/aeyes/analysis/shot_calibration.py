@@ -338,6 +338,29 @@ def _write_html_report(path: Path, result: Mapping[str, Any]) -> None:
             )
         )
     table_rows = "".join(rows) or '<tr><td colspan="4">No unmatched accepted transitions.</td></tr>'
+    diagnostic_rows = []
+    for item in result["assessments"]:
+        candidate_metrics = item["candidate_metrics"] or {}
+        values = [
+            item["candidate_timestamp"],
+            candidate_metrics.get("change_score"),
+            item["left_consistency"],
+            item["right_consistency"],
+            item["consistency_ratio"],
+            ", ".join(item["failed_gates"]) or "none",
+        ]
+        cells = [
+            html.escape(str(value)) if value is not None else "n/a"
+            for value in values
+        ]
+        diagnostic_rows.append(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+                *cells
+            )
+        )
+    diagnostics_table = "".join(diagnostic_rows) or (
+        '<tr><td colspan="6">No assessable candidate boundaries.</td></tr>'
+    )
     report = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AEyes hard-cut calibration</title>
@@ -362,6 +385,9 @@ small,.muted{{color:#555}}code{{overflow-wrap:anywhere}}
 <h2>Threshold sweep</h2>
 <p>Score-only recall ignores consistency gates. Combined recall applies the configured left/right stability and ratio gates. Candidate counts are evaluated against every archived boundary; this table does not change production defaults.</p>
 <table><thead><tr><th>Score threshold</th><th>Score candidates</th><th>Score-only recall</th><th>Consistency-qualified</th><th>Combined recall</th></tr></thead><tbody>{''.join('<tr><td>{:.3f}</td><td>{}</td><td>{:.1%}</td><td>{}</td><td>{:.1%}</td></tr>'.format(row['minimum_change_score'], row['score_candidate_count'], row['score_only_recall'] or 0.0, row['consistency_qualified_count'], row['combined_recall'] or 0.0) for row in result['threshold_sweep'])}</tbody></table>
+<h2>Candidate gate diagnostics</h2>
+<p>Every archived boundary is listed with its measured score, left/right within-shot change, consistency ratio, and failed gates. A value of “none” means all configured gates passed.</p>
+<table><thead><tr><th>Timestamp</th><th>Change score</th><th>Left consistency</th><th>Right consistency</th><th>Ratio</th><th>Failed gates</th></tr></thead><tbody>{diagnostics_table}</tbody></table>
 <h2>Unmatched accepted transitions to review</h2>
 <table><thead><tr><th>Timestamp</th><th>Change score</th><th>Consistency ratio</th><th>Reason</th></tr></thead><tbody>{table_rows}</tbody></table>
 <h2>Run details</h2><pre>{html.escape(json.dumps(result["config"], indent=2))}</pre>
