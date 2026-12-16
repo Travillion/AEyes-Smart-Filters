@@ -111,7 +111,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 function time(s){let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(n/3600),m=Math.floor(n%3600/60),v=(n%60).toFixed(3);return [h,m,v].map((x,i)=>String(x).padStart(i===2?6:2,'0')).join(':')}
 async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
 function setFilter(next){filter=next;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.filter===filter));render()}
-function updateVisibilityControls(){const all=$('toggleAllFrames'),flagged=$('toggleFlaggedFrames');all.textContent=hideAllFrames?'Show all frames':'Hide all frames';flagged.textContent=hideFlaggedInReview?'Show flagged frames':'Hide flagged frames';flagged.disabled=hideAllFrames;}
+function updateVisibilityControls(){const all=$('toggleAllFrames'),flagged=$('toggleFlaggedFrames');all.textContent=hideAllFrames?'Show all frames':'Hide all frames';flagged.textContent=(filter==='blocks'?hideFlaggedInBlocks:hideFlaggedInReview)?'Show flagged frames':'Hide flagged frames';flagged.disabled=hideAllFrames;if(filter==='blocks'){all.onclick=()=>{hideAllFrames=!hideAllFrames;loadBlockBuilder()};flagged.onclick=()=>{hideFlaggedInBlocks=!hideFlaggedInBlocks;loadBlockBuilder()}}else{all.onclick=()=>{hideAllFrames=!hideAllFrames;render()};flagged.onclick=()=>{hideFlaggedInReview=!hideFlaggedInReview;render()}}}
 function metric(value){return value===null||value===undefined?'N/A':(value*100).toFixed(1)+'%'}
 function renderMetrics(){
  if(data.model_id==='No model loaded'){$('metricContent').textContent='Load a model run manifest to calculate performance against the human review.';return}
@@ -189,6 +189,7 @@ function blockTimeline(d){
  return html+'</div><div class="timeline-legend"><span class="cut-swatch"></span> Cut (70% opacity)　 <span class="keep-swatch"></span> Keep (full opacity)</div></section>';
 }
 async function loadBlockBuilder(){
+ updateVisibilityControls();
  try{
   const result=await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:false})});
   const d=result.draft,host=$('groups'),frames=allArchiveFrames();
@@ -223,8 +224,6 @@ async function loadBlockBuilder(){
    '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">All '+d.frames.length+' assessed frames · click the image to inspect</span></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
    '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><button id="saveBlockDraft" class="confirm">Save block revision</button></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>';
   host.querySelectorAll('[data-open-frame]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.openFrame));
-  $('toggleAllFrames').onclick=()=>{hideAllFrames=!hideAllFrames;loadBlockBuilder()};
-  $('toggleFlaggedFrames').onclick=()=>{hideFlaggedInBlocks=!hideFlaggedInBlocks;loadBlockBuilder()};
   host.querySelectorAll('[data-toggle-frame]').forEach(button=>button.onclick=()=>{
    const item=d.frames.find(frame=>frame.frame_key===button.dataset.toggleFrame);
    const nextStatus=item.editorial_status==='cut'?'keep':'cut';
@@ -247,8 +246,6 @@ async function loadBlockBuilder(){
   $('groups').innerHTML='<div class="empty">'+esc(message)+'</div>';
  }
 }
-$('toggleAllFrames').onclick=()=>{hideAllFrames=!hideAllFrames;render()};
-$('toggleFlaggedFrames').onclick=()=>{hideFlaggedInReview=!hideFlaggedInReview;render()};
 async function frameDecision(key,action){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});editorialOverrides={};await refresh()}catch(e){alert('Could not save human decision: '+e.message)}}
 async function clearDecision(key){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'DELETE'});editorialOverrides={};await refresh()}catch(e){alert('Could not clear human decision: '+e.message)}}
 async function groupDecision(groupId,action){if(!window.confirm('Apply this decision to all remaining frames in this group? Existing human decisions will be preserved.'))return;try{await api('/api/group-decisions',{method:'POST',body:JSON.stringify({group_id:groupId,action,filter})});editorialOverrides={};await refresh()}catch(e){alert('Could not save group decision: '+e.message)}}
