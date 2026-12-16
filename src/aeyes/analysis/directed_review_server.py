@@ -72,7 +72,7 @@ button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:
 .editorial-frame{min-width:0;background:#11161d;border:1px solid var(--line);border-radius:8px;padding:7px}
 .editorial-frame.cut{opacity:.7;border-color:#8b5559}.editorial-frame.keep{opacity:1;border-color:#397b5b}
 .editorial-image{display:block;width:100%;padding:0;background:#080a0d;border:0;cursor:zoom-in}
-.editorial-image img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;border-radius:4px}
+.editorial-image img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;border-radius:4px;transition:opacity .12s}.image-hidden{opacity:0!important}
 .editorial-time{font-weight:650;font-variant-numeric:tabular-nums;margin-top:6px}
 .editorial-meta{font-size:10px;color:var(--muted);margin:3px 0 6px;overflow-wrap:anywhere}
 .editorial-toggle{width:100%;padding:6px;font-size:11px;font-weight:700}
@@ -129,13 +129,13 @@ function render(){
  const host=$('groups');host.replaceChildren();const groups=data.groups[filter]||[];
  if(!groups.length){host.innerHTML='<div class="empty">No frames in this view.</div>';return}
  for(const group of groups){
-  const visibleFrames=group.frames.filter(frame=>!hideAllFrames&&!(hideFlaggedInReview&&(frame.human_classification||frame.model_classification)==='flagged'));
+  const visibleFrames=group.frames;
   if(!visibleFrames.length)continue;
-  const groupHasHiddenFlagged=hideFlaggedInReview&&group.frames.some(frame=>(frame.human_classification||frame.model_classification)==='flagged');
+  const groupHasHiddenFlagged=false;
   const section=document.createElement('section');section.className='group';
   const head=document.createElement('div');head.className='grouphead';
   const title=document.createElement('h2');title.textContent=(filter==='all'?'Chronological group ':filter==='flagged'?'Flagged group ':filter==='errors'?'Disagreements':'Cleared group ')+(group.index+1);
-  const meta=document.createElement('span');meta.className='groupmeta';meta.textContent=visibleFrames.length+' visible · '+group.reviewed_count+' reviewed';
+  const meta=document.createElement('span');meta.className='groupmeta';meta.textContent=visibleFrames.length+' frames · '+group.reviewed_count+' reviewed';
   const controls=document.createElement('div');controls.className='groupactions';
   const confirmButton=document.createElement('button');confirmButton.className='confirm';
   const rejectButton=document.createElement('button');rejectButton.className='reject';
@@ -146,7 +146,7 @@ function render(){
   const grid=document.createElement('div');grid.className='frames';
   for(const frame of visibleFrames){
    const card=document.createElement('article');card.className='frame'+(frame.human_classification?' human':'')+(frame.review_status==='agreement'?' agreement':frame.review_status==='disagreement'?' disagreement':'')+(frame.window_start?' window-start':'');
-   const image=document.createElement('img');image.loading='lazy';image.alt='Frame '+frame.frame_id;image.src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);image.tabIndex=0;image.style.cursor='zoom-in';image.onclick=()=>openImage(frame.frame_key);image.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openImage(frame.frame_key)}};
+   const image=document.createElement('img');image.loading='lazy';image.alt='Frame '+frame.frame_id;image.src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);const imageHidden=hideAllFrames||(hideFlaggedInReview&&(frame.human_classification||frame.model_classification)==='flagged');if(imageHidden)image.className='image-hidden';image.tabIndex=imageHidden?-1:0;image.style.cursor=imageHidden?'default':'zoom-in';image.onclick=()=>{if(!imageHidden)openImage(frame.frame_key)};image.onkeydown=e=>{if(!imageHidden&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openImage(frame.frame_key)}};
    const timestamp=document.createElement('div');timestamp.className='time';timestamp.textContent='Requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp);
    const labels=document.createElement('div');labels.className='labels';const model=document.createElement('span');model.className='pill '+frame.model_classification;model.textContent='Model: '+frame.model_classification;labels.append(model);
    if(frame.window_start){const window=document.createElement('span');window.className='pill window';window.textContent='Window '+(frame.batch_index+1);labels.append(window)}
@@ -160,7 +160,7 @@ function render(){
   }
   section.append(grid);host.append(section);
  }
- if(!host.childElementCount)host.innerHTML='<div class="empty">No visible frames in this view. Use the visibility controls to show frames.</div>';
+ if(!host.childElementCount)host.innerHTML='<div class="empty">No frames in this view.</div>';
 }
 async function refresh(){const y=window.scrollY;data=await api('/api/session');$('run').textContent=data.movie_path+' · '+data.scene_title+' · '+time(data.scene_start)+'–'+time(data.scene_end)+' · '+data.model_id+' · '+data.sampling_rate+' · batch '+data.batch_size;render();window.scrollTo(0,y)}
 function blockThumbs(keys,frameMap){
@@ -200,10 +200,10 @@ async function loadBlockBuilder(){
   let frameHtml='';
   for(const item of d.frames){
    const frame=frameByKey.get(item.frame_key);if(!frame)continue;
-   if(hideAllFrames||(hideFlaggedInBlocks&&item.content_classification==='flagged'))continue;
+   const imageHidden=hideAllFrames||(hideFlaggedInBlocks&&item.content_classification==='flagged');
    const status=item.editorial_status;
    frameHtml+='<article class="editorial-frame '+status+'">'+
-    '<button class="editorial-image" data-open-frame="'+esc(item.frame_key)+'" title="Open full-size image"><img loading="lazy" src="/api/image/'+encodeURIComponent(item.frame_key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"></button>'+
+    '<button class="editorial-image" data-open-frame="'+esc(item.frame_key)+'" title="'+(imageHidden?'Image concealed':'Open full-size image')+'" '+(imageHidden?'disabled':'')+'><img class="'+(imageHidden?'image-hidden':'')+'" loading="lazy" src="/api/image/'+encodeURIComponent(item.frame_key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"></button>'+
     '<div class="editorial-time">'+time(item.requested_timestamp)+'</div>'+
     '<div class="editorial-meta">Content: '+esc(item.content_classification)+' · '+(item.decision_source==='human'?'Human review':'Model')+'</div>'+
     '<button class="editorial-toggle '+status+'" data-toggle-frame="'+esc(item.frame_key)+'">'+(status==='cut'?'CUT · click to KEEP':'KEEP · click to CUT')+'</button>'+
@@ -218,14 +218,14 @@ async function loadBlockBuilder(){
     '<div class="block-meta">Window membership is represented by the chronological cut frames above.</div></article>';
   });
   const cutCount=d.cut_frame_keys.length,keepCount=d.keep_frame_keys.length,overrideCount=Object.keys(d.editorial_overrides).length;
-  const visibleFrameCount=d.frames.filter(item=>!hideAllFrames&&!(hideFlaggedInBlocks&&item.content_classification==='flagged')).length;
+  const visibleFrameCount=d.frames.length;const concealedImageCount=d.frames.filter(item=>hideAllFrames||(hideFlaggedInBlocks&&item.content_classification==='flagged')).length;
   host.innerHTML='<section class="metrics"><h2>Block Builder · Editorial decisions</h2><div class="metric-grid">'+
    '<div class="metric"><strong>'+cutCount+'</strong><span>Frames cut</span></div><div class="metric"><strong>'+keepCount+'</strong><span>Frames retained</span></div>'+
    '<div class="metric"><strong>'+d.blocks.length+'</strong><span>Pass 2 windows</span></div><div class="metric"><strong>'+overrideCount+'</strong><span>Editorial overrides</span></div></div>'+
    '<div class="metric-sub">Starting point: flagged content is cut; cleared content is kept. Click a frame’s CUT/KEEP control to make an editorial decision. These choices never change model or human content decisions. Cut frames are dimmed to 70%; kept frames remain at full opacity.</div></section>'+
    blockTimeline(d)+
-   '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">Showing '+visibleFrameCount+' of '+d.frames.length+' assessed frames · click the image to inspect</span></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
-   '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><button id="saveBlockDraft" class="confirm">Save block revision</button></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>';
+   '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">Showing '+visibleFrameCount+' assessed frames · '+concealedImageCount+' images concealed · click a visible image to inspect</span></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
+   '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><div class="visibility-controls"><select id="savedBlockRevision"><option value="">Choose saved revision…</option></select><button id="loadBlockRevision">Load saved build</button><button id="saveBlockDraft" class="confirm">Save block revision</button></div></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>';
   host.querySelectorAll('[data-open-frame]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.openFrame));
   host.querySelectorAll('[data-toggle-frame]').forEach(button=>button.onclick=()=>{
    const item=d.frames.find(frame=>frame.frame_key===button.dataset.toggleFrame);
@@ -235,7 +235,7 @@ async function loadBlockBuilder(){
    else editorialOverrides[item.frame_key]=nextStatus;
    loadBlockBuilder();
   });
-  const save=$('saveBlockDraft');
+  await refreshSavedBlockRevisions();const load=$('loadBlockRevision');if(load)load.onclick=async()=>{const revision=$('savedBlockRevision').value;if(!revision){alert('Choose a saved revision first.');return}try{const loaded=await api('/api/blocks/load',{method:'POST',body:JSON.stringify({revision:Number(revision)})});editorialOverrides=loaded.draft.editorial_overrides||{};await loadBlockBuilder()}catch(error){alert('Could not load saved block: '+error.message)}};const save=$('saveBlockDraft');
   if(save)save.onclick=async()=>{
    try{
     const saved=await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:true})});
@@ -249,7 +249,7 @@ async function loadBlockBuilder(){
   $('groups').innerHTML='<div class="empty">'+esc(message)+'</div>';
  }
 }
-async function frameDecision(key,action){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});editorialOverrides={};await refresh()}catch(e){alert('Could not save human decision: '+e.message)}}
+async function refreshSavedBlockRevisions(){const select=$('savedBlockRevision');if(!select)return;try{const result=await api('/api/blocks/revisions');select.innerHTML='<option value="">Choose saved revision…</option>'+result.revisions.map(item=>'<option value="'+item.revision+'">Revision '+String(item.revision).padStart(3,'0')+' · '+esc(item.created_at)+' · '+item.cut_count+' cut</option>').join('')}catch(error){select.innerHTML='<option value="">Could not load saved revisions</option>'}}\nasync function frameDecision(key,action){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});editorialOverrides={};await refresh()}catch(e){alert('Could not save human decision: '+e.message)}}
 async function clearDecision(key){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'DELETE'});editorialOverrides={};await refresh()}catch(e){alert('Could not clear human decision: '+e.message)}}
 async function groupDecision(groupId,action){if(!window.confirm('Apply this decision to all remaining frames in this group? Existing human decisions will be preserved.'))return;try{await api('/api/group-decisions',{method:'POST',body:JSON.stringify({group_id:groupId,action,filter})});editorialOverrides={};await refresh()}catch(e){alert('Could not save group decision: '+e.message)}}
 document.querySelectorAll('.tab').forEach(x=>x.onclick=()=>setFilter(x.dataset.filter));
@@ -540,7 +540,7 @@ def create_directed_review_server(session, *, token=None):
                 except (DirectedReviewError, ValueError) as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
-            if parsed.path == "/api/reference":
+            if parsed.path == "/api/blocks/revisions":\n                try:\n                    with lock:\n                        active = state["session"]\n                        directory = (active.archive_directory or active.run_directory) / "review" / "block-configurations"\n                        revisions = []\n                        for revision_path in sorted(directory.glob("revision-*.json")) if directory.is_dir() else []:\n                            try:\n                                payload = json.loads(revision_path.read_text(encoding="utf-8"))\n                                revision = int(payload.get("revision", revision_path.stem.removeprefix("revision-")))\n                                if payload.get("archive_id") != active.archive_id or payload.get("source_run_id") != active.run_id:\n                                    continue\n                                revisions.append({"revision": revision, "created_at": payload.get("created_at", ""), "cut_count": len(payload.get("cut_frame_keys", []))})\n                            except (OSError, ValueError, TypeError):\n                                continue\n                    self.send_json(200, {"revisions": revisions})\n                except (DirectedReviewError, OSError) as exc:\n                    self.send_json(409, {"error": str(exc)})\n                return\n            if parsed.path == "/api/reference":
                 try:
                     with lock:
                         active = state["session"]
@@ -610,7 +610,7 @@ def create_directed_review_server(session, *, token=None):
                             shutil.rmtree(temp_dir, ignore_errors=True)
                     self.send_json(200, {"loaded": True, "run_id": state["session"].run_id})
                     return
-                if path == "/api/blocks":
+                if path == "/api/blocks/load":\n                    revision = body.get("revision")\n                    if isinstance(revision, bool) or not isinstance(revision, int) or revision <= 0:\n                        raise ValueError("A positive saved revision number is required.")\n                    with lock:\n                        active = state["session"]\n                        directory = (active.archive_directory or active.run_directory) / "review" / "block-configurations"\n                        revision_path = directory / f"revision-{revision:03d}.json"\n                        if not revision_path.is_file():\n                            raise DirectedReviewError(f"Saved block revision {revision:03d} was not found.")\n                        payload = json.loads(revision_path.read_text(encoding="utf-8"))\n                        current = build_block_draft(active, load_human_decisions(active))\n                        if payload.get("archive_id") != active.archive_id or payload.get("source_run_id") != active.run_id:\n                            raise DirectedReviewError("Saved block revision belongs to a different archive or model run.")\n                        if payload.get("decision_fingerprint") != current.decision_fingerprint:\n                            raise DirectedReviewError("Content decisions have changed since this block revision was saved. Build a new revision instead.")\n                        overrides = payload.get("editorial_overrides", {})\n                        if not isinstance(overrides, dict):\n                            raise DirectedReviewError("Saved block revision has invalid editorial overrides.")\n                        draft = build_block_draft(active, load_human_decisions(active), overrides)\n                    self.send_json(200, {"draft": block_draft_payload(draft), "revision": revision})\n                    return\n                if path == "/api/blocks":
                     overrides = body.get("editorial_overrides", {})
                     if not isinstance(overrides, dict) or not all(
                         isinstance(key, str) and isinstance(value, str)
