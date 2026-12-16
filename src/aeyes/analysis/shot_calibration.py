@@ -367,9 +367,7 @@ def calibrate_hard_cuts(
     reviewed_tp = len(matches)
     reviewed_fp = len(reviewed_fp_detections)
     recall = reviewed_tp / len(hard_cuts) if hard_cuts else None
-    precision = (
-        reviewed_tp / (reviewed_tp + reviewed_fp) if reviewed_tp + reviewed_fp else None
-    )
+    precision = reviewed_tp / (reviewed_tp + reviewed_fp) if reviewed_tp + reviewed_fp else None
     by_timestamp = {
         item.transition_timestamp: item
         for item in assessments

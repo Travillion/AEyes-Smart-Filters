@@ -302,9 +302,7 @@ def assess_shot_boundaries(
     results = []
     for right_index in range(context, len(ordered) - context + 1):
         candidate_pair = pairs[right_index - 1]
-        left_scores = [
-            pair.change_score for pair in pairs[right_index - context : right_index - 1]
-        ]
+        left_scores = [pair.change_score for pair in pairs[right_index - context : right_index - 1]]
         right_scores = [
             pair.change_score for pair in pairs[right_index : right_index + context - 1]
         ]
