@@ -655,7 +655,9 @@ def test_archive_loader_rejects_a_run_with_different_canonical_frame_identity(tm
         raise AssertionError("Expected mismatched canonical frame identity to be rejected.")
 
 
-def test_block_builder_api_saves_editorial_overrides_without_changing_content_decisions(tmp_path):
+def test_block_builder_api_saves_editorial_overrides_without_changing_content_decisions(
+    tmp_path,
+):
     run, raw_frames = _write_run(
         tmp_path, "editorial-overrides", ["flagged", "cleared", "flagged"]
     )
@@ -702,7 +704,9 @@ def test_block_builder_api_saves_editorial_overrides_without_changing_content_de
         thread.join()
 
 
-def test_block_builder_api_rejects_unassessed_frames_until_directed_review_is_complete(tmp_path):
+def test_block_builder_api_rejects_unassessed_frames_until_directed_review_is_complete(
+    tmp_path,
+):
     run, _ = _write_run(tmp_path, "editorial-unassessed", ["flagged", "unassessed"])
     session = load_directed_review_session(run)
     server = create_directed_review_server(session, token="test-secret")
