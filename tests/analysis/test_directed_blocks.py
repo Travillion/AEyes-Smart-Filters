@@ -1,6 +1,8 @@
 import json
 from decimal import Decimal
 
+import pytest
+
 from aeyes.analysis.directed_blocks import (
     DirectedBlockError,
     block_draft_payload,
@@ -90,102 +92,101 @@ def _write_run(tmp_path, classifications):
     return run, frames
 
 
-def test_model_only_flagged_frames_form_sequences_and_cleared_gap_is_not_auto_merged(tmp_path):
+def test_content_decisions_are_defaults_and_contiguous_cut_runs_form_windows(tmp_path):
     run, frames = _write_run(
-        tmp_path, ["flagged", "flagged", "cleared", "flagged", "unassessed", "flagged"]
+        tmp_path, ["flagged", "flagged", "cleared", "flagged", "cleared", "cleared"]
     )
     session = load_directed_review_session(run)
     draft = build_block_draft(session, {})
 
-    assert [sequence.frame_keys for sequence in draft.sequences] == [
+    assert draft.cut_frame_keys == tuple(frames[i]["frame_key"] for i in (0, 1, 3))
+    assert draft.keep_frame_keys == tuple(frames[i]["frame_key"] for i in (2, 4, 5))
+    assert [block.frame_keys for block in draft.blocks] == [
         (frames[0]["frame_key"], frames[1]["frame_key"]),
         (frames[3]["frame_key"],),
-        (frames[5]["frame_key"],),
     ]
-    assert len(draft.gaps) == 1
-    assert draft.unresolved_frame_keys == (frames[4]["frame_key"],)
-    assert len(draft.blocks) == 3
-    assert sum(block.model_only_count for block in draft.blocks) == 4
+    assert [(block.start_timestamp, block.end_timestamp) for block in draft.blocks] == [
+        ("0", "0.5"),
+        ("0.75", "1.0"),
+    ]
+    assert len(draft.gaps) == 2
+    assert all(gap.classification == "keep" for gap in draft.gaps)
 
 
-def test_human_override_changes_effective_classification_without_mutating_model_result(tmp_path):
+def test_editorial_overrides_can_cut_cleared_and_keep_flagged_without_mutating_review(tmp_path):
     run, frames = _write_run(tmp_path, ["flagged", "cleared", "flagged"])
+    session = load_directed_review_session(run)
+    decisions = {}
+    overrides = {
+        frames[0]["frame_key"]: "keep",
+        frames[1]["frame_key"]: "cut",
+    }
+
+    draft = build_block_draft(session, decisions, overrides)
+
+    assert draft.cut_frame_keys == (frames[1]["frame_key"], frames[2]["frame_key"])
+    assert draft.keep_frame_keys == (frames[0]["frame_key"],)
+    assert draft.blocks[0].frame_keys == (frames[1]["frame_key"], frames[2]["frame_key"])
+    assert draft.editorial_overrides == tuple(sorted(overrides.items()))
+    assert [frame.editorial_override for frame in draft.frames] == [True, True, False]
+    assert [frame.content_classification for frame in draft.frames] == [
+        "flagged",
+        "cleared",
+        "flagged",
+    ]
+    assert [frame.model_classification for frame in session.frames] == [
+        "flagged",
+        "cleared",
+        "flagged",
+    ]
+
+
+def test_human_content_decision_is_preserved_separately_from_editorial_status(tmp_path):
+    run, frames = _write_run(tmp_path, ["flagged", "cleared"])
     session = load_directed_review_session(run)
     save_human_classification(session, frames[1]["frame_key"], "flagged")
     decisions = load_human_decisions(session)
 
     draft = build_block_draft(session, decisions)
 
-    assert len(draft.sequences) == 1
-    assert draft.sequences[0].frame_keys == tuple(frame["frame_key"] for frame in frames)
-    assert draft.sequences[0].human_overridden_count == 1
+    assert draft.cut_frame_keys == tuple(frame["frame_key"] for frame in frames)
+    assert draft.frames[1].decision_source == "human"
+    assert draft.frames[1].content_classification == "flagged"
     assert session.frames[1].model_classification == "cleared"
+    assert load_human_decisions(session)[frames[1]["frame_key"]].classification == "flagged"
 
 
-def test_only_explicit_merge_of_adjacent_sequences_across_cleared_gap_joins_block(tmp_path):
+def test_unassessed_frames_must_be_resolved_in_directed_review_first(tmp_path):
+    run, _ = _write_run(tmp_path, ["flagged", "unassessed", "cleared"])
+    session = load_directed_review_session(run)
+
+    with pytest.raises(DirectedBlockError, match="remain unassessed"):
+        build_block_draft(session, {})
+
+
+def test_editorial_overrides_validate_frame_keys_and_status_values(tmp_path):
+    run, frames = _write_run(tmp_path, ["flagged", "cleared"])
+    session = load_directed_review_session(run)
+
+    with pytest.raises(DirectedBlockError, match="unknown frames"):
+        build_block_draft(session, {}, {"not-a-frame": "keep"})
+    with pytest.raises(DirectedBlockError, match="cut"):
+        build_block_draft(session, {}, {frames[0]["frame_key"]: "maybe"})
+
+
+def test_block_revision_persists_editorial_layer_and_source_fingerprint(tmp_path):
     run, frames = _write_run(tmp_path, ["flagged", "cleared", "flagged"])
     session = load_directed_review_session(run)
-    draft = build_block_draft(session, {})
-    merged = build_block_draft(
-        session, {}, ((draft.sequences[0].sequence_id, draft.sequences[1].sequence_id),)
-    )
+    overrides = {frames[0]["frame_key"]: "keep", frames[1]["frame_key"]: "cut"}
+    draft = build_block_draft(session, {}, overrides)
 
-    assert len(draft.blocks) == 2
-    assert len(merged.blocks) == 1
-    assert merged.blocks[0].frame_keys == (frames[0]["frame_key"], frames[2]["frame_key"])
-
-
-def test_unassessed_gap_cannot_be_merged_and_draft_persists_as_new_revision(tmp_path):
-    run, _ = _write_run(tmp_path, ["flagged", "unassessed", "flagged"])
-    session = load_directed_review_session(run)
-    draft = build_block_draft(session, {})
-
-    assert draft.gaps == ()
-    assert len(draft.blocks) == 2
     path = save_block_draft(session, draft)
     assert path.name == "revision-001.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["schema_version"] == "1.2.0"
     assert payload["source_run_id"] == session.run_id
-    assert payload["unresolved_frame_keys"] == list(draft.unresolved_frame_keys)
-
-
-def test_editorially_excluded_flagged_frame_splits_sequence_and_is_preserved_in_draft(tmp_path):
-    run, frames = _write_run(tmp_path, ["flagged", "flagged", "flagged", "flagged", "flagged"])
-    session = load_directed_review_session(run)
-    excluded_key = frames[2]["frame_key"]
-
-    draft = build_block_draft(session, {}, excluded_frame_keys=(excluded_key,))
-
-    assert [sequence.frame_keys for sequence in draft.sequences] == [
-        (frames[0]["frame_key"], frames[1]["frame_key"]),
-        (frames[3]["frame_key"], frames[4]["frame_key"]),
-    ]
-    assert len(draft.blocks) == 2
-    assert len(draft.gaps) == 1
-    assert draft.gaps[0].classification == "excluded"
-    assert draft.gaps[0].frame_keys == (excluded_key,)
-    assert draft.excluded_frame_keys == (excluded_key,)
-    assert all(frame.model_classification == "flagged" for frame in session.frames)
-
-    payload = block_draft_payload(draft)
-    assert payload["schema_version"] == "1.1.0"
-    assert payload["excluded_frame_keys"] == [excluded_key]
-
-
-def test_editorially_excluded_frame_cannot_be_bridged_by_gap_merge(tmp_path):
-    run, frames = _write_run(tmp_path, ["flagged", "flagged", "flagged"])
-    session = load_directed_review_session(run)
-    excluded_key = frames[1]["frame_key"]
-    initial = build_block_draft(session, {}, excluded_frame_keys=(excluded_key,))
-
-    try:
-        build_block_draft(
-            session,
-            {},
-            ((initial.sequences[0].sequence_id, initial.sequences[1].sequence_id),),
-            (excluded_key,),
-        )
-    except DirectedBlockError as exc:
-        assert "cannot be merged" in str(exc).lower()
-    else:
-        raise AssertionError("An excluded flagged frame must never be merged back into a cut.")
+    assert payload["decision_fingerprint"] == draft.decision_fingerprint
+    assert payload["editorial_overrides"] == overrides
+    assert payload["cut_frame_keys"] == list(draft.cut_frame_keys)
+    assert payload["keep_frame_keys"] == list(draft.keep_frame_keys)
+    assert len(block_draft_payload(draft)["frames"]) == 3
