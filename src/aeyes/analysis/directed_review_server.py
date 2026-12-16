@@ -743,7 +743,11 @@ def create_directed_review_server(session, *, token=None):
                 OSError,
                 json.JSONDecodeError,
             ) as exc:
-                status = 409 if path == "/api/blocks/load" and isinstance(exc, DirectedReviewError) else 400
+                status = (
+                    409
+                    if path == "/api/blocks/load" and isinstance(exc, DirectedReviewError)
+                    else 400
+                )
                 self.send_json(status, {"error": str(exc)})
 
         def do_PUT(self):
