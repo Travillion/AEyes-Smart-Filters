@@ -391,7 +391,10 @@ def test_directed_review_page_has_chronological_archive_views_and_no_export_cont
     assert "hideFlaggedInReview=false" in page
     assert "hideFlaggedInBlocks=true" in page
     assert "hideFlaggedInBlocks&&item.content_classification==='flagged'" in page
-    assert "hideFlaggedInReview&&(frame.human_classification||frame.model_classification)==='flagged'" in page
+    assert (
+        "hideFlaggedInReview&&(frame.human_classification||frame.model_classification)==='flagged'"
+        in page
+    )
     assert "No frames in this view" in page
     assert "image-hidden" in page
     assert "Load saved build" in page
