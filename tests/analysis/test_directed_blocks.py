@@ -106,10 +106,9 @@ def test_content_decisions_are_defaults_and_contiguous_cut_runs_form_windows(tmp
         (frames[3]["frame_key"],),
     ]
     assert [
-        (Decimal(block.start_timestamp), Decimal(block.end_timestamp))
-        for block in draft.blocks
+        (Decimal(block.start_timestamp), Decimal(block.end_timestamp)) for block in draft.blocks
     ] == [
-        (Decimal("0"), Decimal("0.5")),
+        (Decimal(0), Decimal("0.5")),
         (Decimal("0.75"), Decimal("1.0")),
     ]
     assert len(draft.gaps) == 2
