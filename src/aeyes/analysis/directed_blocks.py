@@ -221,7 +221,9 @@ def build_block_draft(
             and g.classification == "cleared"
             for g in gaps
         ):
-            raise DirectedBlockError("Sequences separated by cleared or excluded frames cannot be merged.")
+            raise DirectedBlockError(
+                "Sequences separated by cleared or excluded frames cannot be merged."
+            )
         valid_pairs.add((left_id, right_id))
 
     blocks: list[ObjectionableBlock] = []

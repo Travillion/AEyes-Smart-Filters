@@ -651,6 +651,7 @@ def test_archive_loader_rejects_a_run_with_different_canonical_frame_identity(tm
     else:
         raise AssertionError("Expected mismatched canonical frame identity to be rejected.")
 
+
 def test_block_builder_api_accepts_editorial_exclusions_without_changing_review_labels(tmp_path):
     run, raw_frames = _write_run(
         tmp_path, "editorial-exclusions", ["flagged", "flagged", "flagged"]
@@ -683,12 +684,7 @@ def test_block_builder_api_accepts_editorial_exclusions_without_changing_review_
             "flagged",
         ]
         archive_root = session.archive_directory or session.run_directory
-        saved = (
-            archive_root
-            / "review"
-            / "block-configurations"
-            / "revision-001.json"
-        )
+        saved = archive_root / "review" / "block-configurations" / "revision-001.json"
         assert json.loads(saved.read_text(encoding="utf-8"))["excluded_frame_keys"] == [
             raw_frames[1]["frame_key"]
         ]
@@ -696,4 +692,3 @@ def test_block_builder_api_accepts_editorial_exclusions_without_changing_review_
         server.shutdown()
         server.server_close()
         thread.join()
-
