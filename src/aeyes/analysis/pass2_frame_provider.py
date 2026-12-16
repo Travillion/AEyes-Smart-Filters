@@ -76,6 +76,14 @@ class BoundaryFrameProvider:
         self.media_path = Path(movie.source_path).expanduser().resolve()
         if not self.media_path.is_file():
             raise FileNotFoundError(f"Media file not found: {self.media_path}")
+        source_stat = self.media_path.stat()
+        if (
+            source_stat.st_size != movie.file_size_bytes
+            or source_stat.st_mtime_ns != movie.modified_time_ns
+        ):
+            raise BoundaryFrameError(
+                "Source movie size or modification time changed after Pass 2 handoff."
+            )
         self.max_cache_bytes = max_cache_bytes
         self._cache: OrderedDict[tuple[str, int, int, int, int], _CachedFrame] = OrderedDict()
         self._target_cache: OrderedDict[
