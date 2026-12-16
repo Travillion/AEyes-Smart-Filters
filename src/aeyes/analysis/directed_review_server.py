@@ -111,7 +111,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 function time(s){let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(n/3600),m=Math.floor(n%3600/60),v=(n%60).toFixed(3);return [h,m,v].map((x,i)=>String(x).padStart(i===2?6:2,'0')).join(':')}
 async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
 function setFilter(next){filter=next;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.filter===filter));render()}
-function updateVisibilityControls(){const all=$('toggleAllFrames'),flagged=$('toggleFlaggedFrames');all.textContent=hideAllFrames?'Show all frames':'Hide all frames';flagged.textContent=(filter==='blocks'?hideFlaggedInBlocks:hideFlaggedInReview)?'Show flagged frames':'Hide flagged frames';flagged.disabled=hideAllFrames;if(filter==='blocks'){all.onclick=()=>{hideAllFrames=!hideAllFrames;loadBlockBuilder()};flagged.onclick=()=>{hideFlaggedInBlocks=!hideFlaggedInBlocks;loadBlockBuilder()}}else{all.onclick=()=>{hideAllFrames=!hideAllFrames;render()};flagged.onclick=()=>{hideFlaggedInReview=!hideFlaggedInReview;render()}}}
+function updateVisibilityControls(){const all=$('toggleAllFrames'),flagged=$('toggleFlaggedFrames');all.textContent=hideAllFrames?'Show all images':'Hide all images';flagged.textContent=(filter==='blocks'?hideFlaggedInBlocks:hideFlaggedInReview)?'Show flagged images':'Hide flagged images';flagged.disabled=hideAllFrames;if(filter==='blocks'){all.onclick=()=>{hideAllFrames=!hideAllFrames;loadBlockBuilder()};flagged.onclick=()=>{hideFlaggedInBlocks=!hideFlaggedInBlocks;loadBlockBuilder()}}else{all.onclick=()=>{hideAllFrames=!hideAllFrames;render()};flagged.onclick=()=>{hideFlaggedInReview=!hideFlaggedInReview;render()}}}
 function metric(value){return value===null||value===undefined?'N/A':(value*100).toFixed(1)+'%'}
 function renderMetrics(){
  if(data.model_id==='No model loaded'){$('metricContent').textContent='Load a model run manifest to calculate performance against the human review.';return}
@@ -131,7 +131,7 @@ function render(){
  for(const group of groups){
   const visibleFrames=group.frames;
   if(!visibleFrames.length)continue;
-  const groupHasHiddenFlagged=false;
+  
   const section=document.createElement('section');section.className='group';
   const head=document.createElement('div');head.className='grouphead';
   const title=document.createElement('h2');title.textContent=(filter==='all'?'Chronological group ':filter==='flagged'?'Flagged group ':filter==='errors'?'Disagreements':'Cleared group ')+(group.index+1);
@@ -141,7 +141,7 @@ function render(){
   const rejectButton=document.createElement('button');rejectButton.className='reject';
   if(filter==='all'){confirmButton.textContent='Mark remaining flagged';rejectButton.textContent='Mark remaining cleared';confirmButton.onclick=()=>groupDecision(group.id,'mark_flagged');rejectButton.onclick=()=>groupDecision(group.id,'mark_cleared')}
   else{confirmButton.textContent='Confirm remaining';rejectButton.textContent='Reject remaining';confirmButton.onclick=()=>groupDecision(group.id,'confirm');rejectButton.onclick=()=>groupDecision(group.id,'reject')}
-  confirmButton.disabled=group.reviewed_count===group.frame_count||hideAllFrames||groupHasHiddenFlagged;rejectButton.disabled=group.reviewed_count===group.frame_count||hideAllFrames||groupHasHiddenFlagged;
+  confirmButton.disabled=group.reviewed_count===group.frame_count;rejectButton.disabled=group.reviewed_count===group.frame_count;
   controls.append(confirmButton,rejectButton);head.append(title,meta,controls);section.append(head);
   const grid=document.createElement('div');grid.className='frames';
   for(const frame of visibleFrames){
