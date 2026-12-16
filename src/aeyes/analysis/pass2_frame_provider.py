@@ -78,7 +78,10 @@ class BoundaryFrameProvider:
         if not self.media_path.is_file():
             raise FileNotFoundError(f"Media file not found: {self.media_path}")
         self.max_cache_bytes = max_cache_bytes
-        self._cache: OrderedDict[tuple[str, int, int, int], _CachedFrame] = OrderedDict()
+        self._cache: OrderedDict[tuple[str, int, int, int, int], _CachedFrame] = OrderedDict()
+        self._target_cache: OrderedDict[
+            tuple[str, Decimal], tuple[str, int, int, int, int]
+        ] = OrderedDict()
         self._cache_bytes = 0
         self._is_hdr = self._read_hdr_flag()
 
@@ -106,15 +109,16 @@ class BoundaryFrameProvider:
         stream_index: int,
         pts: int,
         time_base: Fraction,
-    ) -> tuple[str, int, int, int]:
+    ) -> tuple[str, int, int, int, int]:
         return (
             self.movie.fingerprint,
             stream_index,
             pts,
-            hash(time_base),
+            time_base.numerator,
+            time_base.denominator,
         )
 
-    def _remember(self, key: tuple[str, int, int, int], frame: _CachedFrame) -> None:
+    def _remember(self, key: tuple[str, int, int, int, int], frame: _CachedFrame) -> None:
         if frame.size_bytes > self.max_cache_bytes:
             return
         previous = self._cache.pop(key, None)
@@ -123,8 +127,25 @@ class BoundaryFrameProvider:
         self._cache[key] = frame
         self._cache_bytes += frame.size_bytes
         while self._cache_bytes > self.max_cache_bytes:
-            _, evicted = self._cache.popitem(last=False)
+            evicted_key, evicted = self._cache.popitem(last=False)
             self._cache_bytes -= evicted.size_bytes
+            for target_key, mapped_key in tuple(self._target_cache.items()):
+                if mapped_key == evicted_key:
+                    self._target_cache.pop(target_key, None)
+
+    def _remember_target(
+        self,
+        task_id: str,
+        target: Decimal,
+        cache_key: tuple[str, int, int, int, int],
+    ) -> None:
+        if cache_key not in self._cache:
+            return
+        target_key = (task_id, target)
+        self._target_cache[target_key] = cache_key
+        self._target_cache.move_to_end(target_key)
+        while len(self._target_cache) > 4096:
+            self._target_cache.popitem(last=False)
 
     def extract(
         self,
@@ -245,6 +266,7 @@ class BoundaryFrameProvider:
                 if cached is not None:
                     self._cache.move_to_end(key)
                     selected[target] = cached
+                    self._remember_target(task.task_id, target, key)
                     cache_hits += 1
                     cache_misses -= 1
                 else:
@@ -288,6 +310,7 @@ class BoundaryFrameProvider:
                         key = self._cache_key(stream.index, source_frame.pts, time_base)
                         self._remember(key, cached)
                         selected[target] = cached
+                        self._remember_target(task.task_id, target, key)
                 normalization_seconds = time.perf_counter() - normalization_started
 
         output = tuple(
@@ -330,12 +353,7 @@ class BoundaryFrameProvider:
         task: BoundaryTask,
     ) -> _CachedFrame | None:
         """Return a cache entry only when the exact target-to-PTS mapping is known."""
-        mapping = getattr(self, "_target_cache", None)
-        if mapping is None:
-            self._target_cache: OrderedDict[tuple[str, Decimal], tuple[str, int, int, int]] = (
-                OrderedDict()
-            )
-            mapping = self._target_cache
+        mapping = self._target_cache
         cache_key = mapping.get((task.task_id, target))
         if cache_key is None:
             return None
