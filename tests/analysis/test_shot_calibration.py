@@ -1,5 +1,6 @@
 import json
 from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -14,9 +15,6 @@ from aeyes.analysis.shot_detection import (
     ShotDetectionStatus,
     assess_shot_boundaries,
 )
-from decimal import Decimal
-from fractions import Fraction
-
 from aeyes.video.sampler import SampledFrame
 
 
@@ -53,6 +51,18 @@ def test_all_boundary_assessment_finds_hard_cut_once():
 
     accepted = [item for item in results if item.status == ShotDetectionStatus.TRANSITION]
     assert [item.transition_timestamp for item in accepted] == [Decimal("0.3")]
+
+
+def test_reference_matching_maximizes_matches_before_minimizing_error():
+    matches, missed, unmatched = _match_one_to_one(
+        [Decimal("10.0"), Decimal("10.1")],
+        [Decimal("10.04"), Decimal("9.95")],
+        Decimal("0.1"),
+    )
+
+    assert len(matches) == 2
+    assert missed == []
+    assert unmatched == []
 
 
 def test_reference_matching_is_one_to_one_and_prefers_closest_pair():
