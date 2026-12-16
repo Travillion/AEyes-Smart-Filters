@@ -379,8 +379,15 @@ def test_directed_review_page_has_chronological_archive_views_and_no_export_cont
     assert "All cleared" in page
     assert "Errors" in page
     assert "Load model manifest" in page
-    assert "Hide all images" in page
-    assert "Hide flagged images" in page
+    assert "Conceal all images" in page
+    assert "Conceal flagged images" in page
+    assert "Reveal all images" in page
+    assert "Reveal flagged images" in page
+    assert "const visibleFrames=group.frames" in page
+    assert "image.className='image-hidden'" in page
+    assert "image-hidden{opacity:0!important}" in page
+    assert "}\\nasync function frameDecision" not in page
+    assert "}\\nasync function frameDecision" not in page
     assert "hideAllFrames=false" in page
     assert "hideFlaggedInReview=false" in page
     assert "hideFlaggedInBlocks=true" in page
