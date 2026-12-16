@@ -281,7 +281,7 @@ def test_exact_timestamp_sampling_uses_shared_d3d11va_schedule(tmp_path, monkeyp
     calls = []
     monkeypatch.setattr(
         "aeyes.video.probe.probe_media",
-        lambda path: SimpleNamespace(primary_video=object(), duration=Decimal("10")),
+        lambda path: SimpleNamespace(primary_video=object(), duration=Decimal(10)),
     )
 
     def fake_scheduled_frames(path, schedule, decoder):
@@ -295,7 +295,7 @@ def test_exact_timestamp_sampling_uses_shared_d3d11va_schedule(tmp_path, monkeyp
     path, schedule, decoder = calls[0]
     assert path == media.resolve()
     assert schedule.requested_timestamps == requested
-    assert schedule.time_range == TimeRange(Decimal("1.1"), Decimal("10"))
+    assert schedule.time_range == TimeRange(Decimal("1.1"), Decimal(10))
     assert decoder == "d3d11va"
 
 

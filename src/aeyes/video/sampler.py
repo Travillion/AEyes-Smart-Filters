@@ -15,8 +15,8 @@ from numpy.typing import NDArray
 
 from aeyes.video.ffmpeg_normalization import normalize_selected_frames
 from aeyes.video.sampling import (
-    ExplicitTimestampPolicy,
     SUPPORTED_SAMPLE_RATES,
+    ExplicitTimestampPolicy,
     SamplingSchedule,
     UniformFpsPolicy,
 )
@@ -357,9 +357,7 @@ def iter_frames_at_timestamps(
         if media_info.primary_video is None or media_info.duration is None:
             raise MediaSamplingError("Could not determine a video stream and movie duration.")
         if requested[-1] >= media_info.duration:
-            raise MediaSamplingError(
-                "Requested timestamp falls at or beyond the movie duration."
-            )
+            raise MediaSamplingError("Requested timestamp falls at or beyond the movie duration.")
         schedule = ExplicitTimestampPolicy(requested).build_schedule(
             TimeRange(requested[0], media_info.duration)
         )

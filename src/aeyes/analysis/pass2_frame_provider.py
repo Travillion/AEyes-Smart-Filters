@@ -73,9 +73,7 @@ class BoundaryFrameProvider:
         self._stream_index = video.index
         self.max_cache_bytes = max_cache_bytes
         self._cache: OrderedDict[tuple[str, int, int, int, int], SampledFrame] = OrderedDict()
-        self._target_cache: OrderedDict[Decimal, tuple[str, int, int, int, int]] = (
-            OrderedDict()
-        )
+        self._target_cache: OrderedDict[Decimal, tuple[str, int, int, int, int]] = OrderedDict()
         self._cache_bytes = 0
 
     @property

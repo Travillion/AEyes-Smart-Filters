@@ -57,7 +57,7 @@ def make_task(
         task_id="block-0001:start",
         block_id="block-0001",
         side=BoundarySide.START,
-        anchor_timestamp=Decimal("2"),
+        anchor_timestamp=Decimal(2),
         envelope=SearchEnvelope(
             start=Decimal(start),
             end=Decimal(end),
@@ -75,11 +75,9 @@ def make_provider(path, *, max_cache_bytes=512 * 1024 * 1024):
         file_size_bytes=stat.st_size,
         modified_time_ns=stat.st_mtime_ns,
         fingerprint="test-source-fingerprint",
-        duration_seconds=Decimal("4"),
+        duration_seconds=Decimal(4),
     )
-    return BoundaryFrameProvider(
-        identity, decoder="software", max_cache_bytes=max_cache_bytes
-    )
+    return BoundaryFrameProvider(identity, decoder="software", max_cache_bytes=max_cache_bytes)
 
 
 def test_provider_seeks_decodes_in_order_and_preserves_requested_order(sample_video):
@@ -127,7 +125,7 @@ def test_provider_rejects_requested_timestamps_outside_the_task_envelope(sample_
     task = make_task(start="1", end="2", include_start=False, include_end=False)
 
     with pytest.raises(BoundaryFrameError, match="inside the boundary task"):
-        provider.extract(task, (Decimal("1"),))
+        provider.extract(task, (Decimal(1),))
 
 
 def test_cached_frame_is_rechecked_against_each_task_envelope(sample_video):
@@ -174,7 +172,7 @@ def test_provider_rejects_source_changed_after_handoff(sample_video):
         file_size_bytes=stat.st_size + 1,
         modified_time_ns=stat.st_mtime_ns,
         fingerprint="test-source-fingerprint",
-        duration_seconds=Decimal("4"),
+        duration_seconds=Decimal(4),
     )
 
     with pytest.raises(BoundaryFrameError, match="changed after Pass 2 handoff"):
