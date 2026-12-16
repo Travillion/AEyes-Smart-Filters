@@ -7,27 +7,28 @@ import tempfile
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from itertools import pairwise
 from pathlib import Path
 
 from aeyes.analysis.directed_review import (
-    DirectedFrame,
     DirectedReviewSession,
     HumanFrameDecision,
 )
 
-BLOCK_SCHEMA_VERSION = "1.1.0"
+BLOCK_SCHEMA_VERSION = "1.2.0"
 
 
 class DirectedBlockError(ValueError):
-    """Raised when directed-scene block definitions are invalid."""
+    """Raised when directed-scene editorial decisions are invalid."""
 
 
 @dataclass(frozen=True)
-class ClassifiedFrame:
-    frame: DirectedFrame
-    classification: str
+class EditorialFrame:
+    frame_key: str
+    requested_timestamp: str
+    content_classification: str
     decision_source: str
+    editorial_status: str
+    editorial_override: bool
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,7 @@ class DetectedSequence:
     end_timestamp: str
     model_only_count: int
     human_overridden_count: int
+    editorial_override_count: int
 
 
 @dataclass(frozen=True)
@@ -59,6 +61,7 @@ class ObjectionableBlock:
     end_timestamp: str
     model_only_count: int
     human_overridden_count: int
+    editorial_override_count: int
 
 
 @dataclass(frozen=True)
@@ -67,29 +70,36 @@ class BlockDraft:
     source_run_id: str
     scene_id: str
     decision_fingerprint: str
+    frames: tuple[EditorialFrame, ...]
     sequences: tuple[DetectedSequence, ...]
     gaps: tuple[InterveningGap, ...]
     blocks: tuple[ObjectionableBlock, ...]
-    merged_sequence_pairs: tuple[tuple[str, str], ...]
-    excluded_frame_keys: tuple[str, ...]
-    unresolved_frame_keys: tuple[str, ...]
+    editorial_overrides: tuple[tuple[str, str], ...]
+    cut_frame_keys: tuple[str, ...]
+    keep_frame_keys: tuple[str, ...]
 
 
 def _effective_frames(
     session: DirectedReviewSession,
     decisions: Mapping[str, HumanFrameDecision],
-) -> tuple[ClassifiedFrame, ...]:
-    result = []
+) -> tuple[tuple[object, str, str], ...]:
     known = {frame.frame_key for frame in session.frames}
     unknown = set(decisions) - known
     if unknown:
         raise DirectedBlockError(f"Human decisions reference unknown frames: {sorted(unknown)!r}")
+    result = []
     for frame in session.frames:
         human = decisions.get(frame.frame_key)
         if human is not None:
-            result.append(ClassifiedFrame(frame, human.classification, "human"))
+            result.append((frame, human.classification, "human"))
         else:
-            result.append(ClassifiedFrame(frame, frame.model_classification, "model"))
+            result.append((frame, frame.model_classification, "model"))
+    unresolved = [frame.frame_key for frame, classification, _ in result if classification == "unassessed"]
+    if unresolved:
+        raise DirectedBlockError(
+            "Complete directed scene review before building cuts; "
+            f"{len(unresolved)} frame(s) remain unassessed."
+        )
     return tuple(result)
 
 
@@ -110,165 +120,124 @@ def _fingerprint(
 def build_block_draft(
     session: DirectedReviewSession,
     decisions: Mapping[str, HumanFrameDecision],
-    merged_sequence_pairs: tuple[tuple[str, str], ...] = (),
-    excluded_frame_keys: tuple[str, ...] = (),
+    editorial_overrides: Mapping[str, str] | None = None,
 ) -> BlockDraft:
-    """Build flagged sequences and editorial blocks without changing review decisions.
+    """Build chronological cut/keep runs without modifying content decisions.
 
-    Model-only decisions are valid. Unassessed frames are preserved as unresolved
-    boundaries and are never implicitly treated as clear or bridged.
+    Flagged frames default to cut and cleared frames default to keep. Explicit
+    editorial overrides can set either status for any assessed frame.
     """
     classified = _effective_frames(session, decisions)
-    known_keys = {item.frame.frame_key for item in classified}
-    unknown_exclusions = set(excluded_frame_keys) - known_keys
-    if unknown_exclusions:
-        raise DirectedBlockError(
-            f"Editorial exclusions reference unknown frames: {sorted(unknown_exclusions)!r}"
+    overrides = dict(editorial_overrides or {})
+    known_keys = {frame.frame_key for frame, _, _ in classified}
+    unknown = set(overrides) - known_keys
+    if unknown:
+        raise DirectedBlockError(f"Editorial overrides reference unknown frames: {sorted(unknown)!r}")
+    invalid = {key: value for key, value in overrides.items() if value not in {"cut", "keep"}}
+    if invalid:
+        raise DirectedBlockError("Editorial override values must be 'cut' or 'keep'.")
+
+    frame_statuses = []
+    for frame, classification, source in classified:
+        default_status = "cut" if classification == "flagged" else "keep"
+        override = frame.frame_key in overrides
+        status = overrides.get(frame.frame_key, default_status)
+        frame_statuses.append(
+            EditorialFrame(
+                frame_key=frame.frame_key,
+                requested_timestamp=str(frame.requested_timestamp),
+                content_classification=classification,
+                decision_source=source,
+                editorial_status=status,
+                editorial_override=override,
+            )
         )
-    effective_by_key = {item.frame.frame_key: item for item in classified}
-    invalid_exclusions = [
-        key for key in excluded_frame_keys if effective_by_key[key].classification != "flagged"
-    ]
-    if invalid_exclusions:
-        raise DirectedBlockError(
-            "Only effectively flagged frames can be excluded from the cut: "
-            f"{sorted(invalid_exclusions)!r}"
-        )
-    excluded = set(excluded_frame_keys)
+
+    def timestamp_after(index: int) -> str:
+        if index + 1 < len(classified):
+            return str(classified[index + 1][0].requested_timestamp)
+        return str(session.scene_end)
+
     sequences: list[DetectedSequence] = []
-    unresolved: list[str] = []
-    current: list[ClassifiedFrame] = []
-
-    def finish_sequence() -> None:
-        if not current:
-            return
-        keys = tuple(item.frame.frame_key for item in current)
-        sequences.append(
-            DetectedSequence(
-                sequence_id=f"sequence-{len(sequences) + 1:04d}",
-                frame_keys=keys,
-                start_timestamp=str(current[0].frame.requested_timestamp),
-                end_timestamp=str(current[-1].frame.requested_timestamp),
-                model_only_count=sum(item.decision_source == "model" for item in current),
-                human_overridden_count=sum(item.decision_source == "human" for item in current),
-            )
-        )
-        current.clear()
-
-    for item in classified:
-        if item.classification == "flagged" and item.frame.frame_key not in excluded:
-            current.append(item)
-        else:
-            finish_sequence()
-            if item.classification == "unassessed":
-                unresolved.append(item.frame.frame_key)
-            elif item.classification == "flagged":
-                # Editorially excluded flagged frames are kept in the movie.
-                pass
-            elif item.classification != "cleared":
-                raise DirectedBlockError(
-                    f"Unsupported effective classification {item.classification!r}"
-                )
-    finish_sequence()
-
-    sequence_by_id = {sequence.sequence_id: sequence for sequence in sequences}
-    frame_by_key = {item.frame.frame_key: item for item in classified}
     gaps: list[InterveningGap] = []
-    frame_positions = {item.frame.frame_key: index for index, item in enumerate(classified)}
-    for left, right in pairwise(sequences):
-        left_index = frame_positions[left.frame_keys[-1]]
-        right_index = frame_positions[right.frame_keys[0]]
-        between = classified[left_index + 1 : right_index]
-        if not between or any(
-            item.classification not in {"cleared", "flagged"}
-            or (item.classification == "flagged" and item.frame.frame_key not in excluded)
-            for item in between
-        ):
-            # Unassessed frames split sequences and are not bridgeable.
-            continue
-        gap_classification = (
-            "excluded" if any(item.frame.frame_key in excluded for item in between) else "cleared"
-        )
-        gaps.append(
-            InterveningGap(
-                left_sequence_id=left.sequence_id,
-                right_sequence_id=right.sequence_id,
-                frame_keys=tuple(item.frame.frame_key for item in between),
-                start_timestamp=str(between[0].frame.requested_timestamp),
-                end_timestamp=str(between[-1].frame.requested_timestamp),
-                classification=gap_classification,
-            )
-        )
+    current: list[int] = []
+    current_status = None
+    runs: list[tuple[str, list[int]]] = []
+    for index, item in enumerate(frame_statuses):
+        if current_status != item.editorial_status:
+            if current:
+                runs.append((current_status, current))
+            current = []
+            current_status = item.editorial_status
+        current.append(index)
+    if current:
+        runs.append((current_status, current))
 
-    valid_pairs = set()
-    for pair in merged_sequence_pairs:
-        if not isinstance(pair, tuple) or len(pair) != 2:
-            raise DirectedBlockError("Each merge selection must be a pair of sequence IDs.")
-        left_id, right_id = pair
-        if left_id not in sequence_by_id or right_id not in sequence_by_id:
-            raise DirectedBlockError(f"Merge selection references an unknown sequence: {pair!r}")
-        left_pos = next(
-            i for i, sequence in enumerate(sequences) if sequence.sequence_id == left_id
-        )
-        right_pos = next(
-            i for i, sequence in enumerate(sequences) if sequence.sequence_id == right_id
-        )
-        if right_pos != left_pos + 1:
-            raise DirectedBlockError("Only adjacent sequences can be merged.")
-        if not any(
-            g.left_sequence_id == left_id
-            and g.right_sequence_id == right_id
-            and g.classification == "cleared"
-            for g in gaps
-        ):
-            raise DirectedBlockError(
-                "Sequences separated by cleared or excluded frames cannot be merged."
+    frame_to_sequence = {}
+    for status, indices in runs:
+        keys = tuple(frame_statuses[i].frame_key for i in indices)
+        start = frame_statuses[indices[0]].requested_timestamp
+        end = timestamp_after(indices[-1])
+        if status == "cut":
+            sequence_id = f"sequence-{len(sequences) + 1:04d}"
+            members = [classified[i] for i in indices]
+            sequences.append(
+                DetectedSequence(
+                    sequence_id=sequence_id,
+                    frame_keys=keys,
+                    start_timestamp=start,
+                    end_timestamp=end,
+                    model_only_count=sum(source == "model" for _, _, source in members),
+                    human_overridden_count=sum(source == "human" for _, _, source in members),
+                    editorial_override_count=sum(frame_statuses[i].editorial_override for i in indices),
+                )
             )
-        valid_pairs.add((left_id, right_id))
+            for key in keys:
+                frame_to_sequence[key] = sequence_id
+        else:
+            gaps.append(
+                InterveningGap(
+                    left_sequence_id="",
+                    right_sequence_id="",
+                    frame_keys=keys,
+                    start_timestamp=start,
+                    end_timestamp=end,
+                    classification="keep",
+                )
+            )
 
-    blocks: list[ObjectionableBlock] = []
-    block_sequences: list[DetectedSequence] = []
+    # Cut runs are already maximal chronological runs; each becomes one Pass 2 block.
+    blocks = []
     for sequence in sequences:
-        previous_pair = (
-            (block_sequences[-1].sequence_id, sequence.sequence_id) if block_sequences else None
+        blocks.append(
+            ObjectionableBlock(
+                block_id=f"block-{len(blocks) + 1:04d}",
+                sequence_ids=(sequence.sequence_id,),
+                frame_keys=sequence.frame_keys,
+                start_timestamp=sequence.start_timestamp,
+                end_timestamp=sequence.end_timestamp,
+                model_only_count=sequence.model_only_count,
+                human_overridden_count=sequence.human_overridden_count,
+                editorial_override_count=sequence.editorial_override_count,
+            )
         )
-        if previous_pair is not None and previous_pair not in valid_pairs:
-            blocks.append(_make_block(block_sequences, frame_by_key))
-            block_sequences = []
-        block_sequences.append(sequence)
-    if block_sequences:
-        blocks.append(_make_block(block_sequences, frame_by_key))
 
     return BlockDraft(
         archive_id=session.archive_id,
         source_run_id=session.run_id,
         scene_id=session.scene_id,
         decision_fingerprint=_fingerprint(session, decisions),
+        frames=tuple(frame_statuses),
         sequences=tuple(sequences),
         gaps=tuple(gaps),
         blocks=tuple(blocks),
-        merged_sequence_pairs=tuple(sorted(valid_pairs)),
-        excluded_frame_keys=tuple(
-            item.frame.frame_key for item in classified if item.frame.frame_key in excluded
+        editorial_overrides=tuple(sorted(overrides.items())),
+        cut_frame_keys=tuple(
+            item.frame_key for item in frame_statuses if item.editorial_status == "cut"
         ),
-        unresolved_frame_keys=tuple(unresolved),
-    )
-
-
-def _make_block(
-    sequences: list[DetectedSequence],
-    frame_by_key: Mapping[str, ClassifiedFrame],
-) -> ObjectionableBlock:
-    keys = tuple(key for sequence in sequences for key in sequence.frame_keys)
-    members = [frame_by_key[key] for key in keys]
-    return ObjectionableBlock(
-        block_id=f"block-{len(sequences):04d}-{sequences[0].sequence_id}",
-        sequence_ids=tuple(sequence.sequence_id for sequence in sequences),
-        frame_keys=keys,
-        start_timestamp=sequences[0].start_timestamp,
-        end_timestamp=sequences[-1].end_timestamp,
-        model_only_count=sum(item.decision_source == "model" for item in members),
-        human_overridden_count=sum(item.decision_source == "human" for item in members),
+        keep_frame_keys=tuple(
+            item.frame_key for item in frame_statuses if item.editorial_status == "keep"
+        ),
     )
 
 
@@ -280,12 +249,13 @@ def block_draft_payload(draft: BlockDraft) -> dict:
         "scene_id": draft.scene_id,
         "decision_fingerprint": draft.decision_fingerprint,
         "created_at": datetime.now(UTC).isoformat(),
+        "frames": [asdict(item) for item in draft.frames],
         "sequences": [asdict(item) for item in draft.sequences],
         "gaps": [asdict(item) for item in draft.gaps],
         "blocks": [asdict(item) for item in draft.blocks],
-        "merged_sequence_pairs": [list(pair) for pair in draft.merged_sequence_pairs],
-        "excluded_frame_keys": list(draft.excluded_frame_keys),
-        "unresolved_frame_keys": list(draft.unresolved_frame_keys),
+        "editorial_overrides": dict(draft.editorial_overrides),
+        "cut_frame_keys": list(draft.cut_frame_keys),
+        "keep_frame_keys": list(draft.keep_frame_keys),
     }
 
 
@@ -293,8 +263,7 @@ def save_block_draft(session: DirectedReviewSession, draft: BlockDraft) -> Path:
     """Persist a new immutable revision under the canonical archive's review folder."""
     if draft.archive_id != session.archive_id or draft.source_run_id != session.run_id:
         raise DirectedBlockError("Block draft does not belong to the active archive and model run.")
-    root = session.archive_directory or session.run_directory
-    directory = root / "review" / "block-configurations"
+    directory = (session.archive_directory or session.run_directory) / "review" / "block-configurations"
     directory.mkdir(parents=True, exist_ok=True)
     existing = [
         int(path.stem.removeprefix("revision-"))
