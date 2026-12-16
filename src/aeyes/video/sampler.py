@@ -62,7 +62,7 @@ def _sampling_target(start: Decimal, sample_index: int, sample_rate: int) -> Fra
     return Fraction(start) + Fraction(sample_index, sample_rate)
 
 
-def _frame_timestamp(
+def frame_timestamp(
     frame: av.VideoFrame,
     stream: av.video.stream.VideoStream,
     timeline_origin: Decimal,
@@ -81,7 +81,7 @@ def _frame_timestamp(
     return absolute_time - timeline_origin, time_base
 
 
-def _timeline_origin(
+def timeline_origin(
     container: av.container.InputContainer,
     stream: av.video.stream.VideoStream,
 ) -> Decimal:
@@ -136,7 +136,7 @@ def _iter_pyav_selected_source_frames(
         if not stream.time_base:
             raise MediaSamplingError("The video stream has no usable time base.")
 
-        origin = _timeline_origin(container, stream)
+        origin = timeline_origin(container, stream)
         stream_time_base = _fraction_to_decimal(Fraction(stream.time_base))
         if time_range.start > 0:
             absolute_start = time_range.start + origin
@@ -159,7 +159,7 @@ def _iter_pyav_selected_source_frames(
             selected_timestamp = None
             selected_time_base = None
             for frame in decoded_frames:
-                timing = _frame_timestamp(frame, stream, origin)
+                timing = frame_timestamp(frame, stream, origin)
                 if timing is None:
                     continue
                 actual_timestamp, frame_time_base = timing
@@ -365,7 +365,7 @@ def iter_frames_at_timestamps(
         if not stream.time_base:
             raise MediaSamplingError("The video stream has no usable time base.")
 
-        origin = _timeline_origin(container, stream)
+        origin = timeline_origin(container, stream)
         stream_time_base = _fraction_to_decimal(Fraction(stream.time_base))
         clusters = _cluster_requested_timestamps(requested)
         for cluster in clusters:
@@ -387,7 +387,7 @@ def iter_frames_at_timestamps(
                 selected_timestamp = None
                 selected_time_base = None
                 for frame in decoded_frames:
-                    timing = _frame_timestamp(frame, stream, origin)
+                    timing = frame_timestamp(frame, stream, origin)
                     if timing is None:
                         continue
                     actual_timestamp, frame_time_base = timing
@@ -560,7 +560,7 @@ def _iter_d3d11va_scheduled_frames(
         if not source_stream.time_base:
             raise MediaSamplingError("The video stream has no usable time base.")
         source_time_base = Fraction(source_stream.time_base)
-        origin = _timeline_origin(reference, source_stream)
+        origin = timeline_origin(reference, source_stream)
 
     time_range = schedule.time_range
     command = [
