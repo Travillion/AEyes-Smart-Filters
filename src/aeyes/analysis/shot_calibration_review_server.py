@@ -181,7 +181,13 @@ start();
     return page.replace("__TOKEN__", json.dumps(token)).encode("utf-8")
 
 
-def create_shot_calibration_server(archive_manifest_path, reference_path=None, *, token=None):
+def create_shot_calibration_server(
+    archive_manifest_path,
+    reference_path=None,
+    *,
+    token=None,
+    minimum_change_score=0.42,
+):
     """Create a token-protected loopback server for visual hard-cut annotation."""
     manifest, sampled_frames = load_archive_frames(archive_manifest_path)
     manifest_path = Path(archive_manifest_path).expanduser().resolve()
@@ -204,7 +210,7 @@ def create_shot_calibration_server(archive_manifest_path, reference_path=None, *
     if len(sampled_frames) != len(image_paths):
         raise ShotCalibrationError("Loaded image count does not match archive manifest.")
 
-    config = ShotDetectionConfig()
+    config = ShotDetectionConfig(minimum_change_score=minimum_change_score)
     assessments = assess_shot_boundaries(sampled_frames, config)
     detected = {
         item.transition_timestamp
@@ -404,12 +410,23 @@ def create_shot_calibration_server(archive_manifest_path, reference_path=None, *
     return server
 
 
-def serve_shot_calibration_review(archive_manifest_path, reference_path=None, *, open_browser=True):
-    server = create_shot_calibration_server(archive_manifest_path, reference_path)
+def serve_shot_calibration_review(
+    archive_manifest_path,
+    reference_path=None,
+    *,
+    open_browser=True,
+    minimum_change_score=0.42,
+):
+    server = create_shot_calibration_server(
+        archive_manifest_path,
+        reference_path,
+        minimum_change_score=minimum_change_score,
+    )
     url = f"http://127.0.0.1:{server.server_port}/?token={quote(server.review_token)}"
     print("AEyes Pass 2 Hard-Cut Review")
     print(f"Archive: {Path(archive_manifest_path).expanduser().resolve()}")
     print(f"Reference: {server.reference_path}")
+    print(f"Minimum change score: {minimum_change_score:.3f}")
     print("Local-only server; only this computer can connect.")
     print(f"Open: {url}")
     print("Selections are saved automatically. Press Ctrl+C here to stop the review server.")
@@ -434,9 +451,20 @@ def main(argv=None):
         type=Path,
         help="Archive-bound reference JSON. Defaults to hard-cut-reference.json beside the archive.",
     )
+    parser.add_argument(
+        "--minimum-change-score",
+        type=float,
+        default=0.42,
+        help="Candidate score threshold for the review interface (0–1; default: 0.42).",
+    )
     args = parser.parse_args(argv)
     try:
-        serve_shot_calibration_review(args.archive_manifest, args.reference)
+        ShotDetectionConfig(minimum_change_score=args.minimum_change_score)
+        serve_shot_calibration_review(
+            args.archive_manifest,
+            args.reference,
+            minimum_change_score=args.minimum_change_score,
+        )
     except (ShotCalibrationError, OSError) as exc:
         parser.error(str(exc))
     return 0
