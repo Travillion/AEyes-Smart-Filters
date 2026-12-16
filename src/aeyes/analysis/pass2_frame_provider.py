@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import av
-import numpy as np
 from numpy.typing import NDArray
 
 from aeyes.video.ffmpeg_normalization import normalize_selected_frames
@@ -102,6 +101,7 @@ class BoundaryFrameProvider:
 
     def clear_cache(self) -> None:
         self._cache.clear()
+        self._target_cache.clear()
         self._cache_bytes = 0
 
     def _cache_key(
@@ -260,7 +260,9 @@ class BoundaryFrameProvider:
             to_normalize: list[tuple[Decimal, Decimal, av.VideoFrame, Fraction]] = []
             for target, timestamp, source_frame, time_base in source_frames:
                 if source_frame.pts is None:
-                    raise BoundaryFrameError("A selected source frame has no presentation timestamp.")
+                    raise BoundaryFrameError(
+                        "A selected source frame has no presentation timestamp."
+                    )
                 key = self._cache_key(stream.index, source_frame.pts, time_base)
                 cached = self._cache.get(key)
                 if cached is not None:
@@ -274,7 +276,10 @@ class BoundaryFrameProvider:
 
             if to_normalize:
                 normalization_started = time.perf_counter()
-                groups: dict[tuple[object, ...], list[tuple[Decimal, Decimal, av.VideoFrame, Fraction]]] = {}
+                groups: dict[
+                    tuple[object, ...],
+                    list[tuple[Decimal, Decimal, av.VideoFrame, Fraction]],
+                ] = {}
                 for record in to_normalize:
                     _, _, source_frame, time_base = record
                     signature = (
