@@ -56,9 +56,9 @@ def _atomic_json(path: Path, payload: Mapping[str, Any]) -> None:
         prefix=f".{path.stem}.", suffix=".tmp", dir=path.parent
     )
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\\n") as stream:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as stream:
             json.dump(payload, stream, indent=2, ensure_ascii=False, allow_nan=False)
-            stream.write("\\n")
+            stream.write(chr(10))
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary_name, path)
@@ -188,28 +188,56 @@ def _match_one_to_one(
     detections: Sequence[Decimal],
     tolerance: Decimal,
 ) -> tuple[list[tuple[Decimal, Decimal]], list[Decimal], list[Decimal]]:
-    """Greedily match closest pairs without allowing either side to match twice."""
-    pairs = sorted(
-        (
-            (abs(detection - reference), reference, detection)
-            for reference in reference_timestamps
-            for detection in detections
-            if abs(detection - reference) <= tolerance
-        ),
-        key=lambda item: (item[0], item[1], item[2]),
-    )
-    used_references: set[Decimal] = set()
-    used_detections: set[Decimal] = set()
+    """Maximize one-to-one matches, then minimize total timestamp error."""
+    references = sorted(reference_timestamps)
+    candidates = sorted(detections)
+    rows, columns = len(references), len(candidates)
+    scores = [[(0, Decimal(0)) for _ in range(columns + 1)] for _ in range(rows + 1)]
+    choices = [["" for _ in range(columns + 1)] for _ in range(rows + 1)]
+
+    for row in range(1, rows + 1):
+        choices[row][0] = "reference"
+    for column in range(1, columns + 1):
+        choices[0][column] = "detection"
+
+    for row in range(1, rows + 1):
+        for column in range(1, columns + 1):
+            options = [
+                (scores[row - 1][column], "reference"),
+                (scores[row][column - 1], "detection"),
+            ]
+            distance = abs(references[row - 1] - candidates[column - 1])
+            if distance <= tolerance:
+                previous_count, previous_cost = scores[row - 1][column - 1]
+                options.append(((previous_count + 1, previous_cost + distance), "match"))
+            best_score, best_choice = max(
+                options,
+                key=lambda item: (item[0][0], -item[0][1], item[1] == "match"),
+            )
+            scores[row][column] = best_score
+            choices[row][column] = best_choice
+
     matches = []
-    for _, reference, detection in pairs:
-        if reference in used_references or detection in used_detections:
-            continue
-        used_references.add(reference)
-        used_detections.add(detection)
-        matches.append((reference, detection))
-    missed = [value for value in reference_timestamps if value not in used_references]
-    unmatched = [value for value in detections if value not in used_detections]
-    return sorted(matches), missed, sorted(unmatched)
+    row, column = rows, columns
+    while row or column:
+        choice = choices[row][column]
+        if choice == "match":
+            matches.append((references[row - 1], candidates[column - 1]))
+            row -= 1
+            column -= 1
+        elif choice == "reference":
+            row -= 1
+        elif choice == "detection":
+            column -= 1
+        else:
+            break
+
+    matches.reverse()
+    matched_references = {reference for reference, _ in matches}
+    matched_detections = {detection for _, detection in matches}
+    missed = [value for value in references if value not in matched_references]
+    unmatched = [value for value in candidates if value not in matched_detections]
+    return matches, missed, unmatched
 
 
 def _assessment_payload(item: ShotBoundaryAssessment) -> dict[str, Any]:
