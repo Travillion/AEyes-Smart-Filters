@@ -4,6 +4,7 @@ import argparse
 import json
 import logging
 import mimetypes
+import os
 import secrets
 import tempfile
 import threading
@@ -67,7 +68,7 @@ def _atomic_write(path: Path, payload: dict) -> None:
         prefix=f".{path.stem}.", suffix=".tmp", dir=path.parent
     )
     try:
-        with open(descriptor, "w", encoding="utf-8", newline="") as stream:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as stream:
             json.dump(payload, stream, indent=2, ensure_ascii=False, allow_nan=False)
             stream.write("\n")
             stream.flush()
