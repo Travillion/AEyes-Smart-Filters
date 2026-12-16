@@ -130,6 +130,16 @@ def test_provider_rejects_requested_timestamps_outside_the_task_envelope(sample_
         provider.extract(task, (Decimal("1"),))
 
 
+def test_cached_frame_is_rechecked_against_each_task_envelope(sample_video):
+    provider = make_provider(sample_video)
+    requested = (Decimal("1.99"),)
+    provider.extract(make_task(start="0", end="3"), requested)
+
+    narrower_task = make_task(start="0", end="2", include_end=False)
+    with pytest.raises(BoundaryFrameError, match="Cached frame"):
+        provider.extract(narrower_task, requested)
+
+
 def test_provider_respects_cache_memory_limit(sample_video):
     provider = make_provider(sample_video, max_cache_bytes=1024)
     task = make_task()
@@ -155,7 +165,6 @@ def test_provider_clear_cache_releases_cached_images(sample_video):
 
     assert provider.cache_size == 0
     assert provider.cache_bytes == 0
-
 
 
 def test_provider_rejects_source_changed_after_handoff(sample_video):
