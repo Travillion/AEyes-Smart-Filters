@@ -173,7 +173,6 @@ def build_block_draft(
     if current:
         runs.append((current_status, current))
 
-    frame_to_sequence = {}
     for status, indices in runs:
         keys = tuple(frame_statuses[i].frame_key for i in indices)
         start = frame_statuses[indices[0]].requested_timestamp
@@ -192,8 +191,6 @@ def build_block_draft(
                     editorial_override_count=sum(frame_statuses[i].editorial_override for i in indices),
                 )
             )
-            for key in keys:
-                frame_to_sequence[key] = sequence_id
         else:
             gaps.append(
                 InterveningGap(
