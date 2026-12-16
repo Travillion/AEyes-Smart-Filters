@@ -26,6 +26,7 @@ class DirectedBlockError(ValueError):
 class EditorialFrame:
     frame_key: str
     requested_timestamp: str
+    end_timestamp: str
     content_classification: str
     decision_source: str
     editorial_status: str
@@ -148,8 +149,28 @@ def build_block_draft(
     if invalid:
         raise DirectedBlockError("Editorial override values must be 'cut' or 'keep'.")
 
+    intervals = sorted(
+        session.frames[index + 1].requested_timestamp - frame.requested_timestamp
+        for index, frame in enumerate(session.frames[:-1])
+    )
+    frame_interval = (
+        intervals[len(intervals) // 2]
+        if intervals
+        else session.scene_end - session.frames[-1].requested_timestamp
+    )
+
+    def timestamp_after(index: int) -> str:
+        if index + 1 < len(classified):
+            return str(classified[index + 1][0].requested_timestamp)
+        return str(
+            min(
+                session.scene_end,
+                classified[index][0].requested_timestamp + frame_interval,
+            )
+        )
+
     frame_statuses = []
-    for frame, classification, source in classified:
+    for index, (frame, classification, source) in enumerate(classified):
         default_status = "cut" if classification == "flagged" else "keep"
         override = frame.frame_key in overrides
         status = overrides.get(frame.frame_key, default_status)
@@ -157,17 +178,13 @@ def build_block_draft(
             EditorialFrame(
                 frame_key=frame.frame_key,
                 requested_timestamp=str(frame.requested_timestamp),
+                end_timestamp=timestamp_after(index),
                 content_classification=classification,
                 decision_source=source,
                 editorial_status=status,
                 editorial_override=override,
             )
         )
-
-    def timestamp_after(index: int) -> str:
-        if index + 1 < len(classified):
-            return str(classified[index + 1][0].requested_timestamp)
-        return str(session.scene_end)
 
     sequences: list[DetectedSequence] = []
     gaps: list[InterveningGap] = []
