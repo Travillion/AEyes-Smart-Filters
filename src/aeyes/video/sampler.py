@@ -16,6 +16,7 @@ from numpy.typing import NDArray
 from aeyes.video.ffmpeg_normalization import normalize_selected_frames
 from aeyes.video.sampling import (
     SUPPORTED_SAMPLE_RATES,
+    ExplicitTimestampPolicy,
     SamplingSchedule,
     UniformFpsPolicy,
 )
@@ -325,13 +326,15 @@ def iter_frames_at_timestamps(
     timestamps: tuple[Decimal, ...] | list[Decimal],
     decoder: str = "software",
 ) -> Iterator[SampledFrame]:
-    """Decode selected frames at exact movie timestamps using software decoding.
+    """Decode frames at ordered timestamps through the shared sampler.
 
-    Source selection remains sequential for increasing requests. Normalization
-    is delegated to system FFmpeg in bounded batches, preserving source timing.
+    Software decoding uses clustered PyAV seeks. D3D11VA uses the existing
+    explicit-schedule FFmpeg path, so callers share frame selection,
+    normalization, and timestamp contracts without maintaining another decoder.
     """
-    if decoder != "software":
-        raise ValueError("Exact-timestamp extraction currently supports only the software decoder.")
+    if decoder not in {"software", "d3d11va"}:
+        raise ValueError("Unsupported decoder. Choose 'd3d11va' or 'software'.")
+
     requested = tuple(timestamps)
     if not requested:
         return
@@ -346,6 +349,20 @@ def iter_frames_at_timestamps(
     source = Path(media_path).expanduser().resolve()
     if not source.is_file():
         raise FileNotFoundError(f"Media file not found: {source}")
+
+    if decoder == "d3d11va":
+        from aeyes.video.probe import probe_media
+
+        media_info = probe_media(source)
+        if media_info.primary_video is None or media_info.duration is None:
+            raise MediaSamplingError("Could not determine a video stream and movie duration.")
+        if requested[-1] >= media_info.duration:
+            raise MediaSamplingError("Requested timestamp falls at or beyond the movie duration.")
+        schedule = ExplicitTimestampPolicy(requested).build_schedule(
+            TimeRange(requested[0], media_info.duration)
+        )
+        yield from iter_scheduled_frames(source, schedule, decoder="d3d11va")
+        return
 
     from aeyes.video.probe import probe_media
 

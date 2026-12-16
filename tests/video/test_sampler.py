@@ -271,17 +271,32 @@ def test_exact_timestamp_sampling_rejects_non_increasing_targets():
         )
 
 
-def test_exact_timestamp_sampling_rejects_hardware_decoder():
+def test_exact_timestamp_sampling_uses_shared_d3d11va_schedule(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
     from aeyes.video.sampler import iter_frames_at_timestamps
 
-    with pytest.raises(ValueError, match="only the software decoder"):
-        list(
-            iter_frames_at_timestamps(
-                "unused.mp4",
-                [Decimal(1)],
-                decoder="d3d11va",
-            )
-        )
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"fixture")
+    calls = []
+    monkeypatch.setattr(
+        "aeyes.video.probe.probe_media",
+        lambda path: SimpleNamespace(primary_video=object(), duration=Decimal(10)),
+    )
+
+    def fake_scheduled_frames(path, schedule, decoder):
+        calls.append((path, schedule, decoder))
+        return iter(())
+
+    monkeypatch.setattr("aeyes.video.sampler.iter_scheduled_frames", fake_scheduled_frames)
+    requested = (Decimal("1.1"), Decimal("4.25"), Decimal("8.753"))
+
+    assert list(iter_frames_at_timestamps(media, requested, decoder="d3d11va")) == []
+    path, schedule, decoder = calls[0]
+    assert path == media.resolve()
+    assert schedule.requested_timestamps == requested
+    assert schedule.time_range == TimeRange(Decimal("1.1"), Decimal(10))
+    assert decoder == "d3d11va"
 
 
 def test_explicit_schedule_is_consumed_by_software_sampler(sample_video):
