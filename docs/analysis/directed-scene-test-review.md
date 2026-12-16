@@ -211,24 +211,24 @@ The manifest reports batch counts, total attempts, request failures, validation 
 
 ## Block Builder — implementation contract
 
-The Block Builder is an editorial layer over the active model run and the archive-level human decisions. It does not change either source.
+The Block Builder is a separate editorial layer over the active model run and archive-level human decisions. It never changes either source. Directed Scene Review makes **content decisions**; the Block Builder makes **editing decisions**.
 
-For each canonical frame, the effective classification is the saved human classification when one exists; otherwise it is the active run's model classification. A model-only classification is a valid input to block construction. Human review is optional quality control, not a prerequisite for creating or later submitting blocks.
+For each canonical frame, the starting editorial status is derived from the effective content classification: flagged starts as **cut**, and cleared starts as **keep**. The effective content classification is the saved human classification when one exists; otherwise it is the active run's model classification. Model-only classifications are valid inputs. Human review remains optional quality control.
 
-Consecutive effective `flagged` frames form a detected sequence. An effective `cleared` frame separates sequences and may be crossed only by an explicit merge decision. An effective `unassessed` frame is an unresolved boundary: it is preserved in the draft's unresolved-frame list, is not treated as clear, and cannot be crossed by a merge. If a human explicitly classifies an unassessed frame, that human classification becomes its effective classification without changing the model result.
+Every frame must have an assessed content classification before the Block Builder can be used. Any remaining unassessed frame blocks construction and must be resolved in Directed Scene Review. The Block Builder never invents a keep decision for unresolved content.
 
-An objectionable block contains one or more detected sequences. When sequences are explicitly merged across a cleared gap, the block retains the sequence membership and the intervening gap remains represented separately; the cleared frames are not reclassified as flagged. The block records the contributing frame keys and provenance counts (model-only versus human-overridden).
+The chronological frame editor is the single source of truth for editing. Every frame can be explicitly toggled between **CUT** and **KEEP**, including frames whose starting status came from the opposite content classification. A frame's editorial override is decisive for editing. Kept frames remain at full opacity; cut frames are displayed at 70% opacity by default. The image opens the shared full-size viewer, while a separate status control changes the editorial decision.
 
-The reviewer may also apply an editorial **Keep in movie** override to an effectively flagged frame. This is separate from model classification and human review: the source classification remains flagged, while the frame is omitted from the cut. An excluded frame splits a detected sequence, is recorded in `excluded_frame_keys`, and forms a non-bridgeable editorial gap when it separates two flagged runs. Exclusions are reversible in the Block Builder. Excluded frames at the beginning or end of the scene are still recorded and can be restored. Editorial exclusions are persisted in the immutable block revision, not in `decisions.json`.
+Consecutive cut frames form one contiguous Pass 2 window. A kept frame splits cut windows; there is no separate gap-merging operation. Window start and end times are derived from the chronological frame schedule, with the end boundary taken from the next sampled frame or the scene end. The editor displays the chronological timeline, cut/keep status, window durations, and provenance counts.
 
-Drafts are archive-level, source-run-specific revisions stored under:
+Each frame record in a saved revision retains its effective content classification and whether that classification came from the model or human review, alongside its editorial status and whether the status was explicitly overridden. Editorial overrides can mark a model-cleared or human-cleared frame cut, or retain a flagged frame. These editing decisions never rewrite the model classification or the archive-level human decisions file.
 
-```text
+Drafts are archive-level, source-run-specific immutable revisions stored under:
+
+\`\`\`text
 review/block-configurations/revision-NNN.json
-```
+\`\`\`
 
-Each revision records schema version 1.1.0, the archive ID, active source run ID, scene ID, a fingerprint of the model classifications and human decisions used to construct it, detected sequences, cleared and editorial-exclusion gaps, unresolved frame keys, explicitly excluded flagged frame keys, explicit merge selections, and resulting blocks. A different active model run requires a newly generated draft; revisions are not silently reused across runs. Saving a draft never writes or fabricates a human review decision.
+Each revision records schema version 1.2.0, the archive ID, active source run ID, scene ID, a fingerprint of the model classifications and human decisions used to construct it, the complete chronological frame status list, explicit editorial overrides, cut and keep frame keys, and the resulting Pass 2 windows. A different active model run or changed content-decision fingerprint requires a newly generated draft; revisions are not silently reused across runs. Saving a draft never writes or fabricates a human review decision.
 
-The Block Builder presents detected sequences, cleared gaps, editorially excluded frames, resulting blocks, and unresolved frames as visual cards with chronological frame thumbnails. Each flagged sequence frame has a Keep in movie control; excluded frames remain visible in a reversible list. Changing exclusions rebuilds the sequence boundaries and clears prior gap-merge selections so stale sequence pairs cannot be applied. Thumbnails open the shared full-size image viewer. A scene timeline uses the scene's time range to position sequence, gap, editorial-exclusion, and unresolved markers; selecting a marker scrolls to its corresponding detail card. Merge selections are cleared when a different model manifest is loaded.
-
-The Pass 2 handoff must present an explicit confirmation before accepting any model-only decisions. The confirmation should summarize submitted block count, model-only and human-overridden frame counts, and unresolved intervals excluded from blocks. Confirming the handoff is an acceptance of the current model-derived inputs, not a claim that those frames were human-reviewed.
+The Pass 2 handoff remains a separate integration step. It must be based on the actual Pass 2 input contract and require explicit confirmation of the selected windows and their model-only versus human-reviewed provenance. Confirmation accepts the current editorial inputs; it does not claim that model-only frames were human-reviewed.
