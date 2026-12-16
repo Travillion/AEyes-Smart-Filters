@@ -379,6 +379,13 @@ def test_directed_review_page_has_chronological_archive_views_and_no_export_cont
     assert "All cleared" in page
     assert "Errors" in page
     assert "Load model manifest" in page
+    assert "Hide all frames" in page
+    assert "Hide flagged frames" in page
+    assert "hideAllFrames=false" in page
+    assert "hideFlaggedInReview=false" in page
+    assert "hideFlaggedInBlocks=true" in page
+    assert "hideFlaggedInBlocks&&item.content_classification==='flagged'" in page
+    assert "hideFlaggedInReview&&effectiveClassification==='flagged'" in page
     assert "Mark flagged" in page
     assert "Mark cleared" in page
     assert "imageDialog" in page
