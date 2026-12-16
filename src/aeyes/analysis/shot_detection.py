@@ -274,7 +274,6 @@ def assess_shot_boundary(
     )
 
 
-
 def assess_shot_boundaries(
     frames: Sequence[SampledFrame],
     config: ShotDetectionConfig | None = None,
