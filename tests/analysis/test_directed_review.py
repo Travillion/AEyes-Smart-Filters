@@ -387,7 +387,6 @@ def test_directed_review_page_has_chronological_archive_views_and_no_export_cont
     assert "image.className='image-hidden'" in page
     assert "image-hidden{opacity:0!important}" in page
     assert "}\\nasync function frameDecision" not in page
-    assert "}\\nasync function frameDecision" not in page
     assert "hideAllFrames=false" in page
     assert "hideFlaggedInReview=false" in page
     assert "hideFlaggedInBlocks=true" in page
