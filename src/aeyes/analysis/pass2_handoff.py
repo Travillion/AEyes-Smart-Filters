@@ -4,7 +4,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -93,7 +93,10 @@ def _validate_movie_identity(archive: Mapping[str, Any]) -> MovieSourceIdentity:
         raise Pass2Error("Source movie fingerprint differs from the canonical archive identity.")
 
     duration_value = movie.get("duration_seconds")
-    duration = Decimal(str(duration_value)) if duration_value is not None else None
+    try:
+        duration = Decimal(str(duration_value)) if duration_value is not None else None
+    except (InvalidOperation, TypeError, ValueError):
+        raise Pass2Error("Canonical archive movie duration is invalid.") from None
     if duration is not None and (not duration.is_finite() or duration <= 0):
         raise Pass2Error("Canonical archive movie duration is invalid.")
     return MovieSourceIdentity(
@@ -109,9 +112,7 @@ def _validate_revision_payload(
     payload: Mapping[str, Any],
     *,
     revision: int,
-    archive_id: str,
-    source_run_id: str,
-    scene_id: str,
+    session: DirectedReviewSession,
     current_draft: BlockDraft,
 ) -> BlockDraft:
     if payload.get("schema_version") != BLOCK_SCHEMA_VERSION:
@@ -119,9 +120,9 @@ def _validate_revision_payload(
     if payload.get("revision") != revision:
         raise Pass2Error("Saved Block Builder revision number does not match its filename.")
     if (
-        payload.get("archive_id") != archive_id
-        or payload.get("source_run_id") != source_run_id
-        or payload.get("scene_id") != scene_id
+        payload.get("archive_id") != session.archive_id
+        or payload.get("source_run_id") != session.run_id
+        or payload.get("scene_id") != session.scene_id
     ):
         raise Pass2Error("Saved Block Builder revision belongs to a different archive or run.")
     if payload.get("decision_fingerprint") != current_draft.decision_fingerprint:
@@ -133,12 +134,9 @@ def _validate_revision_payload(
     ):
         raise Pass2Error("Saved Block Builder revision has invalid editorial overrides.")
 
-    draft = build_block_draft(
-        current_draft_session := _CURRENT_SESSION.get(),
-        load_human_decisions(current_draft_session),
-        overrides,
-    )
-    expected = block_draft_payload(draft)
+    decisions = load_human_decisions(session)
+    draft = build_block_draft(session, decisions, overrides)
+    expected = json.loads(json.dumps(block_draft_payload(draft), allow_nan=False))
     for key in (
         "schema_version",
         "archive_id",
@@ -158,21 +156,6 @@ def _validate_revision_payload(
     return draft
 
 
-# The active session is scoped to one synchronous validation call. This avoids threading
-# session parameters through a helper whose only caller already owns the session.
-class _SessionScope:
-    def __init__(self) -> None:
-        self.session: DirectedReviewSession | None = None
-
-    def get(self) -> DirectedReviewSession:
-        if self.session is None:
-            raise Pass2Error("Internal handoff validation session is unavailable.")
-        return self.session
-
-
-_CURRENT_SESSION = _SessionScope()
-
-
 def load_pass2_input(archive_directory: str | Path, revision: int) -> Pass2Input:
     """Load and validate one exact immutable Block Builder revision."""
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
@@ -189,26 +172,17 @@ def load_pass2_input(archive_directory: str | Path, revision: int) -> Pass2Input
     run_manifest = root / "runs" / source_run_id / "run-manifest.json"
     session = load_directed_review_session_from_archive(root, run_manifest)
     movie = _validate_movie_identity(archive)
-    if session.movie_path != movie.source_path and Path(session.movie_path).expanduser().resolve() != Path(
-        movie.source_path
-    ):
+    if Path(session.movie_path).expanduser().resolve() != Path(movie.source_path):
         raise Pass2Error("Selected model run references a different source movie.")
 
     decisions = load_human_decisions(session)
     current_draft = build_block_draft(session, decisions)
-    _CURRENT_SESSION.session = session
-    try:
-        draft = _validate_revision_payload(
-            payload,
-            revision=revision,
-            archive_id=session.archive_id,
-            source_run_id=session.run_id,
-            scene_id=session.scene_id,
-            current_draft=current_draft,
-        )
-    finally:
-        _CURRENT_SESSION.session = None
-
+    draft = _validate_revision_payload(
+        payload,
+        revision=revision,
+        session=session,
+        current_draft=current_draft,
+    )
     if not draft.blocks:
         raise Pass2Error("The selected Block Builder revision contains no CUT blocks.")
     return Pass2Input(
