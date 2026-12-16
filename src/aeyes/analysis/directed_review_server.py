@@ -216,12 +216,13 @@ async function loadBlockBuilder(){
     '<div class="block-meta">Window membership is represented by the chronological cut frames above.</div></article>';
   });
   const cutCount=d.cut_frame_keys.length,keepCount=d.keep_frame_keys.length,overrideCount=Object.keys(d.editorial_overrides).length;
+  const visibleFrameCount=d.frames.filter(item=>!hideAllFrames&&!(hideFlaggedInBlocks&&item.content_classification==='flagged')).length;
   host.innerHTML='<section class="metrics"><h2>Block Builder · Editorial decisions</h2><div class="metric-grid">'+
    '<div class="metric"><strong>'+cutCount+'</strong><span>Frames cut</span></div><div class="metric"><strong>'+keepCount+'</strong><span>Frames retained</span></div>'+
    '<div class="metric"><strong>'+d.blocks.length+'</strong><span>Pass 2 windows</span></div><div class="metric"><strong>'+overrideCount+'</strong><span>Editorial overrides</span></div></div>'+
    '<div class="metric-sub">Starting point: flagged content is cut; cleared content is kept. Click a frame’s CUT/KEEP control to make an editorial decision. These choices never change model or human content decisions. Cut frames are dimmed to 70%; kept frames remain at full opacity.</div></section>'+
    blockTimeline(d)+
-   '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">All '+d.frames.length+' assessed frames · click the image to inspect</span></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
+   '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">Showing '+visibleFrameCount+' of '+d.frames.length+' assessed frames · click the image to inspect</span></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
    '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><button id="saveBlockDraft" class="confirm">Save block revision</button></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>';
   host.querySelectorAll('[data-open-frame]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.openFrame));
   host.querySelectorAll('[data-toggle-frame]').forEach(button=>button.onclick=()=>{
