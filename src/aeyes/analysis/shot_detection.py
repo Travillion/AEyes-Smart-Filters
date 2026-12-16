@@ -32,10 +32,20 @@ class ShotDetectionConfig:
     algorithm_version: str = "pass2-shot-analysis-0.1.0"
 
     def __post_init__(self) -> None:
-        if self.min_context_frames_per_side < 2:
+        if (
+            isinstance(self.min_context_frames_per_side, bool)
+            or not isinstance(self.min_context_frames_per_side, int)
+            or self.min_context_frames_per_side < 2
+        ):
             raise ValueError("At least two context frames per side are required.")
-        if self.histogram_bins < 2:
-            raise ValueError("At least two histogram bins are required.")
+        if (
+            isinstance(self.histogram_bins, bool)
+            or not isinstance(self.histogram_bins, int)
+            or self.histogram_bins < 2
+        ):
+            raise ValueError("At least two integer histogram bins are required.")
+        if not isinstance(self.algorithm_version, str) or not self.algorithm_version.strip():
+            raise ValueError("An algorithm version is required.")
         if not 0 <= self.minimum_change_score <= 1:
             raise ValueError("Minimum change score must be between zero and one.")
         if not 0 <= self.maximum_side_change_score <= 1:
