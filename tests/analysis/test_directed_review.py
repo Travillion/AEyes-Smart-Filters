@@ -78,10 +78,21 @@ def _write_run(tmp_path, name, classifications):
         "scene": manifest["scene"],
         "sampling": {"sampling_rate": "4fps"},
         "frames": [
-            {key: frame[key] for key in (
-                "frame_id", "frame_key", "requested_timestamp", "actual_timestamp", "pts",
-                "time_base_numerator", "time_base_denominator", "image_path", "width", "height"
-            )}
+            {
+                key: frame[key]
+                for key in (
+                    "frame_id",
+                    "frame_key",
+                    "requested_timestamp",
+                    "actual_timestamp",
+                    "pts",
+                    "time_base_numerator",
+                    "time_base_denominator",
+                    "image_path",
+                    "width",
+                    "height",
+                )
+            }
             for frame in frames
         ],
     }
@@ -110,7 +121,9 @@ def _request(server, path, *, token, method="GET", body=None):
 
 
 def test_directed_review_loads_flagged_and_cleared_frames_without_event_grouping(tmp_path):
-    run, raw_frames = _write_run(tmp_path, "experiment", ["flagged", "cleared", "flagged", "cleared"])
+    run, raw_frames = _write_run(
+        tmp_path, "experiment", ["flagged", "cleared", "flagged", "cleared"]
+    )
     session = load_directed_review_session(run)
 
     assert len(session.frames) == 4
@@ -136,18 +149,14 @@ def test_directed_review_loads_flagged_and_cleared_frames_without_event_grouping
 
 
 def test_human_classification_overrides_model_and_reference_reuses_canonical_frame_keys(tmp_path):
-    first_run, first_frames = _write_run(
-        tmp_path, "first", ["flagged", "cleared", "flagged"]
-    )
+    first_run, first_frames = _write_run(tmp_path, "first", ["flagged", "cleared", "flagged"])
     first = load_directed_review_session(first_run)
     save_human_classification(first, first_frames[0]["frame_key"], "cleared")
     save_human_classification(first, first_frames[1]["frame_key"], "flagged")
     save_human_classification(first, first_frames[2]["frame_key"], "flagged")
     reference = export_human_reference(first)
 
-    second_run, second_frames = _write_run(
-        tmp_path, "second", ["cleared", "flagged", "cleared"]
-    )
+    second_run, second_frames = _write_run(tmp_path, "second", ["cleared", "flagged", "cleared"])
     second = load_directed_review_session(second_run)
     reference_path = tmp_path / "human-reference.json"
     reference_path.write_text(json.dumps(reference), encoding="utf-8")
@@ -186,15 +195,21 @@ def test_directed_review_server_requires_token_and_returns_all_frames(tmp_path):
         assert payload["counts"]["total"] == 2
         assert payload["counts"]["flagged"] == 1
         assert payload["counts"]["cleared"] == 1
-        assert payload["groups"]["flagged"][0]["frames"][0]["frame_key"] == raw_frames[0]["frame_key"]
-        assert payload["groups"]["cleared"][0]["frames"][0]["frame_key"] == raw_frames[1]["frame_key"]
+        assert (
+            payload["groups"]["flagged"][0]["frames"][0]["frame_key"] == raw_frames[0]["frame_key"]
+        )
+        assert (
+            payload["groups"]["cleared"][0]["frames"][0]["frame_key"] == raw_frames[1]["frame_key"]
+        )
     finally:
         server.shutdown()
         server.server_close()
         thread.join()
 
 
-def test_group_review_preserves_individual_decisions_and_individual_reject_overrides_model(tmp_path):
+def test_group_review_preserves_individual_decisions_and_individual_reject_overrides_model(
+    tmp_path,
+):
     run, raw_frames = _write_run(
         tmp_path, "experiment", ["flagged", "flagged", "flagged", "cleared"]
     )
@@ -252,15 +267,10 @@ def test_group_review_preserves_individual_decisions_and_individual_reject_overr
         thread.join()
 
 
-
 def test_unassessed_frames_can_be_human_labeled_and_exported(tmp_path):
-    run, raw_frames = _write_run(
-        tmp_path, "unassessed", ["unassessed", "unassessed", "flagged"]
-    )
+    run, raw_frames = _write_run(tmp_path, "unassessed", ["unassessed", "unassessed", "flagged"])
     session = load_directed_review_session(run)
-    groups = review_groups(
-        session, {}, model_filter="unassessed", group_size=12
-    )
+    groups = review_groups(session, {}, model_filter="unassessed", group_size=12)
     assert len(groups) == 1
     assert groups[0]["frame_count"] == 2
 
@@ -279,9 +289,7 @@ def test_unassessed_frames_can_be_human_labeled_and_exported(tmp_path):
 
 
 def test_unassessed_review_api_requires_explicit_human_classification(tmp_path):
-    run, raw_frames = _write_run(
-        tmp_path, "unassessed-api", ["unassessed", "unassessed"]
-    )
+    run, raw_frames = _write_run(tmp_path, "unassessed-api", ["unassessed", "unassessed"])
     session = load_directed_review_session(run)
     server = create_directed_review_server(session, token="test-secret")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -322,6 +330,7 @@ def test_unassessed_review_api_requires_explicit_human_classification(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join()
+
 
 def test_directed_metrics_compare_every_model_frame_to_human_reference(tmp_path):
     from aeyes.analysis.directed_metrics import evaluate_directed_run
@@ -376,6 +385,11 @@ def test_directed_review_page_has_chronological_archive_views_and_no_export_cont
     assert "previousImage" in page
     assert "Confirm remaining" in page
     assert "Reject remaining" in page
+    assert "Chronological frame editor" in page
+    assert "editorial_overrides" in page
+    assert "CUT · click to KEEP" in page
+    assert "KEEP · click to CUT" in page
+    assert "opacity:.7" in page
     assert "Export ground truth" not in page
     assert "event grouping" not in page.lower()
 
@@ -400,7 +414,8 @@ def test_errors_filter_contains_only_assessed_model_human_disagreements(tmp_path
         error_frames = payload["groups"]["errors"][0]["frames"]
         assert payload["counts"]["errors"] == 2
         assert [frame["frame_key"] for frame in error_frames] == [
-            raw_frames[0]["frame_key"], raw_frames[1]["frame_key"]
+            raw_frames[0]["frame_key"],
+            raw_frames[1]["frame_key"],
         ]
         assert all(frame["review_status"] == "disagreement" for frame in error_frames)
     finally:
@@ -414,22 +429,27 @@ def test_legacy_run_decisions_migrate_to_archive_store(tmp_path):
     experiment = run.parent.parent
     legacy_path = run / "review" / "decisions.json"
     legacy_path.parent.mkdir(parents=True)
-    legacy_path.write_text(json.dumps({
-        "schema_version": "1.0.0",
-        "run_id": "run-legacy-migration",
-        "archive_id": "canonical-archive-001",
-        "movie_fingerprint": "movie-fingerprint",
-        "scene_id": "alien-wall-pictures",
-        "scene_start_seconds": "0",
-        "scene_end_seconds": "10",
-        "sampling_rate": "4fps",
-        "decisions": {
-            raw_frames[0]["frame_key"]: {
-                "classification": "cleared",
-                "updated_at": "2026-12-14T00:00:00+00:00",
+    legacy_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0.0",
+                "run_id": "run-legacy-migration",
+                "archive_id": "canonical-archive-001",
+                "movie_fingerprint": "movie-fingerprint",
+                "scene_id": "alien-wall-pictures",
+                "scene_start_seconds": "0",
+                "scene_end_seconds": "10",
+                "sampling_rate": "4fps",
+                "decisions": {
+                    raw_frames[0]["frame_key"]: {
+                        "classification": "cleared",
+                        "updated_at": "2026-12-14T00:00:00+00:00",
+                    }
+                },
             }
-        },
-    }), encoding="utf-8")
+        ),
+        encoding="utf-8",
+    )
 
     session = load_directed_review_session_from_archive(experiment)
     decisions = load_human_decisions(session)
@@ -449,22 +469,27 @@ def test_legacy_run_decision_migration_rejects_conflicting_labels(tmp_path):
     for run, classification in ((first_run, "flagged"), (second_run, "cleared")):
         path = run / "review" / "decisions.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({
-            "schema_version": "1.0.0",
-            "run_id": manifest["run_id"],
-            "archive_id": "canonical-archive-001",
-            "movie_fingerprint": "movie-fingerprint",
-            "scene_id": "alien-wall-pictures",
-            "scene_start_seconds": "0",
-            "scene_end_seconds": "10",
-            "sampling_rate": "4fps",
-            "decisions": {
-                raw_frames[0]["frame_key"]: {
-                    "classification": classification,
-                    "updated_at": "2026-12-14T00:00:00+00:00",
+        path.write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0.0",
+                    "run_id": manifest["run_id"],
+                    "archive_id": "canonical-archive-001",
+                    "movie_fingerprint": "movie-fingerprint",
+                    "scene_id": "alien-wall-pictures",
+                    "scene_start_seconds": "0",
+                    "scene_end_seconds": "10",
+                    "sampling_rate": "4fps",
+                    "decisions": {
+                        raw_frames[0]["frame_key"]: {
+                            "classification": classification,
+                            "updated_at": "2026-12-14T00:00:00+00:00",
+                        }
+                    },
                 }
-            },
-        }), encoding="utf-8")
+            ),
+            encoding="utf-8",
+        )
 
     session = load_directed_review_session_from_archive(experiment)
     try:
@@ -531,9 +556,12 @@ def test_all_images_view_is_chronological_and_marks_model_batch_starts(tmp_path)
             frame["frame_key"] for frame in raw_frames
         ]
         assert [group["frame_count"] for group in groups] == [12, 1]
-        assert [
-            index for index, frame in enumerate(frames) if frame["window_start"]
-        ] == [0, 4, 8, 12]
+        assert [index for index, frame in enumerate(frames) if frame["window_start"]] == [
+            0,
+            4,
+            8,
+            12,
+        ]
     finally:
         server.shutdown()
         server.server_close()
@@ -545,9 +573,7 @@ def test_live_performance_summary_counts_human_reference_outcomes(tmp_path):
         tmp_path, "live-metrics", ["flagged", "flagged", "cleared", "cleared"]
     )
     session = load_directed_review_session(run)
-    for frame, human in zip(
-        raw_frames, ["flagged", "cleared", "cleared", "flagged"], strict=True
-    ):
+    for frame, human in zip(raw_frames, ["flagged", "cleared", "cleared", "flagged"], strict=True):
         save_human_classification(session, frame["frame_key"], human)
 
     server = create_directed_review_server(session, token="test-secret")
@@ -564,7 +590,10 @@ def test_live_performance_summary_counts_human_reference_outcomes(tmp_path):
         assert payload["counts"]["human_reviewed"] == 4
         assert payload["counts"]["errors"] == 2
         assert payload["groups"]["errors"][0]["frame_count"] == 2
-        assert [frame["review_status"] for frame in payload["groups"]["errors"][0]["frames"]] == ["disagreement", "disagreement"]
+        assert [frame["review_status"] for frame in payload["groups"]["errors"][0]["frames"]] == [
+            "disagreement",
+            "disagreement",
+        ]
         assert payload["counts"]["review_coverage"] == 1.0
         assert payload["metrics"]["accuracy"] == 0.5
         assert payload["metrics"]["precision"] == 0.5
@@ -584,7 +613,9 @@ def test_live_performance_summary_counts_human_reference_outcomes(tmp_path):
 
 
 def test_archive_level_decisions_are_shared_when_switching_model_runs(tmp_path):
-    first_run, raw_frames = _write_run(tmp_path, "shared-archive", ["flagged", "cleared", "flagged"])
+    first_run, raw_frames = _write_run(
+        tmp_path, "shared-archive", ["flagged", "cleared", "flagged"]
+    )
     experiment = first_run.parent.parent
     second_run = experiment / "runs" / "run-two"
     second_run.mkdir(parents=True)
@@ -622,3 +653,74 @@ def test_archive_loader_rejects_a_run_with_different_canonical_frame_identity(tm
         assert "identity" in str(exc).lower() or "different" in str(exc).lower()
     else:
         raise AssertionError("Expected mismatched canonical frame identity to be rejected.")
+
+
+def test_block_builder_api_saves_editorial_overrides_without_changing_content_decisions(
+    tmp_path,
+):
+    run, raw_frames = _write_run(tmp_path, "editorial-overrides", ["flagged", "cleared", "flagged"])
+    session = load_directed_review_session(run)
+    server = create_directed_review_server(session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    overrides = {
+        raw_frames[0]["frame_key"]: "keep",
+        raw_frames[1]["frame_key"]: "cut",
+    }
+    try:
+        status, body = _request(
+            server,
+            "/api/blocks",
+            token="test-secret",
+            method="POST",
+            body={"editorial_overrides": overrides, "save": True},
+        )
+        assert status == 200
+        payload = json.loads(body)
+        draft = payload["draft"]
+        assert draft["editorial_overrides"] == overrides
+        assert draft["cut_frame_keys"] == [
+            raw_frames[1]["frame_key"],
+            raw_frames[2]["frame_key"],
+        ]
+        assert draft["keep_frame_keys"] == [raw_frames[0]["frame_key"]]
+        assert len(draft["blocks"]) == 1
+        assert payload["path"].endswith("revision-001.json")
+        assert [frame.model_classification for frame in session.frames] == [
+            "flagged",
+            "cleared",
+            "flagged",
+        ]
+        archive_root = session.archive_directory or session.run_directory
+        saved = archive_root / "review" / "block-configurations" / "revision-001.json"
+        persisted = json.loads(saved.read_text(encoding="utf-8"))
+        assert persisted["editorial_overrides"] == overrides
+        assert persisted["cut_frame_keys"] == draft["cut_frame_keys"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_block_builder_api_rejects_unassessed_frames_until_directed_review_is_complete(
+    tmp_path,
+):
+    run, _ = _write_run(tmp_path, "editorial-unassessed", ["flagged", "unassessed"])
+    session = load_directed_review_session(run)
+    server = create_directed_review_server(session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _request(
+            server,
+            "/api/blocks",
+            token="test-secret",
+            method="POST",
+            body={"editorial_overrides": {}, "save": True},
+        )
+        assert status == 400
+        assert "remain unassessed" in json.loads(body)["error"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()

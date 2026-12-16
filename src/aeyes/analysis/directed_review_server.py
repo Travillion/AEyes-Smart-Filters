@@ -13,6 +13,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
+from aeyes.analysis.directed_blocks import (
+    block_draft_payload,
+    build_block_draft,
+    save_block_draft,
+)
 from aeyes.analysis.directed_review import (
     DEFAULT_REVIEW_GROUP_SIZE,
     DirectedReviewError,
@@ -62,6 +67,21 @@ button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:
 .pill.flagged{background:#563235}.pill.cleared{background:#284638}.pill.human{background:#344d6b}.pill.window{background:#594727}
 .actions{display:flex;gap:6px}.actions button{flex:1;padding:6px 5px;font-size:12px}
 .reason{color:var(--muted);font-size:12px;margin:7px 0 0;max-height:3.6em;overflow:auto}
+.block-timeline{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0}.timeline-track{height:34px;position:relative;background:#303844;border-radius:6px;margin:14px 0}.timeline-segment{position:absolute;top:0;height:100%;min-width:4px;cursor:pointer;border:1px solid rgba(255,255,255,.22);border-radius:4px}.timeline-segment.sequence{background:#286d49}.timeline-segment.gap{background:#657080}.timeline-segment.unresolved{background:#9a6331}.timeline-segment.excluded{background:#9b5558}.block-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}.block-card{background:#11161d;border:1px solid var(--line);border-radius:9px;padding:10px;scroll-margin-top:90px}.block-cardhead{display:flex;justify-content:space-between;gap:8px}.thumbstrip{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px}.thumb{flex:0 0 112px;width:112px;cursor:zoom-in;background:#080a0d;border:1px solid var(--line);border-radius:5px;padding:3px;color:var(--muted);text-align:left}.thumb img{display:block;width:100%;height:62px;object-fit:contain}.thumb span,.block-meta{display:block;color:var(--muted);font-size:11px;margin-top:4px}.block-gap{display:block;background:#11161d;border:1px solid var(--line);border-radius:8px;padding:10px;margin:10px 0}.block-section-title{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.block-unresolved{border-left:4px solid #b8793c}.block-excluded{border-left:4px solid #b85c61}.sequence-frames{display:flex;gap:8px;overflow-x:auto;padding:4px 0 8px}.sequence-frame{flex:0 0 124px;min-width:124px}.sequence-frame .thumb{width:100%}.sequence-frame label{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);padding:4px 2px}.sequence-frame input{accent-color:#b85c61}@media(max-width:700px){.block-grid{grid-template-columns:1fr}}
+.editorial-frame-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:9px}
+.editorial-frame{min-width:0;background:#11161d;border:1px solid var(--line);border-radius:8px;padding:7px}
+.editorial-frame.cut{opacity:.7;border-color:#8b5559}.editorial-frame.keep{opacity:1;border-color:#397b5b}
+.editorial-image{display:block;width:100%;padding:0;background:#080a0d;border:0;cursor:zoom-in}
+.editorial-image img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;border-radius:4px}
+.editorial-time{font-weight:650;font-variant-numeric:tabular-nums;margin-top:6px}
+.editorial-meta{font-size:10px;color:var(--muted);margin:3px 0 6px;overflow-wrap:anywhere}
+.editorial-toggle{width:100%;padding:6px;font-size:11px;font-weight:700}
+.editorial-toggle.cut{background:#542f33;border-color:#a85c62}.editorial-toggle.keep{background:#244d39;border-color:#397b5b}
+.editorial-override{font-size:10px;color:#d2a85d;margin-top:4px;text-align:center}
+.timeline-segment.cut{background:#a85c62}.timeline-segment.keep{background:#397b5b}
+.cut-swatch,.keep-swatch{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:middle}
+.cut-swatch{background:#a85c62;opacity:.7}.keep-swatch{background:#397b5b}
+@media(max-width:700px){.editorial-frame-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .empty{padding:40px;text-align:center;color:var(--muted);background:var(--panel);border-radius:10px}
 dialog#imageDialog{width:min(96vw,1500px);max-width:1500px;max-height:94vh;padding:14px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px}
 dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:block;max-width:100%;max-height:76vh;margin:auto;object-fit:contain}
@@ -75,6 +95,7 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 <button class="tab" data-filter="flagged">All flagged</button>
 <button class="tab" data-filter="cleared">All cleared</button>
 <button class="tab" data-filter="errors">Errors</button>
+<button class="tab" data-filter="blocks">Block Builder</button>
 </div>
 <button id="manifestButton">Load model manifest…</button><input id="manifestFile" type="file" accept=".json,application/json" hidden>
 <span class="summary" id="summary">Loading classifications…</span><div class="review-legend"><span><i class="legend-mark agreement"></i>Model and human agree</span><span><i class="legend-mark disagreement"></i>Model and human disagree</span><span><i class="legend-mark neutral"></i>Not yet comparable</span><span><i class="legend-mark window"></i>Model window start</span></div></div>
@@ -84,7 +105,7 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 <button id="previousImage">← Previous</button><span id="largeCaption"></span><button id="nextImage">Next →</button><button id="closeImage">Close</button>
 </div></dialog>
 <script>
-const TOKEN=__TOKEN__;let data=null,filter='all',imageIndex=0;
+const TOKEN=__TOKEN__;let data=null,filter='all',imageIndex=0,editorialOverrides={};
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function time(s){let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(n/3600),m=Math.floor(n%3600/60),v=(n%60).toFixed(3);return [h,m,v].map((x,i)=>String(x).padStart(i===2?6:2,'0')).join(':')}
@@ -102,6 +123,7 @@ function renderMetrics(){
 }
 function render(){
  if(!data)return;renderMetrics();
+ if(filter==='blocks'){ $('groups').innerHTML='<div class="empty">Building block preview…</div>';loadBlockBuilder();return; }
  const c=data.counts;$('summary').textContent=c.flagged+' flagged · '+c.cleared+' cleared · '+c.unassessed+' model-unassessed · '+c.human_reviewed+'/'+c.total+' human reviewed · '+c.errors+' disagreements';
  const host=$('groups');host.replaceChildren();const groups=data.groups[filter]||[];
  if(!groups.length){host.innerHTML='<div class="empty">No frames in this view.</div>';return}
@@ -136,16 +158,102 @@ function render(){
  }
 }
 async function refresh(){const y=window.scrollY;data=await api('/api/session');$('run').textContent=data.movie_path+' · '+data.scene_title+' · '+time(data.scene_start)+'–'+time(data.scene_end)+' · '+data.model_id+' · '+data.sampling_rate+' · batch '+data.batch_size;render();window.scrollTo(0,y)}
-async function frameDecision(key,action){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});await refresh()}catch(e){alert('Could not save human decision: '+e.message)}}
-async function clearDecision(key){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'DELETE'});await refresh()}catch(e){alert('Could not clear human decision: '+e.message)}}
-async function groupDecision(groupId,action){if(!window.confirm('Apply this decision to all remaining frames in this group? Existing human decisions will be preserved.'))return;try{await api('/api/group-decisions',{method:'POST',body:JSON.stringify({group_id:groupId,action,filter})});await refresh()}catch(e){alert('Could not save group decision: '+e.message)}}
+function blockThumbs(keys,frameMap){
+ let html='<div class="thumbstrip">';
+ for(const key of keys){
+  const frame=frameMap.get(key);
+  if(!frame)continue;
+  html+='<button class="thumb" data-frame-key="'+esc(key)+'"><img loading="lazy" src="/api/image/'+encodeURIComponent(key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"><span>'+time(frame.requested_timestamp)+'</span></button>';
+ }
+ return html+'</div>';
+}
+function blockTimeline(d){
+ const runs=[];
+ for(const frame of d.frames){
+  const last=runs[runs.length-1];
+  if(!last||last.status!==frame.editorial_status)runs.push({status:frame.editorial_status,frames:[frame]});
+  else last.frames.push(frame);
+ }
+ const sceneStart=Number(data.scene_start),span=Math.max(.001,Number(data.scene_end)-sceneStart);
+ let html='<section class="block-timeline"><h2>Scene timeline</h2><div class="block-meta">'+time(data.scene_start)+' – '+time(data.scene_end)+' · '+runs.length+' contiguous runs</div><div class="timeline-track">';
+ for(const run of runs){
+  const first=run.frames[0],last=run.frames[run.frames.length-1];
+  const end=Number(last.end_timestamp);
+  const left=Math.max(0,(Number(first.requested_timestamp)-sceneStart)/span*100);
+  const width=Math.max(.25,(end-Number(first.requested_timestamp))/span*100);
+  html+='<span class="timeline-segment '+run.status+'" style="left:'+left+'%;width:'+width+'%" title="'+run.status.toUpperCase()+' · '+time(first.requested_timestamp)+' – '+time(end)+'"></span>';
+ }
+ return html+'</div><div class="timeline-legend"><span class="cut-swatch"></span> Cut (70% opacity)　 <span class="keep-swatch"></span> Keep (full opacity)</div></section>';
+}
+async function loadBlockBuilder(){
+ try{
+  const result=await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:false})});
+  const d=result.draft,host=$('groups'),frames=allArchiveFrames();
+  editorialOverrides=d.editorial_overrides||{};
+  const frameByKey=new Map(frames.map(frame=>[frame.frame_key,frame]));
+  let frameHtml='';
+  for(const item of d.frames){
+   const frame=frameByKey.get(item.frame_key);if(!frame)continue;
+   const status=item.editorial_status;
+   frameHtml+='<article class="editorial-frame '+status+'">'+
+    '<button class="editorial-image" data-open-frame="'+esc(item.frame_key)+'" title="Open full-size image"><img loading="lazy" src="/api/image/'+encodeURIComponent(item.frame_key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"></button>'+
+    '<div class="editorial-time">'+time(item.requested_timestamp)+'</div>'+
+    '<div class="editorial-meta">Content: '+esc(item.content_classification)+' · '+(item.decision_source==='human'?'Human review':'Model')+'</div>'+
+    '<button class="editorial-toggle '+status+'" data-toggle-frame="'+esc(item.frame_key)+'">'+(status==='cut'?'CUT · click to KEEP':'KEEP · click to CUT')+'</button>'+
+    (item.editorial_override?'<div class="editorial-override">Editorial override</div>':'')+'</article>';
+  }
+  let blockHtml='';
+  d.blocks.forEach((block,index)=>{
+   const duration=Math.max(0,Number(block.end_timestamp)-Number(block.start_timestamp));
+   blockHtml+='<article class="block-card"><div class="block-cardhead"><h3>Pass 2 window '+(index+1)+'</h3><span class="pill flagged">'+block.frame_keys.length+' frames</span></div>'+
+    '<div class="block-meta">'+time(block.start_timestamp)+' – '+time(block.end_timestamp)+' · '+duration.toFixed(3)+' sec</div>'+
+    '<div class="block-meta">'+block.model_only_count+' model-only · '+block.human_overridden_count+' human-reviewed · '+block.editorial_override_count+' editorial overrides</div>'+
+    '<div class="block-meta">Window membership is represented by the chronological cut frames above.</div></article>';
+  });
+  const cutCount=d.cut_frame_keys.length,keepCount=d.keep_frame_keys.length,overrideCount=Object.keys(d.editorial_overrides).length;
+  host.innerHTML='<section class="metrics"><h2>Block Builder · Editorial decisions</h2><div class="metric-grid">'+
+   '<div class="metric"><strong>'+cutCount+'</strong><span>Frames cut</span></div><div class="metric"><strong>'+keepCount+'</strong><span>Frames retained</span></div>'+
+   '<div class="metric"><strong>'+d.blocks.length+'</strong><span>Pass 2 windows</span></div><div class="metric"><strong>'+overrideCount+'</strong><span>Editorial overrides</span></div></div>'+
+   '<div class="metric-sub">Starting point: flagged content is cut; cleared content is kept. Click a frame’s CUT/KEEP control to make an editorial decision. These choices never change model or human content decisions. Cut frames are dimmed to 70%; kept frames remain at full opacity.</div></section>'+
+   blockTimeline(d)+
+   '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">All '+d.frames.length+' assessed frames · click the image to inspect</span></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
+   '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><button id="saveBlockDraft" class="confirm">Save block revision</button></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>';
+  host.querySelectorAll('[data-open-frame]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.openFrame));
+  host.querySelectorAll('[data-toggle-frame]').forEach(button=>button.onclick=()=>{
+   const item=d.frames.find(frame=>frame.frame_key===button.dataset.toggleFrame);
+   const nextStatus=item.editorial_status==='cut'?'keep':'cut';
+   const defaultStatus=item.content_classification==='flagged'?'cut':'keep';
+   if(nextStatus===defaultStatus)delete editorialOverrides[item.frame_key];
+   else editorialOverrides[item.frame_key]=nextStatus;
+   loadBlockBuilder();
+  });
+  const save=$('saveBlockDraft');
+  if(save)save.onclick=async()=>{
+   try{
+    const saved=await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:true})});
+    alert('Saved '+saved.path);
+   }catch(error){alert('Could not save block revision: '+error.message)}
+  };
+ }catch(error){
+  const message=error.message.includes('remain unassessed')
+   ?'Complete all content decisions in Directed Scene Review before building cut windows. '+error.message
+   :error.message;
+  $('groups').innerHTML='<div class="empty">'+esc(message)+'</div>';
+ }
+}
+async function frameDecision(key,action){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});editorialOverrides={};await refresh()}catch(e){alert('Could not save human decision: '+e.message)}}
+async function clearDecision(key){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'DELETE'});editorialOverrides={};await refresh()}catch(e){alert('Could not clear human decision: '+e.message)}}
+async function groupDecision(groupId,action){if(!window.confirm('Apply this decision to all remaining frames in this group? Existing human decisions will be preserved.'))return;try{await api('/api/group-decisions',{method:'POST',body:JSON.stringify({group_id:groupId,action,filter})});editorialOverrides={};await refresh()}catch(e){alert('Could not save group decision: '+e.message)}}
 document.querySelectorAll('.tab').forEach(x=>x.onclick=()=>setFilter(x.dataset.filter));
 $('manifestButton').onclick=()=>$('manifestFile').click();
-$('manifestFile').onchange=async()=>{const file=$('manifestFile').files[0];if(!file)return;try{const manifest=JSON.parse(await file.text());await api('/api/manifest',{method:'POST',body:JSON.stringify({manifest})});await refresh();}catch(e){alert('Could not load model manifest: '+e.message)}finally{$('manifestFile').value=''}};
+$('manifestFile').onchange=async()=>{const file=$('manifestFile').files[0];if(!file)return;try{const manifest=JSON.parse(await file.text());editorialOverrides={};await api('/api/manifest',{method:'POST',body:JSON.stringify({manifest})});await refresh();}catch(e){alert('Could not load model manifest: '+e.message)}finally{$('manifestFile').value=''}};
 function activeFrames(){return (data?.groups?.[filter]||[]).flatMap(group=>group.frames)}
-function showImageAt(index){const frames=activeFrames();if(!frames.length)return;imageIndex=(index+frames.length)%frames.length;const frame=frames[imageIndex];$('largeImage').src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);$('largeCaption').textContent=frame.frame_id+' · requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp)+' · '+(imageIndex+1)+' of '+frames.length;$('previousImage').disabled=frames.length<2;$('nextImage').disabled=frames.length<2}
-function openImage(key){const frames=activeFrames(),index=frames.findIndex(x=>x.frame_key===key);if(index<0)return;showImageAt(index);$('imageDialog').showModal()}
-$('previousImage').onclick=()=>showImageAt(imageIndex-1);$('nextImage').onclick=()=>showImageAt(imageIndex+1);$('closeImage').onclick=()=>$('imageDialog').close();
+let imageFrames=null;
+function showImageAt(index,frames=activeFrames()){if(!frames.length)return;imageFrames=frames;imageIndex=(index+frames.length)%frames.length;const frame=frames[imageIndex];$('largeImage').src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);$('largeCaption').textContent=frame.frame_id+' · requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp)+' · '+(imageIndex+1)+' of '+frames.length;$('previousImage').disabled=frames.length<2;$('nextImage').disabled=frames.length<2}
+function openImage(key,frames=activeFrames()){const index=frames.findIndex(x=>x.frame_key===key);if(index<0)return;showImageAt(index,frames);$('imageDialog').showModal()}
+function allArchiveFrames(){return (data?.groups?.all||[]).flatMap(group=>group.frames)}
+function openBlockImage(key){openImage(key,allArchiveFrames())}
+$('previousImage').onclick=()=>showImageAt(imageIndex-1,imageFrames||activeFrames());$('nextImage').onclick=()=>showImageAt(imageIndex+1,imageFrames||activeFrames());$('closeImage').onclick=()=>$('imageDialog').close();
 $('imageDialog').addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){e.preventDefault();showImageAt(imageIndex-1)}if(e.key==='ArrowRight'){e.preventDefault();showImageAt(imageIndex+1)}});
 refresh().catch(e=>{$('groups').innerHTML='<div class="empty">Unable to load review session: '+esc(e.message)+'</div>'});
 </script></body></html>"""
@@ -156,15 +264,17 @@ def _session_groups(session, decisions):
     frames = session.frames
     all_groups = []
     for offset in range(0, len(frames), DEFAULT_REVIEW_GROUP_SIZE):
-        members = frames[offset:offset + DEFAULT_REVIEW_GROUP_SIZE]
-        all_groups.append({
-            "id": f"all:{offset // DEFAULT_REVIEW_GROUP_SIZE}",
-            "model_classification": "mixed",
-            "frame_keys": [frame.frame_key for frame in members],
-            "frame_count": len(members),
-            "reviewed_count": sum(frame.frame_key in decisions for frame in members),
-            "frames": members,
-        })
+        members = frames[offset : offset + DEFAULT_REVIEW_GROUP_SIZE]
+        all_groups.append(
+            {
+                "id": f"all:{offset // DEFAULT_REVIEW_GROUP_SIZE}",
+                "model_classification": "mixed",
+                "frame_keys": [frame.frame_key for frame in members],
+                "frame_count": len(members),
+                "reviewed_count": sum(frame.frame_key in decisions for frame in members),
+                "frames": members,
+            }
+        )
     result = {"all": all_groups}
     for classification in ("flagged", "cleared"):
         records = review_groups(session, decisions, model_filter=classification)
@@ -183,20 +293,23 @@ def _session_groups(session, decisions):
         record["index"] = len(result["unassessed"])
         result["unassessed"].append(record)
     error_frames = [
-        frame for frame in frames
+        frame
+        for frame in frames
         if frame.model_classification in {"flagged", "cleared"}
         and frame.frame_key in decisions
         and decisions[frame.frame_key].classification != frame.model_classification
     ]
     result["errors"] = []
     if error_frames:
-        result["errors"].append({
-            "id": "errors:0",
-            "index": 0,
-            "frame_count": len(error_frames),
-            "reviewed_count": len(error_frames),
-            "frames": error_frames,
-        })
+        result["errors"].append(
+            {
+                "id": "errors:0",
+                "index": 0,
+                "frame_count": len(error_frames),
+                "reviewed_count": len(error_frames),
+                "frames": error_frames,
+            }
+        )
     return result
 
 
@@ -207,7 +320,9 @@ def _frame_payload(frame, decisions, window_start):
         "requested_timestamp": str(frame.requested_timestamp),
         "actual_timestamp": str(frame.actual_timestamp),
         "model_classification": frame.model_classification,
-        "human_classification": decisions[frame.frame_key].classification if frame.frame_key in decisions else None,
+        "human_classification": decisions[frame.frame_key].classification
+        if frame.frame_key in decisions
+        else None,
         "review_status": (
             "unassessed"
             if frame.model_classification == "unassessed"
@@ -225,9 +340,7 @@ def _frame_payload(frame, decisions, window_start):
 
 def _performance(session, decisions):
     counts = {"true_hits": 0, "true_rejections": 0, "false_positives": 0, "false_rejections": 0}
-    model_unassessed = sum(
-        frame.model_classification == "unassessed" for frame in session.frames
-    )
+    model_unassessed = sum(frame.model_classification == "unassessed" for frame in session.frames)
     reviewed_model_unassessed = 0
     evaluated = 0
     for frame in session.frames:
@@ -246,7 +359,13 @@ def _performance(session, decisions):
             counts["false_positives"] += 1
         elif frame.model_classification == "cleared" and human.classification == "flagged":
             counts["false_rejections"] += 1
-    tp, tn, fp, fn = counts["true_hits"], counts["true_rejections"], counts["false_positives"], counts["false_rejections"]
+    tp, tn, fp, fn = (
+        counts["true_hits"],
+        counts["true_rejections"],
+        counts["false_positives"],
+        counts["false_rejections"],
+    )
+
     def ratio(numerator, denominator):
         return numerator / denominator if denominator else None
 
@@ -290,12 +409,19 @@ def create_directed_review_server(session, *, token=None):
             self.send_header("Cache-Control", cache_control)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+            )
             self.end_headers()
             self.wfile.write(body)
 
         def send_json(self, status, payload):
-            self.send_bytes(status, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+            self.send_bytes(
+                status,
+                json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                "application/json; charset=utf-8",
+            )
 
         def authorized(self, *, query=False):
             supplied = self.headers.get("X-AEyes-Token", "")
@@ -330,39 +456,80 @@ def create_directed_review_server(session, *, token=None):
                             for record in records:
                                 payload_frames = []
                                 for frame in record["frames"]:
-                                    window_start = (
-                                        active.model_id != "No model loaded"
-                                        and (previous_batch is None or frame.batch_index != previous_batch)
+                                    window_start = active.model_id != "No model loaded" and (
+                                        previous_batch is None
+                                        or frame.batch_index != previous_batch
                                     )
-                                    payload_frames.append(_frame_payload(frame, decisions, window_start))
+                                    payload_frames.append(
+                                        _frame_payload(frame, decisions, window_start)
+                                    )
                                     previous_batch = frame.batch_index
-                                enriched.append({
-                                    "id": record["id"],
-                                    "index": record.get("index", len(enriched)),
-                                    "frame_count": record["frame_count"],
-                                    "reviewed_count": record["reviewed_count"],
-                                    "frames": payload_frames,
-                                })
+                                enriched.append(
+                                    {
+                                        "id": record["id"],
+                                        "index": record.get("index", len(enriched)),
+                                        "frame_count": record["frame_count"],
+                                        "reviewed_count": record["reviewed_count"],
+                                        "frames": payload_frames,
+                                    }
+                                )
                             output_groups[name] = enriched
                         performance = _performance(active, decisions)
                         counts = {
                             "total": len(active.frames),
-                            "flagged": sum(f.model_classification == "flagged" for f in active.frames),
-                            "cleared": sum(f.model_classification == "cleared" for f in active.frames),
-                            "unassessed": sum(f.model_classification == "unassessed" for f in active.frames),
+                            "flagged": sum(
+                                f.model_classification == "flagged" for f in active.frames
+                            ),
+                            "cleared": sum(
+                                f.model_classification == "cleared" for f in active.frames
+                            ),
+                            "unassessed": sum(
+                                f.model_classification == "unassessed" for f in active.frames
+                            ),
                             "human_reviewed": len(decisions),
                             "errors": sum(group["frame_count"] for group in grouped["errors"]),
                         }
-                        self.send_json(200, {
-                            "run_id": active.run_id, "movie_path": active.movie_path,
-                            "scene_id": active.scene_id, "scene_title": active.scene_title,
-                            "scene_start": str(active.scene_start), "scene_end": str(active.scene_end),
-                            "model_id": active.model_id, "sampling_rate": active.sampling_rate,
-                            "batch_size": active.batch_size, "groups": output_groups,
-                            "counts": {**counts, **{k: performance[k] for k in ("true_hits", "true_rejections", "false_positives", "false_rejections", "evaluated", "model_unassessed", "review_coverage")}},
-                            "metrics": performance["metrics"],
-                        })
+                        self.send_json(
+                            200,
+                            {
+                                "run_id": active.run_id,
+                                "movie_path": active.movie_path,
+                                "scene_id": active.scene_id,
+                                "scene_title": active.scene_title,
+                                "scene_start": str(active.scene_start),
+                                "scene_end": str(active.scene_end),
+                                "model_id": active.model_id,
+                                "sampling_rate": active.sampling_rate,
+                                "batch_size": active.batch_size,
+                                "groups": output_groups,
+                                "counts": {
+                                    **counts,
+                                    **{
+                                        k: performance[k]
+                                        for k in (
+                                            "true_hits",
+                                            "true_rejections",
+                                            "false_positives",
+                                            "false_rejections",
+                                            "evaluated",
+                                            "model_unassessed",
+                                            "review_coverage",
+                                        )
+                                    },
+                                },
+                                "metrics": performance["metrics"],
+                            },
+                        )
                 except DirectedReviewError as exc:
+                    self.send_json(409, {"error": str(exc)})
+                return
+            if parsed.path == "/api/blocks":
+                try:
+                    with lock:
+                        active = state["session"]
+                        draft = build_block_draft(active, load_human_decisions(active))
+                        self.send_json(200, {"draft": block_draft_payload(draft)})
+                except (DirectedReviewError, ValueError) as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
             if parsed.path == "/api/reference":
@@ -388,7 +555,12 @@ def create_directed_review_server(session, *, token=None):
                         self.send_json(415, {"error": "Unsupported frame image type."})
                         return
                     try:
-                        self.send_bytes(200, frame.image_path.read_bytes(), kind, cache_control="private, max-age=3600")
+                        self.send_bytes(
+                            200,
+                            frame.image_path.read_bytes(),
+                            kind,
+                            cache_control="private, max-age=3600",
+                        )
                     except OSError:
                         self.send_json(404, {"error": "Frame image is unavailable."})
                 return
@@ -420,17 +592,59 @@ def create_directed_review_server(session, *, token=None):
                         runs.mkdir(parents=True, exist_ok=True)
                         temp_dir = Path(tempfile.mkdtemp(prefix=".review-manifest-", dir=runs))
                         try:
-                            (temp_dir / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-                            state["session"] = load_directed_review_session_from_archive(archive_root, temp_dir / "run-manifest.json")
+                            (temp_dir / "run-manifest.json").write_text(
+                                json.dumps(manifest), encoding="utf-8"
+                            )
+                            state["session"] = load_directed_review_session_from_archive(
+                                archive_root, temp_dir / "run-manifest.json"
+                            )
                         finally:
                             shutil.rmtree(temp_dir, ignore_errors=True)
                     self.send_json(200, {"loaded": True, "run_id": state["session"].run_id})
                     return
+                if path == "/api/blocks":
+                    overrides = body.get("editorial_overrides", {})
+                    if not isinstance(overrides, dict) or not all(
+                        isinstance(key, str) and isinstance(value, str)
+                        for key, value in overrides.items()
+                    ):
+                        raise ValueError(
+                            "editorial_overrides must map frame keys to cut/keep statuses."
+                        )
+                    with lock:
+                        active = state["session"]
+                        draft = build_block_draft(
+                            active,
+                            load_human_decisions(active),
+                            overrides,
+                        )
+                        path = save_block_draft(active, draft) if body.get("save") is True else None
+                    self.send_json(
+                        200,
+                        {
+                            "draft": block_draft_payload(draft),
+                            "path": str(
+                                path.relative_to(active.archive_directory or active.run_directory)
+                            )
+                            if path
+                            else None,
+                        },
+                    )
+                    return
                 if path != "/api/group-decisions":
                     self.send_json(404, {"error": "Not found."})
                     return
-                group_id, action, filter_name = body.get("group_id"), body.get("action"), body.get("filter")
-                if not isinstance(group_id, str) or action not in {"confirm", "reject", "mark_flagged", "mark_cleared"}:
+                group_id, action, filter_name = (
+                    body.get("group_id"),
+                    body.get("action"),
+                    body.get("filter"),
+                )
+                if not isinstance(group_id, str) or action not in {
+                    "confirm",
+                    "reject",
+                    "mark_flagged",
+                    "mark_cleared",
+                }:
                     raise ValueError("A group_id and valid review action are required.")
                 if filter_name is None:
                     filter_name = group_id.split(":", 1)[0]
@@ -449,18 +663,36 @@ def create_directed_review_server(session, *, token=None):
                             continue
                         if filter_name == "all" or frame.model_classification == "unassessed":
                             if action not in {"mark_flagged", "mark_cleared"}:
-                                raise DirectedReviewError("Mixed or unassessed groups require Mark flagged or Mark cleared.")
+                                raise DirectedReviewError(
+                                    "Mixed or unassessed groups require Mark flagged or Mark cleared."
+                                )
                             classification = "flagged" if action == "mark_flagged" else "cleared"
                         else:
                             if action not in {"confirm", "reject"}:
-                                raise DirectedReviewError("Flagged/cleared groups require Confirm or Reject.")
+                                raise DirectedReviewError(
+                                    "Flagged/cleared groups require Confirm or Reject."
+                                )
                             classification = frame.model_classification
                             if action == "reject":
-                                classification = "cleared" if classification == "flagged" else "flagged"
+                                classification = (
+                                    "cleared" if classification == "flagged" else "flagged"
+                                )
                         classifications[frame.frame_key] = classification
-                    updated = save_human_classifications(active, classifications) if classifications else {}
-                self.send_json(200, {"updated": len(updated), "preserved_existing_human_decisions": True})
-            except (ValueError, TypeError, DirectedReviewError, OSError, json.JSONDecodeError) as exc:
+                    updated = (
+                        save_human_classifications(active, classifications)
+                        if classifications
+                        else {}
+                    )
+                self.send_json(
+                    200, {"updated": len(updated), "preserved_existing_human_decisions": True}
+                )
+            except (
+                ValueError,
+                TypeError,
+                DirectedReviewError,
+                OSError,
+                json.JSONDecodeError,
+            ) as exc:
                 self.send_json(400, {"error": str(exc)})
 
         def do_PUT(self):
@@ -482,7 +714,9 @@ def create_directed_review_server(session, *, token=None):
                         raise DirectedReviewError(f"Unknown frame key: {key!r}.")
                     if frame.model_classification == "unassessed":
                         if action not in {"mark_flagged", "mark_cleared"}:
-                            raise DirectedReviewError("Unassessed frames require Mark flagged or Mark cleared.")
+                            raise DirectedReviewError(
+                                "Unassessed frames require Mark flagged or Mark cleared."
+                            )
                         classification = "flagged" if action == "mark_flagged" else "cleared"
                     else:
                         if action not in {"confirm", "reject"}:
@@ -491,7 +725,13 @@ def create_directed_review_server(session, *, token=None):
                         if action == "reject":
                             classification = "cleared" if classification == "flagged" else "flagged"
                     decision = save_human_classification(active, key, classification)
-                self.send_json(200, {"human_classification": decision.classification, "updated_at": decision.updated_at})
+                self.send_json(
+                    200,
+                    {
+                        "human_classification": decision.classification,
+                        "updated_at": decision.updated_at,
+                    },
+                )
             except (ValueError, TypeError, DirectedReviewError, json.JSONDecodeError) as exc:
                 self.send_json(400, {"error": str(exc)})
 

@@ -11,7 +11,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Compare directed-scene model runs against one human-verified frame mapping."
     )
-    parser.add_argument("--reference", required=True, type=Path, help="Exported human-reference.json.")
+    parser.add_argument(
+        "--reference", required=True, type=Path, help="Exported human-reference.json."
+    )
     parser.add_argument(
         "--run",
         action="append",

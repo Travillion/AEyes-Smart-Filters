@@ -142,7 +142,7 @@ The performance summary compares the active model run with saved human labels. I
 ## Non-goals for this initial rollout
 
 - No event grouping or continuity grouping.
-- No boundary refinement or EDL output.
+- No arbitrary timestamp-level boundary editing or EDL output; the current editorial refinement is frame-level inclusion/exclusion.
 - No modification of Pass 1 review or artifact schemas.
 - No simultaneous multi-model comparison in the review interface.
 
@@ -207,3 +207,28 @@ python tools/run_directed_scene_assessment.py --archive-manifest "D:\\Temp Proje
 ```
 
 The manifest reports batch counts, total attempts, request failures, validation failures, first-attempt successes, automatic-retry successes, and resume-retry successes. Unresolved frames remain `unassessed`; they are never converted to cleared. They remain visible in the reviewer's All images view and can receive an explicit human classification.
+
+
+## Block Builder — implementation contract
+
+The Block Builder is a separate editorial layer over the active model run and archive-level human decisions. It never changes either source. Directed Scene Review makes **content decisions**; the Block Builder makes **editing decisions**.
+
+For each canonical frame, the starting editorial status is derived from the effective content classification: flagged starts as **cut**, and cleared starts as **keep**. The effective content classification is the saved human classification when one exists; otherwise it is the active run's model classification. Model-only classifications are valid inputs. Human review remains optional quality control.
+
+Every frame must have an assessed content classification before the Block Builder can be used. Any remaining unassessed frame blocks construction and must be resolved in Directed Scene Review. The Block Builder never invents a keep decision for unresolved content.
+
+The chronological frame editor is the single source of truth for editing. Every frame can be explicitly toggled between **CUT** and **KEEP**, including frames whose starting status came from the opposite content classification. A frame's editorial override is decisive for editing. Kept frames remain at full opacity; cut frames are displayed at 70% opacity by default. The image opens the shared full-size viewer, while a separate status control changes the editorial decision.
+
+Consecutive cut frames form one contiguous Pass 2 window. A kept frame splits cut windows; there is no separate gap-merging operation. Window start and end times are derived from the chronological frame schedule. Each frame ends at the next sampled timestamp; the final frame uses the median sampling interval, capped at the scene end. The editor displays the chronological timeline, cut/keep status, window durations, and provenance counts.
+
+Each frame record in a saved revision retains its effective content classification and whether that classification came from the model or human review, alongside its editorial status and whether the status was explicitly overridden. Editorial overrides can mark a model-cleared or human-cleared frame cut, or retain a flagged frame. These editing decisions never rewrite the model classification or the archive-level human decisions file.
+
+Drafts are archive-level, source-run-specific immutable revisions stored under:
+
+\`\`\`text
+review/block-configurations/revision-NNN.json
+\`\`\`
+
+Each revision records schema version 1.2.0, the archive ID, active source run ID, scene ID, a fingerprint of the model classifications and human decisions used to construct it, the complete chronological frame status list, explicit editorial overrides, cut and keep frame keys, and the resulting Pass 2 windows. A different active model run or changed content-decision fingerprint requires a newly generated draft; revisions are not silently reused across runs. Saving a draft never writes or fabricates a human review decision.
+
+The Pass 2 handoff remains a separate integration step. It must be based on the actual Pass 2 input contract and require explicit confirmation of the selected windows and their model-only versus human-reviewed provenance. Confirmation accepts the current editorial inputs; it does not claim that model-only frames were human-reviewed.

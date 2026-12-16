@@ -13,8 +13,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--media", required=True, type=Path, help="Local movie file.")
     parser.add_argument("--scene-spec", required=True, type=Path, help="JSON scene specification.")
-    parser.add_argument("--experiment", required=True, type=Path, help="New experiment root directory.")
-    parser.add_argument("--fps", type=int, default=4, help="Explicit frame sampling rate (default: 4).")
+    parser.add_argument(
+        "--experiment", required=True, type=Path, help="New experiment root directory."
+    )
+    parser.add_argument(
+        "--fps", type=int, default=4, help="Explicit frame sampling rate (default: 4)."
+    )
     parser.add_argument(
         "--decoder",
         choices=("d3d11va", "software"),

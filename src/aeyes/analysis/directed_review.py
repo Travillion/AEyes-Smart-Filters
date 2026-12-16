@@ -84,7 +84,9 @@ def _safe_image_path(experiment_root: Path, value: Any) -> Path:
     try:
         candidate.relative_to(experiment_root.resolve())
     except ValueError:
-        raise DirectedReviewError("Frame image_path escapes the experiment archive directory.") from None
+        raise DirectedReviewError(
+            "Frame image_path escapes the experiment archive directory."
+        ) from None
     if candidate.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}:
         raise DirectedReviewError("Frame images must be JPEG, PNG, or WebP files.")
     return candidate
@@ -97,9 +99,7 @@ def frame_key_for(
     time_base_denominator: int,
 ) -> str:
     """Return a stable identity shared by all assessments of the same decoded frame."""
-    identity = (
-        f"{requested_timestamp}|{pts}|{time_base_numerator}/{time_base_denominator}"
-    )
+    identity = f"{requested_timestamp}|{pts}|{time_base_numerator}/{time_base_denominator}"
     return hashlib.sha256(identity.encode("ascii")).hexdigest()
 
 
@@ -181,7 +181,9 @@ def load_directed_review_session(run_directory: str | Path) -> DirectedReviewSes
                 f"Frame {frame_id!r} decoded timestamp is outside its requested scene range."
             )
         if previous_timestamp is not None and requested <= previous_timestamp:
-            raise DirectedReviewError("Frame records must be in strictly increasing timestamp order.")
+            raise DirectedReviewError(
+                "Frame records must be in strictly increasing timestamp order."
+            )
         previous_timestamp = requested
         integer_fields = {
             field: raw.get(field)
@@ -195,7 +197,11 @@ def load_directed_review_session(run_directory: str | Path) -> DirectedReviewSes
             )
         }
         for field, value in integer_fields.items():
-            minimum = 1 if field in {"time_base_numerator", "time_base_denominator", "width", "height"} else 0
+            minimum = (
+                1
+                if field in {"time_base_numerator", "time_base_denominator", "width", "height"}
+                else 0
+            )
             if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
                 raise DirectedReviewError(f"Frame {frame_id!r} has invalid {field}.")
         expected_key = frame_key_for(
@@ -272,16 +278,25 @@ def load_directed_review_session_from_archive(
         archive = json.loads(archive_manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise DirectedReviewError(f"Unable to read canonical archive manifest: {exc}") from exc
-    if not isinstance(archive, Mapping) or archive.get("schema_version") != DIRECTED_RUN_SCHEMA_VERSION:
+    if (
+        not isinstance(archive, Mapping)
+        or archive.get("schema_version") != DIRECTED_RUN_SCHEMA_VERSION
+    ):
         raise DirectedReviewError("Unsupported or invalid canonical archive manifest.")
     raw_frames = archive.get("frames")
     movie = archive.get("movie")
     scene = archive.get("scene")
     sampling = archive.get("sampling")
-    if not isinstance(raw_frames, list) or not raw_frames or not all(isinstance(x, Mapping) for x in raw_frames):
+    if (
+        not isinstance(raw_frames, list)
+        or not raw_frames
+        or not all(isinstance(x, Mapping) for x in raw_frames)
+    ):
         raise DirectedReviewError("Canonical archive must contain frame records.")
     if not all(isinstance(x, Mapping) for x in (movie, scene, sampling)):
-        raise DirectedReviewError("Canonical archive is missing movie, scene, or sampling metadata.")
+        raise DirectedReviewError(
+            "Canonical archive is missing movie, scene, or sampling metadata."
+        )
     archive_id = archive.get("archive_id")
     if not isinstance(archive_id, str) or not archive_id.strip():
         raise DirectedReviewError("Canonical archive is missing archive_id.")
@@ -312,7 +327,9 @@ def load_directed_review_session_from_archive(
             selected = selected / "run-manifest.json"
         model_session = load_directed_review_session(selected.parent)
         if model_session.archive_id != archive.get("archive_id"):
-            raise DirectedReviewError("Selected model manifest belongs to a different canonical archive.")
+            raise DirectedReviewError(
+                "Selected model manifest belongs to a different canonical archive."
+            )
         if model_session.movie_fingerprint != movie.get("fingerprint"):
             raise DirectedReviewError("Selected model manifest has a different movie fingerprint.")
         if (
@@ -320,11 +337,15 @@ def load_directed_review_session_from_archive(
             or model_session.scene_start != start
             or model_session.scene_end != end
         ):
-            raise DirectedReviewError("Selected model manifest has a different scene identity or range.")
+            raise DirectedReviewError(
+                "Selected model manifest has a different scene identity or range."
+            )
         if model_session.sampling_rate != sampling.get("sampling_rate"):
             raise DirectedReviewError("Selected model manifest has a different sampling rate.")
         if len(model_session.frames) != len(raw_frames):
-            raise DirectedReviewError("Selected model manifest does not contain the complete canonical frame set.")
+            raise DirectedReviewError(
+                "Selected model manifest does not contain the complete canonical frame set."
+            )
         identity_fields = (
             "frame_id",
             "frame_key",
@@ -360,24 +381,40 @@ def load_directed_review_session_from_archive(
     for index, raw in enumerate(raw_frames):
         frame_id, frame_key = raw.get("frame_id"), raw.get("frame_key")
         if not isinstance(frame_id, str) or not frame_id.strip() or frame_id in seen_ids:
-            raise DirectedReviewError(f"Canonical frame {index} has a missing or duplicate frame_id.")
+            raise DirectedReviewError(
+                f"Canonical frame {index} has a missing or duplicate frame_id."
+            )
         if not isinstance(frame_key, str) or not frame_key.strip() or frame_key in seen_keys:
-            raise DirectedReviewError(f"Canonical frame {index} has a missing or duplicate frame_key.")
+            raise DirectedReviewError(
+                f"Canonical frame {index} has a missing or duplicate frame_key."
+            )
         requested = _decimal(raw.get("requested_timestamp"), f"frames[{index}].requested_timestamp")
         actual = _decimal(raw.get("actual_timestamp"), f"frames[{index}].actual_timestamp")
         if not start <= requested < end or not requested <= actual < end:
-            raise DirectedReviewError(f"Canonical frame {frame_id!r} is outside the scene time range.")
+            raise DirectedReviewError(
+                f"Canonical frame {frame_id!r} is outside the scene time range."
+            )
         if previous_timestamp is not None and requested <= previous_timestamp:
-            raise DirectedReviewError("Canonical frames must be in strictly increasing timestamp order.")
+            raise DirectedReviewError(
+                "Canonical frames must be in strictly increasing timestamp order."
+            )
         previous_timestamp = requested
         integer_fields = {}
-        for field, minimum in (("pts", 0), ("time_base_numerator", 1), ("time_base_denominator", 1), ("width", 1), ("height", 1)):
+        for field, minimum in (
+            ("pts", 0),
+            ("time_base_numerator", 1),
+            ("time_base_denominator", 1),
+            ("width", 1),
+            ("height", 1),
+        ):
             value = raw.get(field)
             if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
                 raise DirectedReviewError(f"Canonical frame {frame_id!r} has invalid {field}.")
             integer_fields[field] = value
         expected_key = frame_key_for(
-            requested, integer_fields["pts"], integer_fields["time_base_numerator"],
+            requested,
+            integer_fields["pts"],
+            integer_fields["time_base_numerator"],
             integer_fields["time_base_denominator"],
         )
         if frame_key != expected_key:
@@ -385,23 +422,41 @@ def load_directed_review_session_from_archive(
         image_path = _safe_image_path(archive_root, raw.get("image_path"))
         if not image_path.is_file():
             raise DirectedReviewError(f"Canonical frame image is missing: {image_path}")
-        frames.append(DirectedFrame(
-            frame_id=frame_id, frame_key=frame_key, requested_timestamp=requested,
-            actual_timestamp=actual, pts=integer_fields["pts"],
-            time_base_numerator=integer_fields["time_base_numerator"],
-            time_base_denominator=integer_fields["time_base_denominator"], image_path=image_path,
-            model_classification="unassessed", reason="", model_id="No model loaded",
-            batch_index=0, width=integer_fields["width"], height=integer_fields["height"],
-        ))
+        frames.append(
+            DirectedFrame(
+                frame_id=frame_id,
+                frame_key=frame_key,
+                requested_timestamp=requested,
+                actual_timestamp=actual,
+                pts=integer_fields["pts"],
+                time_base_numerator=integer_fields["time_base_numerator"],
+                time_base_denominator=integer_fields["time_base_denominator"],
+                image_path=image_path,
+                model_classification="unassessed",
+                reason="",
+                model_id="No model loaded",
+                batch_index=0,
+                width=integer_fields["width"],
+                height=integer_fields["height"],
+            )
+        )
         seen_ids.add(frame_id)
         seen_keys.add(frame_key)
     return DirectedReviewSession(
-        run_directory=archive_root, run_id="archive-only", archive_id=str(archive.get("archive_id")),
-        movie_path=str(movie.get("source_path", "")), movie_fingerprint=movie.get("fingerprint"),
-        scene_id=str(scene.get("id", "")), scene_title=str(scene.get("title", scene.get("id", ""))),
-        scene_start=start, scene_end=end, model_id="No model loaded",
-        sampling_rate=str(sampling.get("sampling_rate", "")), batch_size=DEFAULT_REVIEW_GROUP_SIZE,
-        frames=tuple(frames), archive_directory=archive_root,
+        run_directory=archive_root,
+        run_id="archive-only",
+        archive_id=str(archive.get("archive_id")),
+        movie_path=str(movie.get("source_path", "")),
+        movie_fingerprint=movie.get("fingerprint"),
+        scene_id=str(scene.get("id", "")),
+        scene_title=str(scene.get("title", scene.get("id", ""))),
+        scene_start=start,
+        scene_end=end,
+        model_id="No model loaded",
+        sampling_rate=str(sampling.get("sampling_rate", "")),
+        batch_size=DEFAULT_REVIEW_GROUP_SIZE,
+        frames=tuple(frames),
+        archive_directory=archive_root,
     )
 
 
@@ -410,7 +465,11 @@ def directed_decisions_path(run_directory: str | Path) -> Path:
 
 
 def archive_decisions_path(session: DirectedReviewSession) -> Path:
-    root = session.archive_directory or (session.run_directory.parent.parent if session.run_directory.parent.name == "runs" else session.run_directory)
+    root = session.archive_directory or (
+        session.run_directory.parent.parent
+        if session.run_directory.parent.name == "runs"
+        else session.run_directory
+    )
     return root / "review" / "decisions.json"
 
 
@@ -440,7 +499,9 @@ def load_human_decisions(session: DirectedReviewSession) -> dict[str, HumanFrame
         "frame_count": len(session.frames),
     }
     if any(payload.get(field) != value for field, value in expected_identity.items()):
-        raise DirectedReviewError("Human review decisions belong to a different canonical archive or scene.")
+        raise DirectedReviewError(
+            "Human review decisions belong to a different canonical archive or scene."
+        )
     raw_decisions = payload.get("decisions")
     if not isinstance(raw_decisions, Mapping):
         raise DirectedReviewError("Human review decisions must contain a decisions object.")
@@ -475,9 +536,16 @@ def _migrate_legacy_run_decisions(session: DirectedReviewSession) -> dict[str, H
         try:
             payload = json.loads(legacy_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            raise DirectedReviewError(f"Unable to migrate legacy decisions from {legacy_path}: {exc}") from exc
-        if not isinstance(payload, Mapping) or payload.get("schema_version") != DIRECTED_REVIEW_SCHEMA_VERSION:
-            raise DirectedReviewError(f"Legacy decisions file is invalid or unsupported: {legacy_path}")
+            raise DirectedReviewError(
+                f"Unable to migrate legacy decisions from {legacy_path}: {exc}"
+            ) from exc
+        if (
+            not isinstance(payload, Mapping)
+            or payload.get("schema_version") != DIRECTED_REVIEW_SCHEMA_VERSION
+        ):
+            raise DirectedReviewError(
+                f"Legacy decisions file is invalid or unsupported: {legacy_path}"
+            )
         expected = {
             "archive_id": session.archive_id,
             "movie_fingerprint": session.movie_fingerprint,
@@ -490,7 +558,9 @@ def _migrate_legacy_run_decisions(session: DirectedReviewSession) -> dict[str, H
             continue
         raw = payload.get("decisions")
         if not isinstance(raw, Mapping):
-            raise DirectedReviewError(f"Legacy decisions file has no decisions mapping: {legacy_path}")
+            raise DirectedReviewError(
+                f"Legacy decisions file has no decisions mapping: {legacy_path}"
+            )
         for key, item in raw.items():
             if key not in known_keys or not isinstance(item, Mapping):
                 raise DirectedReviewError(f"Legacy decision references an unknown frame: {key!r}")
@@ -656,8 +726,7 @@ def save_human_classifications(
     with _DECISIONS_LOCK:
         decisions = load_human_decisions(session)
         updated = {
-            key: HumanFrameDecision(key, value, _now())
-            for key, value in classifications.items()
+            key: HumanFrameDecision(key, value, _now()) for key, value in classifications.items()
         }
         decisions.update(updated)
         _write_decisions(session, decisions)
@@ -715,7 +784,9 @@ def apply_human_reference(
         if reference.get(field) != value:
             raise DirectedReviewError(f"Human reference does not match this run's {field}.")
     labels = reference.get("labels")
-    if not isinstance(labels, Mapping) or set(labels) != {frame.frame_key for frame in session.frames}:
+    if not isinstance(labels, Mapping) or set(labels) != {
+        frame.frame_key for frame in session.frames
+    }:
         raise DirectedReviewError("Human reference frame identities do not exactly match this run.")
     frames = {frame.frame_key: frame for frame in session.frames}
     classifications = {}
@@ -734,7 +805,9 @@ def apply_human_reference(
             raise DirectedReviewError(f"Human reference identity mismatch for frame {frame_key!r}.")
         classification = label.get("classification")
         if not isinstance(classification, str) or classification not in HUMAN_CLASSIFICATIONS:
-            raise DirectedReviewError(f"Human reference classification for {frame_key!r} is invalid.")
+            raise DirectedReviewError(
+                f"Human reference classification for {frame_key!r} is invalid."
+            )
         classifications[frame_key] = classification
     with _DECISIONS_LOCK:
         decisions = load_human_decisions(session)
