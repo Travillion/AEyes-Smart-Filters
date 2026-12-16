@@ -379,6 +379,9 @@ def test_directed_review_page_has_chronological_archive_views_and_no_export_cont
     assert "All cleared" in page
     assert "Errors" in page
     assert "Load model manifest" in page
+    assert page.index('id="manifestButton"') < page.index('data-filter="blocks"')
+    assert page.index('data-filter="blocks"') < page.index('id="toggleAllFrames"')
+    assert "primary-controls" in page
     assert "Conceal all images" in page
     assert "Conceal flagged images" in page
     assert "Reveal all images" in page
