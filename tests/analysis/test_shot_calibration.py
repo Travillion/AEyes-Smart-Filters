@@ -14,8 +14,29 @@ from aeyes.analysis.shot_detection import (
     ShotDetectionStatus,
     assess_shot_boundaries,
 )
+from decimal import Decimal
+from fractions import Fraction
+
 from aeyes.video.sampler import SampledFrame
-from tests.analysis.test_shot_detection import make_frame, stable_image
+
+
+def make_frame(index: int, timestamp: str, image: np.ndarray) -> SampledFrame:
+    return SampledFrame(
+        index=index,
+        requested_timestamp=Decimal(timestamp),
+        timestamp=Decimal(timestamp),
+        pts=index,
+        time_base=Fraction(1, 10),
+        width=image.shape[1],
+        height=image.shape[0],
+        image=image.astype(np.uint8),
+    )
+
+
+def stable_image(value: int, seed: int) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    noise = rng.integers(-2, 3, size=(32, 48, 3))
+    return np.clip(value + noise, 0, 255).astype(np.uint8)
 
 
 def test_all_boundary_assessment_finds_hard_cut_once():
