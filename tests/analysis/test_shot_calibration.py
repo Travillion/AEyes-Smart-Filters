@@ -167,7 +167,9 @@ def test_visual_review_saves_exact_frame_timestamps_and_restores_labels(tmp_path
             method=method,
         )
         with urlopen(req, timeout=5) as response:
-            return json.loads(response.read()) if response.headers.get_content_type() == "application/json" else response.read()
+            if response.headers.get_content_type() == "application/json":
+                return json.loads(response.read())
+            return response.read()
 
     try:
         session = request("/api/session")
