@@ -46,11 +46,11 @@ def _page(token: str) -> bytes:
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,Segoe UI,sans-serif}
 header{position:sticky;top:0;z-index:5;background:#151a21;border-bottom:1px solid var(--line);padding:14px 20px}
 h1{font-size:20px;margin:0 0 3px}header p{margin:0;color:var(--muted);overflow-wrap:anywhere}
-main{max-width:1600px;margin:auto;padding:18px}.toolbar{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin-bottom:14px}
-.tabs{display:flex;gap:8px;flex-wrap:wrap}button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:8px 12px;cursor:pointer}
+main{max-width:1600px;margin:auto;padding:18px}.toolbar{display:flex;flex-direction:column;align-items:stretch;gap:10px;margin-bottom:14px}
+.primary-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.tabs{display:flex;gap:8px;flex-wrap:wrap}.visibility-controls{display:flex;gap:8px;flex-wrap:wrap}button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:8px 12px;cursor:pointer}
 button:disabled{opacity:.45;cursor:not-allowed}.tab.active{border-color:#85a9d7;background:#263c56}
 button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:#572d30;border-color:#a84e4e}button.clear{background:transparent}
-#manifestButton{margin-left:auto}.summary{color:var(--muted);font-size:13px;width:100%}.review-legend{display:flex;gap:14px;flex-wrap:wrap;width:100%;color:var(--muted);font-size:12px}.review-legend span{display:inline-flex;align-items:center;gap:6px}.legend-mark{display:inline-block;width:13px;height:13px;border:1px solid var(--line);border-radius:3px}.legend-mark.agreement{border-left:4px solid #3f9b68}.legend-mark.disagreement{border-left:4px solid #d65b5b}.legend-mark.neutral{background:#11161d}.legend-mark.window{border-top:4px solid #d2a85d}
+.primary-controls > button#manifestButton{margin-left:0;padding:10px 18px}.tab[data-filter="blocks"]{margin-left:auto}.summary{color:var(--muted);font-size:13px;width:100%}.review-legend{display:flex;gap:14px;flex-wrap:wrap;width:100%;color:var(--muted);font-size:12px}.review-legend span{display:inline-flex;align-items:center;gap:6px}.legend-mark{display:inline-block;width:13px;height:13px;border:1px solid var(--line);border-radius:3px}.legend-mark.agreement{border-left:4px solid #3f9b68}.legend-mark.disagreement{border-left:4px solid #d65b5b}.legend-mark.neutral{background:#11161d}.legend-mark.window{border-top:4px solid #d2a85d}
 .metrics{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0 18px}
 .metrics h2{font-size:16px;margin:0 0 10px}.metric-grid{display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:9px}
 .metric{background:#11161d;border-radius:8px;padding:10px}.metric strong{display:block;font-size:22px;font-variant-numeric:tabular-nums}
@@ -72,7 +72,7 @@ button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:
 .editorial-frame{min-width:0;background:#11161d;border:1px solid var(--line);border-radius:8px;padding:7px}
 .editorial-frame.cut{opacity:.7;border-color:#8b5559}.editorial-frame.keep{opacity:1;border-color:#397b5b}
 .editorial-image{display:block;width:100%;padding:0;background:#080a0d;border:0;cursor:zoom-in}
-.editorial-image img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;border-radius:4px}
+.editorial-image img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;border-radius:4px;transition:opacity .12s}.image-hidden{opacity:0!important}
 .editorial-time{font-weight:650;font-variant-numeric:tabular-nums;margin-top:6px}
 .editorial-meta{font-size:10px;color:var(--muted);margin:3px 0 6px;overflow-wrap:anywhere}
 .editorial-toggle{width:100%;padding:6px;font-size:11px;font-weight:700}
@@ -90,14 +90,14 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 </style></head><body>
 <header><h1>AEyes · Directed Scene Review</h1><p id="run">Loading canonical image archive…</p></header>
 <main>
-<div class="toolbar"><div class="tabs">
+<div class="toolbar"><div class="primary-controls"><div class="tabs">
 <button class="tab active" data-filter="all">All images</button>
 <button class="tab" data-filter="flagged">All flagged</button>
 <button class="tab" data-filter="cleared">All cleared</button>
 <button class="tab" data-filter="errors">Errors</button>
-<button class="tab" data-filter="blocks">Block Builder</button>
 </div>
-<button id="manifestButton">Load model manifest…</button><input id="manifestFile" type="file" accept=".json,application/json" hidden>
+<button id="manifestButton">Load model manifest…</button><button class="tab" data-filter="blocks">Block Builder</button><input id="manifestFile" type="file" accept=".json,application/json" hidden></div>
+<div class="visibility-controls"><button id="toggleAllFrames">Conceal all images</button><button id="toggleFlaggedFrames">Conceal flagged images</button></div>
 <span class="summary" id="summary">Loading classifications…</span><div class="review-legend"><span><i class="legend-mark agreement"></i>Model and human agree</span><span><i class="legend-mark disagreement"></i>Model and human disagree</span><span><i class="legend-mark neutral"></i>Not yet comparable</span><span><i class="legend-mark window"></i>Model window start</span></div></div>
 <section class="metrics" id="metrics"><h2>Model performance against human review</h2><div id="metricContent">Load a model manifest and review frames to calculate performance.</div></section>
 <div id="groups"></div></main>
@@ -105,12 +105,13 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 <button id="previousImage">← Previous</button><span id="largeCaption"></span><button id="nextImage">Next →</button><button id="closeImage">Close</button>
 </div></dialog>
 <script>
-const TOKEN=__TOKEN__;let data=null,filter='all',imageIndex=0,editorialOverrides={};
+const TOKEN=__TOKEN__;let data=null,filter='all',imageIndex=0,editorialOverrides={},hideAllFrames=false,hideFlaggedInReview=false,hideFlaggedInBlocks=true;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function time(s){let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(n/3600),m=Math.floor(n%3600/60),v=(n%60).toFixed(3);return [h,m,v].map((x,i)=>String(x).padStart(i===2?6:2,'0')).join(':')}
 async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
 function setFilter(next){filter=next;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.filter===filter));render()}
+function updateVisibilityControls(){const all=$('toggleAllFrames'),flagged=$('toggleFlaggedFrames');all.textContent=hideAllFrames?'Reveal all images':'Conceal all images';flagged.textContent=(filter==='blocks'?hideFlaggedInBlocks:hideFlaggedInReview)?'Reveal flagged images':'Conceal flagged images';flagged.disabled=hideAllFrames;if(filter==='blocks'){all.onclick=()=>{hideAllFrames=!hideAllFrames;loadBlockBuilder()};flagged.onclick=()=>{hideFlaggedInBlocks=!hideFlaggedInBlocks;loadBlockBuilder()}}else{all.onclick=()=>{hideAllFrames=!hideAllFrames;render()};flagged.onclick=()=>{hideFlaggedInReview=!hideFlaggedInReview;render()}}}
 function metric(value){return value===null||value===undefined?'N/A':(value*100).toFixed(1)+'%'}
 function renderMetrics(){
  if(data.model_id==='No model loaded'){$('metricContent').textContent='Load a model run manifest to calculate performance against the human review.';return}
@@ -122,16 +123,19 @@ function renderMetrics(){
  '<br>Metrics compare the current model run with human labels. Unreviewed frames and model-unassessed frames are excluded from the confusion matrix.</div>';
 }
 function render(){
- if(!data)return;renderMetrics();
+ if(!data)return;renderMetrics();updateVisibilityControls();
  if(filter==='blocks'){ $('groups').innerHTML='<div class="empty">Building block preview…</div>';loadBlockBuilder();return; }
  const c=data.counts;$('summary').textContent=c.flagged+' flagged · '+c.cleared+' cleared · '+c.unassessed+' model-unassessed · '+c.human_reviewed+'/'+c.total+' human reviewed · '+c.errors+' disagreements';
  const host=$('groups');host.replaceChildren();const groups=data.groups[filter]||[];
  if(!groups.length){host.innerHTML='<div class="empty">No frames in this view.</div>';return}
  for(const group of groups){
+  const visibleFrames=group.frames;
+  if(!visibleFrames.length)continue;
+  
   const section=document.createElement('section');section.className='group';
   const head=document.createElement('div');head.className='grouphead';
   const title=document.createElement('h2');title.textContent=(filter==='all'?'Chronological group ':filter==='flagged'?'Flagged group ':filter==='errors'?'Disagreements':'Cleared group ')+(group.index+1);
-  const meta=document.createElement('span');meta.className='groupmeta';meta.textContent=group.frame_count+' frames · '+group.reviewed_count+' reviewed';
+  const meta=document.createElement('span');meta.className='groupmeta';meta.textContent=visibleFrames.length+' frames · '+group.reviewed_count+' reviewed';
   const controls=document.createElement('div');controls.className='groupactions';
   const confirmButton=document.createElement('button');confirmButton.className='confirm';
   const rejectButton=document.createElement('button');rejectButton.className='reject';
@@ -140,9 +144,9 @@ function render(){
   confirmButton.disabled=group.reviewed_count===group.frame_count;rejectButton.disabled=group.reviewed_count===group.frame_count;
   controls.append(confirmButton,rejectButton);head.append(title,meta,controls);section.append(head);
   const grid=document.createElement('div');grid.className='frames';
-  for(const frame of group.frames){
+  for(const frame of visibleFrames){
    const card=document.createElement('article');card.className='frame'+(frame.human_classification?' human':'')+(frame.review_status==='agreement'?' agreement':frame.review_status==='disagreement'?' disagreement':'')+(frame.window_start?' window-start':'');
-   const image=document.createElement('img');image.loading='lazy';image.alt='Frame '+frame.frame_id;image.src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);image.tabIndex=0;image.style.cursor='zoom-in';image.onclick=()=>openImage(frame.frame_key);image.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openImage(frame.frame_key)}};
+   const image=document.createElement('img');image.loading='lazy';image.alt='Frame '+frame.frame_id;image.src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);const imageHidden=hideAllFrames||(hideFlaggedInReview&&(frame.human_classification||frame.model_classification)==='flagged');if(imageHidden)image.className='image-hidden';image.tabIndex=imageHidden?-1:0;image.style.cursor=imageHidden?'default':'zoom-in';image.onclick=()=>{if(!imageHidden)openImage(frame.frame_key)};image.onkeydown=e=>{if(!imageHidden&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openImage(frame.frame_key)}};
    const timestamp=document.createElement('div');timestamp.className='time';timestamp.textContent='Requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp);
    const labels=document.createElement('div');labels.className='labels';const model=document.createElement('span');model.className='pill '+frame.model_classification;model.textContent='Model: '+frame.model_classification;labels.append(model);
    if(frame.window_start){const window=document.createElement('span');window.className='pill window';window.textContent='Window '+(frame.batch_index+1);labels.append(window)}
@@ -156,6 +160,7 @@ function render(){
   }
   section.append(grid);host.append(section);
  }
+ if(!host.childElementCount)host.innerHTML='<div class="empty">No frames in this view.</div>';
 }
 async function refresh(){const y=window.scrollY;data=await api('/api/session');$('run').textContent=data.movie_path+' · '+data.scene_title+' · '+time(data.scene_start)+'–'+time(data.scene_end)+' · '+data.model_id+' · '+data.sampling_rate+' · batch '+data.batch_size;render();window.scrollTo(0,y)}
 function blockThumbs(keys,frameMap){
@@ -186,6 +191,7 @@ function blockTimeline(d){
  return html+'</div><div class="timeline-legend"><span class="cut-swatch"></span> Cut (70% opacity)　 <span class="keep-swatch"></span> Keep (full opacity)</div></section>';
 }
 async function loadBlockBuilder(){
+ updateVisibilityControls();
  try{
   const result=await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:false})});
   const d=result.draft,host=$('groups'),frames=allArchiveFrames();
@@ -194,9 +200,10 @@ async function loadBlockBuilder(){
   let frameHtml='';
   for(const item of d.frames){
    const frame=frameByKey.get(item.frame_key);if(!frame)continue;
+   const imageHidden=hideAllFrames||(hideFlaggedInBlocks&&item.content_classification==='flagged');
    const status=item.editorial_status;
    frameHtml+='<article class="editorial-frame '+status+'">'+
-    '<button class="editorial-image" data-open-frame="'+esc(item.frame_key)+'" title="Open full-size image"><img loading="lazy" src="/api/image/'+encodeURIComponent(item.frame_key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"></button>'+
+    '<button class="editorial-image" data-open-frame="'+esc(item.frame_key)+'" title="'+(imageHidden?'Image concealed':'Open full-size image')+'" '+(imageHidden?'disabled':'')+'><img class="'+(imageHidden?'image-hidden':'')+'" loading="lazy" src="/api/image/'+encodeURIComponent(item.frame_key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"></button>'+
     '<div class="editorial-time">'+time(item.requested_timestamp)+'</div>'+
     '<div class="editorial-meta">Content: '+esc(item.content_classification)+' · '+(item.decision_source==='human'?'Human review':'Model')+'</div>'+
     '<button class="editorial-toggle '+status+'" data-toggle-frame="'+esc(item.frame_key)+'">'+(status==='cut'?'CUT · click to KEEP':'KEEP · click to CUT')+'</button>'+
@@ -211,13 +218,14 @@ async function loadBlockBuilder(){
     '<div class="block-meta">Window membership is represented by the chronological cut frames above.</div></article>';
   });
   const cutCount=d.cut_frame_keys.length,keepCount=d.keep_frame_keys.length,overrideCount=Object.keys(d.editorial_overrides).length;
+  const visibleFrameCount=d.frames.length;const concealedImageCount=d.frames.filter(item=>hideAllFrames||(hideFlaggedInBlocks&&item.content_classification==='flagged')).length;
   host.innerHTML='<section class="metrics"><h2>Block Builder · Editorial decisions</h2><div class="metric-grid">'+
    '<div class="metric"><strong>'+cutCount+'</strong><span>Frames cut</span></div><div class="metric"><strong>'+keepCount+'</strong><span>Frames retained</span></div>'+
    '<div class="metric"><strong>'+d.blocks.length+'</strong><span>Pass 2 windows</span></div><div class="metric"><strong>'+overrideCount+'</strong><span>Editorial overrides</span></div></div>'+
    '<div class="metric-sub">Starting point: flagged content is cut; cleared content is kept. Click a frame’s CUT/KEEP control to make an editorial decision. These choices never change model or human content decisions. Cut frames are dimmed to 70%; kept frames remain at full opacity.</div></section>'+
    blockTimeline(d)+
-   '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">All '+d.frames.length+' assessed frames · click the image to inspect</span></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
-   '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><button id="saveBlockDraft" class="confirm">Save block revision</button></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>';
+   '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">Showing '+visibleFrameCount+' assessed frames · '+concealedImageCount+' images concealed · click a visible image to inspect</span></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
+   '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><div class="visibility-controls"><select id="savedBlockRevision"><option value="">Choose saved revision…</option></select><button id="loadBlockRevision">Load saved build</button><button id="saveBlockDraft" class="confirm">Save block revision</button></div></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>';
   host.querySelectorAll('[data-open-frame]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.openFrame));
   host.querySelectorAll('[data-toggle-frame]').forEach(button=>button.onclick=()=>{
    const item=d.frames.find(frame=>frame.frame_key===button.dataset.toggleFrame);
@@ -227,11 +235,11 @@ async function loadBlockBuilder(){
    else editorialOverrides[item.frame_key]=nextStatus;
    loadBlockBuilder();
   });
-  const save=$('saveBlockDraft');
+  await refreshSavedBlockRevisions();const load=$('loadBlockRevision');if(load)load.onclick=async()=>{const revision=$('savedBlockRevision').value;if(!revision){alert('Choose a saved revision first.');return}try{const loaded=await api('/api/blocks/load',{method:'POST',body:JSON.stringify({revision:Number(revision)})});editorialOverrides=loaded.draft.editorial_overrides||{};await loadBlockBuilder()}catch(error){alert('Could not load saved block: '+error.message)}};const save=$('saveBlockDraft');
   if(save)save.onclick=async()=>{
    try{
     const saved=await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:true})});
-    alert('Saved '+saved.path);
+    alert('Saved '+saved.path);const revision=Number(saved.path.match(/revision-(\d+)\.json$/)?.[1]);await refreshSavedBlockRevisions();if(revision)$('savedBlockRevision').value=String(revision);
    }catch(error){alert('Could not save block revision: '+error.message)}
   };
  }catch(error){
@@ -241,6 +249,7 @@ async function loadBlockBuilder(){
   $('groups').innerHTML='<div class="empty">'+esc(message)+'</div>';
  }
 }
+async function refreshSavedBlockRevisions(){const select=$('savedBlockRevision');if(!select)return;try{const result=await api('/api/blocks/revisions');select.innerHTML='<option value="">Choose saved revision…</option>'+result.revisions.map(item=>'<option value="'+item.revision+'">Revision '+String(item.revision).padStart(3,'0')+' · '+esc(item.created_at)+' · '+item.cut_count+' cut</option>').join('')}catch(error){select.innerHTML='<option value="">Could not load saved revisions</option>'}}
 async function frameDecision(key,action){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});editorialOverrides={};await refresh()}catch(e){alert('Could not save human decision: '+e.message)}}
 async function clearDecision(key){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'DELETE'});editorialOverrides={};await refresh()}catch(e){alert('Could not clear human decision: '+e.message)}}
 async function groupDecision(groupId,action){if(!window.confirm('Apply this decision to all remaining frames in this group? Existing human decisions will be preserved.'))return;try{await api('/api/group-decisions',{method:'POST',body:JSON.stringify({group_id:groupId,action,filter})});editorialOverrides={};await refresh()}catch(e){alert('Could not save group decision: '+e.message)}}
@@ -532,6 +541,44 @@ def create_directed_review_server(session, *, token=None):
                 except (DirectedReviewError, ValueError) as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
+            if parsed.path == "/api/blocks/revisions":
+                try:
+                    with lock:
+                        active = state["session"]
+                        directory = (
+                            (active.archive_directory or active.run_directory)
+                            / "review"
+                            / "block-configurations"
+                        )
+                        revisions = []
+                        for revision_path in (
+                            sorted(directory.glob("revision-*.json")) if directory.is_dir() else []
+                        ):
+                            try:
+                                payload = json.loads(revision_path.read_text(encoding="utf-8"))
+                                revision = int(
+                                    payload.get(
+                                        "revision", revision_path.stem.removeprefix("revision-")
+                                    )
+                                )
+                                if (
+                                    payload.get("archive_id") != active.archive_id
+                                    or payload.get("source_run_id") != active.run_id
+                                ):
+                                    continue
+                                revisions.append(
+                                    {
+                                        "revision": revision,
+                                        "created_at": payload.get("created_at", ""),
+                                        "cut_count": len(payload.get("cut_frame_keys", [])),
+                                    }
+                                )
+                            except (OSError, ValueError, TypeError):
+                                continue
+                    self.send_json(200, {"revisions": revisions})
+                except (DirectedReviewError, OSError) as exc:
+                    self.send_json(409, {"error": str(exc)})
+                return
             if parsed.path == "/api/reference":
                 try:
                     with lock:
@@ -601,6 +648,43 @@ def create_directed_review_server(session, *, token=None):
                         finally:
                             shutil.rmtree(temp_dir, ignore_errors=True)
                     self.send_json(200, {"loaded": True, "run_id": state["session"].run_id})
+                    return
+                if path == "/api/blocks/load":
+                    revision = body.get("revision")
+                    if isinstance(revision, bool) or not isinstance(revision, int) or revision <= 0:
+                        raise ValueError("A positive saved revision number is required.")
+                    with lock:
+                        active = state["session"]
+                        directory = (
+                            (active.archive_directory or active.run_directory)
+                            / "review"
+                            / "block-configurations"
+                        )
+                        revision_path = directory / f"revision-{revision:03d}.json"
+                        if not revision_path.is_file():
+                            raise DirectedReviewError(
+                                f"Saved block revision {revision:03d} was not found."
+                            )
+                        payload = json.loads(revision_path.read_text(encoding="utf-8"))
+                        current = build_block_draft(active, load_human_decisions(active))
+                        if (
+                            payload.get("archive_id") != active.archive_id
+                            or payload.get("source_run_id") != active.run_id
+                        ):
+                            raise DirectedReviewError(
+                                "Saved block revision belongs to a different archive or model run."
+                            )
+                        if payload.get("decision_fingerprint") != current.decision_fingerprint:
+                            raise DirectedReviewError(
+                                "Content decisions have changed since this block revision was saved. Build a new revision instead."
+                            )
+                        overrides = payload.get("editorial_overrides", {})
+                        if not isinstance(overrides, dict):
+                            raise DirectedReviewError(
+                                "Saved block revision has invalid editorial overrides."
+                            )
+                        draft = build_block_draft(active, load_human_decisions(active), overrides)
+                    self.send_json(200, {"draft": block_draft_payload(draft), "revision": revision})
                     return
                 if path == "/api/blocks":
                     overrides = body.get("editorial_overrides", {})
@@ -693,7 +777,12 @@ def create_directed_review_server(session, *, token=None):
                 OSError,
                 json.JSONDecodeError,
             ) as exc:
-                self.send_json(400, {"error": str(exc)})
+                status = (
+                    409
+                    if path == "/api/blocks/load" and isinstance(exc, DirectedReviewError)
+                    else 400
+                )
+                self.send_json(status, {"error": str(exc)})
 
         def do_PUT(self):
             if not self.authorized():
