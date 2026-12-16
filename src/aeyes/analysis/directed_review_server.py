@@ -209,7 +209,7 @@ async function loadBlockBuilder(){
    blockHtml+='<article class="block-card"><div class="block-cardhead"><h3>Pass 2 window '+(index+1)+'</h3><span class="pill flagged">'+block.frame_keys.length+' frames</span></div>'+
     '<div class="block-meta">'+time(block.start_timestamp)+' – '+time(block.end_timestamp)+' · '+duration.toFixed(3)+' sec</div>'+
     '<div class="block-meta">'+block.model_only_count+' model-only · '+block.human_overridden_count+' human-reviewed · '+block.editorial_override_count+' editorial overrides</div>'+
-    blockThumbs(block.frame_keys,frameByKey)+'</article>';
+    '<div class="block-meta">Window membership is represented by the chronological cut frames above.</div></article>';
   });
   const cutCount=d.cut_frame_keys.length,keepCount=d.keep_frame_keys.length,overrideCount=Object.keys(d.editorial_overrides).length;
   host.innerHTML='<section class="metrics"><h2>Block Builder · Editorial decisions</h2><div class="metric-grid">'+
@@ -220,10 +220,12 @@ async function loadBlockBuilder(){
    '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">All '+d.frames.length+' assessed frames · click the image to inspect</span></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
    '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><button id="saveBlockDraft" class="confirm">Save block revision</button></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>';
   host.querySelectorAll('[data-open-frame]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.openFrame));
-  host.querySelectorAll('.thumb[data-frame-key]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.frameKey));
   host.querySelectorAll('[data-toggle-frame]').forEach(button=>button.onclick=()=>{
    const item=d.frames.find(frame=>frame.frame_key===button.dataset.toggleFrame);
-   editorialOverrides[item.frame_key]=item.editorial_status==='cut'?'keep':'cut';
+   const nextStatus=item.editorial_status==='cut'?'keep':'cut';
+   const defaultStatus=item.content_classification==='flagged'?'cut':'keep';
+   if(nextStatus===defaultStatus)delete editorialOverrides[item.frame_key];
+   else editorialOverrides[item.frame_key]=nextStatus;
    loadBlockBuilder();
   });
   const save=$('saveBlockDraft');
