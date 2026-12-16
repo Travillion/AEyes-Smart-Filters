@@ -47,7 +47,7 @@ def _page(token: str) -> bytes:
 header{position:sticky;top:0;z-index:5;background:#151a21;border-bottom:1px solid var(--line);padding:14px 20px}
 h1{font-size:20px;margin:0 0 3px}header p{margin:0;color:var(--muted);overflow-wrap:anywhere}
 main{max-width:1600px;margin:auto;padding:18px}.toolbar{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin-bottom:14px}
-.tabs{display:flex;gap:8px;flex-wrap:wrap}button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:8px 12px;cursor:pointer}
+.tabs{display:flex;gap:8px;flex-wrap:wrap}.visibility-controls{display:flex;gap:8px;flex-wrap:wrap}button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:8px 12px;cursor:pointer}
 button:disabled{opacity:.45;cursor:not-allowed}.tab.active{border-color:#85a9d7;background:#263c56}
 button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:#572d30;border-color:#a84e4e}button.clear{background:transparent}
 #manifestButton{margin-left:auto}.summary{color:var(--muted);font-size:13px;width:100%}.review-legend{display:flex;gap:14px;flex-wrap:wrap;width:100%;color:var(--muted);font-size:12px}.review-legend span{display:inline-flex;align-items:center;gap:6px}.legend-mark{display:inline-block;width:13px;height:13px;border:1px solid var(--line);border-radius:3px}.legend-mark.agreement{border-left:4px solid #3f9b68}.legend-mark.disagreement{border-left:4px solid #d65b5b}.legend-mark.neutral{background:#11161d}.legend-mark.window{border-top:4px solid #d2a85d}
@@ -97,7 +97,7 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 <button class="tab" data-filter="errors">Errors</button>
 <button class="tab" data-filter="blocks">Block Builder</button>
 </div>
-<button id="manifestButton">Load model manifest…</button><input id="manifestFile" type="file" accept=".json,application/json" hidden>
+<div class="visibility-controls"><button id="toggleAllFrames">Hide all frames</button><button id="toggleFlaggedFrames">Hide flagged frames</button></div><button id="manifestButton">Load model manifest…</button><input id="manifestFile" type="file" accept=".json,application/json" hidden>
 <span class="summary" id="summary">Loading classifications…</span><div class="review-legend"><span><i class="legend-mark agreement"></i>Model and human agree</span><span><i class="legend-mark disagreement"></i>Model and human disagree</span><span><i class="legend-mark neutral"></i>Not yet comparable</span><span><i class="legend-mark window"></i>Model window start</span></div></div>
 <section class="metrics" id="metrics"><h2>Model performance against human review</h2><div id="metricContent">Load a model manifest and review frames to calculate performance.</div></section>
 <div id="groups"></div></main>
@@ -105,12 +105,13 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 <button id="previousImage">← Previous</button><span id="largeCaption"></span><button id="nextImage">Next →</button><button id="closeImage">Close</button>
 </div></dialog>
 <script>
-const TOKEN=__TOKEN__;let data=null,filter='all',imageIndex=0,editorialOverrides={};
+const TOKEN=__TOKEN__;let data=null,filter='all',imageIndex=0,editorialOverrides={},hideAllFrames=false,hideFlaggedInReview=false,hideFlaggedInBlocks=true;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function time(s){let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(n/3600),m=Math.floor(n%3600/60),v=(n%60).toFixed(3);return [h,m,v].map((x,i)=>String(x).padStart(i===2?6:2,'0')).join(':')}
 async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
 function setFilter(next){filter=next;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.filter===filter));render()}
+function updateVisibilityControls(){const all=$('toggleAllFrames'),flagged=$('toggleFlaggedFrames');all.textContent=hideAllFrames?'Show all frames':'Hide all frames';flagged.textContent=hideFlaggedInReview?'Show flagged frames':'Hide flagged frames';flagged.disabled=hideAllFrames;}
 function metric(value){return value===null||value===undefined?'N/A':(value*100).toFixed(1)+'%'}
 function renderMetrics(){
  if(data.model_id==='No model loaded'){$('metricContent').textContent='Load a model run manifest to calculate performance against the human review.';return}
@@ -122,7 +123,7 @@ function renderMetrics(){
  '<br>Metrics compare the current model run with human labels. Unreviewed frames and model-unassessed frames are excluded from the confusion matrix.</div>';
 }
 function render(){
- if(!data)return;renderMetrics();
+ if(!data)return;renderMetrics();updateVisibilityControls();
  if(filter==='blocks'){ $('groups').innerHTML='<div class="empty">Building block preview…</div>';loadBlockBuilder();return; }
  const c=data.counts;$('summary').textContent=c.flagged+' flagged · '+c.cleared+' cleared · '+c.unassessed+' model-unassessed · '+c.human_reviewed+'/'+c.total+' human reviewed · '+c.errors+' disagreements';
  const host=$('groups');host.replaceChildren();const groups=data.groups[filter]||[];
@@ -141,6 +142,8 @@ function render(){
   controls.append(confirmButton,rejectButton);head.append(title,meta,controls);section.append(head);
   const grid=document.createElement('div');grid.className='frames';
   for(const frame of group.frames){
+   const effectiveClassification=frame.human_classification||frame.model_classification;
+   if(hideAllFrames||(hideFlaggedInReview&&effectiveClassification==='flagged'))continue;
    const card=document.createElement('article');card.className='frame'+(frame.human_classification?' human':'')+(frame.review_status==='agreement'?' agreement':frame.review_status==='disagreement'?' disagreement':'')+(frame.window_start?' window-start':'');
    const image=document.createElement('img');image.loading='lazy';image.alt='Frame '+frame.frame_id;image.src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);image.tabIndex=0;image.style.cursor='zoom-in';image.onclick=()=>openImage(frame.frame_key);image.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openImage(frame.frame_key)}};
    const timestamp=document.createElement('div');timestamp.className='time';timestamp.textContent='Requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp);
@@ -194,6 +197,7 @@ async function loadBlockBuilder(){
   let frameHtml='';
   for(const item of d.frames){
    const frame=frameByKey.get(item.frame_key);if(!frame)continue;
+   if(hideAllFrames||(hideFlaggedInBlocks&&item.content_classification==='flagged'))continue;
    const status=item.editorial_status;
    frameHtml+='<article class="editorial-frame '+status+'">'+
     '<button class="editorial-image" data-open-frame="'+esc(item.frame_key)+'" title="Open full-size image"><img loading="lazy" src="/api/image/'+encodeURIComponent(item.frame_key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"></button>'+
@@ -219,6 +223,8 @@ async function loadBlockBuilder(){
    '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">All '+d.frames.length+' assessed frames · click the image to inspect</span></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
    '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><button id="saveBlockDraft" class="confirm">Save block revision</button></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>';
   host.querySelectorAll('[data-open-frame]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.openFrame));
+  $('toggleAllFrames').onclick=()=>{hideAllFrames=!hideAllFrames;loadBlockBuilder()};
+  $('toggleFlaggedFrames').onclick=()=>{hideFlaggedInBlocks=!hideFlaggedInBlocks;loadBlockBuilder()};
   host.querySelectorAll('[data-toggle-frame]').forEach(button=>button.onclick=()=>{
    const item=d.frames.find(frame=>frame.frame_key===button.dataset.toggleFrame);
    const nextStatus=item.editorial_status==='cut'?'keep':'cut';
@@ -241,6 +247,8 @@ async function loadBlockBuilder(){
   $('groups').innerHTML='<div class="empty">'+esc(message)+'</div>';
  }
 }
+$('toggleAllFrames').onclick=()=>{hideAllFrames=!hideAllFrames;render()};
+$('toggleFlaggedFrames').onclick=()=>{hideFlaggedInReview=!hideFlaggedInReview;render()};
 async function frameDecision(key,action){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});editorialOverrides={};await refresh()}catch(e){alert('Could not save human decision: '+e.message)}}
 async function clearDecision(key){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'DELETE'});editorialOverrides={};await refresh()}catch(e){alert('Could not clear human decision: '+e.message)}}
 async function groupDecision(groupId,action){if(!window.confirm('Apply this decision to all remaining frames in this group? Existing human decisions will be preserved.'))return;try{await api('/api/group-decisions',{method:'POST',body:JSON.stringify({group_id:groupId,action,filter})});editorialOverrides={};await refresh()}catch(e){alert('Could not save group decision: '+e.message)}}
