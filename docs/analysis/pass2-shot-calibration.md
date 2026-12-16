@@ -64,7 +64,7 @@ Both reports include a threshold sweep (0.10–0.50 in 0.05 increments, plus the
 - Number passing the left-side, right-side, and consistency-ratio gates.
 - Recall after all consistency gates are applied.
 
-Each archived candidate also records its individual gate results and failed-gate names. This makes it possible to distinguish an unreachable score threshold from cuts rejected because the neighboring frames are not sufficiently stable. The sweep is diagnostic only; it does not alter the production defaults.
+Each archived candidate also records its individual gate results and failed-gate names. The HTML report includes a row for every assessable archive boundary with its score, left/right consistency, ratio, and failed gates. This makes it possible to distinguish an unreachable score threshold from cuts rejected because the neighboring frames are not sufficiently stable. The sweep is diagnostic only; it does not alter the production defaults.
 
 ## Metrics and interpretation
 
