@@ -55,9 +55,7 @@ class SearchEnvelope:
             return False
         if timestamp == self.start and not self.include_start:
             return False
-        if timestamp == self.end and not self.include_end:
-            return False
-        return True
+        return timestamp != self.end or self.include_end
 
 
 @dataclass(frozen=True)
