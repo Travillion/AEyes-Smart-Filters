@@ -407,6 +407,7 @@ def create_shot_calibration_server(
     server.daemon_threads = True
     server.review_token = access_token
     server.reference_path = selected_reference
+    server.minimum_change_score = config.minimum_change_score
     return server
 
 
