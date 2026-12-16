@@ -466,7 +466,7 @@ def main(argv=None):
             args.reference,
             minimum_change_score=args.minimum_change_score,
         )
-    except (ShotCalibrationError, OSError) as exc:
+    except (ShotCalibrationError, OSError, ValueError) as exc:
         parser.error(str(exc))
     return 0
 
