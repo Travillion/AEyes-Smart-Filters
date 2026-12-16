@@ -658,9 +658,7 @@ def test_archive_loader_rejects_a_run_with_different_canonical_frame_identity(tm
 def test_block_builder_api_saves_editorial_overrides_without_changing_content_decisions(
     tmp_path,
 ):
-    run, raw_frames = _write_run(
-        tmp_path, "editorial-overrides", ["flagged", "cleared", "flagged"]
-    )
+    run, raw_frames = _write_run(tmp_path, "editorial-overrides", ["flagged", "cleared", "flagged"])
     session = load_directed_review_session(run)
     server = create_directed_review_server(session, token="test-secret")
     thread = threading.Thread(target=server.serve_forever, daemon=True)

@@ -86,9 +86,7 @@ def _effective_frames(
     known = {frame.frame_key for frame in session.frames}
     unknown = set(decisions) - known
     if unknown:
-        raise DirectedBlockError(
-            f"Human decisions reference unknown frames: {sorted(unknown)!r}"
-        )
+        raise DirectedBlockError(f"Human decisions reference unknown frames: {sorted(unknown)!r}")
     result = []
     for frame in session.frames:
         human = decisions.get(frame.frame_key)
@@ -97,9 +95,7 @@ def _effective_frames(
         else:
             result.append((frame, frame.model_classification, "model"))
     unresolved = [
-        frame.frame_key
-        for frame, classification, _ in result
-        if classification == "unassessed"
+        frame.frame_key for frame, classification, _ in result if classification == "unassessed"
     ]
     if unresolved:
         raise DirectedBlockError(
@@ -289,9 +285,7 @@ def save_block_draft(session: DirectedReviewSession, draft: BlockDraft) -> Path:
     if draft.archive_id != session.archive_id or draft.source_run_id != session.run_id:
         raise DirectedBlockError("Block draft does not belong to the active archive and model run.")
     directory = (
-        (session.archive_directory or session.run_directory)
-        / "review"
-        / "block-configurations"
+        (session.archive_directory or session.run_directory) / "review" / "block-configurations"
     )
     directory.mkdir(parents=True, exist_ok=True)
     existing = [
@@ -303,9 +297,7 @@ def save_block_draft(session: DirectedReviewSession, draft: BlockDraft) -> Path:
     path = directory / f"revision-{revision:03d}.json"
     payload = block_draft_payload(draft)
     payload["revision"] = revision
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=".blocks.", suffix=".tmp", dir=directory
-    )
+    descriptor, temporary_name = tempfile.mkstemp(prefix=".blocks.", suffix=".tmp", dir=directory)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
             json.dump(payload, stream, indent=2, ensure_ascii=False, allow_nan=False)
