@@ -90,6 +90,10 @@ The initial implementation should use deterministic computer-vision signals (for
 
 A high-confidence shot transition requires temporal evidence that distinguishes a real edit from motion, flashes, explosions, or lighting changes. The detector should examine multiple frames on both sides and assess within-shot consistency. A local PySceneDetect integration may be evaluated, but the first implementation should keep the detector interface small and testable.
 
+The initial prototype lives in `aeyes.analysis.shot_detection`. It compares adjacent frames using normalized RGB pixel difference, per-channel histogram distance, and a global structural-similarity change measure. It identifies the candidate pair from the first decoded frame at or after the requested candidate timestamp, then checks median within-shot change on both sides. A transition is returned only when the cross-boundary score is strong and clearly isolated from changes within both adjacent shots. Low change is reported as no transition; unstable or insufficient context is ambiguous.
+
+The prototype's weights and thresholds are provisional engineering defaults, not calibrated production thresholds. They must be evaluated against representative directed-scene footage, including hard cuts, camera motion, flashes, explosions, and lighting changes, before the result is allowed to bypass vision refinement in production. The detector consumes actual decoded frame timestamps and returns the actual timestamp of the first frame after an accepted transition. It does not infer content, duration, or editorial intent.
+
 Decision behavior:
 
 - At a CUT block's start, if a high-confidence transition identifies the beginning of the CUT shot, accept the first source frame of that shot as the cut start.
