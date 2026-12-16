@@ -72,6 +72,7 @@ def _atomic_write(path: Path, payload: dict) -> None:
             json.dump(payload, stream, indent=2, ensure_ascii=False, allow_nan=False)
             stream.write("\n")
             stream.flush()
+            os.fsync(stream.fileno())
         Path(temporary).replace(path)
     finally:
         if Path(temporary).exists():
