@@ -224,10 +224,11 @@ def assess_shot_boundary(
     )
     candidate_pair = pair_metrics[right_index - 1]
     left_scores = [
-        pair.change_score for pair in pair_metrics[: right_index - 1]
+        pair.change_score
+        for pair in pair_metrics[max(0, right_index - context) : right_index - 1]
     ]
     right_scores = [
-        pair.change_score for pair in pair_metrics[right_index:]
+        pair.change_score for pair in pair_metrics[right_index : right_index + context - 1]
     ]
     if len(left_scores) < context - 1 or len(right_scores) < context - 1:
         return ShotBoundaryAssessment(
