@@ -342,14 +342,14 @@ def calibrate_hard_cuts(
         if item.status == ShotDetectionStatus.TRANSITION and item.transition_timestamp is not None
     )
     matches, missed, unmatched = _match_one_to_one(hard_cuts, accepted, tolerance_seconds)
-    reviewed_fp_set = set(reviewed_false_positives)
-    reviewed_unmatched = [
-        detection
-        for detection in unmatched
-        if any(abs(detection - reviewed) <= tolerance_seconds for reviewed in reviewed_fp_set)
-    ]
+    reviewed_fp_matches, _, _ = _match_one_to_one(
+        reviewed_false_positives,
+        unmatched,
+        tolerance_seconds,
+    )
+    reviewed_fp_detections = {detection for _, detection in reviewed_fp_matches}
     reviewed_tp = len(matches)
-    reviewed_fp = len(reviewed_unmatched)
+    reviewed_fp = len(reviewed_fp_detections)
     recall = reviewed_tp / len(hard_cuts) if hard_cuts else None
     precision = (
         reviewed_tp / (reviewed_tp + reviewed_fp) if reviewed_tp + reviewed_fp else None
@@ -369,10 +369,7 @@ def calibrate_hard_cuts(
                 "change_score": metrics.change_score if metrics else None,
                 "consistency_ratio": item.consistency_ratio,
                 "reason": item.reason,
-                "reviewed_false_positive": any(
-                    abs(timestamp - reviewed) <= tolerance_seconds
-                    for reviewed in reviewed_fp_set
-                ),
+                "reviewed_false_positive": timestamp in reviewed_fp_detections,
             }
         )
 
