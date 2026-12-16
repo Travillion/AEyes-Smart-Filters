@@ -104,7 +104,9 @@ def create_reference_template(archive_manifest_path: str | Path, output_path: st
     return destination
 
 
-def load_archive_frames(archive_manifest_path: str | Path) -> tuple[dict[str, Any], tuple[SampledFrame, ...]]:
+def load_archive_frames(
+    archive_manifest_path: str | Path,
+) -> tuple[dict[str, Any], tuple[SampledFrame, ...]]:
     """Load canonical archive JPEGs as the same SampledFrame type used by Pass 2."""
     manifest_path = Path(archive_manifest_path).expanduser().resolve()
     manifest = _read_object(manifest_path, "canonical archive manifest")
@@ -126,7 +128,10 @@ def load_archive_frames(archive_manifest_path: str | Path) -> tuple[dict[str, An
         pts = raw.get("pts")
         numerator = raw.get("time_base_numerator")
         denominator = raw.get("time_base_denominator")
-        if any(isinstance(v, bool) or not isinstance(v, int) for v in (pts, numerator, denominator)):
+        if any(
+            isinstance(value, bool) or not isinstance(value, int)
+            for value in (pts, numerator, denominator)
+        ):
             raise ShotCalibrationError(f"Archive frame {index} has invalid PTS/time-base metadata.")
         if numerator < 1 or denominator < 1:
             raise ShotCalibrationError(f"Archive frame {index} has an invalid time base.")
@@ -137,7 +142,9 @@ def load_archive_frames(archive_manifest_path: str | Path) -> tuple[dict[str, An
         try:
             image_path.relative_to(root)
         except ValueError:
-            raise ShotCalibrationError(f"Archive frame {index} image path escapes the archive.") from None
+            raise ShotCalibrationError(
+                f"Archive frame {index} image path escapes the archive."
+            ) from None
         if not image_path.is_file():
             raise ShotCalibrationError(f"Archive image is missing: {image_path}")
         expected_hash = raw.get("image_sha256")
@@ -173,11 +180,15 @@ def _load_reference(path: str | Path, manifest: Mapping[str, Any]) -> dict[str, 
     movie = manifest.get("movie")
     expected_fingerprint = movie.get("fingerprint") if isinstance(movie, dict) else None
     if reference.get("movie_fingerprint") != expected_fingerprint:
-        raise ShotCalibrationError("Hard-cut reference movie fingerprint does not match the archive.")
+        raise ShotCalibrationError(
+            "Hard-cut reference movie fingerprint does not match the archive."
+        )
     hard_cuts = reference.get("hard_cuts")
     false_positives = reference.get("reviewed_false_positives", [])
     if not isinstance(hard_cuts, list) or not isinstance(false_positives, list):
-        raise ShotCalibrationError("Reference hard_cuts and reviewed_false_positives must be lists.")
+        raise ShotCalibrationError(
+            "Reference hard_cuts and reviewed_false_positives must be lists."
+        )
     return reference
 
 
@@ -257,7 +268,10 @@ def _assessment_payload(item: ShotBoundaryAssessment) -> dict[str, Any]:
             str(item.transition_timestamp) if item.transition_timestamp is not None else None
         ),
         "candidate_metrics": (
-            {key: str(value) if isinstance(value, Decimal) else value for key, value in metrics.items()}
+            {
+                key: str(value) if isinstance(value, Decimal) else value
+                for key, value in metrics.items()
+            }
             if metrics is not None
             else None
         ),
@@ -332,7 +346,9 @@ def calibrate_hard_cuts(
     scene_end = _decimal(scene.get("end_seconds"), "scene.end_seconds")
     for timestamp in hard_cuts + reviewed_false_positives:
         if not scene_start <= timestamp < scene_end:
-            raise ShotCalibrationError(f"Reference timestamp {timestamp} is outside the scene range.")
+            raise ShotCalibrationError(
+                f"Reference timestamp {timestamp} is outside the scene range."
+            )
 
     settings = config or ShotDetectionConfig()
     assessments = assess_shot_boundaries(frames, settings)
@@ -399,7 +415,10 @@ def calibrate_hard_cuts(
             "reviewed_precision": round(precision, 4) if precision is not None else None,
         },
         "matches": [
-            {"reference_timestamp": str(reference_time), "detected_timestamp": str(detected_time)}
+            {
+                "reference_timestamp": str(reference_time),
+                "detected_timestamp": str(detected_time),
+            }
             for reference_time, detected_time in matches
         ],
         "missed_hard_cuts": [str(value) for value in missed],
