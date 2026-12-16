@@ -272,3 +272,80 @@ def assess_shot_boundary(
         algorithm_version=settings.algorithm_version,
         reason=reason,
     )
+
+
+
+def assess_shot_boundaries(
+    frames: Sequence[SampledFrame],
+    config: ShotDetectionConfig | None = None,
+) -> tuple[ShotBoundaryAssessment, ...]:
+    """Assess every archive frame as a possible first frame of a new shot.
+
+    Adjacent-frame metrics are computed once and reused across all candidate
+    boundaries. The first and last context-limited frames are omitted because
+    they cannot provide the configured context on both sides.
+    """
+    settings = config or ShotDetectionConfig()
+    ordered = tuple(frames)
+    context = settings.min_context_frames_per_side
+    if any(
+        ordered[index].timestamp >= ordered[index + 1].timestamp
+        for index in range(len(ordered) - 1)
+    ):
+        raise ValueError("Shot-analysis frames must be in strictly increasing timestamp order.")
+    if len(ordered) < context * 2:
+        return ()
+
+    pairs = tuple(
+        compare_frames(ordered[index], ordered[index + 1], histogram_bins=settings.histogram_bins)
+        for index in range(len(ordered) - 1)
+    )
+    results = []
+    for right_index in range(context, len(ordered) - context + 1):
+        candidate_pair = pairs[right_index - 1]
+        left_scores = [
+            pair.change_score for pair in pairs[right_index - context : right_index - 1]
+        ]
+        right_scores = [
+            pair.change_score for pair in pairs[right_index : right_index + context - 1]
+        ]
+        if len(left_scores) < context - 1 or len(right_scores) < context - 1:
+            continue
+        left_consistency = float(median(left_scores))
+        right_consistency = float(median(right_scores))
+        side_consistency = max(left_consistency, right_consistency)
+        ratio = candidate_pair.change_score / max(side_consistency, 0.01)
+
+        if candidate_pair.change_score < settings.minimum_change_score:
+            status = ShotDetectionStatus.NO_TRANSITION
+            reason = "Cross-boundary visual change is below the transition threshold."
+        elif (
+            side_consistency <= settings.maximum_side_change_score
+            and ratio >= settings.minimum_consistency_ratio
+        ):
+            status = ShotDetectionStatus.TRANSITION
+            reason = "Strong cross-boundary change with stable multi-frame context on both sides."
+        else:
+            status = ShotDetectionStatus.AMBIGUOUS
+            reason = (
+                "Visual change is not sufficiently isolated from motion, a flash, "
+                "or instability within either adjacent shot."
+            )
+        results.append(
+            ShotBoundaryAssessment(
+                status=status,
+                candidate_timestamp=ordered[right_index].timestamp,
+                transition_timestamp=(
+                    ordered[right_index].timestamp
+                    if status == ShotDetectionStatus.TRANSITION
+                    else None
+                ),
+                candidate_metrics=candidate_pair,
+                left_consistency=left_consistency,
+                right_consistency=right_consistency,
+                consistency_ratio=ratio,
+                algorithm_version=settings.algorithm_version,
+                reason=reason,
+            )
+        )
+    return tuple(results)
