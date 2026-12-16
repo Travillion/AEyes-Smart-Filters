@@ -387,7 +387,11 @@ def test_directed_review_page_has_chronological_archive_views_and_no_export_cont
     assert "hideFlaggedInBlocks&&item.content_classification==='flagged'" in page
     assert "hideFlaggedInReview&&effectiveClassification==='flagged'" in page
     assert "groupHasHiddenFlagged" in page
-    assert "No visible frames in this view" in page
+    assert "No frames in this view" in page
+    assert "image-hidden" in page
+    assert "Load saved build" in page
+    assert "/api/blocks/revisions" in page
+    assert "/api/blocks/load" in page
     assert "Mark flagged" in page
     assert "Mark cleared" in page
     assert "imageDialog" in page
@@ -705,6 +709,88 @@ def test_block_builder_api_saves_editorial_overrides_without_changing_content_de
         persisted = json.loads(saved.read_text(encoding="utf-8"))
         assert persisted["editorial_overrides"] == overrides
         assert persisted["cut_frame_keys"] == draft["cut_frame_keys"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+
+def test_block_builder_api_lists_and_loads_saved_revisions_without_changing_content_decisions(
+    tmp_path,
+):
+    run, raw_frames = _write_run(tmp_path, "saved-blocks", ["flagged", "cleared", "flagged"])
+    session = load_directed_review_session(run)
+    server = create_directed_review_server(session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    overrides = {raw_frames[0]["frame_key"]: "keep", raw_frames[1]["frame_key"]: "cut"}
+    try:
+        status, body = _request(
+            server,
+            "/api/blocks",
+            token="test-secret",
+            method="POST",
+            body={"editorial_overrides": overrides, "save": True},
+        )
+        assert status == 200
+
+        status, body = _request(server, "/api/blocks/revisions", token="test-secret")
+        assert status == 200
+        revisions = json.loads(body)["revisions"]
+        assert revisions == [{"revision": 1, "created_at": revisions[0]["created_at"], "cut_count": 2}]
+
+        status, body = _request(
+            server,
+            "/api/blocks/load",
+            token="test-secret",
+            method="POST",
+            body={"revision": 1},
+        )
+        assert status == 200
+        loaded = json.loads(body)
+        assert loaded["revision"] == 1
+        assert loaded["draft"]["editorial_overrides"] == overrides
+        assert loaded["draft"]["cut_frame_keys"] == [
+            raw_frames[1]["frame_key"],
+            raw_frames[2]["frame_key"],
+        ]
+        assert [frame.model_classification for frame in session.frames] == [
+            "flagged",
+            "cleared",
+            "flagged",
+        ]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_block_builder_api_rejects_saved_revision_after_content_decisions_change(tmp_path):
+    run, raw_frames = _write_run(tmp_path, "stale-saved-blocks", ["flagged", "cleared"])
+    session = load_directed_review_session(run)
+    server = create_directed_review_server(session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, _ = _request(
+            server,
+            "/api/blocks",
+            token="test-secret",
+            method="POST",
+            body={"editorial_overrides": {raw_frames[0]["frame_key"]: "keep"}, "save": True},
+        )
+        assert status == 200
+        save_human_classification(session, raw_frames[1]["frame_key"], "flagged")
+        status, body = _request(
+            server,
+            "/api/blocks/load",
+            token="test-secret",
+            method="POST",
+            body={"revision": 1},
+        )
+        assert status == 409
+        assert "content decisions have changed" in json.loads(body)["error"].lower()
     finally:
         server.shutdown()
         server.server_close()
