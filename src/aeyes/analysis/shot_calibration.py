@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import os
@@ -139,6 +140,13 @@ def load_archive_frames(archive_manifest_path: str | Path) -> tuple[dict[str, An
             raise ShotCalibrationError(f"Archive frame {index} image path escapes the archive.") from None
         if not image_path.is_file():
             raise ShotCalibrationError(f"Archive image is missing: {image_path}")
+        expected_hash = raw.get("image_sha256")
+        if expected_hash is not None:
+            if not isinstance(expected_hash, str) or len(expected_hash) != 64:
+                raise ShotCalibrationError(f"Archive frame {index} has an invalid image_sha256.")
+            actual_hash = hashlib.sha256(image_path.read_bytes()).hexdigest()
+            if actual_hash != expected_hash.lower():
+                raise ShotCalibrationError(f"Archive image integrity check failed: {image_path}")
         with Image.open(image_path) as image:
             pixels = np.asarray(image.convert("RGB"), dtype=np.uint8).copy()
         result.append(
