@@ -90,6 +90,8 @@ def _write_test_archive(root: Path) -> Path:
         stable_image(220, 4),
         stable_image(218, 5),
         stable_image(221, 6),
+        stable_image(40, 7),
+        stable_image(42, 8),
     ]
     frames = []
     for index, pixels in enumerate(images):
@@ -125,6 +127,7 @@ def test_calibration_writes_json_and_html_and_reports_hard_cut_recall(tmp_path):
     create_reference_template(archive_path, reference_path)
     reference = json.loads(reference_path.read_text(encoding="utf-8"))
     reference["hard_cuts"] = [{"timestamp": "0.3", "note": "Test cut"}]
+    reference["reviewed_false_positives"] = ["0.6"]
     reference_path.write_text(json.dumps(reference), encoding="utf-8")
 
     output = calibrate_hard_cuts(
@@ -138,5 +141,6 @@ def test_calibration_writes_json_and_html_and_reports_hard_cut_recall(tmp_path):
     assert result["metrics"]["matched_count"] == 1
     assert result["metrics"]["missed_count"] == 0
     assert result["metrics"]["recall"] == 1.0
-    assert result["metrics"]["reviewed_precision"] is None
+    assert result["metrics"]["reviewed_false_positive_count"] == 1
+    assert result["metrics"]["reviewed_precision"] == 0.5
     assert output.with_suffix(".html").is_file()
