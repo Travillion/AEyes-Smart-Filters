@@ -393,7 +393,7 @@ def calibrate_hard_cuts(
             "matched_count": len(matches),
             "missed_count": len(missed),
             "unmatched_detection_count": len(unmatched),
-            "reviewed_detection_count": len(matches) + len(reviewed_unmatched),
+            "reviewed_detection_count": len(matches) + reviewed_fp,
             "reviewed_false_positive_count": reviewed_fp,
             "recall": round(recall, 4) if recall is not None else None,
             "reviewed_precision": round(precision, 4) if precision is not None else None,
