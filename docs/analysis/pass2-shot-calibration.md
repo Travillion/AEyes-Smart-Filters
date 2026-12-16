@@ -18,13 +18,13 @@ Or, from a development checkout:
 python -m aeyes.analysis.shot_calibration_review_server --archive-manifest "D:\Temp Projects\ALIEN\directed-scene-test-001\archive-manifest.json"
 ```
 
-To review candidates at a lower score threshold without changing production defaults, pass (for example) `--minimum-change-score 0.20`:
+To broaden the candidate set for diagnostic review without changing production defaults, pass alternate acceptance gates. For example, this deliberately permissive profile makes it easier to inspect cuts that fail the prototype's current stability rules:
 
 ```powershell
-aeyes-shot-review --archive-manifest "D:\Temp Projects\ALIEN\directed-scene-test-001\archive-manifest.json" --minimum-change-score 0.20
+aeyes-shot-review --archive-manifest "D:\Temp Projects\ALIEN\directed-scene-test-001\archive-manifest.json" --minimum-change-score 0.20 --maximum-side-change-score 0.25 --minimum-consistency-ratio 1.5
 ```
 
-The review interface labels every candidate accepted at the selected threshold. Lowering the threshold expands the candidate set; previously reviewed false positives remain valid. Use the same threshold when interpreting the reviewer’s candidate list and a calibration report.
+The review interface labels candidates accepted by the selected combination of gates. Lowering the score threshold, raising the maximum side-change threshold, or lowering the minimum ratio expands the candidate set and may introduce false positives. Previously reviewed false positives remain valid when using a broader profile. Use the same gate values when interpreting the reviewer’s candidate list and a calibration report. These are diagnostic settings only; they do not alter production defaults.
 
 The interface opens in your browser and displays the canonical frames in chronological order.
 
