@@ -385,8 +385,11 @@ def test_directed_review_page_has_chronological_archive_views_and_no_export_cont
     assert "previousImage" in page
     assert "Confirm remaining" in page
     assert "Reject remaining" in page
-    assert "Keep in movie" in page
-    assert "excluded_frame_keys" in page
+    assert "Chronological frame editor" in page
+    assert "editorial_overrides" in page
+    assert "CUT · click to KEEP" in page
+    assert "KEEP · click to CUT" in page
+    assert "opacity:.7" in page
     assert "Export ground truth" not in page
     assert "event grouping" not in page.lower()
 
@@ -652,10 +655,55 @@ def test_archive_loader_rejects_a_run_with_different_canonical_frame_identity(tm
         raise AssertionError("Expected mismatched canonical frame identity to be rejected.")
 
 
-def test_block_builder_api_accepts_editorial_exclusions_without_changing_review_labels(tmp_path):
+def test_block_builder_api_saves_editorial_overrides_without_changing_content_decisions(tmp_path):
     run, raw_frames = _write_run(
-        tmp_path, "editorial-exclusions", ["flagged", "flagged", "flagged"]
+        tmp_path, "editorial-overrides", ["flagged", "cleared", "flagged"]
     )
+    session = load_directed_review_session(run)
+    server = create_directed_review_server(session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    overrides = {
+        raw_frames[0]["frame_key"]: "keep",
+        raw_frames[1]["frame_key"]: "cut",
+    }
+    try:
+        status, body = _request(
+            server,
+            "/api/blocks",
+            token="test-secret",
+            method="POST",
+            body={"editorial_overrides": overrides, "save": True},
+        )
+        assert status == 200
+        payload = json.loads(body)
+        draft = payload["draft"]
+        assert draft["editorial_overrides"] == overrides
+        assert draft["cut_frame_keys"] == [
+            raw_frames[1]["frame_key"],
+            raw_frames[2]["frame_key"],
+        ]
+        assert draft["keep_frame_keys"] == [raw_frames[0]["frame_key"]]
+        assert len(draft["blocks"]) == 1
+        assert payload["path"].endswith("revision-001.json")
+        assert [frame.model_classification for frame in session.frames] == [
+            "flagged",
+            "cleared",
+            "flagged",
+        ]
+        archive_root = session.archive_directory or session.run_directory
+        saved = archive_root / "review" / "block-configurations" / "revision-001.json"
+        persisted = json.loads(saved.read_text(encoding="utf-8"))
+        assert persisted["editorial_overrides"] == overrides
+        assert persisted["cut_frame_keys"] == draft["cut_frame_keys"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_block_builder_api_rejects_unassessed_frames_until_directed_review_is_complete(tmp_path):
+    run, _ = _write_run(tmp_path, "editorial-unassessed", ["flagged", "unassessed"])
     session = load_directed_review_session(run)
     server = create_directed_review_server(session, token="test-secret")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -666,28 +714,10 @@ def test_block_builder_api_accepts_editorial_exclusions_without_changing_review_
             "/api/blocks",
             token="test-secret",
             method="POST",
-            body={
-                "merged_sequence_pairs": [],
-                "excluded_frame_keys": [raw_frames[1]["frame_key"]],
-                "save": True,
-            },
+            body={"editorial_overrides": {}, "save": True},
         )
-        assert status == 200
-        payload = json.loads(body)
-        draft = payload["draft"]
-        assert draft["excluded_frame_keys"] == [raw_frames[1]["frame_key"]]
-        assert len(draft["blocks"]) == 2
-        assert payload["path"].endswith("revision-001.json")
-        assert [frame.model_classification for frame in session.frames] == [
-            "flagged",
-            "flagged",
-            "flagged",
-        ]
-        archive_root = session.archive_directory or session.run_directory
-        saved = archive_root / "review" / "block-configurations" / "revision-001.json"
-        assert json.loads(saved.read_text(encoding="utf-8"))["excluded_frame_keys"] == [
-            raw_frames[1]["frame_key"]
-        ]
+        assert status == 400
+        assert "remain unassessed" in json.loads(body)["error"]
     finally:
         server.shutdown()
         server.server_close()
