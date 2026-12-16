@@ -540,7 +540,26 @@ def create_directed_review_server(session, *, token=None):
                 except (DirectedReviewError, ValueError) as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
-            if parsed.path == "/api/blocks/revisions":\n                try:\n                    with lock:\n                        active = state["session"]\n                        directory = (active.archive_directory or active.run_directory) / "review" / "block-configurations"\n                        revisions = []\n                        for revision_path in sorted(directory.glob("revision-*.json")) if directory.is_dir() else []:\n                            try:\n                                payload = json.loads(revision_path.read_text(encoding="utf-8"))\n                                revision = int(payload.get("revision", revision_path.stem.removeprefix("revision-")))\n                                if payload.get("archive_id") != active.archive_id or payload.get("source_run_id") != active.run_id:\n                                    continue\n                                revisions.append({"revision": revision, "created_at": payload.get("created_at", ""), "cut_count": len(payload.get("cut_frame_keys", []))})\n                            except (OSError, ValueError, TypeError):\n                                continue\n                    self.send_json(200, {"revisions": revisions})\n                except (DirectedReviewError, OSError) as exc:\n                    self.send_json(409, {"error": str(exc)})\n                return\n            if parsed.path == "/api/reference":
+            if parsed.path == "/api/blocks/revisions":
+                try:
+                    with lock:
+                        active = state["session"]
+                        directory = (active.archive_directory or active.run_directory) / "review" / "block-configurations"
+                        revisions = []
+                        for revision_path in sorted(directory.glob("revision-*.json")) if directory.is_dir() else []:
+                            try:
+                                payload = json.loads(revision_path.read_text(encoding="utf-8"))
+                                revision = int(payload.get("revision", revision_path.stem.removeprefix("revision-")))
+                                if payload.get("archive_id") != active.archive_id or payload.get("source_run_id") != active.run_id:
+                                    continue
+                                revisions.append({"revision": revision, "created_at": payload.get("created_at", ""), "cut_count": len(payload.get("cut_frame_keys", []))})
+                            except (OSError, ValueError, TypeError):
+                                continue
+                    self.send_json(200, {"revisions": revisions})
+                except (DirectedReviewError, OSError) as exc:
+                    self.send_json(409, {"error": str(exc)})
+                return
+            if parsed.path == "/api/reference":
                 try:
                     with lock:
                         active = state["session"]
@@ -610,7 +629,29 @@ def create_directed_review_server(session, *, token=None):
                             shutil.rmtree(temp_dir, ignore_errors=True)
                     self.send_json(200, {"loaded": True, "run_id": state["session"].run_id})
                     return
-                if path == "/api/blocks/load":\n                    revision = body.get("revision")\n                    if isinstance(revision, bool) or not isinstance(revision, int) or revision <= 0:\n                        raise ValueError("A positive saved revision number is required.")\n                    with lock:\n                        active = state["session"]\n                        directory = (active.archive_directory or active.run_directory) / "review" / "block-configurations"\n                        revision_path = directory / f"revision-{revision:03d}.json"\n                        if not revision_path.is_file():\n                            raise DirectedReviewError(f"Saved block revision {revision:03d} was not found.")\n                        payload = json.loads(revision_path.read_text(encoding="utf-8"))\n                        current = build_block_draft(active, load_human_decisions(active))\n                        if payload.get("archive_id") != active.archive_id or payload.get("source_run_id") != active.run_id:\n                            raise DirectedReviewError("Saved block revision belongs to a different archive or model run.")\n                        if payload.get("decision_fingerprint") != current.decision_fingerprint:\n                            raise DirectedReviewError("Content decisions have changed since this block revision was saved. Build a new revision instead.")\n                        overrides = payload.get("editorial_overrides", {})\n                        if not isinstance(overrides, dict):\n                            raise DirectedReviewError("Saved block revision has invalid editorial overrides.")\n                        draft = build_block_draft(active, load_human_decisions(active), overrides)\n                    self.send_json(200, {"draft": block_draft_payload(draft), "revision": revision})\n                    return\n                if path == "/api/blocks":
+                if path == "/api/blocks/load":
+                    revision = body.get("revision")
+                    if isinstance(revision, bool) or not isinstance(revision, int) or revision <= 0:
+                        raise ValueError("A positive saved revision number is required.")
+                    with lock:
+                        active = state["session"]
+                        directory = (active.archive_directory or active.run_directory) / "review" / "block-configurations"
+                        revision_path = directory / f"revision-{revision:03d}.json"
+                        if not revision_path.is_file():
+                            raise DirectedReviewError(f"Saved block revision {revision:03d} was not found.")
+                        payload = json.loads(revision_path.read_text(encoding="utf-8"))
+                        current = build_block_draft(active, load_human_decisions(active))
+                        if payload.get("archive_id") != active.archive_id or payload.get("source_run_id") != active.run_id:
+                            raise DirectedReviewError("Saved block revision belongs to a different archive or model run.")
+                        if payload.get("decision_fingerprint") != current.decision_fingerprint:
+                            raise DirectedReviewError("Content decisions have changed since this block revision was saved. Build a new revision instead.")
+                        overrides = payload.get("editorial_overrides", {})
+                        if not isinstance(overrides, dict):
+                            raise DirectedReviewError("Saved block revision has invalid editorial overrides.")
+                        draft = build_block_draft(active, load_human_decisions(active), overrides)
+                    self.send_json(200, {"draft": block_draft_payload(draft), "revision": revision})
+                    return
+                if path == "/api/blocks":
                     overrides = body.get("editorial_overrides", {})
                     if not isinstance(overrides, dict) or not all(
                         isinstance(key, str) and isinstance(value, str)
