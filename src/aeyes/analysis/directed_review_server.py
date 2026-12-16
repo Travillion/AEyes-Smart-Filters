@@ -178,8 +178,7 @@ function blockTimeline(d){
  let html='<section class="block-timeline"><h2>Scene timeline</h2><div class="block-meta">'+time(data.scene_start)+' – '+time(data.scene_end)+' · '+runs.length+' contiguous runs</div><div class="timeline-track">';
  for(const run of runs){
   const first=run.frames[0],last=run.frames[run.frames.length-1];
-  const index=d.frames.findIndex(item=>item.frame_key===last.frame_key);
-  const end=index+1<d.frames.length?Number(d.frames[index+1].requested_timestamp):Number(data.scene_end);
+  const end=Number(last.end_timestamp);
   const left=Math.max(0,(Number(first.requested_timestamp)-sceneStart)/span*100);
   const width=Math.max(.25,(end-Number(first.requested_timestamp))/span*100);
   html+='<span class="timeline-segment '+run.status+'" style="left:'+left+'%;width:'+width+'%" title="'+run.status.toUpperCase()+' · '+time(first.requested_timestamp)+' – '+time(end)+'"></span>';
