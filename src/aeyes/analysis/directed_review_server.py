@@ -239,7 +239,7 @@ async function loadBlockBuilder(){
   if(save)save.onclick=async()=>{
    try{
     const saved=await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:true})});
-    alert('Saved '+saved.path);
+    alert('Saved '+saved.path);const revision=Number(saved.path.match(/revision-(\\d+)\\.json$/)?.[1]);await refreshSavedBlockRevisions();if(revision)$('savedBlockRevision').value=String(revision);
    }catch(error){alert('Could not save block revision: '+error.message)}
   };
  }catch(error){
