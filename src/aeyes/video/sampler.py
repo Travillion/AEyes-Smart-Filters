@@ -16,6 +16,7 @@ from numpy.typing import NDArray
 from aeyes.video.ffmpeg_normalization import normalize_selected_frames
 from aeyes.video.sampling import (
     SUPPORTED_SAMPLE_RATES,
+    ExplicitTimestampPolicy,
     SamplingSchedule,
     UniformFpsPolicy,
 )
@@ -62,10 +63,10 @@ def _sampling_target(start: Decimal, sample_index: int, sample_rate: int) -> Fra
     return Fraction(start) + Fraction(sample_index, sample_rate)
 
 
-def frame_timestamp(
+def _frame_timestamp(
     frame: av.VideoFrame,
     stream: av.video.stream.VideoStream,
-    timeline_origin: Decimal,
+    _timeline_origin: Decimal,
 ) -> tuple[Decimal, Fraction] | None:
     """Return a frame's movie-relative PTS and its time base."""
     if frame.pts is None:
@@ -78,10 +79,10 @@ def frame_timestamp(
     time_base = Fraction(frame_time_base)
     absolute_time = Decimal(frame.pts) * _fraction_to_decimal(time_base)
 
-    return absolute_time - timeline_origin, time_base
+    return absolute_time - _timeline_origin, time_base
 
 
-def timeline_origin(
+def _timeline_origin(
     container: av.container.InputContainer,
     stream: av.video.stream.VideoStream,
 ) -> Decimal:
@@ -136,7 +137,7 @@ def _iter_pyav_selected_source_frames(
         if not stream.time_base:
             raise MediaSamplingError("The video stream has no usable time base.")
 
-        origin = timeline_origin(container, stream)
+        origin = _timeline_origin(container, stream)
         stream_time_base = _fraction_to_decimal(Fraction(stream.time_base))
         if time_range.start > 0:
             absolute_start = time_range.start + origin
@@ -159,7 +160,7 @@ def _iter_pyav_selected_source_frames(
             selected_timestamp = None
             selected_time_base = None
             for frame in decoded_frames:
-                timing = frame_timestamp(frame, stream, origin)
+                timing = _frame_timestamp(frame, stream, origin)
                 if timing is None:
                     continue
                 actual_timestamp, frame_time_base = timing
@@ -325,13 +326,15 @@ def iter_frames_at_timestamps(
     timestamps: tuple[Decimal, ...] | list[Decimal],
     decoder: str = "software",
 ) -> Iterator[SampledFrame]:
-    """Decode selected frames at exact movie timestamps using software decoding.
+    """Decode frames at ordered timestamps through the shared sampler.
 
-    Source selection remains sequential for increasing requests. Normalization
-    is delegated to system FFmpeg in bounded batches, preserving source timing.
+    Software decoding uses clustered PyAV seeks. D3D11VA uses the existing
+    explicit-schedule FFmpeg path, so callers share frame selection,
+    normalization, and timestamp contracts without maintaining another decoder.
     """
-    if decoder != "software":
-        raise ValueError("Exact-timestamp extraction currently supports only the software decoder.")
+    if decoder not in {"software", "d3d11va"}:
+        raise ValueError("Unsupported decoder. Choose 'd3d11va' or 'software'.")
+
     requested = tuple(timestamps)
     if not requested:
         return
@@ -346,6 +349,22 @@ def iter_frames_at_timestamps(
     source = Path(media_path).expanduser().resolve()
     if not source.is_file():
         raise FileNotFoundError(f"Media file not found: {source}")
+
+    if decoder == "d3d11va":
+        from aeyes.video.probe import probe_media
+
+        media_info = probe_media(source)
+        if media_info.primary_video is None or media_info.duration is None:
+            raise MediaSamplingError("Could not determine a video stream and movie duration.")
+        if requested[-1] >= media_info.duration:
+            raise MediaSamplingError(
+                "Requested timestamp falls at or beyond the movie duration."
+            )
+        schedule = ExplicitTimestampPolicy(requested).build_schedule(
+            TimeRange(requested[0], media_info.duration)
+        )
+        yield from iter_scheduled_frames(source, schedule, decoder="d3d11va")
+        return
 
     from aeyes.video.probe import probe_media
 
@@ -365,7 +384,7 @@ def iter_frames_at_timestamps(
         if not stream.time_base:
             raise MediaSamplingError("The video stream has no usable time base.")
 
-        origin = timeline_origin(container, stream)
+        origin = _timeline_origin(container, stream)
         stream_time_base = _fraction_to_decimal(Fraction(stream.time_base))
         clusters = _cluster_requested_timestamps(requested)
         for cluster in clusters:
@@ -387,7 +406,7 @@ def iter_frames_at_timestamps(
                 selected_timestamp = None
                 selected_time_base = None
                 for frame in decoded_frames:
-                    timing = frame_timestamp(frame, stream, origin)
+                    timing = _frame_timestamp(frame, stream, origin)
                     if timing is None:
                         continue
                     actual_timestamp, frame_time_base = timing
@@ -432,7 +451,6 @@ def iter_frames_at_timestamps(
             first_index=sample_index,
         )
 
-
 def _d3d11va_decoder_options(codec: str | None) -> list[str]:
     """Return decoder options needed for a codec on the Intel D3D11VA path."""
     if (codec or "").lower() == "vc1":
@@ -448,12 +466,12 @@ MAX_EXPLICIT_D3D11VA_TARGETS = 128
 
 def _schedule_selection_expression(
     schedule: SamplingSchedule,
-    timeline_origin: Decimal,
+    _timeline_origin: Decimal,
 ) -> str:
     """Build a bounded FFmpeg select expression for an ordered schedule."""
-    targets = tuple(Fraction(target) + Fraction(timeline_origin) for target in schedule.targets)
-    start = Fraction(schedule.time_range.start) + Fraction(timeline_origin)
-    end = Fraction(schedule.time_range.end) + Fraction(timeline_origin)
+    targets = tuple(Fraction(target) + Fraction(_timeline_origin) for target in schedule.targets)
+    start = Fraction(schedule.time_range.start) + Fraction(_timeline_origin)
+    end = Fraction(schedule.time_range.end) + Fraction(_timeline_origin)
 
     # Keep the existing compact arithmetic expression for a range-anchored
     # uniform grid. This preserves the proven production filter for 2/4/6/12 fps.
@@ -498,12 +516,12 @@ def _normalization_filter_for_schedule(
     pixel_format: str | None,
     is_hdr: bool,
     schedule: SamplingSchedule,
-    timeline_origin: Decimal,
+    _timeline_origin: Decimal,
 ) -> str:
     """Build the D3D11VA download, schedule selection, and normalization chain."""
     source_format = (pixel_format or "").lower()
     download_format = "p010le" if "10" in source_format or "12" in source_format else "nv12"
-    selection = _schedule_selection_expression(schedule, timeline_origin)
+    selection = _schedule_selection_expression(schedule, _timeline_origin)
     if is_hdr:
         color = (
             "zscale=transfer=linear:npl=100,"
@@ -560,7 +578,7 @@ def _iter_d3d11va_scheduled_frames(
         if not source_stream.time_base:
             raise MediaSamplingError("The video stream has no usable time base.")
         source_time_base = Fraction(source_stream.time_base)
-        origin = timeline_origin(reference, source_stream)
+        origin = _timeline_origin(reference, source_stream)
 
     time_range = schedule.time_range
     command = [
