@@ -16,8 +16,9 @@ from aeyes.analysis.pass2_models import (
 @pytest.fixture
 def sample_video(tmp_path):
     ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
-        pytest.skip("FFmpeg is not installed.")
+    ffprobe = shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        pytest.skip("FFmpeg and FFprobe are required.")
 
     output = tmp_path / "boundary-provider.mp4"
     subprocess.run(
@@ -156,3 +157,18 @@ def test_provider_clear_cache_releases_cached_images(sample_video):
 
     assert provider.cache_size == 0
     assert provider.cache_bytes == 0
+
+
+
+def test_provider_rejects_source_changed_after_handoff(sample_video):
+    stat = sample_video.stat()
+    identity = MovieSourceIdentity(
+        source_path=str(sample_video.resolve()),
+        file_size_bytes=stat.st_size + 1,
+        modified_time_ns=stat.st_mtime_ns,
+        fingerprint="test-source-fingerprint",
+        duration_seconds=Decimal("4"),
+    )
+
+    with pytest.raises(BoundaryFrameError, match="changed after Pass 2 handoff"):
+        BoundaryFrameProvider(identity)
