@@ -609,7 +609,9 @@ def create_directed_review_server(session, *, token=None):
                         isinstance(key, str) and isinstance(value, str)
                         for key, value in overrides.items()
                     ):
-                        raise ValueError("editorial_overrides must map frame keys to cut/keep statuses.")
+                        raise ValueError(
+                            "editorial_overrides must map frame keys to cut/keep statuses."
+                        )
                     with lock:
                         active = state["session"]
                         draft = build_block_draft(
