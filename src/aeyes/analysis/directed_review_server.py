@@ -68,6 +68,20 @@ button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:
 .actions{display:flex;gap:6px}.actions button{flex:1;padding:6px 5px;font-size:12px}
 .reason{color:var(--muted);font-size:12px;margin:7px 0 0;max-height:3.6em;overflow:auto}
 .block-timeline{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0}.timeline-track{height:34px;position:relative;background:#303844;border-radius:6px;margin:14px 0}.timeline-segment{position:absolute;top:0;height:100%;min-width:4px;cursor:pointer;border:1px solid rgba(255,255,255,.22);border-radius:4px}.timeline-segment.sequence{background:#286d49}.timeline-segment.gap{background:#657080}.timeline-segment.unresolved{background:#9a6331}.timeline-segment.excluded{background:#9b5558}.block-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}.block-card{background:#11161d;border:1px solid var(--line);border-radius:9px;padding:10px;scroll-margin-top:90px}.block-cardhead{display:flex;justify-content:space-between;gap:8px}.thumbstrip{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px}.thumb{flex:0 0 112px;width:112px;cursor:zoom-in;background:#080a0d;border:1px solid var(--line);border-radius:5px;padding:3px;color:var(--muted);text-align:left}.thumb img{display:block;width:100%;height:62px;object-fit:contain}.thumb span,.block-meta{display:block;color:var(--muted);font-size:11px;margin-top:4px}.block-gap{display:block;background:#11161d;border:1px solid var(--line);border-radius:8px;padding:10px;margin:10px 0}.block-section-title{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.block-unresolved{border-left:4px solid #b8793c}.block-excluded{border-left:4px solid #b85c61}.sequence-frames{display:flex;gap:8px;overflow-x:auto;padding:4px 0 8px}.sequence-frame{flex:0 0 124px;min-width:124px}.sequence-frame .thumb{width:100%}.sequence-frame label{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);padding:4px 2px}.sequence-frame input{accent-color:#b85c61}@media(max-width:700px){.block-grid{grid-template-columns:1fr}}
+.editorial-frame-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:9px}
+.editorial-frame{min-width:0;background:#11161d;border:1px solid var(--line);border-radius:8px;padding:7px}
+.editorial-frame.cut{opacity:.7;border-color:#8b5559}.editorial-frame.keep{opacity:1;border-color:#397b5b}
+.editorial-image{display:block;width:100%;padding:0;background:#080a0d;border:0;cursor:zoom-in}
+.editorial-image img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;border-radius:4px}
+.editorial-time{font-weight:650;font-variant-numeric:tabular-nums;margin-top:6px}
+.editorial-meta{font-size:10px;color:var(--muted);margin:3px 0 6px;overflow-wrap:anywhere}
+.editorial-toggle{width:100%;padding:6px;font-size:11px;font-weight:700}
+.editorial-toggle.cut{background:#542f33;border-color:#a85c62}.editorial-toggle.keep{background:#244d39;border-color:#397b5b}
+.editorial-override{font-size:10px;color:#d2a85d;margin-top:4px;text-align:center}
+.timeline-segment.cut{background:#a85c62}.timeline-segment.keep{background:#397b5b}
+.cut-swatch,.keep-swatch{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:middle}
+.cut-swatch{background:#a85c62;opacity:.7}.keep-swatch{background:#397b5b}
+@media(max-width:700px){.editorial-frame-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .empty{padding:40px;text-align:center;color:var(--muted);background:var(--panel);border-radius:10px}
 dialog#imageDialog{width:min(96vw,1500px);max-width:1500px;max-height:94vh;padding:14px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px}
 dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:block;max-width:100%;max-height:76vh;margin:auto;object-fit:contain}
@@ -91,7 +105,7 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 <button id="previousImage">← Previous</button><span id="largeCaption"></span><button id="nextImage">Next →</button><button id="closeImage">Close</button>
 </div></dialog>
 <script>
-const TOKEN=__TOKEN__;let data=null,filter='all',imageIndex=0,mergeSelections=[],excludedFrameKeys=[];
+const TOKEN=__TOKEN__;let data=null,filter='all',imageIndex=0,editorialOverrides={};
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function time(s){let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(n/3600),m=Math.floor(n%3600/60),v=(n%60).toFixed(3);return [h,m,v].map((x,i)=>String(x).padStart(i===2?6:2,'0')).join(':')}
@@ -153,81 +167,84 @@ function blockThumbs(keys,frameMap){
  }
  return html+'</div>';
 }
-function sequenceThumbs(keys,frameMap,excluded){
- let html='<div class="sequence-frames">';
- for(const key of keys){const frame=frameMap.get(key);if(!frame)continue;const checked=excluded.has(key);
-  html+='<div class="sequence-frame"><button class="thumb" data-frame-key="'+esc(key)+'"><img loading="lazy" src="/api/image/'+encodeURIComponent(key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"><span>'+time(frame.requested_timestamp)+'</span></button><label><input type="checkbox" data-exclude-frame="'+esc(key)+'" '+(checked?'checked':'')+'> Keep in movie</label></div>';
+function blockTimeline(d){
+ const runs=[];
+ for(const frame of d.frames){
+  const last=runs[runs.length-1];
+  if(!last||last.status!==frame.editorial_status)runs.push({status:frame.editorial_status,frames:[frame]});
+  else last.frames.push(frame);
  }
- return html+'</div>';
-}
-function blockTimeline(d,frameMap){
- const items=[];
- const interval=.25,sceneStart=Number(data.scene_start),span=Math.max(.001,Number(data.scene_end)-sceneStart);
- const add=(kind,target,start,end,label)=>{const left=Math.max(0,(Number(start)-sceneStart)/span*100);const width=Math.max(.4,(Number(end)-Number(start))/span*100);items.push({kind,target,left,width,label,start})};
- d.sequences.forEach((s,i)=>add('sequence','sequence-'+i,s.start_timestamp,Number(s.end_timestamp)+interval,'Sequence '+(i+1)));
- d.gaps.forEach((g,i)=>add(g.classification==='excluded'?'excluded':'gap','gap-'+i,g.start_timestamp,Number(g.end_timestamp)+interval,(g.classification==='excluded'?'Excluded flagged frame(s) ':'Cleared gap ')+(i+1)));
- const excludedInGaps=new Set(d.gaps.filter(g=>g.classification==='excluded').flatMap(g=>g.frame_keys));
- d.excluded_frame_keys.forEach((key,i)=>{const frame=frameMap.get(key);if(frame&&!excludedInGaps.has(key))add('excluded','excluded-'+i,frame.requested_timestamp,Number(frame.requested_timestamp)+interval,'Excluded frame kept in movie')});
- d.unresolved_frame_keys.forEach((key,i)=>{const frame=frameMap.get(key);if(frame)add('unresolved','unresolved-'+i,frame.requested_timestamp,Number(frame.requested_timestamp)+interval,'Unresolved')});
- items.sort((x,y)=>Number(x.start)-Number(y.start));
- let html='<section class="block-timeline"><h2>Scene timeline</h2><div class="block-meta">'+time(data.scene_start)+' – '+time(data.scene_end)+' · Select a segment to jump to its details.</div><div class="timeline-track">';
- for(const item of items)html+='<button class="timeline-segment '+item.kind+'" data-jump="'+item.target+'" style="left:'+item.left+'%;width:'+item.width+'%" title="'+esc(item.label)+' · '+time(item.start)+'"></button>';
- return html+'</div><div class="timeline-legend">🟩 Flagged sequence　 ⬜ Cleared gap　 🟥 Kept in movie　 🟧 Unresolved</div></section>';
+ const sceneStart=Number(data.scene_start),span=Math.max(.001,Number(data.scene_end)-sceneStart);
+ let html='<section class="block-timeline"><h2>Scene timeline</h2><div class="block-meta">'+time(data.scene_start)+' – '+time(data.scene_end)+' · '+runs.length+' contiguous runs</div><div class="timeline-track">';
+ for(const run of runs){
+  const first=run.frames[0],last=run.frames[run.frames.length-1];
+  const index=d.frames.findIndex(item=>item.frame_key===last.frame_key);
+  const end=index+1<d.frames.length?Number(d.frames[index+1].requested_timestamp):Number(data.scene_end);
+  const left=Math.max(0,(Number(first.requested_timestamp)-sceneStart)/span*100);
+  const width=Math.max(.25,(end-Number(first.requested_timestamp))/span*100);
+  html+='<span class="timeline-segment '+run.status+'" style="left:'+left+'%;width:'+width+'%" title="'+run.status.toUpperCase()+' · '+time(first.requested_timestamp)+' – '+time(end)+'"></span>';
+ }
+ return html+'</div><div class="timeline-legend"><span class="cut-swatch"></span> Cut (70% opacity)　 <span class="keep-swatch"></span> Keep (full opacity)</div></section>';
 }
 async function loadBlockBuilder(){
  try{
-  const result=await api('/api/blocks',{method:'POST',body:JSON.stringify({merged_sequence_pairs:mergeSelections,excluded_frame_keys:excludedFrameKeys,save:false})});
-  const d=result.draft,host=$('groups'),frames=allArchiveFrames(),frameMap=new Map(frames.map(frame=>[frame.frame_key,frame]));
-  const pairs=new Set(d.merged_sequence_pairs.map(pair=>pair.join('|')));
-  const excluded=new Set(d.excluded_frame_keys);
-  excludedFrameKeys=d.excluded_frame_keys.slice();
-  let sequenceHtml='';
-  d.sequences.forEach((s,i)=>{
-   sequenceHtml+='<article class="block-card" id="sequence-'+i+'"><div class="block-cardhead"><h3>Sequence '+(i+1)+'</h3><span class="pill flagged">'+s.frame_keys.length+' frames</span></div>'+sequenceThumbs(s.frame_keys,frameMap,excluded)+'<div class="block-meta">'+time(s.start_timestamp)+' – '+time(s.end_timestamp)+' · '+s.frame_keys.length+' frames</div><div class="block-meta">'+s.model_only_count+' model-only · '+s.human_overridden_count+' human-overridden</div></article>';
-  });
-  let gapHtml='';
-  d.gaps.forEach((g,i)=>{
-   const pair=[g.left_sequence_id,g.right_sequence_id],key=pair.join('|');
-   const excludedGap=g.classification==='excluded';
-   gapHtml+='<article class="block-gap '+(excludedGap?'block-excluded':'')+'" id="gap-'+i+'">' +(excludedGap?'<strong>Excluded flagged frame(s) — retained in the movie</strong>':'<label><input type="checkbox" data-left="'+esc(pair[0])+'" data-right="'+esc(pair[1])+'" '+(pairs.has(key)?'checked':'')+'> Merge adjacent sequences across this cleared gap</label>')+(excludedGap?'':blockThumbs(g.frame_keys,frameMap))+'<div class="block-meta">'+time(g.start_timestamp)+' – '+time(g.end_timestamp)+' · '+g.frame_keys.length+(excludedGap?' excluded flagged frame(s)':' cleared frames')+'</div></article>';
-  });
+  const result=await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:false})});
+  const d=result.draft,host=$('groups'),frames=allArchiveFrames();
+  editorialOverrides=d.editorial_overrides||{};
+  const frameByKey=new Map(frames.map(frame=>[frame.frame_key,frame]));
+  let frameHtml='';
+  for(const item of d.frames){
+   const frame=frameByKey.get(item.frame_key);if(!frame)continue;
+   const status=item.editorial_status;
+   frameHtml+='<article class="editorial-frame '+status+'">'+
+    '<button class="editorial-image" data-open-frame="'+esc(item.frame_key)+'" title="Open full-size image"><img loading="lazy" src="/api/image/'+encodeURIComponent(item.frame_key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"></button>'+
+    '<div class="editorial-time">'+time(item.requested_timestamp)+'</div>'+
+    '<div class="editorial-meta">Content: '+esc(item.content_classification)+' · '+(item.decision_source==='human'?'Human review':'Model')+'</div>'+
+    '<button class="editorial-toggle '+status+'" data-toggle-frame="'+esc(item.frame_key)+'">'+(status==='cut'?'CUT · click to KEEP':'KEEP · click to CUT')+'</button>'+
+    (item.editorial_override?'<div class="editorial-override">Editorial override</div>':'')+'</article>';
+  }
   let blockHtml='';
-  d.blocks.forEach((block,i)=>{
-   blockHtml+='<article class="block-card"><div class="block-cardhead"><h3>Block '+(i+1)+'</h3><span class="pill flagged">'+block.sequence_ids.length+' sequences</span></div>'+blockThumbs(block.frame_keys,frameMap)+'<div class="block-meta">'+time(block.start_timestamp)+' – '+time(block.end_timestamp)+' · '+block.frame_keys.length+' flagged frames</div><div class="block-meta">'+block.model_only_count+' model-only · '+block.human_overridden_count+' human-overridden</div></article>';
+  d.blocks.forEach((block,index)=>{
+   const duration=Math.max(0,Number(block.end_timestamp)-Number(block.start_timestamp));
+   blockHtml+='<article class="block-card"><div class="block-cardhead"><h3>Pass 2 window '+(index+1)+'</h3><span class="pill flagged">'+block.frame_keys.length+' frames</span></div>'+
+    '<div class="block-meta">'+time(block.start_timestamp)+' – '+time(block.end_timestamp)+' · '+duration.toFixed(3)+' sec</div>'+
+    '<div class="block-meta">'+block.model_only_count+' model-only · '+block.human_overridden_count+' human-reviewed · '+block.editorial_override_count+' editorial overrides</div>'+
+    blockThumbs(block.frame_keys,frameByKey)+'</article>';
   });
-  let excludedHtml='';
-  d.excluded_frame_keys.forEach((key,i)=>{
-   const frame=frameMap.get(key);if(!frame)return;
-   excludedHtml+='<article class="block-card block-excluded" id="excluded-'+i+'"><h3>Kept in movie</h3>'+blockThumbs([key],frameMap)+'<label><input type="checkbox" data-restore-frame="'+esc(key)+'" checked> Keep this frame in the movie</label><div class="block-meta">'+time(frame.requested_timestamp)+' · model/human classification remains flagged</div></article>';
+  const cutCount=d.cut_frame_keys.length,keepCount=d.keep_frame_keys.length,overrideCount=Object.keys(d.editorial_overrides).length;
+  host.innerHTML='<section class="metrics"><h2>Block Builder · Editorial decisions</h2><div class="metric-grid">'+
+   '<div class="metric"><strong>'+cutCount+'</strong><span>Frames cut</span></div><div class="metric"><strong>'+keepCount+'</strong><span>Frames retained</span></div>'+
+   '<div class="metric"><strong>'+d.blocks.length+'</strong><span>Pass 2 windows</span></div><div class="metric"><strong>'+overrideCount+'</strong><span>Editorial overrides</span></div></div>'+
+   '<div class="metric-sub">Starting point: flagged content is cut; cleared content is kept. Click a frame’s CUT/KEEP control to make an editorial decision. These choices never change model or human content decisions. Cut frames are dimmed to 70%; kept frames remain at full opacity.</div></section>'+
+   blockTimeline(d)+
+   '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">All '+d.frames.length+' assessed frames · click the image to inspect</span></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
+   '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><button id="saveBlockDraft" class="confirm">Save block revision</button></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>';
+  host.querySelectorAll('[data-open-frame]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.openFrame));
+  host.querySelectorAll('[data-toggle-frame]').forEach(button=>button.onclick=()=>{
+   const item=d.frames.find(frame=>frame.frame_key===button.dataset.toggleFrame);
+   editorialOverrides[item.frame_key]=item.editorial_status==='cut'?'keep':'cut';
+   loadBlockBuilder();
   });
-  let unresolvedHtml='';
-  d.unresolved_frame_keys.forEach((key,i)=>{
-   const frame=frameMap.get(key);if(!frame)return;
-   unresolvedHtml+='<article class="block-card block-unresolved" id="unresolved-'+i+'"><h3>Unresolved frame</h3>'+blockThumbs([key],frameMap)+'<div class="block-meta">'+time(frame.requested_timestamp)+' · excluded as a hard boundary</div></article>';
-  });
-  host.innerHTML='<section class="metrics"><h2>Block Builder</h2><div class="metric-grid"><div class="metric"><strong>'+d.sequences.length+'</strong><span>Flagged sequences</span></div><div class="metric"><strong>'+d.blocks.length+'</strong><span>Resulting blocks</span></div><div class="metric"><strong>'+d.gaps.length+'</strong><span>Separating gaps</span></div><div class="metric"><strong>'+d.unresolved_frame_keys.length+'</strong><span>Unresolved frames</span></div><div class="metric"><strong>'+d.excluded_frame_keys.length+'</strong><span>Frames kept in movie</span></div></div><div class="metric-sub">Effective classifications use human decisions when present and otherwise the active model result. Model-only decisions are included; human review is optional. Changing frame inclusion resets gap-merge selections; reselect any cleared gaps you still want to bridge.</div></section>'+
-   blockTimeline(d,frameMap)+
-   '<section class="group"><div class="block-section-title"><h2>Detected sequences</h2><span class="groupmeta">Thumbnails open the full-size viewer</span></div><div class="block-grid">'+(sequenceHtml||'<div class="empty">No flagged sequences found.</div>')+'</div></section>'+
-   '<section class="group"><div class="block-section-title"><h2>Gaps and exclusions</h2><span class="groupmeta">Only cleared gaps can be bridged</span></div>'+(gapHtml||'<div class="empty">No cleared gaps connect adjacent flagged sequences.</div>')+'</section>'+
-   (excludedHtml?'<section class="group"><div class="block-section-title"><h2>Frames kept in movie</h2><span class="groupmeta">Uncheck to restore the frame to the cut</span></div><div class="block-grid">'+excludedHtml+'</div></section>':'')+
-   (unresolvedHtml?'<section class="group"><h2>Unresolved frames</h2><div class="block-grid">'+unresolvedHtml+'</div></section>':'')+
-   '<section class="group"><div class="block-section-title"><h2>Resulting blocks</h2><button id="saveBlockDraft" class="confirm">Save block revision</button></div><div class="block-grid">'+(blockHtml||'<div class="empty">No blocks to save.</div>')+'</div></section>';
-  host.querySelectorAll('.thumb[data-frame-key]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.frameKey));
-  const updateExclusions=(key,keep)=>{if(keep){if(!excludedFrameKeys.includes(key))excludedFrameKeys.push(key)}else{excludedFrameKeys=excludedFrameKeys.filter(item=>item!==key)}mergeSelections=[];loadBlockBuilder()};
-  host.querySelectorAll('input[data-exclude-frame]').forEach(input=>input.onchange=()=>updateExclusions(input.dataset.excludeFrame,input.checked));
-  host.querySelectorAll('input[data-restore-frame]').forEach(input=>input.onchange=()=>updateExclusions(input.dataset.restoreFrame,input.checked));
-  host.querySelectorAll('.timeline-segment[data-jump]').forEach(button=>button.onclick=()=>{const target=$(button.dataset.jump);if(target)target.scrollIntoView({behavior:'smooth',block:'center'})});
-  host.querySelectorAll('.block-gap input').forEach(input=>input.onchange=()=>{const pair=[input.dataset.left,input.dataset.right];mergeSelections=mergeSelections.filter(item=>item.join('|')!==pair.join('|'));if(input.checked)mergeSelections.push(pair);loadBlockBuilder()});
   const save=$('saveBlockDraft');
-  if(save)save.onclick=async()=>{try{const saved=await api('/api/blocks',{method:'POST',body:JSON.stringify({merged_sequence_pairs:mergeSelections,excluded_frame_keys:excludedFrameKeys,save:true})});alert('Saved '+saved.path)}catch(error){alert('Could not save block revision: '+error.message)}};
- }catch(error){$('groups').innerHTML='<div class="empty">Unable to build blocks: '+esc(error.message)+'</div>'}
+  if(save)save.onclick=async()=>{
+   try{
+    const saved=await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:true})});
+    alert('Saved '+saved.path);
+   }catch(error){alert('Could not save block revision: '+error.message)}
+  };
+ }catch(error){
+  const message=error.message.includes('remain unassessed')
+   ?'Complete all content decisions in Directed Scene Review before building cut windows. '+error.message
+   :error.message;
+  $('groups').innerHTML='<div class="empty">'+esc(message)+'</div>';
+ }
 }
-async function frameDecision(key,action){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});excludedFrameKeys=[];mergeSelections=[];await refresh()}catch(e){alert('Could not save human decision: '+e.message)}}
-async function clearDecision(key){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'DELETE'});excludedFrameKeys=[];mergeSelections=[];await refresh()}catch(e){alert('Could not clear human decision: '+e.message)}}
-async function groupDecision(groupId,action){if(!window.confirm('Apply this decision to all remaining frames in this group? Existing human decisions will be preserved.'))return;try{await api('/api/group-decisions',{method:'POST',body:JSON.stringify({group_id:groupId,action,filter})});excludedFrameKeys=[];mergeSelections=[];await refresh()}catch(e){alert('Could not save group decision: '+e.message)}}
+async function frameDecision(key,action){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});editorialOverrides={};await refresh()}catch(e){alert('Could not save human decision: '+e.message)}}
+async function clearDecision(key){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'DELETE'});editorialOverrides={};await refresh()}catch(e){alert('Could not clear human decision: '+e.message)}}
+async function groupDecision(groupId,action){if(!window.confirm('Apply this decision to all remaining frames in this group? Existing human decisions will be preserved.'))return;try{await api('/api/group-decisions',{method:'POST',body:JSON.stringify({group_id:groupId,action,filter})});editorialOverrides={};await refresh()}catch(e){alert('Could not save group decision: '+e.message)}}
 document.querySelectorAll('.tab').forEach(x=>x.onclick=()=>setFilter(x.dataset.filter));
 $('manifestButton').onclick=()=>$('manifestFile').click();
-$('manifestFile').onchange=async()=>{const file=$('manifestFile').files[0];if(!file)return;try{const manifest=JSON.parse(await file.text());mergeSelections=[];excludedFrameKeys=[];await api('/api/manifest',{method:'POST',body:JSON.stringify({manifest})});await refresh();}catch(e){alert('Could not load model manifest: '+e.message)}finally{$('manifestFile').value=''}};
+$('manifestFile').onchange=async()=>{const file=$('manifestFile').files[0];if(!file)return;try{const manifest=JSON.parse(await file.text());editorialOverrides={};await api('/api/manifest',{method:'POST',body:JSON.stringify({manifest})});await refresh();}catch(e){alert('Could not load model manifest: '+e.message)}finally{$('manifestFile').value=''}};
 function activeFrames(){return (data?.groups?.[filter]||[]).flatMap(group=>group.frames)}
 let imageFrames=null;
 function showImageAt(index,frames=activeFrames()){if(!frames.length)return;imageFrames=frames;imageIndex=(index+frames.length)%frames.length;const frame=frames[imageIndex];$('largeImage').src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);$('largeCaption').textContent=frame.frame_id+' · requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp)+' · '+(imageIndex+1)+' of '+frames.length;$('previousImage').disabled=frames.length<2;$('nextImage').disabled=frames.length<2}
@@ -584,28 +601,18 @@ def create_directed_review_server(session, *, token=None):
                     self.send_json(200, {"loaded": True, "run_id": state["session"].run_id})
                     return
                 if path == "/api/blocks":
-                    pairs = body.get("merged_sequence_pairs", [])
-                    if not isinstance(pairs, list) or any(
-                        not isinstance(pair, list)
-                        or len(pair) != 2
-                        or not all(isinstance(value, str) for value in pair)
-                        for pair in pairs
+                    overrides = body.get("editorial_overrides", {})
+                    if not isinstance(overrides, dict) or not all(
+                        isinstance(key, str) and isinstance(value, str)
+                        for key, value in overrides.items()
                     ):
-                        raise ValueError(
-                            "merged_sequence_pairs must be a list of two-item sequence ID lists."
-                        )
-                    excluded = body.get("excluded_frame_keys", [])
-                    if not isinstance(excluded, list) or not all(
-                        isinstance(key, str) for key in excluded
-                    ):
-                        raise ValueError("excluded_frame_keys must be a list of frame-key strings.")
+                        raise ValueError("editorial_overrides must map frame keys to cut/keep statuses.")
                     with lock:
                         active = state["session"]
                         draft = build_block_draft(
                             active,
                             load_human_decisions(active),
-                            tuple((pair[0], pair[1]) for pair in pairs),
-                            tuple(excluded),
+                            overrides,
                         )
                         path = save_block_draft(active, draft) if body.get("save") is True else None
                     self.send_json(
