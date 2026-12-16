@@ -720,7 +720,6 @@ def test_block_builder_api_saves_editorial_overrides_without_changing_content_de
         thread.join()
 
 
-
 def test_block_builder_api_lists_and_loads_saved_revisions_without_changing_content_decisions(
     tmp_path,
 ):
@@ -743,7 +742,9 @@ def test_block_builder_api_lists_and_loads_saved_revisions_without_changing_cont
         status, body = _request(server, "/api/blocks/revisions", token="test-secret")
         assert status == 200
         revisions = json.loads(body)["revisions"]
-        assert revisions == [{"revision": 1, "created_at": revisions[0]["created_at"], "cut_count": 2}]
+        assert revisions == [
+            {"revision": 1, "created_at": revisions[0]["created_at"], "cut_count": 2}
+        ]
 
         status, body = _request(
             server,
