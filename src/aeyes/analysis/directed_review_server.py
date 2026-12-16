@@ -46,11 +46,11 @@ def _page(token: str) -> bytes:
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,Segoe UI,sans-serif}
 header{position:sticky;top:0;z-index:5;background:#151a21;border-bottom:1px solid var(--line);padding:14px 20px}
 h1{font-size:20px;margin:0 0 3px}header p{margin:0;color:var(--muted);overflow-wrap:anywhere}
-main{max-width:1600px;margin:auto;padding:18px}.toolbar{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin-bottom:14px}
-.tabs{display:flex;gap:8px;flex-wrap:wrap}.visibility-controls{display:flex;gap:8px;flex-wrap:wrap}button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:8px 12px;cursor:pointer}
+main{max-width:1600px;margin:auto;padding:18px}.toolbar{display:flex;flex-direction:column;align-items:stretch;gap:10px;margin-bottom:14px}
+.primary-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.tabs{display:flex;gap:8px;flex-wrap:wrap}.visibility-controls{display:flex;gap:8px;flex-wrap:wrap}button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:8px 12px;cursor:pointer}
 button:disabled{opacity:.45;cursor:not-allowed}.tab.active{border-color:#85a9d7;background:#263c56}
 button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:#572d30;border-color:#a84e4e}button.clear{background:transparent}
-#manifestButton{margin-left:auto}.summary{color:var(--muted);font-size:13px;width:100%}.review-legend{display:flex;gap:14px;flex-wrap:wrap;width:100%;color:var(--muted);font-size:12px}.review-legend span{display:inline-flex;align-items:center;gap:6px}.legend-mark{display:inline-block;width:13px;height:13px;border:1px solid var(--line);border-radius:3px}.legend-mark.agreement{border-left:4px solid #3f9b68}.legend-mark.disagreement{border-left:4px solid #d65b5b}.legend-mark.neutral{background:#11161d}.legend-mark.window{border-top:4px solid #d2a85d}
+#manifestButton{margin-left:0}.summary{color:var(--muted);font-size:13px;width:100%}.review-legend{display:flex;gap:14px;flex-wrap:wrap;width:100%;color:var(--muted);font-size:12px}.review-legend span{display:inline-flex;align-items:center;gap:6px}.legend-mark{display:inline-block;width:13px;height:13px;border:1px solid var(--line);border-radius:3px}.legend-mark.agreement{border-left:4px solid #3f9b68}.legend-mark.disagreement{border-left:4px solid #d65b5b}.legend-mark.neutral{background:#11161d}.legend-mark.window{border-top:4px solid #d2a85d}
 .metrics{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0 18px}
 .metrics h2{font-size:16px;margin:0 0 10px}.metric-grid{display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:9px}
 .metric{background:#11161d;border-radius:8px;padding:10px}.metric strong{display:block;font-size:22px;font-variant-numeric:tabular-nums}
@@ -90,14 +90,14 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 </style></head><body>
 <header><h1>AEyes · Directed Scene Review</h1><p id="run">Loading canonical image archive…</p></header>
 <main>
-<div class="toolbar"><div class="tabs">
+<div class="toolbar"><div class="primary-controls"><div class="tabs">
 <button class="tab active" data-filter="all">All images</button>
 <button class="tab" data-filter="flagged">All flagged</button>
 <button class="tab" data-filter="cleared">All cleared</button>
 <button class="tab" data-filter="errors">Errors</button>
-<button class="tab" data-filter="blocks">Block Builder</button>
 </div>
-<div class="visibility-controls"><button id="toggleAllFrames">Conceal all images</button><button id="toggleFlaggedFrames">Conceal flagged images</button></div><button id="manifestButton">Load model manifest…</button><input id="manifestFile" type="file" accept=".json,application/json" hidden>
+<button id="manifestButton">Load model manifest…</button><button class="tab" data-filter="blocks">Block Builder</button><input id="manifestFile" type="file" accept=".json,application/json" hidden></div>
+<div class="visibility-controls"><button id="toggleAllFrames">Conceal all images</button><button id="toggleFlaggedFrames">Conceal flagged images</button></div>
 <span class="summary" id="summary">Loading classifications…</span><div class="review-legend"><span><i class="legend-mark agreement"></i>Model and human agree</span><span><i class="legend-mark disagreement"></i>Model and human disagree</span><span><i class="legend-mark neutral"></i>Not yet comparable</span><span><i class="legend-mark window"></i>Model window start</span></div></div>
 <section class="metrics" id="metrics"><h2>Model performance against human review</h2><div id="metricContent">Load a model manifest and review frames to calculate performance.</div></section>
 <div id="groups"></div></main>
