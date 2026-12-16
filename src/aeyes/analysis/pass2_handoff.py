@@ -87,7 +87,9 @@ def _validate_movie_identity(archive: Mapping[str, Any]) -> MovieSourceIdentity:
     if stat.st_size != expected_size:
         raise Pass2Error("Source movie size differs from the canonical archive identity.")
     if stat.st_mtime_ns != expected_mtime:
-        raise Pass2Error("Source movie modification time differs from the canonical archive identity.")
+        raise Pass2Error(
+            "Source movie modification time differs from the canonical archive identity."
+        )
     fingerprint = _movie_fingerprint(source)
     if fingerprint != expected_fingerprint:
         raise Pass2Error("Source movie fingerprint differs from the canonical archive identity.")

@@ -43,13 +43,19 @@ def plan_pass2_boundaries(pass2_input: Pass2Input) -> Pass2Plan:
             raise Pass2Error(f"Block {block.block_id} contains a non-CUT frame.")
 
         previous_keep = next(
-            (frames[index] for index in range(first_index - 1, -1, -1)
-             if frames[index].editorial_status == "keep"),
+            (
+                frames[index]
+                for index in range(first_index - 1, -1, -1)
+                if frames[index].editorial_status == "keep"
+            ),
             None,
         )
         following_keep = next(
-            (frames[index] for index in range(last_index + 1, len(frames))
-             if frames[index].editorial_status == "keep"),
+            (
+                frames[index]
+                for index in range(last_index + 1, len(frames))
+                if frames[index].editorial_status == "keep"
+            ),
             None,
         )
         if previous_keep is None:

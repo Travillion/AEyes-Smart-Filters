@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
 
-
 PASS2_SCHEMA_VERSION = "pass2-1.0.0"
 PASS2_ALGORITHM_VERSION = "pass2-boundary-planner-1.0.0"
 
