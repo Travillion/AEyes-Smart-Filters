@@ -18,6 +18,14 @@ Or, from a development checkout:
 python -m aeyes.analysis.shot_calibration_review_server --archive-manifest "D:\Temp Projects\ALIEN\directed-scene-test-001\archive-manifest.json"
 ```
 
+To review candidates at a lower score threshold without changing production defaults, pass (for example) `--minimum-change-score 0.20`:
+
+```powershell
+aeyes-shot-review --archive-manifest "D:\Temp Projects\ALIEN\directed-scene-test-001\archive-manifest.json" --minimum-change-score 0.20
+```
+
+The review interface labels every candidate accepted at the selected threshold. Lowering the threshold expands the candidate set; previously reviewed false positives remain valid. Use the same threshold when interpreting the reviewer’s candidate list and a calibration report.
+
 The interface opens in your browser and displays the canonical frames in chronological order.
 
 - **Mark hard cut** on the first archived frame showing a new shot.
@@ -49,6 +57,14 @@ Defaults match the current prototype:
 - Match tolerance: 0.25 seconds (one interval at the archive's 4 fps sampling rate).
 
 The detector computes adjacent-frame metrics once, then evaluates each candidate boundary with the same context policy as the Pass 2 prototype. The command writes a machine-readable JSON report and a compact HTML report beside it.
+
+Both reports include a threshold sweep (0.10–0.50 in 0.05 increments, plus the configured threshold). For each threshold, the sweep reports:
+- Number of boundaries passing the score threshold alone.
+- Recall using score-only candidates, before temporal-consistency filtering.
+- Number passing the left-side, right-side, and consistency-ratio gates.
+- Recall after all consistency gates are applied.
+
+Each archived candidate also records its individual gate results and failed-gate names. This makes it possible to distinguish an unreachable score threshold from cuts rejected because the neighboring frames are not sufficiently stable. The sweep is diagnostic only; it does not alter the production defaults.
 
 ## Metrics and interpretation
 
