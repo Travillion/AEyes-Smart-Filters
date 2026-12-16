@@ -83,8 +83,7 @@ def test_single_frame_flash_is_ambiguous_not_a_shot_cut():
 
 def test_low_change_is_not_a_transition():
     frames = [
-        make_frame(index, str(index / 10), stable_image(100 + index, index))
-        for index in range(6)
+        make_frame(index, str(index / 10), stable_image(100 + index, index)) for index in range(6)
     ]
 
     result = assess_shot_boundary(frames, Decimal("0.3"))

@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
 from statistics import median
-from typing import Sequence
 
 import numpy as np
 from numpy.typing import NDArray
@@ -81,11 +81,7 @@ def _grayscale(image: NDArray[np.uint8]) -> NDArray[np.float64]:
     pixels = image.astype(np.float64)
     if pixels.ndim != 3 or pixels.shape[2] != 3:
         raise ValueError("Shot analysis expects RGB frames with three channels.")
-    return (
-        pixels[:, :, 0] * 0.2126
-        + pixels[:, :, 1] * 0.7152
-        + pixels[:, :, 2] * 0.0722
-    )
+    return pixels[:, :, 0] * 0.2126 + pixels[:, :, 1] * 0.7152 + pixels[:, :, 2] * 0.0722
 
 
 def _histogram_distance(
@@ -101,9 +97,7 @@ def _histogram_distance(
         right_hist = right_hist.astype(np.float64) / right_hist.sum()
         denominator = left_hist + right_hist
         valid = denominator > 0
-        distance = 0.5 * np.sum(
-            ((left_hist[valid] - right_hist[valid]) ** 2) / denominator[valid]
-        )
+        distance = 0.5 * np.sum(((left_hist[valid] - right_hist[valid]) ** 2) / denominator[valid])
         distances.append(float(distance))
     return float(np.mean(distances))
 
@@ -123,14 +117,9 @@ def _structural_change(
     right_mean = float(right_gray.mean())
     left_variance = float(left_gray.var())
     right_variance = float(right_gray.var())
-    covariance = float(
-        ((left_gray - left_mean) * (right_gray - right_mean)).mean()
-    )
+    covariance = float(((left_gray - left_mean) * (right_gray - right_mean)).mean())
     numerator = (2 * left_mean * right_mean + c1) * (2 * covariance + c2)
-    denominator = (
-        (left_mean**2 + right_mean**2 + c1)
-        * (left_variance + right_variance + c2)
-    )
+    denominator = (left_mean**2 + right_mean**2 + c1) * (left_variance + right_variance + c2)
     similarity = numerator / denominator if denominator else 1.0
     return float(np.clip(1.0 - similarity, 0.0, 1.0))
 
@@ -148,16 +137,13 @@ def compare_frames(
         pixel_difference = 1.0
     else:
         pixel_difference = float(
-            np.abs(left.image.astype(np.int16) - right.image.astype(np.int16)).mean()
-            / 255.0
+            np.abs(left.image.astype(np.int16) - right.image.astype(np.int16)).mean() / 255.0
         )
     histogram_distance = _histogram_distance(left.image, right.image, histogram_bins)
     structural_change = _structural_change(left.image, right.image)
     change_score = float(
         np.clip(
-            0.40 * pixel_difference
-            + 0.35 * histogram_distance
-            + 0.25 * structural_change,
+            0.40 * pixel_difference + 0.35 * histogram_distance + 0.25 * structural_change,
             0.0,
             1.0,
         )
@@ -234,8 +220,7 @@ def assess_shot_boundary(
     )
     candidate_pair = pair_metrics[right_index - 1]
     left_scores = [
-        pair.change_score
-        for pair in pair_metrics[max(0, right_index - context) : right_index - 1]
+        pair.change_score for pair in pair_metrics[max(0, right_index - context) : right_index - 1]
     ]
     right_scores = [
         pair.change_score for pair in pair_metrics[right_index : right_index + context - 1]
