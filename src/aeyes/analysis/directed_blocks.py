@@ -133,7 +133,11 @@ def build_block_draft(
     unknown = set(overrides) - known_keys
     if unknown:
         raise DirectedBlockError(f"Editorial overrides reference unknown frames: {sorted(unknown)!r}")
-    invalid = {key: value for key, value in overrides.items() if value not in {"cut", "keep"}}
+    invalid = {
+        key: value
+        for key, value in overrides.items()
+        if not isinstance(value, str) or value not in {"cut", "keep"}
+    }
     if invalid:
         raise DirectedBlockError("Editorial override values must be 'cut' or 'keep'.")
 
