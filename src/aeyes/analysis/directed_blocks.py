@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from aeyes.analysis.directed_review import (
+    DirectedFrame,
     DirectedReviewSession,
     HumanFrameDecision,
 )
@@ -44,8 +45,6 @@ class DetectedSequence:
 
 @dataclass(frozen=True)
 class InterveningGap:
-    left_sequence_id: str
-    right_sequence_id: str
     frame_keys: tuple[str, ...]
     start_timestamp: str
     end_timestamp: str
@@ -82,11 +81,13 @@ class BlockDraft:
 def _effective_frames(
     session: DirectedReviewSession,
     decisions: Mapping[str, HumanFrameDecision],
-) -> tuple[tuple[object, str, str], ...]:
+) -> tuple[tuple[DirectedFrame, str, str], ...]:
     known = {frame.frame_key for frame in session.frames}
     unknown = set(decisions) - known
     if unknown:
-        raise DirectedBlockError(f"Human decisions reference unknown frames: {sorted(unknown)!r}")
+        raise DirectedBlockError(
+            f"Human decisions reference unknown frames: {sorted(unknown)!r}"
+        )
     result = []
     for frame in session.frames:
         human = decisions.get(frame.frame_key)
@@ -94,7 +95,11 @@ def _effective_frames(
             result.append((frame, human.classification, "human"))
         else:
             result.append((frame, frame.model_classification, "model"))
-    unresolved = [frame.frame_key for frame, classification, _ in result if classification == "unassessed"]
+    unresolved = [
+        frame.frame_key
+        for frame, classification, _ in result
+        if classification == "unassessed"
+    ]
     if unresolved:
         raise DirectedBlockError(
             "Complete directed scene review before building cuts; "
@@ -132,7 +137,9 @@ def build_block_draft(
     known_keys = {frame.frame_key for frame, _, _ in classified}
     unknown = set(overrides) - known_keys
     if unknown:
-        raise DirectedBlockError(f"Editorial overrides reference unknown frames: {sorted(unknown)!r}")
+        raise DirectedBlockError(
+            f"Editorial overrides reference unknown frames: {sorted(unknown)!r}"
+        )
     invalid = {
         key: value
         for key, value in overrides.items()
@@ -165,7 +172,7 @@ def build_block_draft(
     sequences: list[DetectedSequence] = []
     gaps: list[InterveningGap] = []
     current: list[int] = []
-    current_status = None
+    current_status: str | None = None
     runs: list[tuple[str, list[int]]] = []
     for index, item in enumerate(frame_statuses):
         if current_status != item.editorial_status:
@@ -192,14 +199,14 @@ def build_block_draft(
                     end_timestamp=end,
                     model_only_count=sum(source == "model" for _, _, source in members),
                     human_overridden_count=sum(source == "human" for _, _, source in members),
-                    editorial_override_count=sum(frame_statuses[i].editorial_override for i in indices),
+                    editorial_override_count=sum(
+                        frame_statuses[i].editorial_override for i in indices
+                    ),
                 )
             )
         else:
             gaps.append(
                 InterveningGap(
-                    left_sequence_id="",
-                    right_sequence_id="",
                     frame_keys=keys,
                     start_timestamp=start,
                     end_timestamp=end,
@@ -264,7 +271,11 @@ def save_block_draft(session: DirectedReviewSession, draft: BlockDraft) -> Path:
     """Persist a new immutable revision under the canonical archive's review folder."""
     if draft.archive_id != session.archive_id or draft.source_run_id != session.run_id:
         raise DirectedBlockError("Block draft does not belong to the active archive and model run.")
-    directory = (session.archive_directory or session.run_directory) / "review" / "block-configurations"
+    directory = (
+        (session.archive_directory or session.run_directory)
+        / "review"
+        / "block-configurations"
+    )
     directory.mkdir(parents=True, exist_ok=True)
     existing = [
         int(path.stem.removeprefix("revision-"))
@@ -275,7 +286,9 @@ def save_block_draft(session: DirectedReviewSession, draft: BlockDraft) -> Path:
     path = directory / f"revision-{revision:03d}.json"
     payload = block_draft_payload(draft)
     payload["revision"] = revision
-    descriptor, temporary_name = tempfile.mkstemp(prefix=".blocks.", suffix=".tmp", dir=directory)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=".blocks.", suffix=".tmp", dir=directory
+    )
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
             json.dump(payload, stream, indent=2, ensure_ascii=False, allow_nan=False)
