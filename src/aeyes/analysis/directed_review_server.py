@@ -129,21 +129,22 @@ function render(){
  const host=$('groups');host.replaceChildren();const groups=data.groups[filter]||[];
  if(!groups.length){host.innerHTML='<div class="empty">No frames in this view.</div>';return}
  for(const group of groups){
+  const visibleFrames=group.frames.filter(frame=>!hideAllFrames&&!(hideFlaggedInReview&&(frame.human_classification||frame.model_classification)==='flagged'));
+  if(!visibleFrames.length)continue;
+  const groupHasHiddenFlagged=hideFlaggedInReview&&group.frames.some(frame=>(frame.human_classification||frame.model_classification)==='flagged');
   const section=document.createElement('section');section.className='group';
   const head=document.createElement('div');head.className='grouphead';
   const title=document.createElement('h2');title.textContent=(filter==='all'?'Chronological group ':filter==='flagged'?'Flagged group ':filter==='errors'?'Disagreements':'Cleared group ')+(group.index+1);
-  const meta=document.createElement('span');meta.className='groupmeta';meta.textContent=group.frame_count+' frames · '+group.reviewed_count+' reviewed';
+  const meta=document.createElement('span');meta.className='groupmeta';meta.textContent=visibleFrames.length+' visible · '+group.reviewed_count+' reviewed';
   const controls=document.createElement('div');controls.className='groupactions';
   const confirmButton=document.createElement('button');confirmButton.className='confirm';
   const rejectButton=document.createElement('button');rejectButton.className='reject';
   if(filter==='all'){confirmButton.textContent='Mark remaining flagged';rejectButton.textContent='Mark remaining cleared';confirmButton.onclick=()=>groupDecision(group.id,'mark_flagged');rejectButton.onclick=()=>groupDecision(group.id,'mark_cleared')}
   else{confirmButton.textContent='Confirm remaining';rejectButton.textContent='Reject remaining';confirmButton.onclick=()=>groupDecision(group.id,'confirm');rejectButton.onclick=()=>groupDecision(group.id,'reject')}
-  confirmButton.disabled=group.reviewed_count===group.frame_count;rejectButton.disabled=group.reviewed_count===group.frame_count;
+  confirmButton.disabled=group.reviewed_count===group.frame_count||hideAllFrames||groupHasHiddenFlagged;rejectButton.disabled=group.reviewed_count===group.frame_count||hideAllFrames||groupHasHiddenFlagged;
   controls.append(confirmButton,rejectButton);head.append(title,meta,controls);section.append(head);
   const grid=document.createElement('div');grid.className='frames';
-  for(const frame of group.frames){
-   const effectiveClassification=frame.human_classification||frame.model_classification;
-   if(hideAllFrames||(hideFlaggedInReview&&effectiveClassification==='flagged'))continue;
+  for(const frame of visibleFrames){
    const card=document.createElement('article');card.className='frame'+(frame.human_classification?' human':'')+(frame.review_status==='agreement'?' agreement':frame.review_status==='disagreement'?' disagreement':'')+(frame.window_start?' window-start':'');
    const image=document.createElement('img');image.loading='lazy';image.alt='Frame '+frame.frame_id;image.src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);image.tabIndex=0;image.style.cursor='zoom-in';image.onclick=()=>openImage(frame.frame_key);image.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openImage(frame.frame_key)}};
    const timestamp=document.createElement('div');timestamp.className='time';timestamp.textContent='Requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp);
@@ -159,6 +160,7 @@ function render(){
   }
   section.append(grid);host.append(section);
  }
+ if(!host.childElementCount)host.innerHTML='<div class="empty">No visible frames in this view. Use the visibility controls to show frames.</div>';
 }
 async function refresh(){const y=window.scrollY;data=await api('/api/session');$('run').textContent=data.movie_path+' · '+data.scene_title+' · '+time(data.scene_start)+'–'+time(data.scene_end)+' · '+data.model_id+' · '+data.sampling_rate+' · batch '+data.batch_size;render();window.scrollTo(0,y)}
 function blockThumbs(keys,frameMap){
