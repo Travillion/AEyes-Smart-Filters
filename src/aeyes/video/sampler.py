@@ -15,8 +15,8 @@ from numpy.typing import NDArray
 
 from aeyes.video.ffmpeg_normalization import normalize_selected_frames
 from aeyes.video.sampling import (
-    SUPPORTED_SAMPLE_RATES,
     ExplicitTimestampPolicy,
+    SUPPORTED_SAMPLE_RATES,
     SamplingSchedule,
     UniformFpsPolicy,
 )
@@ -66,7 +66,7 @@ def _sampling_target(start: Decimal, sample_index: int, sample_rate: int) -> Fra
 def _frame_timestamp(
     frame: av.VideoFrame,
     stream: av.video.stream.VideoStream,
-    _timeline_origin: Decimal,
+    timeline_origin: Decimal,
 ) -> tuple[Decimal, Fraction] | None:
     """Return a frame's movie-relative PTS and its time base."""
     if frame.pts is None:
@@ -79,7 +79,7 @@ def _frame_timestamp(
     time_base = Fraction(frame_time_base)
     absolute_time = Decimal(frame.pts) * _fraction_to_decimal(time_base)
 
-    return absolute_time - _timeline_origin, time_base
+    return absolute_time - timeline_origin, time_base
 
 
 def _timeline_origin(
@@ -451,6 +451,7 @@ def iter_frames_at_timestamps(
             first_index=sample_index,
         )
 
+
 def _d3d11va_decoder_options(codec: str | None) -> list[str]:
     """Return decoder options needed for a codec on the Intel D3D11VA path."""
     if (codec or "").lower() == "vc1":
@@ -466,12 +467,12 @@ MAX_EXPLICIT_D3D11VA_TARGETS = 128
 
 def _schedule_selection_expression(
     schedule: SamplingSchedule,
-    _timeline_origin: Decimal,
+    timeline_origin: Decimal,
 ) -> str:
     """Build a bounded FFmpeg select expression for an ordered schedule."""
-    targets = tuple(Fraction(target) + Fraction(_timeline_origin) for target in schedule.targets)
-    start = Fraction(schedule.time_range.start) + Fraction(_timeline_origin)
-    end = Fraction(schedule.time_range.end) + Fraction(_timeline_origin)
+    targets = tuple(Fraction(target) + Fraction(timeline_origin) for target in schedule.targets)
+    start = Fraction(schedule.time_range.start) + Fraction(timeline_origin)
+    end = Fraction(schedule.time_range.end) + Fraction(timeline_origin)
 
     # Keep the existing compact arithmetic expression for a range-anchored
     # uniform grid. This preserves the proven production filter for 2/4/6/12 fps.
@@ -516,12 +517,12 @@ def _normalization_filter_for_schedule(
     pixel_format: str | None,
     is_hdr: bool,
     schedule: SamplingSchedule,
-    _timeline_origin: Decimal,
+    timeline_origin: Decimal,
 ) -> str:
     """Build the D3D11VA download, schedule selection, and normalization chain."""
     source_format = (pixel_format or "").lower()
     download_format = "p010le" if "10" in source_format or "12" in source_format else "nv12"
-    selection = _schedule_selection_expression(schedule, _timeline_origin)
+    selection = _schedule_selection_expression(schedule, timeline_origin)
     if is_hdr:
         color = (
             "zscale=transfer=linear:npl=100,"
