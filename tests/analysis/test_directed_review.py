@@ -850,7 +850,7 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
     calls = []
 
     def fake_run_pass2(archive_directory, revision, config, *, progress_callback):
-        calls.append((archive_directory, revision, config.run_id, config.decoder))
+        calls.append((archive_directory, revision, config.run_id, config.decoder, config.context_video_padding_seconds))
         progress_callback(1, 2, "block-0001", "completed")
         progress_callback(2, 2, "block-0002", "completed")
         output_directory = tmp_path / "pass2-output"
@@ -959,7 +959,7 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
             "/api/pass2/run",
             token="test-secret",
             method="POST",
-            body={"revision": 1, "decoder": "software", "model": "test-model"},
+            body={"revision": 1, "decoder": "software", "model": "test-model", "context_video_padding_seconds": "12.5"},
         )
         assert status == 202
         started = json.loads(body)["job"]
@@ -976,6 +976,7 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
         assert job["completed_blocks"] == 2
         assert calls[0][1] == 1
         assert calls[0][3] == "software"
+        assert calls[0][4] == 12.5
         status, preview = _request(
             server,
             "/api/pass2/context-video/preview",
