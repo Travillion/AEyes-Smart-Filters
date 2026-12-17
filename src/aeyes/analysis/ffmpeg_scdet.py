@@ -18,7 +18,11 @@ class ScdetDetection:
     score: float
 
     def __post_init__(self) -> None:
-        if isinstance(self.frame_number, bool) or not isinstance(self.frame_number, int) or self.frame_number < 0:
+        if (
+            isinstance(self.frame_number, bool)
+            or not isinstance(self.frame_number, int)
+            or self.frame_number < 0
+        ):
             raise ValueError("Source frame number must be a non-negative integer.")
         if not self.timestamp.is_finite() or self.timestamp < 0:
             raise ValueError("Detection timestamp must be finite and non-negative.")
@@ -112,7 +116,11 @@ def consolidate_scdet_detections(
     The representative is always the earliest detection, never the strongest
     score. All original detections and scores remain attached for diagnostics.
     """
-    if isinstance(max_frame_gap, bool) or not isinstance(max_frame_gap, int) or max_frame_gap < 0:
+    if (
+        isinstance(max_frame_gap, bool)
+        or not isinstance(max_frame_gap, int)
+        or max_frame_gap < 0
+    ):
         raise ValueError("Maximum source-frame gap must be a non-negative integer.")
     ordered = tuple(sorted(detections, key=lambda item: (item.frame_number, item.timestamp)))
     for previous, current in zip(ordered, ordered[1:]):
