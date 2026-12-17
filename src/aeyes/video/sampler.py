@@ -300,6 +300,26 @@ def _iter_pyav_sampled_frames(
 
 
 REVIEW_DECODE_CLUSTER_MAX_GAP = Decimal(2)
+D3D11VA_EXPLICIT_DECODE_TAIL_SECONDS = Decimal(1)
+
+
+def _explicit_timestamp_schedule(
+    timestamps: tuple[Decimal, ...],
+    media_duration: Decimal,
+) -> SamplingSchedule:
+    """Build a short decode range covering all targets plus a small frame-search tail.
+
+    The tail lets FFmpeg select the first source frame at or after the final
+    requested timestamp. It deliberately does not extend to the movie's end:
+    missing targets should fail within this bounded interval, not trigger a
+    decode of the remainder of a feature-length source.
+    """
+    end = min(media_duration, timestamps[-1] + D3D11VA_EXPLICIT_DECODE_TAIL_SECONDS)
+    if end <= timestamps[-1]:
+        raise MediaSamplingError(
+            "Requested timestamp leaves no decodable interval before the movie ends."
+        )
+    return ExplicitTimestampPolicy(timestamps).build_schedule(TimeRange(timestamps[0], end))
 
 
 def _cluster_requested_timestamps(
@@ -358,9 +378,7 @@ def iter_frames_at_timestamps(
             raise MediaSamplingError("Could not determine a video stream and movie duration.")
         if requested[-1] >= media_info.duration:
             raise MediaSamplingError("Requested timestamp falls at or beyond the movie duration.")
-        schedule = ExplicitTimestampPolicy(requested).build_schedule(
-            TimeRange(requested[0], media_info.duration)
-        )
+        schedule = _explicit_timestamp_schedule(requested, media_info.duration)
         yield from iter_scheduled_frames(source, schedule, decoder="d3d11va")
         return
 
@@ -619,6 +637,8 @@ def _iter_d3d11va_scheduled_frames(
         "3",
         "-pix_fmt",
         "rgb24",
+        "-frames:v",
+        str(len(schedule.targets)),
         "-f",
         "nut",
     ]
