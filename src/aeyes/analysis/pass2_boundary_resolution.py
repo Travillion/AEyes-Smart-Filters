@@ -40,6 +40,10 @@ class BoundaryResolution:
         return self.status == BoundaryResolutionStatus.DEFAULTED
 
 
+class VisionRefinementError(RuntimeError):
+    """Expected operational failure during Pass 2 vision refinement."""
+
+
 VisionRefiner = Callable[[BoundaryTask], Decimal | None]
 
 
@@ -118,7 +122,7 @@ def resolve_boundary(
                 vision_error=None,
             )
         _validate_vision_timestamp(task, vision_timestamp)
-    except Exception as exc:
+    except (VisionRefinementError, ValueError) as exc:
         vision_error = f"{type(exc).__name__}: {exc}"
         log.warning(
             "Pass 2 vision refinement failed; conservative fallback required. "
