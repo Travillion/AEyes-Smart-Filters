@@ -153,7 +153,7 @@ def test_scdet_failure_and_vision_failure_require_conservative_fallback(caplog) 
     assert result.requires_conservative_fallback
     assert result.boundary_timestamp is None
     assert result.scdet_error == "ScdetRunnerError: FFmpeg unavailable"
-    assert result.vision_error == "RuntimeError: Ollama unavailable"
+    assert result.vision_error == "VisionRefinementError: Ollama unavailable"
     assert "conservative fallback required" in caplog.text
 
 
