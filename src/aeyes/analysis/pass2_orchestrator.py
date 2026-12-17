@@ -34,7 +34,6 @@ from aeyes.analysis.pass2_vision import (
     IterativeBoundaryVisionRefiner,
 )
 
-
 PASS2_RUN_SCHEMA_VERSION = "pass2-run-1.0.0"
 
 
@@ -271,9 +270,7 @@ def _resolution_payload(
             "model_requests_attempted": (
                 refiner.model_requests_attempted if refiner is not None else 0
             ),
-            "termination_reason": (
-                refiner.termination_reason if refiner is not None else None
-            ),
+            "termination_reason": (refiner.termination_reason if refiner is not None else None),
             "candidate_evaluations": (
                 [_candidate_payload(item) for item in refiner.evaluations]
                 if refiner is not None
@@ -453,9 +450,7 @@ def run_pass2(
     run_id = settings.run_id or datetime.now(UTC).strftime("pass2-%Y%m%dT%H%M%S.%fZ")
     pass2_input = load_pass2_input(archive_directory, revision)
     plan = plan_pass2_boundaries(pass2_input)
-    output_directory = (
-        pass2_input.archive_directory / "review" / "pass2" / run_id
-    ).resolve()
+    output_directory = (pass2_input.archive_directory / "review" / "pass2" / run_id).resolve()
     output_directory.mkdir(parents=True, exist_ok=True)
     manifest_path = output_directory / "pass2-manifest.json"
     input_identity = _input_identity(pass2_input)
@@ -512,13 +507,9 @@ def run_pass2(
         record = block_records.get(block.block_id)
         if not isinstance(record, dict):
             raise Pass2Error(f"Pass 2 manifest is missing block {block.block_id}.")
-        artifact_name = record.get(
-            "artifact", f"blocks/{_safe_block_filename(block.block_id)}"
-        )
+        artifact_name = record.get("artifact", f"blocks/{_safe_block_filename(block.block_id)}")
         if not isinstance(artifact_name, str):
-            raise Pass2Error(
-                f"Pass 2 manifest has an invalid artifact path for {block.block_id}."
-            )
+            raise Pass2Error(f"Pass 2 manifest has an invalid artifact path for {block.block_id}.")
         artifact_path = (output_directory / artifact_name).resolve()
         try:
             artifact_path.relative_to(output_directory)
@@ -526,9 +517,7 @@ def run_pass2(
             raise Pass2Error("Pass 2 manifest artifact path escapes the run directory.") from None
         if record.get("status") == "completed":
             if not artifact_path.is_file():
-                raise Pass2Error(
-                    f"Completed Pass 2 block artifact is missing: {artifact_path}"
-                )
+                raise Pass2Error(f"Completed Pass 2 block artifact is missing: {artifact_path}")
             completed_artifact = _read_json(artifact_path)
             _validate_block_artifact(completed_artifact, pass2_input, block)
             continue

@@ -25,26 +25,18 @@ def _task(side: BoundarySide) -> BoundaryTask:
         task_id=f"block-1:{side.value}",
         block_id="block-1",
         side=side,
-        anchor_timestamp=Decimal("10") if side is BoundarySide.START else Decimal("20"),
+        anchor_timestamp=Decimal(10) if side is BoundarySide.START else Decimal(20),
         envelope=SearchEnvelope(
-            start=Decimal("9") if side is BoundarySide.START else Decimal("20"),
-            end=Decimal("10") if side is BoundarySide.START else Decimal("21"),
+            start=Decimal(9) if side is BoundarySide.START else Decimal(20),
+            end=Decimal(10) if side is BoundarySide.START else Decimal(21),
             include_start=True,
             include_end=True,
         ),
         barrier_frame_key=None,
-        keep_reference_frame_key=(
-            "keep-start" if side is BoundarySide.START else "keep-end"
-        ),
-        cut_reference_frame_key=(
-            "cut-start" if side is BoundarySide.START else "cut-end"
-        ),
-        keep_reference_timestamp=(
-            Decimal("9") if side is BoundarySide.START else Decimal("21")
-        ),
-        cut_reference_timestamp=(
-            Decimal("10") if side is BoundarySide.START else Decimal("20")
-        ),
+        keep_reference_frame_key=("keep-start" if side is BoundarySide.START else "keep-end"),
+        cut_reference_frame_key=("cut-start" if side is BoundarySide.START else "cut-end"),
+        keep_reference_timestamp=(Decimal(9) if side is BoundarySide.START else Decimal(21)),
+        cut_reference_timestamp=(Decimal(10) if side is BoundarySide.START else Decimal(20)),
     )
 
 
@@ -79,8 +71,8 @@ def _plan():
             Pass2BlockPlan(
                 block_id="block-1",
                 frame_keys=("cut-1", "cut-2"),
-                source_start=Decimal("10"),
-                source_end=Decimal("20"),
+                source_start=Decimal(10),
+                source_end=Decimal(20),
                 preceding_keep_frame_key="keep-start",
                 following_keep_frame_key="keep-end",
                 start_task=start_task,
@@ -102,7 +94,7 @@ class _FakeVisionRefiner:
 
     def __call__(self, task: BoundaryTask):
         assert task == self.task
-        return Decimal("20")
+        return Decimal(20)
 
 
 def test_orchestrator_runs_scdet_first_and_persists_both_boundary_results(
@@ -124,9 +116,7 @@ def test_orchestrator_runs_scdet_first_and_persists_both_boundary_results(
     monkeypatch.setattr(
         orchestrator,
         "IterativeBoundaryVisionRefiner",
-        lambda task, session, provider, *, config, analyzer: _FakeVisionRefiner(
-            task, config, []
-        ),
+        lambda task, session, provider, *, config, analyzer: _FakeVisionRefiner(task, config, []),
     )
     calls = []
 
@@ -136,18 +126,18 @@ def test_orchestrator_runs_scdet_first_and_persists_both_boundary_results(
             return BoundaryResolution(
                 task_id=task.task_id,
                 status=BoundaryResolutionStatus.SHOT_ALIGNED,
-                boundary_timestamp=Decimal("10"),
+                boundary_timestamp=Decimal(10),
                 scdet_attempted=True,
                 scdet_evidence=None,
                 scdet_error=None,
                 vision_attempted=False,
                 vision_error=None,
             )
-        assert vision_refiner(task) == Decimal("20")
+        assert vision_refiner(task) == Decimal(20)
         return BoundaryResolution(
             task_id=task.task_id,
             status=BoundaryResolutionStatus.CONTENT_REFINED,
-            boundary_timestamp=Decimal("20"),
+            boundary_timestamp=Decimal(20),
             scdet_attempted=True,
             scdet_evidence=None,
             scdet_error=None,
@@ -173,9 +163,7 @@ def test_orchestrator_runs_scdet_first_and_persists_both_boundary_results(
         "end_seconds_exclusive": "20",
     }
     assert artifact["boundaries"]["start"]["method"] == "shot_aligned"
-    assert (
-        artifact["boundaries"]["start"]["vision"]["model_requests_attempted"] == 0
-    )
+    assert artifact["boundaries"]["start"]["vision"]["model_requests_attempted"] == 0
     assert artifact["boundaries"]["end"]["method"] == "content_refined"
     assert artifact["boundaries"]["end"]["vision"]["model_requests_attempted"] == 1
 
@@ -283,7 +271,5 @@ def test_resume_adopts_completed_block_artifact_without_rerunning_boundary_work(
 
     assert result.status == "completed"
     assert result.completed_blocks == 1
-    updated = json.loads(
-        (run_dir / "pass2-manifest.json").read_text(encoding="utf-8")
-    )
+    updated = json.loads((run_dir / "pass2-manifest.json").read_text(encoding="utf-8"))
     assert updated["blocks"]["block-1"]["recovered_orphan_artifact"] is True
