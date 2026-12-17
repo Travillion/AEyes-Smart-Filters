@@ -144,6 +144,7 @@ class IterativeBoundaryVisionRefiner:
             raise ValueError("Pass 2 vision analyzer must support three attached images.")
 
         self.evaluations: list[CandidateEvaluation] = []
+        self.model_requests_attempted = 0
         self.resolved_bracket: ResolvedBoundaryBracket | None = None
         self.termination_reason: str | None = None
         self._frames_by_key = {frame.frame_key: frame for frame in session.frames}
@@ -349,6 +350,7 @@ class IterativeBoundaryVisionRefiner:
             f"Image 3 is the only frame to classify: candidate timestamp {candidate.timestamp} seconds. "
             "Return only the candidate's classification."
         )
+        self.model_requests_attempted += 1
         try:
             response = self.analyzer._request_json(
                 "POST",
