@@ -22,7 +22,7 @@ The final deliverables are:
 2. **Content and editorial decisions remain separate.** Pass 2 does not rewrite model classifications, human review decisions, or CUT/KEEP statuses.
 3. **KEEP is an absolute barrier.** A boundary search must not cross or include an established KEEP frame. Separate CUT blocks separated by KEEP remain separate.
 4. **Refine each CUT block independently.** Start and end boundaries are separate tasks and may use different methods.
-5. **Prefer deterministic evidence.** A sufficiently reliable Python shot-boundary result is accepted without a vision-model call. Vision refinement is used only when shot analysis cannot establish the boundary.
+5. **Prefer deterministic evidence.** FFmpeg's `scdet` hard-cut detection is evaluated first. A suitable confirmed hard cut directly resolves the corresponding CUT boundary without a vision-model call. Vision refinement is used only when no suitable hard cut establishes that boundary.
 6. **Fail conservatively, not catastrophically.** If a boundary cannot be established, default that boundary to its neighboring KEEP limit (or the applicable movie/analysis-range limit when no KEEP frame exists). Record the fallback; do not fail the entire run.
 7. **Use source presentation timestamps.** Requested timestamps are seek targets only. Persist actual decoded PTS/time-base-derived timestamps for selected frames and final boundaries.
 8. **Never infer a boundary across an editorial barrier.** A shot detector or vision model may propose evidence only inside the permitted search envelope.
@@ -82,31 +82,40 @@ The current `PyAVAdditionalFrameProvider` and shared PyAV timestamp sampler are 
 
 Initial shot analysis should use CPU image analysis. Hardware decoding may still be used if it is already supported and validated for the source; CPU analysis should not compete with Ollama for GPU resources. Keep the provider and detector interfaces backend-independent so a GPU analysis backend can be benchmarked later.
 
-## 6. Shot analysis before vision inference
+## 6. Hard-cut detection with FFmpeg scdet
 
-Run shot analysis locally before calling the vision model.
+Use FFmpeg's built-in `scdet` video filter as the deterministic hard-cut detector. Do not maintain a parallel custom pixel-difference, histogram, or structural-similarity detector for production Pass 2. `scdet` identifies abrupt visual shot changes; it does not identify semantic scene changes or objectionable content.
 
-The initial implementation should use deterministic computer-vision signals (for example, frame-difference, histogram, and structural-similarity features) over a short sequence around the candidate boundary. Do not classify a shot transition from one large pairwise difference alone.
+Run FFmpeg locally against the source movie and the task's permitted search region. Configure the detector threshold explicitly and capture its per-frame metadata, including the source-frame ordinal, PTS/time base, timestamp, and `lavfi.scd.score`. The metadata adapter must preserve source-frame identity and must not reconstruct exact timestamps from rounded log text when PTS/time-base metadata is available.
 
-A high-confidence shot transition requires temporal evidence that distinguishes a real edit from motion, flashes, explosions, or lighting changes. The detector should examine multiple frames on both sides and assess within-shot consistency. A local PySceneDetect integration may be evaluated, but the first implementation should keep the detector interface small and testable.
+### Duplicate consolidation
 
-The initial prototype lives in `aeyes.analysis.shot_detection`. It compares adjacent frames using normalized RGB pixel difference, per-channel histogram distance, and a global structural-similarity change measure. It identifies the candidate pair from the first decoded frame at or after the requested candidate timestamp, then checks median within-shot change on both sides. A transition is returned only when the cross-boundary score is strong and clearly isolated from changes within both adjacent shots. Low change is reported as no transition; unstable or insufficient context is ambiguous.
+FFmpeg can emit detections on adjacent or nearly adjacent source frames for one visual transition. Consolidate those duplicates after detection without modifying FFmpeg's raw output:
 
-The prototype's weights and thresholds are provisional engineering defaults, not calibrated production thresholds. They must be evaluated against representative directed-scene footage, including hard cuts, camera motion, flashes, explosions, and lighting changes, before the result is allowed to bypass vision refinement in production. The detector consumes actual decoded frame timestamps and returns the actual timestamp of the first frame after an accepted transition. It does not infer content, duration, or editorial intent.
+1. Sort detections in source presentation order.
+2. Group successive detections when the gap between their source-frame ordinals is no more than the configured maximum; initially use **two source frames**.
+3. Treat each group as one transition.
+4. Retain the **earliest source frame and its exact timestamp/PTS** as the representative. Never choose the highest-scoring later frame.
+5. Retain every raw detection, score, PTS, and timestamp in the cluster diagnostics.
 
-Decision behavior:
+The grouping tolerance is configurable in source frames, not milliseconds. Grouping must use the decoded source-frame ordinal so it remains correct for variable-frame-rate media. The initial default is two frames, subject to validation against additional footage.
 
-- At a CUT block's start, if a high-confidence transition identifies the beginning of the CUT shot, accept the first source frame of that shot as the cut start.
-- At a CUT block's end, if a high-confidence transition identifies the beginning of the following KEEP shot, use that shot's first source frame as the exclusive cut end.
-- A shot boundary is accepted only if it lies inside the task's permitted envelope and respects the KEEP barrier.
-- If shot analysis is high-confidence, do not send that boundary to the vision model.
-- If shot analysis is absent or ambiguous, continue to iterative content refinement.
+### Boundary decision behavior
+
+- At a CUT block's start, if a confirmed hard cut identifies the beginning of the CUT shot inside the permitted envelope, accept the first source frame of that shot as the cut start.
+- At a CUT block's end, if a confirmed hard cut identifies the beginning of the following KEEP shot inside the permitted envelope, use that shot's first source frame as the exclusive cut end.
+- A suitable confirmed hard cut resolves that boundary directly. **Do not invoke vision refinement to reduce or adjust an already established hard-cut boundary.**
+- If no suitable hard cut exists at the boundary, continue to iterative content refinement.
+- A hard-cut candidate is usable only if it lies inside the task's permitted envelope and respects the KEEP barrier.
+- A hard cut must never cause separate CUT blocks to merge or permit a search to cross a KEEP frame.
+
+The initial FFmpeg threshold is an experimental configuration, not yet a production default. The Alien directed-scene segment is the first repeatable calibration case: compare raw detections, consolidated transitions, and the existing human hard-cut reference. Report one-to-one matches, missed reference cuts, and unmatched candidates separately. An unmatched candidate is not a false positive until it has been visually reviewed. Do not change the production threshold based on one short scene alone.
 
 Shot analysis provides boundary evidence only. It does not classify objectionable content and cannot alter CUT/KEEP decisions.
 
 ## 7. Iterative content refinement
 
-Use the existing local vision model only for boundaries not established by shot analysis.
+Use the existing local vision model only for boundaries not established by a suitable hard cut.
 
 Refinement is localized and bracket-based:
 
@@ -133,7 +142,7 @@ Persist a structured result for every block, including:
 - Permitted start/end search envelopes and neighboring KEEP barriers.
 - Final half-open cut interval with source PTS/time-base evidence for each boundary.
 - Per-boundary method: `shot_aligned`, `content_refined`, `defaulted_to_keep`, or `defaulted_to_range_limit`.
-- Shot detector signals, threshold/configuration version, and relevant frame references where applicable.
+- FFmpeg version, `scdet` threshold/configuration, raw detection metadata, consolidation tolerance, representative transition, and cluster membership.
 - Vision model ID, prompt/schema versions, requested sample timestamps, actual frame PTS, validated classifications, and attempt history where applicable.
 - Refinement rounds, termination reason, and whether either boundary used a fallback.
 - Processing timings and decoder diagnostics.
@@ -186,7 +195,7 @@ Names are provisional; keep modules cohesive and avoid one large Pass 2 orchestr
 - `pass2_handoff.py`: load/validate the exact saved Block Builder revision and source movie.
 - `pass2_planner.py`: CUT block boundary tasks, KEEP barriers, and permitted envelopes.
 - `boundary_frame_provider.py`: fast-seek, local decode, PTS preservation, and cache.
-- `shot_detection.py`: CPU shot-boundary evidence and deterministic decision thresholds.
+- `ffmpeg_scdet.py`: FFmpeg invocation/metadata parsing and source-frame-aware duplicate consolidation.
 - `boundary_refinement.py`: iterative vision requests and Python-owned bracket refinement.
 - `pass2_artifacts.py`: atomic manifest, per-block artifacts, summary, and resume validation.
 - `review_clip_writer.py`: contextual review clip generation after boundaries are finalized.
@@ -199,8 +208,8 @@ CLI and review-interface integration should follow once these core contracts are
 1. **Contract and data models:** define immutable input identity, boundary task, search envelope, result schema, and status enums. Add fixtures for CUT/KEEP layouts and edge cases.
 2. **Handoff and planner:** load exact saved revisions, validate identities, and prove KEEP barriers/search envelopes with unit tests.
 3. **Boundary frame provider:** implement keyframe seeking, local decode, PTS validation, and cache instrumentation. Benchmark against known timestamps.
-4. **Shot-analysis prototype:** compare paired/multi-frame regions on the directed-scene archive; measure false shot boundaries and missed transitions before setting acceptance thresholds.
-5. **Boundary decision engine:** integrate high-confidence shot alignment, then iterative content refinement and conservative fallback.
+4. **FFmpeg hard-cut adapter:** invoke `scdet`, parse source-frame/PTS metadata, consolidate duplicate detections by source-frame gap while retaining the earliest frame, and test raw-to-consolidated provenance.
+5. **Boundary decision engine:** accept suitable hard cuts directly; invoke iterative content refinement only when no suitable hard cut establishes the boundary; preserve conservative fallback.
 6. **Durable orchestration:** manifest, immutable per-block artifacts, recovery, and summary.
 7. **Review clips and interface:** generate five-second-context clips and add playback/markers to review UI.
 8. **EDL handoff:** consume finalized Pass 2 intervals in a separate downstream step.
@@ -209,10 +218,13 @@ CLI and review-interface integration should follow once these core contracts are
 
 - First, middle, and last CUT blocks; no preceding/following KEEP; movie and analysis-range edges.
 - One or multiple KEEP frames between CUT blocks; prove no search or final interval crosses a KEEP barrier.
-- Start and end independently resolved by shot analysis, content refinement, or fallback.
-- High-confidence hard cut accepted without any model call.
+- Start and end independently resolved by hard-cut detection, content refinement, or fallback.
+- Suitable high-confidence hard cut accepted without any model call or subsequent vision refinement.
+- No suitable hard cut invokes vision refinement.
+- Duplicate scdet detections within two source frames consolidate to one transition and retain the earliest frame even when a later detection has a higher score.
+- Detections separated by more than the configured source-frame gap remain distinct.
+- Every raw detection, score, PTS, and timestamp remains available after consolidation.
 - Gradual transition, camera movement, flash, explosion, and lighting change do not automatically become hard cuts.
-- Ambiguous shot result invokes vision refinement.
 - Vision refinement stops only when adjacent source frames establish the transition, or uses the conservative fallback.
 - Variable-frame-rate media and non-zero stream start times preserve actual PTS.
 - Fast seek begins at a preceding keyframe and does not decode from movie start; instrumentation verifies bounded local decode work.
