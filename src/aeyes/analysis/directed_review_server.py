@@ -424,61 +424,128 @@ def create_directed_review_server(session, *, token=None):
         with lock:
             active = state["session"]
             archive_root = (active.archive_directory or active.run_directory).resolve()
-            revision_path = archive_root / "review" / "block-configurations" / f"revision-{revision:03d}.json"
+            revision_path = (
+                archive_root
+                / "review"
+                / "block-configurations"
+                / f"revision-{revision:03d}.json"
+            )
             if not revision_path.is_file():
-                raise DirectedReviewError(f"Saved Block Builder revision {revision:03d} was not found.")
+                raise DirectedReviewError(
+                    f"Saved Block Builder revision {revision:03d} was not found."
+                )
             revision_payload = json.loads(revision_path.read_text(encoding="utf-8"))
-            if (revision_payload.get("archive_id") != active.archive_id
-                    or revision_payload.get("source_run_id") != active.run_id
-                    or revision_payload.get("scene_id") != active.scene_id):
-                raise DirectedReviewError("Saved Block Builder revision belongs to a different Directed Scene.")
+            if not isinstance(revision_payload, dict):
+                raise DirectedReviewError("Saved Block Builder revision is not a JSON object.")
+            if (
+                revision_payload.get("archive_id") != active.archive_id
+                or revision_payload.get("source_run_id") != active.run_id
+                or revision_payload.get("scene_id") != active.scene_id
+            ):
+                raise DirectedReviewError(
+                    "Saved Block Builder revision belongs to a different Directed Scene."
+                )
+            blocks = revision_payload.get("blocks")
+            if not isinstance(blocks, list) or not blocks:
+                raise DirectedReviewError(
+                    "The selected Block Builder revision contains no CUT blocks."
+                )
+
         with pass2_job_lock:
             current = state["pass2_job"]
             if current and current.get("status") == "running":
-                raise DirectedReviewError("Pass 2 is already running for this review server.")
+                raise DirectedReviewError(
+                    "Pass 2 is already running for this review server."
+                )
             run_id = f"pass2-ui-{secrets.token_hex(6)}"
             job = {
-                "run_id": run_id, "revision": revision, "status": "running",
-                "completed_blocks": 0, "failed_blocks": 0,
-                "total_blocks": len(revision_payload.get("blocks", [])),
-                "current_block_id": None, "phase": "starting",
-                "error": None, "output_directory": None,
+                "run_id": run_id,
+                "revision": revision,
+                "status": "running",
+                "completed_blocks": 0,
+                "failed_blocks": 0,
+                "total_blocks": len(blocks),
+                "current_block_id": None,
+                "phase": "starting",
+                "error": None,
+                "output_directory": None,
             }
             state["pass2_job"] = job
 
         def progress(completed, total, block_id, phase):
             with pass2_job_lock:
-                job.update({"completed_blocks": completed if phase != "failed" else job["completed_blocks"],
-                            "total_blocks": total, "current_block_id": block_id, "phase": phase})
+                job.update(
+                    {
+                        "completed_blocks": (
+                            completed if phase != "failed" else job["completed_blocks"]
+                        ),
+                        "total_blocks": total,
+                        "current_block_id": block_id,
+                        "phase": phase,
+                    }
+                )
                 if phase == "failed":
                     job["failed_blocks"] += 1
 
         def worker():
             try:
                 result = run_pass2(
-                    archive_root, revision,
-                    Pass2RunConfig(run_id=run_id, decoder=decoder,
-                                   vision=BoundaryVisionConfig(model=model)),
+                    archive_root,
+                    revision,
+                    Pass2RunConfig(
+                        run_id=run_id,
+                        decoder=decoder,
+                        vision=BoundaryVisionConfig(model=model),
+                    ),
                     progress_callback=progress,
                 )
                 summary_path = result.output_directory / "run-summary.json"
                 summary = json.loads(summary_path.read_text(encoding="utf-8"))
                 context_video = summary.get("scene_context_video", {})
                 with pass2_job_lock:
-                    job.update({"status": result.status, "completed_blocks": result.completed_blocks,
-                                "failed_blocks": result.failed_blocks, "total_blocks": result.total_blocks,
-                                "output_directory": str(result.output_directory),
-                                "context_video_status": context_video.get("status"), "phase": "finished"})
-            except (Pass2Error, DirectedReviewError, OSError, ValueError, RuntimeError) as exc:
+                    job.update(
+                        {
+                            "status": result.status,
+                            "completed_blocks": result.completed_blocks,
+                            "failed_blocks": result.failed_blocks,
+                            "total_blocks": result.total_blocks,
+                            "output_directory": str(result.output_directory),
+                            "context_video_status": context_video.get("status"),
+                            "phase": "finished",
+                        }
+                    )
+            except (
+                Pass2Error,
+                DirectedReviewError,
+                OSError,
+                ValueError,
+                RuntimeError,
+            ) as exc:
                 LOGGER.exception("Pass 2 background run %s failed", run_id)
                 with pass2_job_lock:
-                    job.update({"status": "failed", "error": f"{type(exc).__name__}: {exc}", "phase": "failed"})
-            except Exception as exc:  # noqa: BLE001 - contain unexpected failures at the worker boundary.
+                    job.update(
+                        {
+                            "status": "failed",
+                            "error": f"{type(exc).__name__}: {exc}",
+                            "phase": "failed",
+                        }
+                    )
+            except Exception as exc:  # noqa: BLE001 - contain failures at the worker boundary.
                 LOGGER.exception("Unexpected Pass 2 background run failure: %s", run_id)
                 with pass2_job_lock:
-                    job.update({"status": "failed", "error": f"{type(exc).__name__}: {exc}", "phase": "failed"})
+                    job.update(
+                        {
+                            "status": "failed",
+                            "error": f"{type(exc).__name__}: {exc}",
+                            "phase": "failed",
+                        }
+                    )
 
-        threading.Thread(target=worker, name=f"aeyes-pass2-{run_id}", daemon=True).start()
+        threading.Thread(
+            target=worker,
+            name=f"aeyes-pass2-{run_id}",
+            daemon=True,
+        ).start()
         return dict(job)
 
     class Handler(BaseHTTPRequestHandler):
