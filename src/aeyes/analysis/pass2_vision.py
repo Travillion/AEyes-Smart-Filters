@@ -193,6 +193,7 @@ class IterativeBoundaryVisionRefiner:
         keep = self._keep_reference
         cut = self._cut_reference
         self.evaluations.clear()
+        self.model_requests_attempted = 0
         self.resolved_bracket = None
         self.termination_reason = None
         if keep is None:
