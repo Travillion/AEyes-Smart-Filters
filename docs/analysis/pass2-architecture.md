@@ -162,7 +162,7 @@ Persist a structured result for every block, including:
 - Exact input revision number and revision-payload hash.
 - Archive ID, source run ID, scene ID, source movie identity, and decision fingerprint.
 - Permitted start/end search envelopes and neighboring KEEP barriers.
-- Final half-open cut interval with source PTS/time-base evidence for each boundary.
+- Final half-open cut interval and the resolved adjacent KEEP/CUT frame pair, with source PTS/time-base evidence for both sides of each boundary.
 - Per-boundary method: `shot_aligned`, `content_refined`, `defaulted_to_keep`, or `defaulted_to_range_limit`.
 - FFmpeg version, `scdet` threshold/configuration, raw detection metadata, consolidation tolerance, representative transition, and cluster membership. Record operational detector failures and whether vision was attempted afterward.
 - Vision model ID, prompt/schema versions, immutable KEEP/CUT reference frame keys and PTS, and the ordered candidate evaluation ledger (requested timestamps, actual PTS/time base, and clear/flagged classifications).
