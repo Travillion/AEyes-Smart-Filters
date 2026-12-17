@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
-import re
 from fractions import Fraction
 
 
@@ -61,9 +61,10 @@ def parse_scdet_metadata(
     def append_current() -> None:
         if frame_number is None or pts is None or score is None:
             return
-        exact_time = Decimal(pts) * Decimal(time_base.numerator) / Decimal(
-            time_base.denominator
-        ) - timeline_origin
+        exact_time = (
+            Decimal(pts) * Decimal(time_base.numerator) / Decimal(time_base.denominator)
+            - timeline_origin
+        )
         detections.append(
             ScdetDetection(
                 frame_number=frame_number,
@@ -116,11 +117,7 @@ def consolidate_scdet_detections(
     The representative is always the earliest detection, never the strongest
     score. All original detections and scores remain attached for diagnostics.
     """
-    if (
-        isinstance(max_frame_gap, bool)
-        or not isinstance(max_frame_gap, int)
-        or max_frame_gap < 0
-    ):
+    if isinstance(max_frame_gap, bool) or not isinstance(max_frame_gap, int) or max_frame_gap < 0:
         raise ValueError("Maximum source-frame gap must be a non-negative integer.")
     ordered = tuple(sorted(detections, key=lambda item: (item.frame_number, item.timestamp)))
     for previous, current in zip(ordered, ordered[1:]):
@@ -139,7 +136,4 @@ def consolidate_scdet_detections(
         else:
             groups.append([detection])
 
-    return tuple(
-        ScdetCluster(representative=group[0], detections=tuple(group))
-        for group in groups
-    )
+    return tuple(ScdetCluster(representative=group[0], detections=tuple(group)) for group in groups)

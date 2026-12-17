@@ -80,9 +80,7 @@ def test_invalid_frame_gap_is_rejected(gap: object) -> None:
 
 def test_duplicate_detection_frame_is_rejected() -> None:
     with pytest.raises(ValueError, match="one scdet detection per source frame"):
-        consolidate_scdet_detections(
-            (detection(10, "0.417", 2.0), detection(10, "0.418", 3.0))
-        )
+        consolidate_scdet_detections((detection(10, "0.417", 2.0), detection(10, "0.418", 3.0)))
 
 
 def test_metadata_parser_uses_integer_pts_and_stream_time_base() -> None:
@@ -117,8 +115,7 @@ def test_metadata_parser_applies_movie_timeline_origin() -> None:
 
 def test_metadata_parser_ignores_frames_without_scdet_score() -> None:
     detections = parse_scdet_metadata(
-        "frame:0 pts:0 pts_time:0\nframe:1 pts:1001 pts_time:0.0417\n"
-        "lavfi.scd.score=3.0\n",
+        "frame:0 pts:0 pts_time:0\nframe:1 pts:1001 pts_time:0.0417\nlavfi.scd.score=3.0\n",
         time_base=Fraction(1, 24000),
     )
 
