@@ -732,6 +732,67 @@ def create_directed_review_server(session, *, token=None):
                         {"job": dict(state["pass2_job"]) if state["pass2_job"] else None},
                     )
                 return
+            if parsed.path == "/api/pass2/results":
+                with pass2_job_lock:
+                    job = dict(state["pass2_job"]) if state["pass2_job"] else None
+                if not job or job.get("status") not in {"completed", "completed_with_failures"}:
+                    self.send_json(409, {"error": "Pass 2 results are not complete yet."})
+                    return
+                output_value = job.get("output_directory")
+                if not isinstance(output_value, str) or not output_value:
+                    self.send_json(404, {"error": "Pass 2 output directory is unavailable."})
+                    return
+                output_directory = Path(output_value).resolve()
+                manifest_path = output_directory / "pass2-manifest.json"
+                summary_path = output_directory / "run-summary.json"
+                try:
+                    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+                    if not isinstance(manifest, dict) or not isinstance(summary, dict):
+                        raise ValueError("Pass 2 manifest and summary must be JSON objects.")
+                    if manifest.get("run_id") != job.get("run_id"):
+                        raise ValueError("Pass 2 run identity does not match the active job.")
+                    blocks = []
+                    records = manifest.get("blocks", {})
+                    if not isinstance(records, dict):
+                        raise ValueError("Pass 2 manifest block records are invalid.")
+                    for block_id, record in records.items():
+                        if not isinstance(record, dict):
+                            continue
+                        item = {
+                            "block_id": block_id,
+                            "status": record.get("status", "unknown"),
+                            "error": record.get("error"),
+                            "payload": None,
+                        }
+                        artifact = record.get("artifact")
+                        if item["status"] == "completed" and isinstance(artifact, str):
+                            artifact_path = (output_directory / artifact).resolve()
+                            try:
+                                artifact_path.relative_to(output_directory)
+                            except ValueError:
+                                raise ValueError("Pass 2 artifact path escapes its run directory.") from None
+                            payload = json.loads(artifact_path.read_text(encoding="utf-8"))
+                            if not isinstance(payload, dict) or payload.get("block_id") != block_id:
+                                raise ValueError(f"Pass 2 artifact identity is invalid: {block_id}")
+                            item["payload"] = payload
+                        blocks.append(item)
+                    self.send_json(
+                        200,
+                        {
+                            "run_id": summary.get("run_id"),
+                            "status": summary.get("status"),
+                            "completed_blocks": summary.get("completed_blocks"),
+                            "failed_blocks": summary.get("failed_blocks"),
+                            "total_blocks": summary.get("total_blocks"),
+                            "scene_context_video": summary.get("scene_context_video", {}),
+                            "blocks": blocks,
+                        },
+                    )
+                except (OSError, ValueError, json.JSONDecodeError) as exc:
+                    LOGGER.exception("Unable to load Pass 2 evidence for run %s", job.get("run_id"))
+                    self.send_json(500, {"error": f"Unable to load Pass 2 results: {exc}"})
+                return
             if parsed.path == "/api/blocks":
                 try:
                     with lock:
