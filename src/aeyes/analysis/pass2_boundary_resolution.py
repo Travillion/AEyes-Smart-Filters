@@ -71,6 +71,11 @@ def _validate_vision_timestamp(task: BoundaryTask, timestamp: Decimal) -> None:
         raise ValueError("Vision refinement returned an end boundary before its CUT anchor.")
 
 
+def _vision_request_attempted(vision_refiner: VisionRefiner) -> bool:
+    attempts = getattr(vision_refiner, "model_requests_attempted", None)
+    return True if attempts is None else attempts > 0
+
+
 def _fallback_boundary(task: BoundaryTask) -> tuple[Decimal, str]:
     if task.keep_reference_timestamp is not None:
         return task.keep_reference_timestamp, "defaulted_to_keep"
@@ -139,7 +144,7 @@ def resolve_boundary(
                 scdet_attempted=True,
                 scdet_evidence=evidence,
                 scdet_error=scdet_error,
-                vision_attempted=True,
+                vision_attempted=_vision_request_attempted(vision_refiner),
                 vision_error=None,
                 fallback_method=fallback_method,
             )
