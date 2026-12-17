@@ -50,9 +50,21 @@ VisionRefiner = Callable[[BoundaryTask], Decimal | None]
 def _validate_vision_timestamp(task: BoundaryTask, timestamp: Decimal) -> None:
     if not isinstance(timestamp, Decimal) or not timestamp.is_finite():
         raise ValueError("Vision refinement must return a finite Decimal timestamp.")
-    if not task.envelope.contains(timestamp):
+    is_original_cut_reference = (
+        task.side == BoundarySide.START and timestamp == task.cut_reference_timestamp
+    )
+    is_original_keep_reference = (
+        task.side == BoundarySide.END and timestamp == task.keep_reference_timestamp
+    )
+    if not task.envelope.contains(timestamp) and not (
+        is_original_cut_reference or is_original_keep_reference
+    ):
         raise ValueError("Vision refinement returned a timestamp outside the task envelope.")
-    if task.side == BoundarySide.START and timestamp > task.anchor_timestamp:
+    if (
+        task.side == BoundarySide.START
+        and timestamp > task.anchor_timestamp
+        and not is_original_cut_reference
+    ):
         raise ValueError("Vision refinement returned a start boundary after its CUT anchor.")
     if task.side == BoundarySide.END and timestamp < task.anchor_timestamp:
         raise ValueError("Vision refinement returned an end boundary before its CUT anchor.")
