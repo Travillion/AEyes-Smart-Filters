@@ -58,6 +58,8 @@ class Pass2RunConfig:
             )
         if self.decoder not in {"d3d11va", "software"}:
             raise ValueError("Pass 2 decoder must be 'd3d11va' or 'software'.")
+        if self.resume and not self.run_id:
+            raise ValueError("A stable run_id is required when resuming Pass 2.")
 
 
 @dataclass(frozen=True)
@@ -355,6 +357,8 @@ def _configuration_payload(config: Pass2RunConfig) -> dict[str, Any]:
         "decoder": config.decoder,
         "scdet_threshold": _decimal(config.scdet.threshold),
         "scdet_max_frame_gap": config.scdet.max_frame_gap,
+        "scdet_timeout_seconds": config.scdet.timeout_seconds,
+        "vision_base_url": config.vision.base_url,
         "vision_model": config.vision.model,
         "vision_timeout_seconds": config.vision.timeout_seconds,
         "vision_image_max_side": config.vision.image_max_side,
@@ -407,7 +411,11 @@ def run_pass2(
             raise Pass2Error("Cannot resume: Pass 2 input identity or configuration changed.")
         block_records = manifest.get("blocks")
         expected_ids = {block.block_id for block in plan.blocks}
-        if not isinstance(block_records, dict) or set(block_records) != expected_ids:
+        if (
+            not isinstance(block_records, dict)
+            or set(block_records) != expected_ids
+            or any(not isinstance(record, dict) for record in block_records.values())
+        ):
             raise Pass2Error("Cannot resume: Pass 2 manifest block records do not match the plan.")
     else:
         if manifest_path.exists():
@@ -459,6 +467,17 @@ def run_pass2(
             if not artifact_path.is_file():
                 raise Pass2Error(
                     f"Completed Pass 2 block artifact is missing: {artifact_path}"
+                )
+            completed_artifact = _read_json(artifact_path)
+            if (
+                completed_artifact.get("schema_version") != PASS2_SCHEMA_VERSION
+                or completed_artifact.get("block_id") != block.block_id
+                or completed_artifact.get("input") is None
+                or completed_artifact.get("input", {}).get("revision_sha256")
+                != pass2_input.revision_sha256
+            ):
+                raise Pass2Error(
+                    f"Completed Pass 2 block artifact is incompatible: {artifact_path}"
                 )
             continue
         if artifact_path.is_file():
