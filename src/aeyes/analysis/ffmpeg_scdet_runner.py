@@ -78,10 +78,12 @@ def _probe_scdet_timing(
 
     command = [
         executable,
-        "-v", "error",
+        "-v",
+        "error",
         "-show_entries",
         "format=start_time:stream=index,codec_type,time_base,avg_frame_rate,r_frame_rate,start_time",
-        "-of", "json",
+        "-of",
+        "json",
         str(media_path),
     ]
     result = subprocess.run(
@@ -100,10 +102,7 @@ def _probe_scdet_timing(
     except json.JSONDecodeError as exc:
         raise ScdetRunnerError("FFprobe returned invalid JSON.") from exc
 
-    streams = [
-        item for item in payload.get("streams", [])
-        if item.get("codec_type") == "video"
-    ]
+    streams = [item for item in payload.get("streams", []) if item.get("codec_type") == "video"]
     if stream_index is None:
         if not streams:
             raise ScdetRunnerError("The source contains no video stream.")
@@ -154,9 +153,9 @@ def _format_decimal(value: Decimal) -> str:
 def run_scdet(
     media_path: str | Path,
     *,
-    start: Decimal | int | float | str,
-    duration: Decimal | int | float | str,
-    threshold: Decimal | int | float | str,
+    start: Decimal | float | str,
+    duration: Decimal | float | str,
+    threshold: Decimal | float | str,
     max_frame_gap: int = 2,
     stream_index: int | None = None,
     ffmpeg_path: str | None = None,
@@ -198,22 +197,31 @@ def run_scdet(
         raise ScdetRunnerError("FFmpeg was not found. Check your FFmpeg installation and PATH.")
 
     filtergraph = (
-        f"scdet=threshold={_format_decimal(threshold_value)}:sc_pass=0,"
-        "metadata=mode=print"
+        f"scdet=threshold={_format_decimal(threshold_value)}:sc_pass=0,metadata=mode=print"
     )
     command = (
         executable,
         "-hide_banner",
-        "-loglevel", "info",
+        "-loglevel",
+        "info",
         "-copyts",
-        "-ss", _format_decimal(start_value),
-        "-t", _format_decimal(duration_value),
-        "-i", str(path),
-        "-map", f"0:{timing.stream_index}",
-        "-an", "-sn", "-dn",
-        "-vf", filtergraph,
-        "-fps_mode", "passthrough",
-        "-f", "null",
+        "-ss",
+        _format_decimal(start_value),
+        "-t",
+        _format_decimal(duration_value),
+        "-i",
+        str(path),
+        "-map",
+        f"0:{timing.stream_index}",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        filtergraph,
+        "-fps_mode",
+        "passthrough",
+        "-f",
+        "null",
         os.devnull,
     )
     try:

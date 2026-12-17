@@ -52,7 +52,9 @@ def test_probe_timing_rejects_missing_video(monkeypatch, tmp_path: Path) -> None
         runner._probe_scdet_timing(movie, ffprobe_path="ffprobe")
 
 
-def test_run_scdet_builds_fast_seek_command_and_returns_clusters(monkeypatch, tmp_path: Path) -> None:
+def test_run_scdet_builds_fast_seek_command_and_returns_clusters(
+    monkeypatch, tmp_path: Path
+) -> None:
     movie = tmp_path / "movie.mkv"
     movie.touch()
     timing = runner.ScdetStreamTiming(

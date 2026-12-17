@@ -31,7 +31,11 @@ class ScdetDetection:
             raise ValueError("Detection timestamp must be finite and non-negative.")
         if self.time_base <= 0:
             raise ValueError("Detection time base must be positive.")
-        if not isinstance(self.score, (int, float)) or not math.isfinite(self.score) or self.score < 0:
+        if (
+            not isinstance(self.score, (int, float))
+            or not math.isfinite(self.score)
+            or self.score < 0
+        ):
             raise ValueError("scdet score must be a non-negative number.")
         if not self.scdet_time.is_finite() or self.scdet_time < 0:
             raise ValueError("scdet event time must be finite and non-negative.")
