@@ -16,11 +16,16 @@ def test_probe_timing_uses_format_origin_and_selected_stream(monkeypatch, tmp_pa
         "format": {"start_time": "1.250"},
         "streams": [
             {
-                "index": 0, "codec_type": "audio", "time_base": "1/48000",
+                "index": 0,
+                "codec_type": "audio",
+                "time_base": "1/48000",
             },
             {
-                "index": 2, "codec_type": "video", "time_base": "1/1000",
-                "avg_frame_rate": "24000/1001", "start_time": "1.300",
+                "index": 2,
+                "codec_type": "video",
+                "time_base": "1/1000",
+                "avg_frame_rate": "24000/1001",
+                "start_time": "1.300",
             },
         ],
     }
@@ -51,7 +56,9 @@ def test_probe_timing_rejects_missing_video(monkeypatch, tmp_path: Path) -> None
         runner._probe_scdet_timing(movie, ffprobe_path="ffprobe")
 
 
-def test_run_scdet_builds_fast_seek_command_and_returns_clusters(monkeypatch, tmp_path: Path) -> None:
+def test_run_scdet_builds_fast_seek_command_and_returns_clusters(
+    monkeypatch, tmp_path: Path
+) -> None:
     movie = tmp_path / "movie.mkv"
     movie.touch()
     timing = runner.ScdetStreamTiming(

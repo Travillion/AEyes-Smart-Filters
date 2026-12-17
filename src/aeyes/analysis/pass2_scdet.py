@@ -13,7 +13,7 @@ from aeyes.analysis.pass2_models import BoundarySide, BoundaryTask
 class ScdetBoundaryConfig:
     """Production defaults for deterministic Pass 2 hard-cut detection."""
 
-    threshold: Decimal = Decimal("2")
+    threshold: Decimal = Decimal(2)
     max_frame_gap: int = 2
     timeout_seconds: float | None = 300.0
 

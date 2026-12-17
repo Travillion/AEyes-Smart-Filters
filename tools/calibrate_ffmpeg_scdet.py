@@ -31,8 +31,8 @@ def _parse_args() -> argparse.Namespace:
         default=ROOT / "tests" / "fixtures" / "hard-cut-reference.json",
         help="JSON reference containing hard_cuts[].timestamp.",
     )
-    parser.add_argument("--start", type=Decimal, default=Decimal("4919"))
-    parser.add_argument("--duration", type=Decimal, default=Decimal("62"))
+    parser.add_argument("--start", type=Decimal, default=Decimal(4919))
+    parser.add_argument("--duration", type=Decimal, default=Decimal(62))
     parser.add_argument(
         "--threshold",
         type=Decimal,
@@ -81,9 +81,9 @@ def _detection_payload(cluster) -> dict[str, object]:
 def main() -> int:
     args = _parse_args()
     thresholds: Sequence[Decimal] = args.thresholds or (
-        Decimal("2"),
-        Decimal("3"),
-        Decimal("5"),
+        Decimal(2),
+        Decimal(3),
+        Decimal(5),
     )
     if args.start < 0 or args.duration <= 0 or args.tolerance < 0:
         raise SystemExit("Start, duration, and tolerance must be non-negative (duration positive).")
@@ -91,9 +91,7 @@ def main() -> int:
         raise SystemExit("At least one non-negative threshold is required.")
 
     reference_payload = json.loads(args.reference.read_text(encoding="utf-8-sig"))
-    reference = tuple(
-        Decimal(str(item["timestamp"])) for item in reference_payload["hard_cuts"]
-    )
+    reference = tuple(Decimal(str(item["timestamp"])) for item in reference_payload["hard_cuts"])
     reviewed_false_positives = tuple(
         Decimal(str(value)) for value in reference_payload.get("reviewed_false_positives", [])
     )
@@ -170,8 +168,7 @@ def main() -> int:
                 for item in reviewed_fp_comparison.matches
             ],
             "unmatched_candidates_not_near_previously_reviewed_false_positives": [
-                _decimal(item)
-                for item in reviewed_fp_comparison.unmatched_detection_timestamps
+                _decimal(item) for item in reviewed_fp_comparison.unmatched_detection_timestamps
             ],
             "candidates": [_detection_payload(item) for item in result.clusters],
             "previously_reviewed_false_positive_reference_timestamps": [

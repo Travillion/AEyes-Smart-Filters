@@ -146,7 +146,6 @@ lavfi.scd.time=0.1
     assert parse_scdet_metadata(metadata, time_base=Fraction(1, 1000)) == ()
 
 
-
 def test_parser_accepts_ffmpeg_metadata_log_prefix_and_optional_pts_time() -> None:
     metadata = """[Parsed_metadata_1 @ 0000019e51c8c580] frame:1 pts:100058
 [Parsed_metadata_1 @ 0000019e51c8c580] lavfi.scd.score=0.238
