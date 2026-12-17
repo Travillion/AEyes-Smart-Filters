@@ -206,6 +206,10 @@ class IterativeBoundaryVisionRefiner:
                 for value in (
                     task.keep_reference_timestamp,
                     task.cut_reference_timestamp,
+                    task.envelope.end
+                    if task.side is BoundarySide.END
+                    and task.envelope.upper_keep_frame_key is not None
+                    else None,
                 )
                 if value is not None
             }
