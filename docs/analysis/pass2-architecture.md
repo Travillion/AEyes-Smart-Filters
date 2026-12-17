@@ -86,7 +86,7 @@ Initial shot analysis should use CPU image analysis. Hardware decoding may still
 
 Use FFmpeg's built-in `scdet` video filter as the deterministic hard-cut detector. Do not maintain a parallel custom pixel-difference, histogram, or structural-similarity detector for production Pass 2. `scdet` identifies abrupt visual shot changes; it does not identify semantic scene changes or objectionable content.
 
-Run FFmpeg locally against the source movie and the task's permitted search region. Configure the detector threshold explicitly and capture its per-frame metadata, including the source-frame ordinal, PTS/time base, timestamp, and `lavfi.scd.score`. The metadata adapter must preserve source-frame identity and must not reconstruct exact timestamps from rounded log text when PTS/time-base metadata is available.
+Run FFmpeg locally against the source movie and the task's permitted search region. Configure the detector threshold explicitly and capture its per-frame metadata, including the source-frame ordinal, PTS/time base, timestamp, and `lavfi.scd.score`. The metadata adapter must preserve source-frame identity and must not reconstruct exact timestamps from rounded log text when PTS/time-base metadata is available. A frame is a detection only when its metadata record contains both `lavfi.scd.time` (the scdet event marker) and `lavfi.scd.score`; `lavfi.scd.score` alone is emitted for ordinary frames and must not be treated as a transition. Preserve the event-time value for diagnostics, while deriving the authoritative movie-relative timestamp from integer PTS and stream time base.
 
 ### Duplicate consolidation
 
