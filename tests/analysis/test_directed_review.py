@@ -6,6 +6,8 @@ import urllib.request
 from decimal import Decimal
 from types import SimpleNamespace
 
+import aeyes.analysis.directed_review_server as review_server
+
 from aeyes.analysis.directed_review import (
     apply_human_reference,
     export_human_reference,
@@ -16,7 +18,6 @@ from aeyes.analysis.directed_review import (
     review_groups,
     save_human_classification,
 )
-import aeyes.analysis.directed_review_server as review_server
 from aeyes.analysis.directed_review_server import create_directed_review_server
 
 
