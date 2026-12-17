@@ -221,7 +221,10 @@ CLI and review-interface integration should follow once these core contracts are
 - One or multiple KEEP frames between CUT blocks; prove no search or final interval crosses a KEEP barrier.
 - Start and end independently resolved by hard-cut detection, content refinement, or fallback.
 - Suitable high-confidence hard cut accepted without any model call or subsequent vision refinement.
-- No suitable hard cut invokes vision refinement.\n- Operational scdet failure emits a warning and still invokes vision refinement.\n- A scdet failure followed by successful vision refinement is recorded as degraded-mode content refinement.\n- A scdet failure followed by failed/ambiguous vision refinement uses the conservative fallback and preserves both failure records.
+- No suitable hard cut invokes vision refinement.
+- Operational scdet failure emits a warning and still invokes vision refinement.
+- A scdet failure followed by successful vision refinement is recorded as degraded-mode content refinement.
+- A scdet failure followed by failed/ambiguous vision refinement uses the conservative fallback and preserves both failure records.
 - Duplicate scdet detections within two source frames consolidate to one transition and retain the earliest frame even when a later detection has a higher score.
 - Detections separated by more than the configured source-frame gap remain distinct.
 - Every raw detection, score, PTS, and timestamp remains available after consolidation.
