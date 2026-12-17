@@ -420,7 +420,9 @@ def create_directed_review_server(session, *, token=None):
     state = {"session": session, "pass2_job": None}
     pass2_job_lock = threading.RLock()
 
-    def start_pass2_job(\n        revision: int, decoder: str, model: str, requested_run_id: str | None, resume: bool\n    ) -> dict:
+    def start_pass2_job(
+        revision: int, decoder: str, model: str, requested_run_id: str | None, resume: bool
+    ) -> dict:
         with lock:
             active = state["session"]
             archive_root = (active.archive_directory or active.run_directory).resolve()
