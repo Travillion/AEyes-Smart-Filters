@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from aeyes.analysis.ffmpeg_scdet import ScdetCluster, ScdetDetection
-from aeyes.analysis.ffmpeg_scdet_runner import ScdetRunResult, ScdetRunnerError, ScdetStreamTiming
+from aeyes.analysis.ffmpeg_scdet_runner import ScdetRunnerError, ScdetRunResult, ScdetStreamTiming
 from aeyes.analysis.pass2_boundary_resolution import (
     BoundaryResolutionStatus,
     resolve_boundary,
@@ -21,16 +21,20 @@ from aeyes.analysis.pass2_scdet import ScdetBoundaryEvidence
 def _task(side: BoundarySide = BoundarySide.START) -> BoundaryTask:
     if side == BoundarySide.START:
         envelope = SearchEnvelope(
-            start=Decimal(10), end=Decimal(20),
-            include_start=False, include_end=True,
+            start=Decimal(10),
+            end=Decimal(20),
+            include_start=False,
+            include_end=True,
             lower_keep_frame_key="keep-before",
         )
         anchor = Decimal(20)
         barrier = "keep-before"
     else:
         envelope = SearchEnvelope(
-            start=Decimal(20), end=Decimal(30),
-            include_start=True, include_end=False,
+            start=Decimal(20),
+            end=Decimal(30),
+            include_start=True,
+            include_end=False,
             upper_keep_frame_key="keep-after",
         )
         anchor = Decimal(20)
@@ -99,9 +103,7 @@ def test_successful_scan_without_suitable_cut_invokes_vision() -> None:
         "aeyes.analysis.pass2_boundary_resolution.detect_scdet_boundary",
         return_value=evidence,
     ):
-        result = resolve_boundary(
-            task, "movie.mkv", vision_refiner=lambda _: Decimal("19.5")
-        )
+        result = resolve_boundary(task, "movie.mkv", vision_refiner=lambda _: Decimal("19.5"))
 
     assert result.status == BoundaryResolutionStatus.CONTENT_REFINED
     assert result.boundary_timestamp == Decimal("19.5")
@@ -118,9 +120,7 @@ def test_scdet_operational_failure_warns_and_attempts_vision(caplog) -> None:
         ),
         caplog.at_level(logging.WARNING),
     ):
-        result = resolve_boundary(
-            task, "movie.mkv", vision_refiner=lambda _: Decimal("19.75")
-        )
+        result = resolve_boundary(task, "movie.mkv", vision_refiner=lambda _: Decimal("19.75"))
 
     assert result.status == BoundaryResolutionStatus.CONTENT_REFINED
     assert result.boundary_timestamp == Decimal("19.75")
@@ -160,9 +160,7 @@ def test_invalid_vision_timestamp_requires_fallback() -> None:
         "aeyes.analysis.pass2_boundary_resolution.detect_scdet_boundary",
         return_value=_evidence(task, selected=False),
     ):
-        result = resolve_boundary(
-            task, "movie.mkv", vision_refiner=lambda _: Decimal("21")
-        )
+        result = resolve_boundary(task, "movie.mkv", vision_refiner=lambda _: Decimal(21))
 
     assert result.status == BoundaryResolutionStatus.DEFAULTED
     assert "outside the task envelope" in result.vision_error

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
-from typing import Callable
 
 from aeyes.analysis.ffmpeg_scdet_runner import ScdetRunnerError
 from aeyes.analysis.pass2_models import BoundarySide, BoundaryTask
