@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from aeyes.analysis.pass2_boundary_resolution import BoundaryResolutionStatus
 from aeyes.analysis.pass2_models import Pass2Error
 from aeyes.analysis.pass2_orchestrator import Pass2RunConfig, run_pass2
 from aeyes.analysis.pass2_scdet import ScdetBoundaryConfig
@@ -28,8 +28,8 @@ def _positive_float(value: str) -> float:
         result = float(value)
     except ValueError:
         raise argparse.ArgumentTypeError("value must be a number") from None
-    if result <= 0:
-        raise argparse.ArgumentTypeError("value must be positive")
+    if not math.isfinite(result) or result <= 0:
+        raise argparse.ArgumentTypeError("value must be finite and positive")
     return result
 
 
@@ -37,12 +37,26 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Resolve Block Builder CUT boundaries with local FFmpeg and vision analysis."
     )
-    parser.add_argument("--archive", required=True, type=Path, help="Directed scene archive directory.")
-    parser.add_argument("--revision", required=True, type=int, help="Immutable Block Builder revision.")
+    parser.add_argument(
+        "--archive",
+        required=True,
+        type=Path,
+        help="Directed scene archive directory.",
+    )
+    parser.add_argument(
+        "--revision",
+        required=True,
+        type=int,
+        help="Immutable Block Builder revision.",
+    )
     parser.add_argument("--run-id", help="Stable Pass 2 run ID; required when resuming.")
     parser.add_argument("--resume", action="store_true", help="Resume the specified existing Pass 2 run.")
     parser.add_argument("--decoder", choices=("d3d11va", "software"), default="d3d11va")
-    parser.add_argument("--model", default=BoundaryVisionConfig().model, help="Local Ollama vision model.")
+    parser.add_argument(
+        "--model",
+        default=BoundaryVisionConfig().model,
+        help="Local Ollama vision model.",
+    )
     parser.add_argument("--ollama-url", default=BoundaryVisionConfig().base_url)
     parser.add_argument("--vision-timeout", type=_positive_float, default=600.0)
     parser.add_argument("--image-max-side", type=int, default=BoundaryVisionConfig().image_max_side)
