@@ -1008,6 +1008,8 @@ def create_directed_review_server(session, *, token=None):
                             # so only an upload with no archive match needs durable storage.
                             existing_path = None
                             for candidate in runs.glob("*/run-manifest.json"):
+                                if candidate.parent == temp_dir:
+                                    continue
                                 try:
                                     existing = json.loads(candidate.read_text(encoding="utf-8"))
                                 except (OSError, json.JSONDecodeError):
