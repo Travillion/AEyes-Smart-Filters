@@ -594,7 +594,7 @@ def run_pass2(
             completed += 1
             if progress_callback is not None:
                 progress_callback(completed, len(plan.blocks), block.block_id, "completed")
-        except (Pass2Error, BoundaryFrameError, OSError, ValueError) as exc:
+        except (Pass2Error, BoundaryFrameError, OSError) as exc:
             record.update(
                 {
                     "status": "failed",
