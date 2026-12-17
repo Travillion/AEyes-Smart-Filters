@@ -50,7 +50,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Immutable Block Builder revision.",
     )
     parser.add_argument("--run-id", help="Stable Pass 2 run ID; required when resuming.")
-    parser.add_argument("--resume", action="store_true", help="Resume the specified existing Pass 2 run.")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume the specified existing Pass 2 run.",
+    )
     parser.add_argument("--decoder", choices=("d3d11va", "software"), default="d3d11va")
     parser.add_argument(
         "--model",
