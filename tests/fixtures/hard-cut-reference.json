@@ -1,0 +1,20 @@
+{
+  "schema_version": "1.0.0",
+  "archive_id": "directed-archive-20261214T163824.489751Z",
+  "movie_fingerprint": "7e1841b071145db155bd08cdb8904844f0966562fe776c595a0c598c2dcbe66e",
+  "scene_id": "alien-wall-pictures",
+  "hard_cuts": [
+    {"timestamp":"4924.253"},{"timestamp":"4925.504"},{"timestamp":"4931.009"},
+    {"timestamp":"4935.264"},{"timestamp":"4938.267"},{"timestamp":"4942.521"},
+    {"timestamp":"4949.278"},{"timestamp":"4950.529"},{"timestamp":"4951.780"},
+    {"timestamp":"4952.781"},{"timestamp":"4954.533"},{"timestamp":"4956.034"},
+    {"timestamp":"4956.535"},{"timestamp":"4957.286"},{"timestamp":"4958.287"},
+    {"timestamp":"4959.037"},{"timestamp":"4960.789"},{"timestamp":"4961.540"},
+    {"timestamp":"4968.755"},{"timestamp":"4974.261"},{"timestamp":"4975.012"},
+    {"timestamp":"4977.264"},{"timestamp":"4979.266"}
+  ],
+  "reviewed_false_positives": [
+    "4938.767","4939.518","4962.791","4973.760","4975.762"
+  ],
+  "annotation_guidance": "Hard cuts identify the first archived frame showing the new shot. Reviewed false positives are detector candidates confirmed not to be hard cuts."
+}
