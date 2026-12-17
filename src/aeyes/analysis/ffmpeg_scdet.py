@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -30,7 +31,7 @@ class ScdetDetection:
             raise ValueError("Detection timestamp must be finite and non-negative.")
         if self.time_base <= 0:
             raise ValueError("Detection time base must be positive.")
-        if not isinstance(self.score, (int, float)) or self.score < 0:
+        if not isinstance(self.score, (int, float)) or not math.isfinite(self.score) or self.score < 0:
             raise ValueError("scdet score must be a non-negative number.")
         if not self.scdet_time.is_finite() or self.scdet_time < 0:
             raise ValueError("scdet event time must be finite and non-negative.")
@@ -98,8 +99,8 @@ def parse_scdet_metadata(
                 score = float(score_match.group(1))
             except ValueError:
                 raise ValueError("FFmpeg emitted a non-numeric scdet score.") from None
-            if score < 0:
-                raise ValueError("FFmpeg emitted a negative scdet score.")
+            if not math.isfinite(score) or score < 0:
+                raise ValueError("FFmpeg emitted an invalid scdet score.")
             continue
         event_match = _EVENT_TIME.match(line)
         if event_match:
