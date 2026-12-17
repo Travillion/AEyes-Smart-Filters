@@ -159,7 +159,7 @@ class BoundaryFrameProvider:
             not isinstance(timestamp, Decimal)
             or not timestamp.is_finite()
             or timestamp < 0
-            or not task.envelope.contains(timestamp)
+            or not self._timestamp_allowed(task, timestamp)
             for timestamp in requested
         ):
             raise BoundaryFrameError(
