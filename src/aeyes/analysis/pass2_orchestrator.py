@@ -629,9 +629,7 @@ def run_pass2(
             "scene_start_seconds": _decimal(context_video.scene_start),
             "scene_end_seconds": _decimal(context_video.scene_end),
             "scene_duration_seconds": _decimal(context_video.duration_seconds),
-            "trailing_padding_seconds": _decimal(
-                context_video.trailing_padding_seconds
-            ),
+            "trailing_padding_seconds": _decimal(context_video.trailing_padding_seconds),
             "container": context_video.container,
             "video_mode": context_video.video_mode,
             "scope": "directed_scene",

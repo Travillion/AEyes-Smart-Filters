@@ -28,7 +28,7 @@ def write_scene_context_video(
     output_path: str | Path,
     *,
     ffmpeg: str = "ffmpeg",
-    trailing_padding_seconds: Decimal = Decimal("30"),
+    trailing_padding_seconds: Decimal = Decimal(30),
     timeout_seconds: float = 900,
 ) -> SceneContextVideo:
     """Write one stream-copied context clip for the complete Directed Scene.
@@ -59,9 +59,7 @@ def write_scene_context_video(
 
     source = Path(source_path).expanduser().resolve()
     if not source.is_file():
-        raise Pass2Error(
-            f"Directed Scene context video source is unavailable: {source}"
-        )
+        raise Pass2Error(f"Directed Scene context video source is unavailable: {source}")
     destination = Path(output_path).expanduser().resolve()
     if destination.suffix.lower() != ".mkv":
         raise Pass2Error("Scene context video output must use the .mkv container.")
@@ -122,9 +120,7 @@ def write_scene_context_video(
             f"after {timeout_seconds:g}s."
         ) from exc
     except OSError as exc:
-        raise Pass2Error(
-            f"Unable to create Directed Scene context video: {exc}"
-        ) from exc
+        raise Pass2Error(f"Unable to create Directed Scene context video: {exc}") from exc
     finally:
         temporary.unlink(missing_ok=True)
 

@@ -7,7 +7,6 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import aeyes.analysis.directed_review_server as review_server
-
 from aeyes.analysis.directed_review import (
     apply_human_reference,
     export_human_reference,
@@ -904,9 +903,7 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
         assert job["completed_blocks"] == 2
         assert calls[0][1] == 1
         assert calls[0][3] == "software"
-        status, video = _request(
-            server, "/api/pass2/context-video", token="test-secret"
-        )
+        status, video = _request(server, "/api/pass2/context-video", token="test-secret")
         assert status == 200
         assert video == b"scene context"
     finally:
