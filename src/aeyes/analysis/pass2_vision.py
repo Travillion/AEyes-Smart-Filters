@@ -19,7 +19,7 @@ from aeyes.analysis.ollama import (
     LocalOllamaError,
     _encode_image,
 )
-from aeyes.analysis.pass2_frame_provider import BoundaryFrameError, BoundaryFrameProvider
+from aeyes.analysis.pass2_frame_provider import BoundaryFrameProvider
 from aeyes.analysis.pass2_models import BoundarySide, BoundaryTask
 from aeyes.video.sampler import SampledFrame
 
