@@ -853,9 +853,16 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
         calls.append((archive_directory, revision, config.run_id, config.decoder))
         progress_callback(1, 2, "block-0001", "completed")
         progress_callback(2, 2, "block-0002", "completed")
+        output_directory = tmp_path / "pass2-output"
+        output_directory.mkdir(exist_ok=True)
+        (output_directory / "scene-context.mkv").write_bytes(b"scene context")
+        (output_directory / "run-summary.json").write_text(
+            json.dumps({"scene_context_video": {"status": "completed"}}),
+            encoding="utf-8",
+        )
         result = SimpleNamespace(
             run_id=config.run_id,
-            output_directory=tmp_path / "pass2-output",
+            output_directory=output_directory,
             status="completed",
             completed_blocks=2,
             failed_blocks=0,
