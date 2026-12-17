@@ -6,6 +6,7 @@ import pytest
 from aeyes.analysis.ffmpeg_scdet import (
     ScdetDetection,
     consolidate_scdet_detections,
+    parse_scdet_metadata,
 )
 
 
@@ -82,3 +83,45 @@ def test_duplicate_detection_frame_is_rejected() -> None:
         consolidate_scdet_detections(
             (detection(10, "0.417", 2.0), detection(10, "0.418", 3.0))
         )
+
+
+
+def test_metadata_parser_uses_integer_pts_and_stream_time_base() -> None:
+    metadata = """frame:12 pts:12012 pts_time:0.5005
+lavfi.scd.score=2.750000
+frame:18 pts:18018 pts_time:0.75075
+lavfi.scd.score=8.125000
+"""
+    detections = parse_scdet_metadata(
+        metadata,
+        time_base=Fraction(1, 24000),
+    )
+
+    assert len(detections) == 2
+    assert detections[0].frame_number == 12
+    assert detections[0].pts == 12012
+    assert detections[0].timestamp == Decimal(12012) / Decimal(24000)
+    assert detections[0].score == 2.75
+    assert detections[1].frame_number == 18
+    assert detections[1].timestamp == Decimal(18018) / Decimal(24000)
+
+
+def test_metadata_parser_applies_movie_timeline_origin() -> None:
+    detections = parse_scdet_metadata(
+        "frame:2 pts:48000 pts_time:2.0\\nlavfi.scd.score=4.0\\n",
+        time_base=Fraction(1, 24000),
+        timeline_origin=Decimal("1.25"),
+    )
+
+    assert detections[0].timestamp == Decimal("0.75")
+
+
+def test_metadata_parser_ignores_frames_without_scdet_score() -> None:
+    detections = parse_scdet_metadata(
+        "frame:0 pts:0 pts_time:0\\nframe:1 pts:1001 pts_time:0.0417\\n"
+        "lavfi.scd.score=3.0\\n",
+        time_base=Fraction(1, 24000),
+    )
+
+    assert len(detections) == 1
+    assert detections[0].frame_number == 1
