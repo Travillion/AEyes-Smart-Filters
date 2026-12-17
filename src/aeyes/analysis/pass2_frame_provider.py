@@ -133,9 +133,13 @@ class BoundaryFrameProvider:
     def _timestamp_allowed(self, task: BoundaryTask, timestamp: Decimal) -> bool:
         if task.envelope.contains(timestamp):
             return True
-        if task.side.value == "end" and task.envelope.upper_keep_frame_key is not None:
-            if timestamp == task.envelope.end:
-                return True
+        if (
+            task.side.value == "end"
+            and task.envelope.upper_keep_frame_key is not None
+            and timestamp == task.envelope.end
+        ):
+            return True
+
         return timestamp in {
             value
             for value in (
