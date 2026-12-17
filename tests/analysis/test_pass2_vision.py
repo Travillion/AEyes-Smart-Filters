@@ -11,8 +11,8 @@ import pytest
 from PIL import Image
 
 from aeyes.analysis.directed_review import DirectedFrame, DirectedReviewSession
-from aeyes.analysis.pass2_models import BoundarySide, BoundaryTask, SearchEnvelope
 from aeyes.analysis.ollama import LocalOllamaError
+from aeyes.analysis.pass2_models import BoundarySide, BoundaryTask, SearchEnvelope
 from aeyes.analysis.pass2_vision import (
     BoundaryVisionError,
     IterativeBoundaryVisionRefiner,
@@ -236,7 +236,6 @@ def test_missing_block_builder_keep_reference_uses_fallback(tmp_path) -> None:
     assert refiner.termination_reason == "missing_keep_reference"
     assert refiner.model_requests_attempted == 0
     assert refiner.resolved_bracket is None
-
 
 
 class FailingAnalyzer(FakeAnalyzer):

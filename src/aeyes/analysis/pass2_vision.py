@@ -160,7 +160,9 @@ class IterativeBoundaryVisionRefiner:
         if not isinstance(scene, dict):
             raise BoundaryVisionError("Directed archive is missing scene metadata.")
         if archive.get("archive_id") != session.archive_id or scene.get("id") != session.scene_id:
-            raise BoundaryVisionError("Directed archive identity does not match the Pass 2 session.")
+            raise BoundaryVisionError(
+                "Directed archive identity does not match the Pass 2 session."
+            )
         self._scene_title = str(scene.get("title", session.scene_title))
         self._scene_description = scene.get("description")
         self._filters = scene.get("filters")
@@ -222,8 +224,7 @@ class IterativeBoundaryVisionRefiner:
             left_tick = self._time_base(left_frame)
             next_target = max(
                 self._timestamp(left_frame) + left_tick,
-                task.envelope.start
-                + (Decimal(0) if task.envelope.include_start else left_tick),
+                task.envelope.start + (Decimal(0) if task.envelope.include_start else left_tick),
             )
             reference_targets = {
                 value
@@ -285,9 +286,7 @@ class IterativeBoundaryVisionRefiner:
                     self.termination_reason = "candidate_classification_failed"
                     if isinstance(exc, BoundaryVisionError):
                         raise
-                    raise BoundaryVisionError(
-                        f"Candidate classification failed: {exc}"
-                    ) from exc
+                    raise BoundaryVisionError(f"Candidate classification failed: {exc}") from exc
                 previous = CandidateEvaluation(
                     requested_timestamp=candidate.requested_timestamp,
                     timestamp=candidate.timestamp,
@@ -329,9 +328,7 @@ class IterativeBoundaryVisionRefiner:
             exclusions = item.get("exclusions", [])
             if not isinstance(category, str) or not isinstance(instructions, str):
                 raise BoundaryVisionError("Directed scene content filter is incomplete.")
-            filter_lines.extend(
-                (f"Category: {category}", f"Target instructions: {instructions}")
-            )
+            filter_lines.extend((f"Category: {category}", f"Target instructions: {instructions}"))
             if not isinstance(exclusions, list) or any(
                 not isinstance(value, str) for value in exclusions
             ):
@@ -397,7 +394,9 @@ class IterativeBoundaryVisionRefiner:
             with Image.open(path) as image:
                 return np.asarray(image.convert("RGB"), dtype=np.uint8).copy()
         except OSError as exc:
-            raise BoundaryVisionError(f"Unable to load Block Builder reference image: {exc}") from exc
+            raise BoundaryVisionError(
+                f"Unable to load Block Builder reference image: {exc}"
+            ) from exc
 
     @staticmethod
     def _timestamp(frame: Any) -> Decimal:
