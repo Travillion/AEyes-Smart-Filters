@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from decimal import Decimal
+from enum import StrEnum
+from pathlib import Path
+from typing import Callable
+
+from aeyes.analysis.ffmpeg_scdet_runner import ScdetRunnerError
+from aeyes.analysis.pass2_models import BoundarySide, BoundaryTask
+from aeyes.analysis.pass2_scdet import (
+    ScdetBoundaryConfig,
+    ScdetBoundaryEvidence,
+    detect_scdet_boundary,
+)
+
+
+class BoundaryResolutionStatus(StrEnum):
+    SHOT_ALIGNED = "shot_aligned"
+    CONTENT_REFINED = "content_refined"
+    DEFAULTED = "defaulted"
+
+
+@dataclass(frozen=True)
+class BoundaryResolution:
+    """Outcome of one boundary attempt, retaining both detector and vision provenance."""
+
+    task_id: str
+    status: BoundaryResolutionStatus
+    boundary_timestamp: Decimal | None
+    scdet_attempted: bool
+    scdet_evidence: ScdetBoundaryEvidence | None
+    scdet_error: str | None
+    vision_attempted: bool
+    vision_error: str | None
+
+    @property
+    def requires_conservative_fallback(self) -> bool:
+        return self.status == BoundaryResolutionStatus.DEFAULTED
+
+
+VisionRefiner = Callable[[BoundaryTask], Decimal | None]
+
+
+def _validate_vision_timestamp(task: BoundaryTask, timestamp: Decimal) -> None:
+    if not isinstance(timestamp, Decimal) or not timestamp.is_finite():
+        raise ValueError("Vision refinement must return a finite Decimal timestamp.")
+    if not task.envelope.contains(timestamp):
+        raise ValueError("Vision refinement returned a timestamp outside the task envelope.")
+    if task.side == BoundarySide.START and timestamp > task.anchor_timestamp:
+        raise ValueError("Vision refinement returned a start boundary after its CUT anchor.")
+    if task.side == BoundarySide.END and timestamp < task.anchor_timestamp:
+        raise ValueError("Vision refinement returned an end boundary before its CUT anchor.")
+
+
+def resolve_boundary(
+    task: BoundaryTask,
+    movie_path: str | Path,
+    *,
+    vision_refiner: VisionRefiner,
+    scdet_config: ScdetBoundaryConfig | None = None,
+    stream_index: int | None = None,
+    logger: logging.Logger | None = None,
+) -> BoundaryResolution:
+    """Resolve a boundary using scdet first, then vision on absence OR detector failure.
+
+    Operational scdet failures are explicitly warned about and retained in the
+    result. They do not masquerade as a successful scan with no suitable cut.
+    Vision refinement remains constrained to the same task envelope. If neither
+    method establishes a valid boundary, the caller applies the planner's
+    conservative KEEP/range-limit fallback.
+    """
+    log = logger or logging.getLogger(__name__)
+    evidence: ScdetBoundaryEvidence | None = None
+    scdet_error: str | None = None
+
+    try:
+        evidence = detect_scdet_boundary(
+            task,
+            movie_path,
+            stream_index=stream_index,
+            config=scdet_config,
+        )
+    except (ScdetRunnerError, OSError, TimeoutError, ValueError) as exc:
+        scdet_error = f"{type(exc).__name__}: {exc}"
+        log.warning(
+            "Pass 2 scene detection failed; attempting vision refinement. "
+            "block=%s boundary=%s reason=%s",
+            task.block_id,
+            task.side.value.upper(),
+            scdet_error,
+        )
+
+    if evidence is not None and evidence.selected_detection is not None:
+        return BoundaryResolution(
+            task_id=task.task_id,
+            status=BoundaryResolutionStatus.SHOT_ALIGNED,
+            boundary_timestamp=evidence.selected_detection.timestamp,
+            scdet_attempted=True,
+            scdet_evidence=evidence,
+            scdet_error=None,
+            vision_attempted=False,
+            vision_error=None,
+        )
+
+    try:
+        vision_timestamp = vision_refiner(task)
+        if vision_timestamp is None:
+            return BoundaryResolution(
+                task_id=task.task_id,
+                status=BoundaryResolutionStatus.DEFAULTED,
+                boundary_timestamp=None,
+                scdet_attempted=True,
+                scdet_evidence=evidence,
+                scdet_error=scdet_error,
+                vision_attempted=True,
+                vision_error=None,
+            )
+        _validate_vision_timestamp(task, vision_timestamp)
+    except Exception as exc:
+        vision_error = f"{type(exc).__name__}: {exc}"
+        log.warning(
+            "Pass 2 vision refinement failed; conservative fallback required. "
+            "block=%s boundary=%s reason=%s",
+            task.block_id,
+            task.side.value.upper(),
+            vision_error,
+        )
+        return BoundaryResolution(
+            task_id=task.task_id,
+            status=BoundaryResolutionStatus.DEFAULTED,
+            boundary_timestamp=None,
+            scdet_attempted=True,
+            scdet_evidence=evidence,
+            scdet_error=scdet_error,
+            vision_attempted=True,
+            vision_error=vision_error,
+        )
+
+    return BoundaryResolution(
+        task_id=task.task_id,
+        status=BoundaryResolutionStatus.CONTENT_REFINED,
+        boundary_timestamp=vision_timestamp,
+        scdet_attempted=True,
+        scdet_evidence=evidence,
+        scdet_error=scdet_error,
+        vision_attempted=True,
+        vision_error=None,
+    )
