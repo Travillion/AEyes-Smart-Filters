@@ -247,10 +247,7 @@ def create_shot_calibration_server(archive_manifest_path, reference_path=None, *
                 "archive_id": manifest["archive_id"],
                 "movie_fingerprint": manifest.get("movie", {}).get("fingerprint"),
                 "scene_id": manifest.get("scene", {}).get("id"),
-                "hard_cuts": [
-                    {"timestamp": str(value)}
-                    for value in sorted(state["hard_cuts"])
-                ],
+                "hard_cuts": [{"timestamp": str(value)} for value in sorted(state["hard_cuts"])],
                 "reviewed_false_positives": [
                     str(value) for value in sorted(state["false_positives"])
                 ],

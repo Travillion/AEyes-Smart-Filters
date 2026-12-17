@@ -149,7 +149,6 @@ def test_calibration_writes_json_and_html_and_reports_hard_cut_recall(tmp_path):
     assert output.with_suffix(".html").is_file()
 
 
-
 def test_visual_review_saves_exact_frame_timestamps_and_restores_labels(tmp_path):
     archive_path = _write_test_archive(tmp_path)
     server = create_shot_calibration_server(archive_path)
