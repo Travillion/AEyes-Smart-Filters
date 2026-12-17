@@ -86,7 +86,7 @@ Initial shot analysis should use CPU image analysis. Hardware decoding may still
 
 Use FFmpeg's built-in `scdet` video filter as the deterministic hard-cut detector. Do not maintain a parallel custom pixel-difference, histogram, or structural-similarity detector for production Pass 2. `scdet` identifies abrupt visual shot changes; it does not identify semantic scene changes or objectionable content.
 
-Run FFmpeg locally against the source movie and the task's permitted search region. Configure the detector threshold explicitly and capture its per-frame metadata, including the source-frame ordinal, PTS/time base, timestamp, and `lavfi.scd.score`. The metadata adapter must preserve source-frame identity and must not reconstruct exact timestamps from rounded log text when PTS/time-base metadata is available. A frame is a detection only when its metadata record contains both `lavfi.scd.time` (the scdet event marker) and `lavfi.scd.score`; `lavfi.scd.score` alone is emitted for ordinary frames and must not be treated as a transition. Preserve the event-time value for diagnostics, while deriving the authoritative movie-relative timestamp from integer PTS and stream time base.
+Run FFmpeg locally against the source movie and the task's permitted search region. The `aeyes.analysis.ffmpeg_scdet_runner.run_scdet` adapter probes the selected video stream timing, then invokes FFmpeg with input-side `-ss` and `-t` plus `-copyts` so the operation fast-seeks to the bounded interval while retaining source PTS. It maps only the selected video stream and captures per-frame metadata. FFmpeg's printed frame ordinal is local to that invocation; it preserves decoded source-frame order and is used only for duplicate grouping within that run. Exact movie-relative timestamps are reconstructed from integer PTS and the probed stream time base, adjusted by the source timeline origin, never from rounded `pts_time` text. A frame is a detection only when its metadata record contains both `lavfi.scd.time` (the scdet event marker) and `lavfi.scd.score`; `lavfi.scd.score` alone is emitted for ordinary frames and must not be treated as a transition. Preserve the event-time value for diagnostics, while deriving the authoritative movie-relative timestamp from integer PTS and stream time base.
 
 ### Duplicate consolidation
 
@@ -195,7 +195,8 @@ Names are provisional; keep modules cohesive and avoid one large Pass 2 orchestr
 - `pass2_handoff.py`: load/validate the exact saved Block Builder revision and source movie.
 - `pass2_planner.py`: CUT block boundary tasks, KEEP barriers, and permitted envelopes.
 - `boundary_frame_provider.py`: fast-seek, local decode, PTS preservation, and cache.
-- `ffmpeg_scdet.py`: FFmpeg invocation/metadata parsing and source-frame-aware duplicate consolidation.
+- `ffmpeg_scdet.py`: metadata parsing and source-frame-aware duplicate consolidation.
+- `ffmpeg_scdet_runner.py`: FFprobe timing inspection and bounded, fast-seeking FFmpeg invocation.
 - `boundary_refinement.py`: iterative vision requests and Python-owned bracket refinement.
 - `pass2_artifacts.py`: atomic manifest, per-block artifacts, summary, and resume validation.
 - `review_clip_writer.py`: contextual review clip generation after boundaries are finalized.
