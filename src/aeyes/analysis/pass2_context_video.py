@@ -44,7 +44,9 @@ def write_scene_context_video(
         end = Decimal(str(scene_end))
         padding = Decimal(str(trailing_padding_seconds))
     except (InvalidOperation, TypeError, ValueError):
-        raise Pass2Error("Directed Scene context video timestamps must be decimal values.") from None
+        raise Pass2Error(
+            "Directed Scene context video timestamps must be decimal values."
+        ) from None
     if (
         not start.is_finite()
         or not end.is_finite()
@@ -57,7 +59,9 @@ def write_scene_context_video(
 
     source = Path(source_path).expanduser().resolve()
     if not source.is_file():
-        raise Pass2Error(f"Directed Scene context video source is unavailable: {source}")
+        raise Pass2Error(
+            f"Directed Scene context video source is unavailable: {source}"
+        )
     destination = Path(output_path).expanduser().resolve()
     if destination.suffix.lower() != ".mkv":
         raise Pass2Error("Scene context video output must use the .mkv container.")
@@ -114,10 +118,13 @@ def write_scene_context_video(
         os.replace(temporary, destination)
     except subprocess.TimeoutExpired as exc:
         raise Pass2Error(
-            f"FFmpeg timed out creating the Directed Scene context video after {timeout_seconds:g}s."
+            "FFmpeg timed out creating the Directed Scene context video "
+            f"after {timeout_seconds:g}s."
         ) from exc
     except OSError as exc:
-        raise Pass2Error(f"Unable to create Directed Scene context video: {exc}") from exc
+        raise Pass2Error(
+            f"Unable to create Directed Scene context video: {exc}"
+        ) from exc
     finally:
         temporary.unlink(missing_ok=True)
 
