@@ -3,6 +3,7 @@ import threading
 import urllib.error
 import urllib.request
 from decimal import Decimal
+from types import SimpleNamespace
 
 from aeyes.analysis.directed_review import (
     apply_human_reference,
@@ -14,6 +15,7 @@ from aeyes.analysis.directed_review import (
     review_groups,
     save_human_classification,
 )
+import aeyes.analysis.directed_review_server as review_server
 from aeyes.analysis.directed_review_server import create_directed_review_server
 
 
@@ -827,6 +829,69 @@ def test_block_builder_api_rejects_unassessed_frames_until_directed_review_is_co
         )
         assert status == 400
         assert "remain unassessed" in json.loads(body)["error"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revision(
+    tmp_path, monkeypatch
+):
+    run, _ = _write_run(
+        tmp_path, "pass2-scene-launch", ["flagged", "cleared", "flagged", "cleared"]
+    )
+    session = load_directed_review_session(run)
+    server = create_directed_review_server(session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    finished = threading.Event()
+    calls = []
+
+    def fake_run_pass2(archive_directory, revision, config, *, progress_callback):
+        calls.append((archive_directory, revision, config.run_id, config.decoder))
+        progress_callback(1, 2, "block-0001", "completed")
+        progress_callback(2, 2, "block-0002", "completed")
+        result = SimpleNamespace(
+            run_id=config.run_id,
+            output_directory=tmp_path / "pass2-output",
+            status="completed",
+            completed_blocks=2,
+            failed_blocks=0,
+            total_blocks=2,
+        )
+        finished.set()
+        return result
+
+    monkeypatch.setattr(review_server, "run_pass2", fake_run_pass2)
+    try:
+        status, body = _request(
+            server,
+            "/api/blocks",
+            token="test-secret",
+            method="POST",
+            body={"editorial_overrides": {}, "save": True},
+        )
+        assert status == 200
+        status, body = _request(
+            server,
+            "/api/pass2/run",
+            token="test-secret",
+            method="POST",
+            body={"revision": 1, "decoder": "software", "model": "test-model"},
+        )
+        assert status == 202
+        started = json.loads(body)["job"]
+        assert started["total_blocks"] == 2
+        assert finished.wait(timeout=2)
+
+        status, body = _request(server, "/api/pass2/status", token="test-secret")
+        assert status == 200
+        job = json.loads(body)["job"]
+        assert job["status"] == "completed"
+        assert job["completed_blocks"] == 2
+        assert calls[0][1] == 1
+        assert calls[0][3] == "software"
     finally:
         server.shutdown()
         server.server_close()
