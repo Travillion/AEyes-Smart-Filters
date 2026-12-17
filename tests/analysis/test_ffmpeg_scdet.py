@@ -114,7 +114,7 @@ def test_metadata_parser_applies_movie_timeline_origin() -> None:
     assert detections[0].timestamp == Decimal("0.75")
 
 
-def test_metadata_parser_ignores_score_only_frames() -> None:
+def test_metadata_parser_ignores_frames_without_scdet_score() -> None:
     detections = parse_scdet_metadata(
         "frame:0 pts:0 pts_time:0\nframe:1 pts:1001 pts_time:0.0417\nlavfi.scd.score=3.0\nlavfi.scd.time=0.0417\n",
         time_base=Fraction(1, 24000),
