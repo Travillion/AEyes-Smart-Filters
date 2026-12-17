@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
+import re
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,70 @@ class ScdetDetection:
             raise ValueError("Detection time base must be positive.")
         if not isinstance(self.score, (int, float)) or self.score < 0:
             raise ValueError("scdet score must be a non-negative number.")
+
+
+_FRAME_HEADER = re.compile(r"^frame:(\d+)\s+pts:(-?\d+)\s+pts_time:(\S+)$")
+_SCORE = re.compile(r"^lavfi\\.scd\\.score=(\\S+)$")
+
+
+def parse_scdet_metadata(
+    metadata_text: str,
+    *,
+    time_base: Fraction,
+    timeline_origin: Decimal = Decimal(0),
+) -> tuple[ScdetDetection, ...]:
+    """Parse FFmpeg metadata=mode=print output without using rounded pts_time.
+
+    FFmpeg's frame header supplies the output frame ordinal and integer PTS.
+    The exact movie-relative timestamp is reconstructed from PTS multiplied
+    by the supplied stream time base, then adjusted by the timeline origin.
+    """
+    if time_base <= 0:
+        raise ValueError("Stream time base must be positive.")
+    if not timeline_origin.is_finite():
+        raise ValueError("Timeline origin must be finite.")
+
+    detections: list[ScdetDetection] = []
+    frame_number: int | None = None
+    pts: int | None = None
+    score: float | None = None
+
+    def append_current() -> None:
+        if frame_number is None or pts is None or score is None:
+            return
+        exact_time = Decimal(pts) * Decimal(time_base.numerator) / Decimal(
+            time_base.denominator
+        ) - timeline_origin
+        detections.append(
+            ScdetDetection(
+                frame_number=frame_number,
+                timestamp=exact_time,
+                pts=pts,
+                time_base=time_base,
+                score=score,
+            )
+        )
+
+    for raw_line in metadata_text.splitlines():
+        line = raw_line.strip()
+        header = _FRAME_HEADER.match(line)
+        if header:
+            append_current()
+            frame_number = int(header.group(1))
+            pts = int(header.group(2))
+            score = None
+            continue
+        score_match = _SCORE.match(line)
+        if score_match:
+            try:
+                score = float(score_match.group(1))
+            except ValueError:
+                raise ValueError("FFmpeg emitted a non-numeric scdet score.") from None
+            if score < 0:
+                raise ValueError("FFmpeg emitted a negative scdet score.")
+
+    append_current()
+    return tuple(detections)
 
 
 @dataclass(frozen=True)
