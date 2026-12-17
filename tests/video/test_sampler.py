@@ -388,6 +388,8 @@ def test_d3d11va_timestamp_sampler_stops_after_requested_frames(tmp_path, monkey
     frames = list(_iter_d3d11va_scheduled_frames(media, schedule, "ffmpeg"))
 
     command = captured["command"]
+    assert command[command.index("-ss") + 1] == "1"
+    assert command[command.index("-t") + 1] == "1"
     assert command[command.index("-frames:v") + 1] == "1"
     assert len(frames) == 1
     assert frames[0].timestamp == Decimal("1.1")
