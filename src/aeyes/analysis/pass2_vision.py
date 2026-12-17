@@ -241,8 +241,10 @@ class IterativeBoundaryVisionRefiner:
 
             try:
                 next_frame = self.frame_provider.extract(task, (next_target,)).frames[0]
-            except BoundaryFrameError as exc:
-                raise BoundaryVisionError(f"Unable to acquire the next boundary frame: {exc}") from exc
+            except Exception as exc:
+                raise BoundaryVisionError(
+                    f"Unable to acquire the next boundary frame: {exc}"
+                ) from exc
 
             if self._same_source_frame(next_frame, right_frame):
                 self.termination_reason = "adjacent_source_frames"
@@ -261,7 +263,7 @@ class IterativeBoundaryVisionRefiner:
             else:
                 try:
                     candidate = self.frame_provider.extract(task, (midpoint,)).frames[0]
-                except BoundaryFrameError as exc:
+                except Exception as exc:
                     raise BoundaryVisionError(
                         f"Unable to acquire a boundary candidate: {exc}"
                     ) from exc
@@ -277,9 +279,13 @@ class IterativeBoundaryVisionRefiner:
             if previous is None:
                 try:
                     classification = self._classify_candidate(candidate)
-                except BoundaryVisionError:
+                except Exception as exc:
                     self.termination_reason = "candidate_classification_failed"
-                    raise
+                    if isinstance(exc, BoundaryVisionError):
+                        raise
+                    raise BoundaryVisionError(
+                        f"Candidate classification failed: {exc}"
+                    ) from exc
                 previous = CandidateEvaluation(
                     requested_timestamp=candidate.requested_timestamp,
                     timestamp=candidate.timestamp,
