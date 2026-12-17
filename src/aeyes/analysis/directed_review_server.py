@@ -7,6 +7,7 @@ import mimetypes
 import secrets
 import shutil
 import tempfile
+from decimal import Decimal, InvalidOperation
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
