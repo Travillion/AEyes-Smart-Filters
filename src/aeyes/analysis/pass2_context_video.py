@@ -131,3 +131,99 @@ def write_scene_context_video(
         duration_seconds=duration,
         trailing_padding_seconds=padding,
     )
+
+
+
+@dataclass(frozen=True)
+class SceneContextPreview:
+    """Browser-oriented H.264 preview derived from the preserved scene MKV."""
+
+    path: Path
+    container: str = "mp4"
+    video_mode: str = "h264_aac_preview"
+
+
+def write_scene_context_preview(
+    source_path: str | Path,
+    output_path: str | Path,
+    *,
+    ffmpeg: str = "ffmpeg",
+    timeout_seconds: float = 900,
+) -> SceneContextPreview:
+    """Transcode the scene MKV to a broadly playable MP4 review proxy.
+
+    The stream-copied MKV remains the archival-quality context artifact. This
+    smaller compatibility copy is only for in-browser review playback.
+    """
+    source = Path(source_path).expanduser().resolve()
+    if not source.is_file():
+        raise Pass2Error(f"Scene context preview source is unavailable: {source}")
+    destination = Path(output_path).expanduser().resolve()
+    if destination.suffix.lower() != ".mp4":
+        raise Pass2Error("Scene context preview output must use the .mp4 container.")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=".scene-context-preview-", suffix=".mp4", dir=destination.parent
+    )
+    os.close(descriptor)
+    temporary = Path(temporary_name)
+    temporary.unlink(missing_ok=True)
+    command = [
+        ffmpeg,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        str(source),
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a?",
+        "-sn",
+        "-dn",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "22",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "160k",
+        "-movflags",
+        "+faststart",
+        str(temporary),
+    ]
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout_seconds,
+        )
+        if completed.returncode != 0:
+            detail = (completed.stderr or "").strip()[-8000:]
+            raise Pass2Error(
+                "FFmpeg could not create the browser-compatible scene preview"
+                + (f": {detail}" if detail else ".")
+            )
+        if not temporary.is_file() or temporary.stat().st_size == 0:
+            raise Pass2Error("FFmpeg produced an empty scene context preview.")
+        os.replace(temporary, destination)
+    except subprocess.TimeoutExpired as exc:
+        raise Pass2Error(
+            "FFmpeg timed out creating the scene context preview "
+            f"after {timeout_seconds:g}s."
+        ) from exc
+    except OSError as exc:
+        raise Pass2Error(f"Unable to create scene context preview: {exc}") from exc
+    finally:
+        temporary.unlink(missing_ok=True)
+
+    return SceneContextPreview(path=destination)
