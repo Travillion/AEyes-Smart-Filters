@@ -11,6 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from aeyes.analysis.ollama import LocalOllamaAnalyzer
 from aeyes.analysis.pass2_boundary_resolution import (
     BoundaryResolution,
     BoundaryResolutionStatus,
@@ -33,7 +34,6 @@ from aeyes.analysis.pass2_vision import (
     CandidateEvaluation,
     IterativeBoundaryVisionRefiner,
 )
-from aeyes.analysis.ollama import LocalOllamaAnalyzer
 
 
 PASS2_RUN_SCHEMA_VERSION = "pass2-run-1.0.0"
@@ -50,8 +50,12 @@ class Pass2RunConfig:
     resume: bool = False
 
     def __post_init__(self) -> None:
-        if self.run_id is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", self.run_id):
-            raise ValueError("Pass 2 run_id may contain only letters, numbers, dot, underscore, and hyphen.")
+        if self.run_id is not None and not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", self.run_id
+        ):
+            raise ValueError(
+                "Pass 2 run_id may contain only letters, numbers, dot, underscore, and hyphen."
+            )
         if self.decoder not in {"d3d11va", "software"}:
             raise ValueError("Pass 2 decoder must be 'd3d11va' or 'software'.")
 
@@ -381,7 +385,7 @@ def run_pass2(
     marks a block complete.
     """
     settings = config or Pass2RunConfig()
-    run_id = settings.run_id or datetime.now(UTC).strftime("pass2-%Y%m%dT%H%M%SZ")
+    run_id = settings.run_id or datetime.now(UTC).strftime("pass2-%Y%m%dT%H%M%S.%fZ")
     pass2_input = load_pass2_input(archive_directory, revision)
     plan = plan_pass2_boundaries(pass2_input)
     output_directory = (
@@ -411,7 +415,10 @@ def run_pass2(
                 f"Pass 2 run already exists: {output_directory}. Use resume=True to continue."
             )
         block_records = {
-            block.block_id: {"status": "pending", "artifact": f"blocks/{_safe_block_filename(block.block_id)}"}
+            block.block_id: {
+                "status": "pending",
+                "artifact": f"blocks/{_safe_block_filename(block.block_id)}",
+            }
             for block in plan.blocks
         }
         manifest = {
@@ -440,7 +447,9 @@ def run_pass2(
             "artifact", f"blocks/{_safe_block_filename(block.block_id)}"
         )
         if not isinstance(artifact_name, str):
-            raise Pass2Error(f"Pass 2 manifest has an invalid artifact path for {block.block_id}.")
+            raise Pass2Error(
+                f"Pass 2 manifest has an invalid artifact path for {block.block_id}."
+            )
         artifact_path = (output_directory / artifact_name).resolve()
         try:
             artifact_path.relative_to(output_directory)
