@@ -189,3 +189,45 @@ def test_vision_none_requires_fallback_without_claiming_exception() -> None:
     assert result.fallback_method == "defaulted_to_keep"
     assert result.vision_attempted
     assert result.vision_error is None
+
+
+def test_end_boundary_accepts_original_keep_reference_as_exclusive_end() -> None:
+    task = _task(BoundarySide.END)
+    with patch(
+        "aeyes.analysis.pass2_boundary_resolution.detect_scdet_boundary",
+        return_value=_evidence(task, selected=False),
+    ):
+        result = resolve_boundary(
+            task,
+            "movie.mkv",
+            vision_refiner=lambda _: Decimal(30),
+        )
+
+    assert result.status == BoundaryResolutionStatus.CONTENT_REFINED
+    assert result.boundary_timestamp == Decimal(30)
+
+
+def test_missing_keep_reference_defaults_to_scene_range_limit() -> None:
+    task = _task(BoundarySide.START)
+    task = BoundaryTask(
+        task_id=task.task_id,
+        block_id=task.block_id,
+        side=task.side,
+        anchor_timestamp=task.anchor_timestamp,
+        envelope=SearchEnvelope(
+            start=Decimal(10),
+            end=Decimal(20),
+            include_start=True,
+            include_end=True,
+        ),
+        barrier_frame_key=None,
+    )
+    with patch(
+        "aeyes.analysis.pass2_boundary_resolution.detect_scdet_boundary",
+        return_value=_evidence(task, selected=False),
+    ):
+        result = resolve_boundary(task, "movie.mkv", vision_refiner=lambda _: None)
+
+    assert result.status == BoundaryResolutionStatus.DEFAULTED
+    assert result.boundary_timestamp == Decimal(10)
+    assert result.fallback_method == "defaulted_to_range_limit"
