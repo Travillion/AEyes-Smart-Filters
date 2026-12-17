@@ -531,7 +531,12 @@ def test_browser_can_load_a_matching_run_manifest_into_archive_session(tmp_path)
     run, _ = _write_run(tmp_path, "manifest-upload", ["flagged", "cleared"])
     experiment = run.parent.parent
     archive_session = load_directed_review_session_from_archive(experiment)
-    manifest = json.loads((run / "run-manifest.json").read_text(encoding="utf-8"))
+    manifest_path = run / "run-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    # Simulate a browser upload when the selected manifest is not already
+    # present under the canonical archive's runs/<run_id> directory.
+    manifest_path.unlink()
+    run.rmdir()
     server = create_directed_review_server(archive_session, token="test-secret")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -544,7 +549,9 @@ def test_browser_can_load_a_matching_run_manifest_into_archive_session(tmp_path)
             body={"manifest": manifest},
         )
         assert status == 200
-        assert json.loads(body)["run_id"] == "run-manifest-upload"
+        assert json.loads(body)["run_id"] == "manifest-upload"
+        persisted_manifest = experiment / "runs" / "manifest-upload" / "run-manifest.json"
+        assert json.loads(persisted_manifest.read_text(encoding="utf-8")) == manifest
         status, body = _request(server, "/api/session", token="test-secret")
         assert status == 200
         assert json.loads(body)["model_id"] == "test-model"
