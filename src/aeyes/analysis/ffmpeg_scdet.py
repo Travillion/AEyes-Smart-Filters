@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
+from itertools import pairwise
 
 
 @dataclass(frozen=True)
@@ -120,7 +121,7 @@ def consolidate_scdet_detections(
     if isinstance(max_frame_gap, bool) or not isinstance(max_frame_gap, int) or max_frame_gap < 0:
         raise ValueError("Maximum source-frame gap must be a non-negative integer.")
     ordered = tuple(sorted(detections, key=lambda item: (item.frame_number, item.timestamp)))
-    for previous, current in zip(ordered, ordered[1:]):
+    for previous, current in pairwise(ordered):
         if current.frame_number == previous.frame_number:
             raise ValueError("At most one scdet detection per source frame is supported.")
         if current.timestamp <= previous.timestamp:
