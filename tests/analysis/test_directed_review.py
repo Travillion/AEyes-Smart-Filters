@@ -1,5 +1,6 @@
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
 from decimal import Decimal
@@ -884,8 +885,11 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
         started = json.loads(body)["job"]
         assert started["total_blocks"] == 2
         assert finished.wait(timeout=2)
-
-        status, body = _request(server, "/api/pass2/status", token="test-secret")
+        for _ in range(100):
+            status, body = _request(server, "/api/pass2/status", token="test-secret")
+            if json.loads(body)["job"]["status"] != "running":
+                break
+            time.sleep(0.01)
         assert status == 200
         job = json.loads(body)["job"]
         assert job["status"] == "completed"
