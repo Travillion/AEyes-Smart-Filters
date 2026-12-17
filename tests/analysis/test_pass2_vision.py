@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from aeyes.analysis.directed_review import DirectedFrame, DirectedReviewSession
@@ -244,8 +245,6 @@ def test_candidate_request_failure_is_not_retried(tmp_path) -> None:
     analyzer = FailingAnalyzer([])
     task = _task(BoundarySide.START)
     refiner = IterativeBoundaryVisionRefiner(task, session, provider, analyzer=analyzer)
-
-    import pytest
 
     with pytest.raises(BoundaryVisionError, match="Local vision request failed"):
         refiner(task)
