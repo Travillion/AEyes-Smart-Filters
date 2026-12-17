@@ -179,6 +179,8 @@ def test_start_boundary_refines_to_adjacent_clear_and_flagged_frames(tmp_path) -
 
     assert result == Decimal(2)
     assert len(analyzer.requests) == 2
+    assert [item.classification.value for item in refiner.evaluations] == ["flagged", "clear"]
+    assert refiner.termination_reason == "adjacent_source_frames"
     assert all(len(request[2]["messages"][1]["images"]) == 3 for request in analyzer.requests)
 
 
@@ -197,6 +199,8 @@ def test_end_boundary_returns_first_clear_keep_frame(tmp_path) -> None:
 
     assert result == Decimal(3)
     assert len(analyzer.requests) == 1
+    assert refiner.evaluations[0].classification.value == "flagged"
+    assert refiner.termination_reason == "adjacent_source_frames"
 
 
 def test_missing_block_builder_keep_reference_uses_fallback(tmp_path) -> None:
@@ -220,3 +224,4 @@ def test_missing_block_builder_keep_reference_uses_fallback(tmp_path) -> None:
 
     assert refiner(task) is None
     assert analyzer.requests == []
+    assert refiner.termination_reason == "missing_keep_reference"
