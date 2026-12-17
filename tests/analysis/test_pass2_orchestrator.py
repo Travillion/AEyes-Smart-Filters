@@ -33,10 +33,18 @@ def _task(side: BoundarySide) -> BoundaryTask:
             include_end=True,
         ),
         barrier_frame_key=None,
-        keep_reference_frame_key="keep-start" if side is BoundarySide.START else "keep-end",
-        cut_reference_frame_key="cut-start" if side is BoundarySide.START else "cut-end",
-        keep_reference_timestamp=Decimal("9") if side is BoundarySide.START else Decimal("21"),
-        cut_reference_timestamp=Decimal("10") if side is BoundarySide.START else Decimal("20"),
+        keep_reference_frame_key=(
+            "keep-start" if side is BoundarySide.START else "keep-end"
+        ),
+        cut_reference_frame_key=(
+            "cut-start" if side is BoundarySide.START else "cut-end"
+        ),
+        keep_reference_timestamp=(
+            Decimal("9") if side is BoundarySide.START else Decimal("21")
+        ),
+        cut_reference_timestamp=(
+            Decimal("10") if side is BoundarySide.START else Decimal("20")
+        ),
     )
 
 
@@ -165,7 +173,9 @@ def test_orchestrator_runs_scdet_first_and_persists_both_boundary_results(
         "end_seconds_exclusive": "20",
     }
     assert artifact["boundaries"]["start"]["method"] == "shot_aligned"
-    assert artifact["boundaries"]["start"]["vision"]["model_requests_attempted"] == 0
+    assert (
+        artifact["boundaries"]["start"]["vision"]["model_requests_attempted"] == 0
+    )
     assert artifact["boundaries"]["end"]["method"] == "content_refined"
     assert artifact["boundaries"]["end"]["vision"]["model_requests_attempted"] == 1
 
@@ -238,6 +248,8 @@ def test_resume_adopts_completed_block_artifact_without_rerunning_boundary_work(
             "decoder": "software",
             "scdet_threshold": "2",
             "scdet_max_frame_gap": 2,
+            "scdet_timeout_seconds": 300.0,
+            "vision_base_url": BoundaryVisionConfig().base_url,
             "vision_model": BoundaryVisionConfig().model,
             "vision_timeout_seconds": 600.0,
             "vision_image_max_side": BoundaryVisionConfig().image_max_side,
@@ -250,9 +262,7 @@ def test_resume_adopts_completed_block_artifact_without_rerunning_boundary_work(
             }
         },
     }
-    (run_dir / "pass2-manifest.json").write_text(
-        json.dumps(manifest), encoding="utf-8"
-    )
+    (run_dir / "pass2-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
     result = run_pass2(
         tmp_path,
@@ -262,5 +272,7 @@ def test_resume_adopts_completed_block_artifact_without_rerunning_boundary_work(
 
     assert result.status == "completed"
     assert result.completed_blocks == 1
-    updated = json.loads((run_dir / "pass2-manifest.json").read_text(encoding="utf-8"))
+    updated = json.loads(
+        (run_dir / "pass2-manifest.json").read_text(encoding="utf-8")
+    )
     assert updated["blocks"]["block-1"]["recovered_orphan_artifact"] is True
