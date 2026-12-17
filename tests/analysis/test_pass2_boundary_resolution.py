@@ -12,6 +12,7 @@ from aeyes.analysis.ffmpeg_scdet import ScdetCluster, ScdetDetection
 from aeyes.analysis.ffmpeg_scdet_runner import ScdetRunnerError, ScdetRunResult, ScdetStreamTiming
 from aeyes.analysis.pass2_boundary_resolution import (
     BoundaryResolutionStatus,
+    VisionRefinementError,
     resolve_boundary,
 )
 from aeyes.analysis.pass2_models import BoundarySide, BoundaryTask, SearchEnvelope
@@ -143,7 +144,7 @@ def test_scdet_failure_and_vision_failure_require_conservative_fallback(caplog) 
         result = resolve_boundary(
             task,
             "movie.mkv",
-            vision_refiner=lambda _: (_ for _ in ()).throw(RuntimeError("Ollama unavailable")),
+            vision_refiner=lambda _: (_ for _ in ()).throw(VisionRefinementError("Ollama unavailable")),
         )
 
     assert result.status == BoundaryResolutionStatus.DEFAULTED
