@@ -295,8 +295,34 @@ def test_exact_timestamp_sampling_uses_shared_d3d11va_schedule(tmp_path, monkeyp
     path, schedule, decoder = calls[0]
     assert path == media.resolve()
     assert schedule.requested_timestamps == requested
-    assert schedule.time_range == TimeRange(Decimal("1.1"), Decimal(10))
+    assert schedule.time_range == TimeRange(Decimal("1.1"), Decimal("9.753"))
     assert decoder == "d3d11va"
+
+
+def test_exact_timestamp_sampling_bounds_decode_tail_at_movie_end(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from aeyes.video.sampler import iter_frames_at_timestamps
+
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"fixture")
+    monkeypatch.setattr(
+        "aeyes.video.probe.probe_media",
+        lambda path: SimpleNamespace(primary_video=object(), duration=Decimal(10)),
+    )
+    captured = []
+
+    def fake_scheduled_frames(path, schedule, decoder):
+        captured.append(schedule)
+        return iter(())
+
+    monkeypatch.setattr("aeyes.video.sampler.iter_scheduled_frames", fake_scheduled_frames)
+    requested = (Decimal("9.5"), Decimal("9.9"))
+
+    list(iter_frames_at_timestamps(media, requested, decoder="d3d11va"))
+
+    assert captured[0].requested_timestamps == requested
+    assert captured[0].time_range == TimeRange(Decimal("9.5"), Decimal(10))
 
 
 def test_explicit_schedule_is_consumed_by_software_sampler(sample_video):
