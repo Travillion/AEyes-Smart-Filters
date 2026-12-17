@@ -144,3 +144,19 @@ def test_metadata_parser_ignores_event_marker_without_score() -> None:
 lavfi.scd.time=0.1
 """
     assert parse_scdet_metadata(metadata, time_base=Fraction(1, 1000)) == ()
+
+
+
+def test_parser_accepts_ffmpeg_metadata_log_prefix_and_optional_pts_time() -> None:
+    metadata = """[Parsed_metadata_1 @ 0000019e51c8c580] frame:1 pts:100058
+[Parsed_metadata_1 @ 0000019e51c8c580] lavfi.scd.score=0.238
+[Parsed_metadata_1 @ 0000019e51c8c580] lavfi.scd.time=100.058
+"""
+    detections = parse_scdet_metadata(
+        metadata,
+        time_base=Fraction(1, 1000),
+    )
+
+    assert len(detections) == 1
+    assert detections[0].frame_number == 1
+    assert detections[0].timestamp == Decimal("100.058")
