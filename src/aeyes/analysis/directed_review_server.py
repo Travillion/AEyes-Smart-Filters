@@ -70,7 +70,7 @@ button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:
 .pill.flagged{background:#563235}.pill.cleared{background:#284638}.pill.human{background:#344d6b}.pill.window{background:#594727}
 .actions{display:flex;gap:6px}.actions button{flex:1;padding:6px 5px;font-size:12px}
 .reason{color:var(--muted);font-size:12px;margin:7px 0 0;max-height:3.6em;overflow:auto}
-.block-timeline{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0}.timeline-track{height:34px;position:relative;background:#303844;border-radius:6px;margin:14px 0}.timeline-segment{position:absolute;top:0;height:100%;min-width:4px;cursor:pointer;border:1px solid rgba(255,255,255,.22);border-radius:4px}.timeline-segment.sequence{background:#286d49}.timeline-segment.gap{background:#657080}.timeline-segment.unresolved{background:#9a6331}.timeline-segment.excluded{background:#9b5558}.block-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}.block-card{background:#11161d;border:1px solid var(--line);border-radius:9px;padding:10px;scroll-margin-top:90px}.block-cardhead{display:flex;justify-content:space-between;gap:8px}.thumbstrip{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px}.thumb{flex:0 0 112px;width:112px;cursor:zoom-in;background:#080a0d;border:1px solid var(--line);border-radius:5px;padding:3px;color:var(--muted);text-align:left}.thumb img{display:block;width:100%;height:62px;object-fit:contain}.thumb span,.block-meta{display:block;color:var(--muted);font-size:11px;margin-top:4px}.block-gap{display:block;background:#11161d;border:1px solid var(--line);border-radius:8px;padding:10px;margin:10px 0}.block-section-title{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.block-unresolved{border-left:4px solid #b8793c}.block-excluded{border-left:4px solid #b85c61}.evidence-table{width:100%;border-collapse:collapse;margin:8px 0;font-size:12px}.evidence-table th,.evidence-table td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.evidence-table th{color:var(--muted)}details{margin:8px 0;padding:7px;background:#151a21;border:1px solid var(--line);border-radius:6px}summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;color:var(--muted);font-size:11px}.sequence-frames{display:flex;gap:8px;overflow-x:auto;padding:4px 0 8px}.sequence-frame{flex:0 0 124px;min-width:124px}.sequence-frame .thumb{width:100%}.sequence-frame label{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);padding:4px 2px}.sequence-frame input{accent-color:#b85c61}@media(max-width:700px){.block-grid{grid-template-columns:1fr}}
+.block-timeline{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0}.timeline-track{height:34px;position:relative;background:#303844;border-radius:6px;margin:14px 0}.timeline-segment{position:absolute;top:0;height:100%;min-width:4px;cursor:pointer;border:1px solid rgba(255,255,255,.22);border-radius:4px}.timeline-segment.sequence{background:#286d49}.timeline-segment.gap{background:#657080}.timeline-segment.unresolved{background:#9a6331}.timeline-segment.excluded{background:#9b5558}.block-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}.block-card{background:#11161d;border:1px solid var(--line);border-radius:9px;padding:10px;scroll-margin-top:90px}.block-cardhead{display:flex;justify-content:space-between;gap:8px}.thumbstrip{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px}.thumb{flex:0 0 112px;width:112px;cursor:zoom-in;background:#080a0d;border:1px solid var(--line);border-radius:5px;padding:3px;color:var(--muted);text-align:left}.thumb img{display:block;width:100%;height:62px;object-fit:contain}.thumb span,.block-meta{display:block;color:var(--muted);font-size:11px;margin-top:4px}.block-gap{display:block;background:#11161d;border:1px solid var(--line);border-radius:8px;padding:10px;margin:10px 0}.block-section-title{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.block-unresolved{border-left:4px solid #b8793c}.block-excluded{border-left:4px solid #b85c61}.scene-player{margin-top:12px;padding:12px;background:#11161d;border:1px solid var(--line);border-radius:8px}.scene-player video{display:block;width:100%;max-height:70vh;background:#000;border-radius:6px;margin-top:8px}.scene-player a{color:#a9c8f0;font-size:12px}.evidence-table{width:100%;border-collapse:collapse;margin:8px 0;font-size:12px}.evidence-table th,.evidence-table td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.evidence-table th{color:var(--muted)}details{margin:8px 0;padding:7px;background:#151a21;border:1px solid var(--line);border-radius:6px}summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;color:var(--muted);font-size:11px}.sequence-frames{display:flex;gap:8px;overflow-x:auto;padding:4px 0 8px}.sequence-frame{flex:0 0 124px;min-width:124px}.sequence-frame .thumb{width:100%}.sequence-frame label{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);padding:4px 2px}.sequence-frame input{accent-color:#b85c61}@media(max-width:700px){.block-grid{grid-template-columns:1fr}}
 .editorial-frame-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:9px}
 .editorial-frame{min-width:0;background:#11161d;border:1px solid var(--line);border-radius:8px;padding:7px}
 .editorial-frame.cut{opacity:.7;border-color:#8b5559}.editorial-frame.keep{opacity:1;border-color:#397b5b}
@@ -267,7 +267,11 @@ function renderPass2Results(result){
  const blocks=result.blocks||[];
  let html='<section class="metrics"><h3>Pass 2 boundary evidence · '+esc(result.run_id)+'</h3><div class="metric-sub">'+esc(result.status)+' · '+(result.completed_blocks||0)+' completed · '+(result.failed_blocks||0)+' failed · '+(result.total_blocks||blocks.length)+' total CUT blocks</div>';
  const video=result.scene_context_video||{};
- if(video.status==='completed')html+='<div class="metric-sub">Shared Directed Scene context video · '+esc(video.scene_start_seconds||'')+'–'+esc(video.scene_end_seconds||'')+' sec · <a href="/api/pass2/context-video?token='+encodeURIComponent(TOKEN)+'">Download scene-context.mkv</a></div>';
+ if(video.status==='completed'){
+  const preview=video.preview||{};
+  if(preview.status==='completed')html+='<div class="scene-player"><div class="block-section-title"><strong>Directed Scene context video</strong><a href="/api/pass2/context-video?token='+encodeURIComponent(TOKEN)+'">Download original scene-context.mkv</a></div><div class="block-meta">'+esc(video.scene_start_seconds||'')+'–'+esc(video.scene_end_seconds||'')+' sec · Browser playback preview (H.264/AAC)</div><video controls preload="metadata" playsinline src="/api/pass2/context-video/preview?token='+encodeURIComponent(TOKEN)+'"></video></div>';
+  else html+='<div class="metric-sub">Scene context video is available as an MKV download. Browser preview unavailable: '+esc(preview.error||'preview was not generated')+' · <a href="/api/pass2/context-video?token='+encodeURIComponent(TOKEN)+'">Download scene-context.mkv</a></div>';
+ }
  else if(video.status==='failed')html+='<div class="metric-sub">Context video failed: '+esc(video.error||'See run summary.')+'</div>';
  html+='</section>';
  for(const item of blocks){
@@ -874,6 +878,84 @@ def create_directed_review_server(session, *, token=None):
                         shutil.copyfileobj(stream, self.wfile)
                 except OSError:
                     LOGGER.exception("Unable to stream Pass 2 Directed Scene context video.")
+                return
+            if parsed.path == "/api/pass2/context-video/preview":
+                with pass2_job_lock:
+                    job = dict(state["pass2_job"]) if state["pass2_job"] else None
+                output_value = job.get("output_directory") if job else None
+                if not isinstance(output_value, str) or not output_value:
+                    self.send_json(404, {"error": "Directed Scene context preview is unavailable."})
+                    return
+                output_directory = Path(output_value).resolve()
+                summary_path = output_directory / "run-summary.json"
+                try:
+                    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+                    video = summary.get("scene_context_video", {}) if isinstance(summary, dict) else {}
+                    preview = video.get("preview", {}) if isinstance(video, dict) else {}
+                    relative_path = preview.get("path") if preview.get("status") == "completed" else None
+                    if not isinstance(relative_path, str) or not relative_path:
+                        self.send_json(404, {"error": "Browser-compatible scene preview is unavailable."})
+                        return
+                    video_path = (output_directory / relative_path).resolve()
+                    video_path.relative_to(output_directory)
+                    if not video_path.is_file():
+                        self.send_json(404, {"error": "Browser-compatible scene preview file is missing."})
+                        return
+                    size = video_path.stat().st_size
+                    start, end, status = 0, size - 1, 200
+                    range_header = self.headers.get("Range")
+                    if range_header:
+                        if not range_header.startswith("bytes=") or "," in range_header:
+                            self.send_response(416)
+                            self.send_header("Content-Range", f"bytes */{size}")
+                            self.end_headers()
+                            return
+                        spec = range_header[6:]
+                        first, separator, last = spec.partition("-")
+                        if not separator:
+                            first, last = spec, ""
+                        try:
+                            if first:
+                                start = int(first)
+                                end = int(last) if last else size - 1
+                            else:
+                                suffix = int(last)
+                                if suffix <= 0:
+                                    raise ValueError
+                                start = max(0, size - suffix)
+                                end = size - 1
+                        except ValueError:
+                            start, end = size, size - 1
+                        if start < 0 or start >= size or end < start:
+                            self.send_response(416)
+                            self.send_header("Content-Range", f"bytes */{size}")
+                            self.end_headers()
+                            return
+                        end = min(end, size - 1)
+                        status = 206
+                    length = end - start + 1
+                    self.send_response(status)
+                    self.send_header("Content-Type", "video/mp4")
+                    self.send_header("Content-Length", str(length))
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Cache-Control", "private, no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Content-Disposition", 'inline; filename="scene-context-preview.mp4"')
+                    if status == 206:
+                        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                    self.end_headers()
+                    with video_path.open("rb") as stream:
+                        stream.seek(start)
+                        remaining = length
+                        while remaining:
+                            chunk = stream.read(min(1024 * 1024, remaining))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            remaining -= len(chunk)
+                except (OSError, ValueError, json.JSONDecodeError) as exc:
+                    LOGGER.exception("Unable to stream Pass 2 scene context preview.")
+                    self.send_json(500, {"error": f"Unable to stream scene context preview: {exc}"})
                 return
             if parsed.path.startswith("/api/image/"):
                 with lock:
