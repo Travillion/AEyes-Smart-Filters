@@ -1020,7 +1020,11 @@ def create_directed_review_server(session, *, token=None):
 
                             if existing_path is None:
                                 run_id = validated_session.run_id
-                                if not run_id or Path(run_id).name != run_id or run_id in {".", ".."}:
+                                if (
+                                    not run_id
+                                    or Path(run_id).name != run_id
+                                    or run_id in {".", ".."}
+                                ):
                                     raise DirectedReviewError(
                                         "Uploaded model manifest has an invalid run_id for archive storage."
                                     )

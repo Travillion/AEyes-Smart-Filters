@@ -467,9 +467,7 @@ def run_pass2(
     """
     settings = config or Pass2RunConfig()
     run_id = settings.run_id or datetime.now(UTC).strftime("pass2-%Y%m%dT%H%M%S.%fZ")
-    pass2_input = load_pass2_input(
-        archive_directory, revision, manifest_path=source_manifest_path
-    )
+    pass2_input = load_pass2_input(archive_directory, revision, manifest_path=source_manifest_path)
     plan = plan_pass2_boundaries(pass2_input)
     output_directory = (pass2_input.archive_directory / "review" / "pass2" / run_id).resolve()
     output_directory.mkdir(parents=True, exist_ok=True)
