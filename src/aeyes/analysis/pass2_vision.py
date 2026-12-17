@@ -303,8 +303,10 @@ class IterativeBoundaryVisionRefiner:
             f"Scene title: {self._scene_title}\n"
             f"Scene description: {self._scene_description}\n\n"
             f"Objectionable content to remove:\n{chr(10).join(filter_lines)}\n\n"
-            "Image 1 is the original Block Builder KEEP reference (context only). "
-            "Image 2 is the original Block Builder CUT reference (context only). "
+            f"Image 1 is the original Block Builder KEEP reference at "
+            f"{self._keep_reference.actual_timestamp} seconds (context only). "
+            f"Image 2 is the original Block Builder CUT reference at "
+            f"{self._cut_reference.actual_timestamp} seconds (context only). "
             f"Image 3 is the only frame to classify: candidate timestamp {candidate.timestamp} seconds. "
             "Return only the candidate's classification."
         )
