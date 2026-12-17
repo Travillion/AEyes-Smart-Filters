@@ -262,7 +262,7 @@ async function loadBlockBuilder(){
   $('groups').innerHTML='<div class="empty">'+esc(message)+'</div>';
  }
 }
-async function refreshPass2Status(poll=true){const host=$('pass2Status');if(!host)return;try{const result=await api('/api/pass2/status'),job=result.job;if(!job){host.textContent='Save or select a Block Builder revision to enable Pass 2.';return}host.textContent='Run '+job.run_id+' · '+job.status+' · '+job.completed_blocks+'/'+job.total_blocks+' blocks completed'+(job.failed_blocks?' · '+job.failed_blocks+' failed':'')+(job.current_block_id?' · '+job.current_block_id+' ('+job.phase+')':'')+(job.error?' · '+job.error:'')+(job.output_directory?' · Output: '+job.output_directory:'');const button=$('runPass2');if(button){const active=job.status==='running';button.disabled=active||!$('savedBlockRevision')?.value;button.textContent=active?'Pass 2 running…':job.status==='completed'?'Run Pass 2 again':'Run Pass 2 for this Directed Scene'}if(poll&&job.status==='running')setTimeout(()=>refreshPass2Status(true),1500)}catch(error){host.textContent='Unable to read Pass 2 status: '+error.message}}
+async function refreshPass2Status(poll=true){const host=$('pass2Status');if(!host)return;try{const result=await api('/api/pass2/status'),job=result.job;if(!job){host.textContent='Save or select a Block Builder revision to enable Pass 2.';return}host.innerHTML='Run '+esc(job.run_id)+' · '+esc(job.status)+' · '+job.completed_blocks+'/'+job.total_blocks+' blocks completed'+(job.failed_blocks?' · '+job.failed_blocks+' failed':'')+(job.current_block_id?' · '+esc(job.current_block_id)+' ('+esc(job.phase)+')':'')+(job.error?' · '+esc(job.error):'')+(job.output_directory?' · Output: '+esc(job.output_directory):'')+(job.context_video_status==='completed'?' · <a href="/api/pass2/context-video?token='+encodeURIComponent(TOKEN)+'">Download whole Directed Scene context video</a>':job.context_video_status==='failed'?' · Context video generation failed; see run-summary.json.':'');const button=$('runPass2');if(button){const active=job.status==='running';button.disabled=active||!$('savedBlockRevision')?.value;button.textContent=active?'Pass 2 running…':job.status==='completed'?'Run Pass 2 again':'Run Pass 2 for this Directed Scene'}if(poll&&job.status==='running')setTimeout(()=>refreshPass2Status(true),1500)}catch(error){host.textContent='Unable to read Pass 2 status: '+error.message}}
 async function refreshSavedBlockRevisions(){const select=$('savedBlockRevision');if(!select)return;try{const result=await api('/api/blocks/revisions');select.innerHTML='<option value="">Choose saved revision…</option>'+result.revisions.map(item=>'<option value="'+item.revision+'">Revision '+String(item.revision).padStart(3,'0')+' · '+esc(item.created_at)+' · '+item.cut_count+' cut</option>').join('')}catch(error){select.innerHTML='<option value="">Could not load saved revisions</option>'}}
 async function frameDecision(key,action){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});editorialOverrides={};await refresh()}catch(e){alert('Could not save human decision: '+e.message)}}
 async function clearDecision(key){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'DELETE'});editorialOverrides={};await refresh()}catch(e){alert('Could not clear human decision: '+e.message)}}
@@ -461,10 +461,14 @@ def create_directed_review_server(session, *, token=None):
                                    vision=BoundaryVisionConfig(model=model)),
                     progress_callback=progress,
                 )
+                summary_path = result.output_directory / "run-summary.json"
+                summary = json.loads(summary_path.read_text(encoding="utf-8"))
+                context_video = summary.get("scene_context_video", {})
                 with pass2_job_lock:
                     job.update({"status": result.status, "completed_blocks": result.completed_blocks,
                                 "failed_blocks": result.failed_blocks, "total_blocks": result.total_blocks,
-                                "output_directory": str(result.output_directory), "phase": "finished"})
+                                "output_directory": str(result.output_directory),
+                                "context_video_status": context_video.get("status"), "phase": "finished"})
             except (Pass2Error, DirectedReviewError, OSError, ValueError, RuntimeError) as exc:
                 LOGGER.exception("Pass 2 background run %s failed", run_id)
                 with pass2_job_lock:
@@ -665,6 +669,27 @@ def create_directed_review_server(session, *, token=None):
                     self.send_json(200, reference)
                 except (DirectedReviewError, OSError) as exc:
                     self.send_json(409, {"error": str(exc)})
+                return
+            if parsed.path == "/api/pass2/context-video":
+                with pass2_job_lock:
+                    job = state["pass2_job"]
+                    output_directory = job.get("output_directory") if job else None
+                    video_path = Path(output_directory) / "scene-context.mkv" if output_directory else None
+                if video_path is None or not video_path.is_file():
+                    self.send_json(404, {"error": "Directed Scene context video is not available."})
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "video/x-matroska")
+                self.send_header("Content-Length", str(video_path.stat().st_size))
+                self.send_header("Content-Disposition", 'attachment; filename="scene-context.mkv"')
+                self.send_header("Cache-Control", "private, no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                try:
+                    with video_path.open("rb") as stream:
+                        shutil.copyfileobj(stream, self.wfile)
+                except OSError:
+                    LOGGER.exception("Unable to stream Pass 2 Directed Scene context video.")
                 return
             if parsed.path.startswith("/api/image/"):
                 with lock:
