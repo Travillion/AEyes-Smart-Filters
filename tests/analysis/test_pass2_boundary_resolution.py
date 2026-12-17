@@ -47,6 +47,10 @@ def _task(side: BoundarySide = BoundarySide.START) -> BoundaryTask:
         anchor_timestamp=anchor,
         envelope=envelope,
         barrier_frame_key=barrier,
+        keep_reference_frame_key=barrier,
+        cut_reference_frame_key="cut-anchor",
+        keep_reference_timestamp=(Decimal(10) if side == BoundarySide.START else Decimal(30)),
+        cut_reference_timestamp=anchor,
     )
 
 
@@ -154,6 +158,8 @@ def test_scdet_failure_and_vision_failure_require_conservative_fallback(caplog) 
     assert result.boundary_timestamp is None
     assert result.scdet_error == "ScdetRunnerError: FFmpeg unavailable"
     assert result.vision_error == "VisionRefinementError: Ollama unavailable"
+    assert result.boundary_timestamp == Decimal(10)
+    assert result.fallback_method == "defaulted_to_keep"
     assert "conservative fallback required" in caplog.text
 
 
@@ -166,6 +172,8 @@ def test_invalid_vision_timestamp_requires_fallback() -> None:
         result = resolve_boundary(task, "movie.mkv", vision_refiner=lambda _: Decimal(21))
 
     assert result.status == BoundaryResolutionStatus.DEFAULTED
+    assert result.boundary_timestamp == Decimal(10)
+    assert result.fallback_method == "defaulted_to_keep"
     assert "outside the task envelope" in result.vision_error
 
 
@@ -178,5 +186,7 @@ def test_vision_none_requires_fallback_without_claiming_exception() -> None:
         result = resolve_boundary(task, "movie.mkv", vision_refiner=lambda _: None)
 
     assert result.status == BoundaryResolutionStatus.DEFAULTED
+    assert result.boundary_timestamp == Decimal(30)
+    assert result.fallback_method == "defaulted_to_keep"
     assert result.vision_attempted
     assert result.vision_error is None
