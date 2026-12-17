@@ -144,7 +144,9 @@ def test_scdet_failure_and_vision_failure_require_conservative_fallback(caplog) 
         result = resolve_boundary(
             task,
             "movie.mkv",
-            vision_refiner=lambda _: (_ for _ in ()).throw(VisionRefinementError("Ollama unavailable")),
+            vision_refiner=lambda _: (_ for _ in ()).throw(
+                VisionRefinementError("Ollama unavailable")
+            ),
         )
 
     assert result.status == BoundaryResolutionStatus.DEFAULTED
