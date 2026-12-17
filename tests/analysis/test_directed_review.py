@@ -903,6 +903,11 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
         assert job["completed_blocks"] == 2
         assert calls[0][1] == 1
         assert calls[0][3] == "software"
+        status, video = _request(
+            server, "/api/pass2/context-video", token="test-secret"
+        )
+        assert status == 200
+        assert video == b"scene context"
     finally:
         server.shutdown()
         server.server_close()
