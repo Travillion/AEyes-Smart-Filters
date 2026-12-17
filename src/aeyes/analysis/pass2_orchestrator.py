@@ -407,7 +407,9 @@ def _validate_block_artifact(
         start = Decimal(str(interval.get("start_seconds")))
         end = Decimal(str(interval.get("end_seconds_exclusive")))
     except (ArithmeticError, TypeError, ValueError):
-        raise Pass2Error(f"Pass 2 block artifact has an invalid interval: {plan.block_id}") from None
+        raise Pass2Error(
+            f"Pass 2 block artifact has an invalid interval: {plan.block_id}"
+        ) from None
     if not start.is_finite() or not end.is_finite() or start >= end:
         raise Pass2Error(f"Pass 2 block artifact interval is invalid: {plan.block_id}")
     boundaries = payload.get("boundaries")
