@@ -7,7 +7,7 @@ import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -17,10 +17,7 @@ from aeyes.analysis.pass2_boundary_resolution import (
     BoundaryResolutionStatus,
     resolve_boundary,
 )
-from aeyes.analysis.pass2_context_video import (
-    write_scene_context_preview,
-    write_scene_context_video,
-)
+from aeyes.analysis.pass2_context_video import write_scene_context_video
 from aeyes.analysis.pass2_frame_provider import BoundaryFrameError, BoundaryFrameProvider
 from aeyes.analysis.pass2_handoff import load_pass2_input
 from aeyes.analysis.pass2_models import (
@@ -50,6 +47,7 @@ class Pass2RunConfig:
     scdet: ScdetBoundaryConfig = field(default_factory=ScdetBoundaryConfig)
     vision: BoundaryVisionConfig = field(default_factory=BoundaryVisionConfig)
     resume: bool = False
+    context_video_padding_seconds: Decimal = Decimal(30)
 
     def __post_init__(self) -> None:
         if self.run_id is not None and not re.fullmatch(
@@ -60,6 +58,13 @@ class Pass2RunConfig:
             )
         if self.decoder not in {"d3d11va", "software"}:
             raise ValueError("Pass 2 decoder must be 'd3d11va' or 'software'.")
+        try:
+            padding = Decimal(str(self.context_video_padding_seconds))
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("Context video padding must be a non-negative decimal value.") from None
+        if not padding.is_finite() or padding < 0:
+            raise ValueError("Context video padding must be a non-negative decimal value.")
+        object.__setattr__(self, "context_video_padding_seconds", padding)
         if self.resume and not self.run_id:
             raise ValueError("A stable run_id is required when resuming Pass 2.")
 
@@ -364,10 +369,11 @@ def _configuration_payload(config: Pass2RunConfig) -> dict[str, Any]:
         "vision_image_max_side": config.vision.image_max_side,
         "vision_jpeg_quality": config.vision.jpeg_quality,
         "scene_context_video": {
-            "container": "matroska",
-            "mode": "stream_copy",
-            "trailing_padding_seconds": "30",
-            "preview": {"container": "mp4", "video_mode": "h264_aac_preview"},
+            "container": "mp4",
+            "mode": "h264_aac_stereo_preview",
+            "trailing_padding_seconds": _decimal(config.context_video_padding_seconds),
+            "video_color_normalization": "aeyes_frame_extraction",
+            "audio": "primary_track_aac_stereo",
         },
     }
 
@@ -625,7 +631,8 @@ def run_pass2(
             pass2_input.movie.source_path,
             pass2_input.session.scene_start,
             pass2_input.session.scene_end,
-            output_directory / "scene-context.mkv",
+            output_directory / "scene-context.mp4",
+            trailing_padding_seconds=settings.context_video_padding_seconds,
         )
         context_video_payload = {
             "status": "completed",
@@ -638,22 +645,6 @@ def run_pass2(
             "video_mode": context_video.video_mode,
             "scope": "directed_scene",
         }
-        try:
-            preview = write_scene_context_preview(
-                context_video.path,
-                output_directory / "scene-context-preview.mp4",
-            )
-            context_video_payload["preview"] = {
-                "status": "completed",
-                "path": preview.path.relative_to(output_directory).as_posix(),
-                "container": preview.container,
-                "video_mode": preview.video_mode,
-            }
-        except (Pass2Error, OSError) as exc:
-            context_video_payload["preview"] = {
-                "status": "failed",
-                "error": f"{type(exc).__name__}: {exc}",
-            }
     except (Pass2Error, OSError) as exc:
         context_video_payload = {
             "status": "failed",
