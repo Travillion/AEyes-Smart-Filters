@@ -115,7 +115,7 @@ Shot analysis provides boundary evidence only. It does not classify objectionabl
 
 ## 7. Iterative content refinement
 
-Use the existing local vision model only for boundaries not established by a suitable hard cut.
+Use the existing local vision model only for boundaries not established by a suitable hard cut. This includes both successful scdet scans with no suitable transition and operational scdet failures; the latter must first produce a visible warning and remain explicitly recorded in provenance.
 
 Refinement is localized and bracket-based:
 
@@ -142,7 +142,7 @@ Persist a structured result for every block, including:
 - Permitted start/end search envelopes and neighboring KEEP barriers.
 - Final half-open cut interval with source PTS/time-base evidence for each boundary.
 - Per-boundary method: `shot_aligned`, `content_refined`, `defaulted_to_keep`, or `defaulted_to_range_limit`.
-- FFmpeg version, `scdet` threshold/configuration, raw detection metadata, consolidation tolerance, representative transition, and cluster membership.
+- FFmpeg version, `scdet` threshold/configuration, raw detection metadata, consolidation tolerance, representative transition, and cluster membership. Record operational detector failures and whether vision was attempted afterward.
 - Vision model ID, prompt/schema versions, requested sample timestamps, actual frame PTS, validated classifications, and attempt history where applicable.
 - Refinement rounds, termination reason, and whether either boundary used a fallback.
 - Processing timings and decoder diagnostics.
@@ -221,7 +221,7 @@ CLI and review-interface integration should follow once these core contracts are
 - One or multiple KEEP frames between CUT blocks; prove no search or final interval crosses a KEEP barrier.
 - Start and end independently resolved by hard-cut detection, content refinement, or fallback.
 - Suitable high-confidence hard cut accepted without any model call or subsequent vision refinement.
-- No suitable hard cut invokes vision refinement.
+- No suitable hard cut invokes vision refinement.\n- Operational scdet failure emits a warning and still invokes vision refinement.\n- A scdet failure followed by successful vision refinement is recorded as degraded-mode content refinement.\n- A scdet failure followed by failed/ambiguous vision refinement uses the conservative fallback and preserves both failure records.
 - Duplicate scdet detections within two source frames consolidate to one transition and retain the earliest frame even when a later detection has a higher score.
 - Detections separated by more than the configured source-frame gap remain distinct.
 - Every raw detection, score, PTS, and timestamp remains available after consolidation.
