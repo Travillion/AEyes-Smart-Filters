@@ -9,7 +9,7 @@ from aeyes.analysis.pass2_context_video import write_scene_context_video
 from aeyes.analysis.pass2_models import Pass2Error
 
 
-def test_scene_context_video_covers_the_directed_scene_once_and_preserves_source_streams(
+def test_scene_context_video_is_scene_scoped_and_preserves_source_streams(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import aeyes.analysis.pass2_context_video as context_video
