@@ -82,7 +82,7 @@ def resolve_boundary(
             stream_index=stream_index,
             config=scdet_config,
         )
-    except (ScdetRunnerError, OSError, TimeoutError, ValueError) as exc:
+    except (ScdetRunnerError, OSError, TimeoutError) as exc:
         scdet_error = f"{type(exc).__name__}: {exc}"
         log.warning(
             "Pass 2 scene detection failed; attempting vision refinement. "
