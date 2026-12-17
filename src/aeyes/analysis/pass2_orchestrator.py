@@ -12,12 +12,12 @@ from pathlib import Path
 from typing import Any
 
 from aeyes.analysis.ollama import LocalOllamaAnalyzer
-from aeyes.analysis.pass2_context_video import write_scene_context_video
 from aeyes.analysis.pass2_boundary_resolution import (
     BoundaryResolution,
     BoundaryResolutionStatus,
     resolve_boundary,
 )
+from aeyes.analysis.pass2_context_video import write_scene_context_video
 from aeyes.analysis.pass2_frame_provider import BoundaryFrameError, BoundaryFrameProvider
 from aeyes.analysis.pass2_handoff import load_pass2_input
 from aeyes.analysis.pass2_models import (
