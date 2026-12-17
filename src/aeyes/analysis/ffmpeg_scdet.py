@@ -17,6 +17,7 @@ class ScdetDetection:
     pts: int
     time_base: Fraction
     score: float
+    scdet_time: Decimal
 
     def __post_init__(self) -> None:
         if (
@@ -31,6 +32,8 @@ class ScdetDetection:
             raise ValueError("Detection time base must be positive.")
         if not isinstance(self.score, (int, float)) or self.score < 0:
             raise ValueError("scdet score must be a non-negative number.")
+        if not self.scdet_time.is_finite() or self.scdet_time < 0:
+            raise ValueError("scdet event time must be finite and non-negative.")
 
 
 _FRAME_HEADER = re.compile(r"^frame:(\d+)\s+pts:(-?\d+)\s+pts_time:(\S+)$")
@@ -58,9 +61,10 @@ def parse_scdet_metadata(
     frame_number: int | None = None
     pts: int | None = None
     score: float | None = None
+    event_time: Decimal | None = None
 
     def append_current() -> None:
-        if frame_number is None or pts is None or score is None:
+        if frame_number is None or pts is None or score is None or event_time is None:
             return
         exact_time = (
             Decimal(pts) * Decimal(time_base.numerator) / Decimal(time_base.denominator)
@@ -73,6 +77,7 @@ def parse_scdet_metadata(
                 pts=pts,
                 time_base=time_base,
                 score=score,
+                scdet_time=event_time,
             )
         )
 
@@ -84,6 +89,7 @@ def parse_scdet_metadata(
             frame_number = int(header.group(1))
             pts = int(header.group(2))
             score = None
+            event_time = None
             continue
         score_match = _SCORE.match(line)
         if score_match:
@@ -93,6 +99,15 @@ def parse_scdet_metadata(
                 raise ValueError("FFmpeg emitted a non-numeric scdet score.") from None
             if score < 0:
                 raise ValueError("FFmpeg emitted a negative scdet score.")
+            continue
+        event_match = _EVENT_TIME.match(line)
+        if event_match:
+            try:
+                event_time = Decimal(event_match.group(1))
+            except Exception:
+                raise ValueError("FFmpeg emitted a non-numeric scdet event time.") from None
+            if not event_time.is_finite() or event_time < 0:
+                raise ValueError("FFmpeg emitted an invalid scdet event time.")
 
     append_current()
     return tuple(detections)
