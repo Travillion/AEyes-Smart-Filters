@@ -372,6 +372,66 @@ def _safe_block_filename(block_id: str) -> str:
     return f"{safe}.json"
 
 
+def _validate_block_artifact(
+    payload: Mapping[str, Any],
+    pass2_input: Any,
+    plan: Pass2BlockPlan,
+) -> None:
+    expected_input = {
+        "archive_id": pass2_input.draft.archive_id,
+        "source_run_id": pass2_input.draft.source_run_id,
+        "scene_id": pass2_input.draft.scene_id,
+        "revision": pass2_input.revision,
+        "revision_sha256": pass2_input.revision_sha256,
+        "decision_fingerprint": pass2_input.draft.decision_fingerprint,
+        "movie": {
+            "source_path": pass2_input.movie.source_path,
+            "file_size_bytes": pass2_input.movie.file_size_bytes,
+            "modified_time_ns": pass2_input.movie.modified_time_ns,
+            "fingerprint": pass2_input.movie.fingerprint,
+        },
+    }
+    if (
+        payload.get("schema_version") != PASS2_SCHEMA_VERSION
+        or payload.get("block_id") != plan.block_id
+        or payload.get("input") != expected_input
+    ):
+        raise Pass2Error(f"Pass 2 block artifact identity is incompatible: {plan.block_id}")
+    source_cut = payload.get("source_cut")
+    if not isinstance(source_cut, Mapping) or source_cut.get("frame_keys") != list(plan.frame_keys):
+        raise Pass2Error(f"Pass 2 block artifact CUT frames do not match: {plan.block_id}")
+    interval = payload.get("final_cut_interval")
+    if not isinstance(interval, Mapping):
+        raise Pass2Error(f"Pass 2 block artifact is missing its final interval: {plan.block_id}")
+    try:
+        start = Decimal(str(interval.get("start_seconds")))
+        end = Decimal(str(interval.get("end_seconds_exclusive")))
+    except (ArithmeticError, TypeError, ValueError):
+        raise Pass2Error(f"Pass 2 block artifact has an invalid interval: {plan.block_id}") from None
+    if not start.is_finite() or not end.is_finite() or start >= end:
+        raise Pass2Error(f"Pass 2 block artifact interval is invalid: {plan.block_id}")
+    boundaries = payload.get("boundaries")
+    if not isinstance(boundaries, Mapping):
+        raise Pass2Error(f"Pass 2 block artifact is missing boundary evidence: {plan.block_id}")
+    for side, timestamp in (("start", start), ("end", end)):
+        boundary = boundaries.get(side)
+        if not isinstance(boundary, Mapping):
+            raise Pass2Error(f"Pass 2 block artifact is missing its {side} boundary.")
+        try:
+            recorded = Decimal(str(boundary.get("boundary_timestamp")))
+        except (ArithmeticError, TypeError, ValueError):
+            raise Pass2Error(f"Pass 2 block artifact has an invalid {side} boundary.") from None
+        if not recorded.is_finite() or recorded != timestamp:
+            raise Pass2Error(f"Pass 2 block artifact {side} timestamp is inconsistent.")
+        if boundary.get("method") not in {
+            "shot_aligned",
+            "content_refined",
+            "defaulted_to_keep",
+            "defaulted_to_range_limit",
+        }:
+            raise Pass2Error(f"Pass 2 block artifact has an invalid {side} method.")
+
+
 def run_pass2(
     archive_directory: str | Path,
     revision: int,
@@ -468,40 +528,11 @@ def run_pass2(
                     f"Completed Pass 2 block artifact is missing: {artifact_path}"
                 )
             completed_artifact = _read_json(artifact_path)
-            if (
-                completed_artifact.get("schema_version") != PASS2_SCHEMA_VERSION
-                or completed_artifact.get("block_id") != block.block_id
-                or completed_artifact.get("input") is None
-                or completed_artifact.get("input", {}).get("revision_sha256")
-                != pass2_input.revision_sha256
-            ):
-                raise Pass2Error(
-                    f"Completed Pass 2 block artifact is incompatible: {artifact_path}"
-                )
+            _validate_block_artifact(completed_artifact, pass2_input, block)
             continue
         if artifact_path.is_file():
             recovered = _read_json(artifact_path)
-            if (
-                recovered.get("schema_version") != PASS2_SCHEMA_VERSION
-                or recovered.get("block_id") != block.block_id
-                or recovered.get("input") != {
-                    "archive_id": pass2_input.draft.archive_id,
-                    "source_run_id": pass2_input.draft.source_run_id,
-                    "scene_id": pass2_input.draft.scene_id,
-                    "revision": pass2_input.revision,
-                    "revision_sha256": pass2_input.revision_sha256,
-                    "decision_fingerprint": pass2_input.draft.decision_fingerprint,
-                    "movie": {
-                        "source_path": pass2_input.movie.source_path,
-                        "file_size_bytes": pass2_input.movie.file_size_bytes,
-                        "modified_time_ns": pass2_input.movie.modified_time_ns,
-                        "fingerprint": pass2_input.movie.fingerprint,
-                    },
-                }
-            ):
-                raise Pass2Error(
-                    f"Refusing to adopt an incompatible existing block artifact: {artifact_path}"
-                )
+            _validate_block_artifact(recovered, pass2_input, block)
             record.update(
                 {
                     "status": "completed",
