@@ -7,10 +7,10 @@ import mimetypes
 import secrets
 import shutil
 import tempfile
-from decimal import Decimal, InvalidOperation
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
