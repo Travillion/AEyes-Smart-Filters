@@ -32,7 +32,7 @@ class CandidateClassification(StrEnum):
     FLAGGED = "flagged"
 
 
-class BoundaryVisionError(RuntimeError):
+class BoundaryVisionError(ValueError):
     """Raised when one Pass 2 candidate cannot be classified or refined."""
 
 
@@ -183,12 +183,8 @@ class IterativeBoundaryVisionRefiner:
         while True:
             # The next source frame after the left bracket proves adjacency when
             # it is the right reference. Reference PTS is preserved by the archive.
-            left_tick = Decimal(left_frame.time_base_numerator) / Decimal(
-                left_frame.time_base_denominator
-            ) if hasattr(left_frame, "time_base_numerator") else (
-                Decimal(left_frame.time_base.numerator) / Decimal(left_frame.time_base.denominator)
-            )
-            next_target = left_frame.timestamp + left_tick
+            left_tick = self._time_base(left_frame)
+            next_target = self._timestamp(left_frame) + left_tick
             if not task.envelope.contains(next_target):
                 # The right reference can be the exclusive KEEP barrier on an END search.
                 if self._same_source_frame(left_frame, right_frame):
@@ -203,8 +199,8 @@ class IterativeBoundaryVisionRefiner:
             if self._same_source_frame(next_frame, right_frame):
                 return self._boundary_timestamp(task, left_frame, right_frame)
 
-            left_timestamp = left_frame.timestamp
-            right_timestamp = right_frame.timestamp
+            left_timestamp = self._timestamp(left_frame)
+            right_timestamp = self._timestamp(right_frame)
             if not left_timestamp < next_frame.timestamp < right_timestamp:
                 return None
 
@@ -330,19 +326,40 @@ class IterativeBoundaryVisionRefiner:
             raise BoundaryVisionError(f"Unable to load Block Builder reference image: {exc}") from exc
 
     @staticmethod
-    def _frame_identity(frame: SampledFrame) -> tuple[int, int, int]:
-        return (frame.pts, frame.time_base.numerator, frame.time_base.denominator)
+    def _timestamp(frame: Any) -> Decimal:
+        return frame.actual_timestamp if hasattr(frame, "actual_timestamp") else frame.timestamp
+
+    @staticmethod
+    def _time_base(frame: Any) -> Decimal:
+        if hasattr(frame, "time_base_numerator"):
+            numerator = frame.time_base_numerator
+            denominator = frame.time_base_denominator
+        else:
+            numerator = frame.time_base.numerator
+            denominator = frame.time_base.denominator
+        return Decimal(numerator) / Decimal(denominator)
+
+    @staticmethod
+    def _frame_identity(frame: Any) -> tuple[int, int, int]:
+        if hasattr(frame, "time_base_numerator"):
+            numerator = frame.time_base_numerator
+            denominator = frame.time_base_denominator
+        else:
+            numerator = frame.time_base.numerator
+            denominator = frame.time_base.denominator
+        return (frame.pts, numerator, denominator)
 
     @classmethod
     def _same_source_frame(cls, first: Any, second: Any) -> bool:
         return cls._frame_identity(first) == cls._frame_identity(second)
 
-    @staticmethod
+    @classmethod
     def _boundary_timestamp(
+        cls,
         task: BoundaryTask,
         left_frame: Any,
         right_frame: Any,
     ) -> Decimal:
         # Start boundaries begin at the first flagged frame; end boundaries
         # terminate at the first clear KEEP frame (exclusive cut end).
-        return right_frame.timestamp if task.side is BoundarySide.START else right_frame.timestamp
+        return cls._timestamp(right_frame)
