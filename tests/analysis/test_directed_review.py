@@ -105,9 +105,9 @@ def _write_run(tmp_path, name, classifications):
     return run, frames
 
 
-def _request(server, path, *, token, method="GET", body=None):
+def _request(server, path, *, token, method="GET", body=None, extra_headers=None):
     data = json.dumps(body).encode() if body is not None else None
-    headers = {"X-AEyes-Token": token}
+    headers = {"X-AEyes-Token": token, **(extra_headers or {})}
     if data is not None:
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(
@@ -856,6 +856,7 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
         output_directory = tmp_path / "pass2-output"
         output_directory.mkdir(exist_ok=True)
         (output_directory / "scene-context.mkv").write_bytes(b"scene context")
+        (output_directory / "scene-context-preview.mp4").write_bytes(b"browser preview")
         artifact_dir = output_directory / "blocks"
         artifact_dir.mkdir(exist_ok=True)
         artifact = {
@@ -924,6 +925,12 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
                         "scope": "directed_scene",
                         "scene_start_seconds": "0",
                         "scene_end_seconds": "30",
+                        "preview": {
+                            "status": "completed",
+                            "path": "scene-context-preview.mp4",
+                            "container": "mp4",
+                            "video_mode": "h264_aac_preview",
+                        },
                     },
                 }
             ),
@@ -975,6 +982,14 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
         status, video = _request(server, "/api/pass2/context-video", token="test-secret")
         assert status == 200
         assert video == b"scene context"
+        status, preview = _request(
+            server,
+            "/api/pass2/context-video/preview",
+            token="test-secret",
+            extra_headers={"Range": "bytes=0-6"},
+        )
+        assert status == 206
+        assert preview == b"browser"
         status, body = _request(server, "/api/pass2/results", token="test-secret")
         assert status == 200
         results = json.loads(body)
