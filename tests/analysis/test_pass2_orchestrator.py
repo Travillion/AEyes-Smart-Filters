@@ -253,6 +253,11 @@ def test_resume_adopts_completed_block_artifact_without_rerunning_boundary_work(
             "vision_timeout_seconds": 600.0,
             "vision_image_max_side": BoundaryVisionConfig().image_max_side,
             "vision_jpeg_quality": BoundaryVisionConfig().jpeg_quality,
+            "scene_context_video": {
+                "container": "matroska",
+                "mode": "stream_copy",
+                "trailing_padding_seconds": "30",
+            },
         },
         "blocks": {
             "block-1": {
