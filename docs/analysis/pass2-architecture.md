@@ -1,7 +1,7 @@
 # Pass 2 architecture
 
-**Status:** Design proposal  
-**Scope:** Architecture and behavioral contract for temporal boundary refinement after Directed Scene Review and Block Builder. This document does not implement the runtime.
+**Status:** Implemented runtime with review-interface integration in progress  
+**Scope:** Runtime and behavioral contract for temporal boundary refinement after Directed Scene Review and Block Builder.
 
 ## 1. Purpose
 
@@ -13,7 +13,7 @@ The final deliverables are:
 
 - A durable, resumable Pass 2 run with a refined interval for every CUT block.
 - Boundary provenance and evidence sufficient to audit every decision.
-- A contextual review clip for every finalized cut, containing approximately five seconds before and after the proposed cut.
+- One scene-scoped context video covering the complete Directed Scene, shared by every CUT block in the selected revision.
 - A result suitable for downstream EDL generation (EDL generation itself remains a separate downstream concern).
 
 ## 2. Invariants
@@ -195,19 +195,18 @@ The manifest records input revision identity/hash, movie identity, configuration
 - Keep recoverable operational failures separate from a legitimate unresolved-boundary fallback.
 - A failure in one block must not discard completed blocks or prevent independent blocks from being resumed.
 
-## 10. Contextual review clips
+## 10. Directed Scene context video
 
-After a block's final boundaries are fixed, generate a local review clip containing:
+Generate exactly one local context video for the complete Directed Scene represented by the selected Block Builder revision. It is not one clip per CUT block. A Directed Scene may contain many CUT blocks/windows separated by KEEP intervals; all of those blocks share this single scene-level context artifact.
 
-- Approximately five seconds before the final cut start.
-- The complete proposed cut interval.
-- Approximately five seconds after the final cut end.
+- Use the canonical Directed Scene start/end timestamps from the archive session, not the union of individual CUT intervals.
+- Generate the context video once per Pass 2 run at `scene-context.mkv`.
+- Keep the original source streams through FFmpeg stream copy so the artifact preserves source codecs and HDR data rather than silently tone-mapping or recompressing the movie.
+- Input seeking is keyframe-aligned. The context clip may contain keyframe preroll before the exact Directed Scene start; a trailing pad protects the complete Directed Scene end from seek preroll.
+- Record the exact Directed Scene interval, duration, trailing padding, container, stream-copy mode, output path, and generation status in the run manifest and summary.
+- Context-video generation is independent of individual boundary results. A context-video failure is recorded in the run summary and does not invalidate already finalized block boundaries.
 
-Clamp only to the actual movie start/end, not to the narrower directed-analysis range, so the reviewer can see context outside the selected analysis interval when available.
-
-Preserve audio/video synchronization. Clip generation is downstream of boundary finalization and cannot modify the boundary result. Persist clip start/end source timestamps, output path, encoding/copy mode, and generation status. Clip-generation failure should be recoverable independently and must not invalidate the finalized boundary.
-
-The review interface should play the clip alongside the proposed cut interval and visually identify the cut start/end. Codec/container strategy (stream copy versus re-encode) should be selected during implementation after testing frame-accurate seeking and boundary behavior on representative MKV/MP4 sources.
+The review interface should expose this one scene-level context video alongside the list of all resolved CUT blocks. Selecting a CUT block should navigate/seek within the same scene video to that block's proposed interval; it must not create or load a separate clip for each cut. The first implementation provides a downloadable Matroska artifact; embedded browser playback can be added after confirming codec support across the user's local Windows/browser setup.
 
 ## 11. Suggested module boundaries
 
@@ -221,7 +220,7 @@ Names are provisional; keep modules cohesive and avoid one large Pass 2 orchestr
 - `ffmpeg_scdet_runner.py`: FFprobe timing inspection and bounded, fast-seeking FFmpeg invocation.
 - `pass2_vision.py`: three-image candidate classification and Python-owned iterative bracket refinement.
 - `pass2_orchestrator.py`: scdet-first boundary resolution, lazy vision refinement, atomic manifest/block artifacts, resume recovery, and run summary.
-- `review_clip_writer.py`: contextual review clip generation after boundaries are finalized.
+- `pass2_context_video.py`: one full-Directed-Scene context video, shared across all CUT blocks in the run.
 - `pass2_cli.py`: local command-line configuration and progress reporting.
 
 The production orchestration and CLI entry point are now implemented. Review-clip generation,
@@ -236,7 +235,7 @@ review-interface integration, and EDL handoff remain downstream work.
 5. **Boundary decision engine:** accept suitable hard cuts directly; invoke iterative content refinement only when no suitable hard cut establishes the boundary; preserve conservative fallback.
 6. **Durable orchestration:** implemented in `pass2_orchestrator.py`. Each block resolves its start and end independently; scdet runs first, and the vision refiner is constructed only when needed. Block artifacts are atomically written before the manifest is marked complete. Resume validates the exact input/configuration identity and adopts a compatible orphan artifact after a crash.
 7. **CLI:** implemented as `aeyes-pass2`, with archive/revision, decoder, scdet, local Ollama model, and resume options.
-8. **Review clips and interface:** generate five-second-context clips and add playback/markers to review UI.
+8. **Review interface:** show the scene-level context video once and let the reviewer navigate among all resolved CUT blocks without splitting the Directed Scene into per-cut jobs.
 9. **EDL handoff:** consume finalized Pass 2 intervals in a separate downstream step.
 
 
