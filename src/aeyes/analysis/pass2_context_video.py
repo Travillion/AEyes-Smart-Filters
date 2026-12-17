@@ -36,7 +36,9 @@ def _scene_video_filter(source_path: Path) -> str:
             stream = container.streams.video[0]
             frame = next(container.decode(stream), None)
             if frame is None:
-                raise Pass2Error("Directed Scene context source contains no decodable video frames.")
+                raise Pass2Error(
+                    "Directed Scene context source contains no decodable video frames."
+                )
             source_color = {
                 "color_range": str(frame.color_range),
                 "colorspace": str(frame.colorspace),
@@ -107,18 +109,51 @@ def write_scene_context_video(
 
     duration = end - start
     command = [
-        ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-        "-ss", format(start, "f"), "-i", str(source),
-        "-t", format(duration + padding, "f"),
-        "-map", "0:v:0", "-map", "0:a:0?",
-        "-sn", "-dn", "-map_metadata", "-1",
-        "-vf", video_filter,
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
-        "-pix_fmt", "yuv420p", "-color_range", "tv",
-        "-color_primaries", "bt709", "-color_trc", "bt709",
-        "-colorspace", "bt709",
-        "-c:a", "aac", "-b:a", "160k", "-ac", "2",
-        "-movflags", "+faststart",
+        ffmpeg,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-ss",
+        format(start, "f"),
+        "-i",
+        str(source),
+        "-t",
+        format(duration + padding, "f"),
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0?",
+        "-sn",
+        "-dn",
+        "-map_metadata",
+        "-1",
+        "-vf",
+        video_filter,
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "22",
+        "-pix_fmt",
+        "yuv420p",
+        "-color_range",
+        "tv",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-colorspace",
+        "bt709",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "160k",
+        "-ac",
+        "2",
+        "-movflags",
+        "+faststart",
         str(temporary),
     ]
     try:

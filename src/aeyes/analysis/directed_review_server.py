@@ -9,8 +9,8 @@ import shutil
 import tempfile
 import threading
 import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from decimal import Decimal, InvalidOperation
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -868,15 +868,23 @@ def create_directed_review_server(session, *, token=None):
                 summary_path = output_directory / "run-summary.json"
                 try:
                     summary = json.loads(summary_path.read_text(encoding="utf-8"))
-                    video = summary.get("scene_context_video", {}) if isinstance(summary, dict) else {}
-                    relative_path = video.get("path") if video.get("status") == "completed" else None
+                    video = (
+                        summary.get("scene_context_video", {}) if isinstance(summary, dict) else {}
+                    )
+                    relative_path = (
+                        video.get("path") if video.get("status") == "completed" else None
+                    )
                     if not isinstance(relative_path, str) or not relative_path:
-                        self.send_json(404, {"error": "Directed Scene context video is unavailable."})
+                        self.send_json(
+                            404, {"error": "Directed Scene context video is unavailable."}
+                        )
                         return
                     video_path = (output_directory / relative_path).resolve()
                     video_path.relative_to(output_directory)
                     if not video_path.is_file():
-                        self.send_json(404, {"error": "Directed Scene context video file is missing."})
+                        self.send_json(
+                            404, {"error": "Directed Scene context video file is missing."}
+                        )
                         return
                     size = video_path.stat().st_size
                     start, end, status = 0, size - 1, 200
@@ -1070,8 +1078,13 @@ def create_directed_review_server(session, *, token=None):
                     try:
                         context_video_padding_seconds = Decimal(str(padding_value))
                     except (InvalidOperation, TypeError, ValueError):
-                        raise ValueError("Context video padding must be a non-negative number.") from None
-                    if not context_video_padding_seconds.is_finite() or context_video_padding_seconds < 0:
+                        raise ValueError(
+                            "Context video padding must be a non-negative number."
+                        ) from None
+                    if (
+                        not context_video_padding_seconds.is_finite()
+                        or context_video_padding_seconds < 0
+                    ):
                         raise ValueError("Context video padding must be a non-negative number.")
                     if isinstance(revision, bool) or not isinstance(revision, int) or revision <= 0:
                         raise ValueError("A positive saved Block Builder revision is required.")
