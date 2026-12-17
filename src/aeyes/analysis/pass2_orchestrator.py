@@ -402,8 +402,9 @@ def run_pass2(
         ):
             raise Pass2Error("Cannot resume: Pass 2 input identity or configuration changed.")
         block_records = manifest.get("blocks")
-        if not isinstance(block_records, dict):
-            raise Pass2Error("Cannot resume: Pass 2 manifest has invalid block records.")
+        expected_ids = {block.block_id for block in plan.blocks}
+        if not isinstance(block_records, dict) or set(block_records) != expected_ids:
+            raise Pass2Error("Cannot resume: Pass 2 manifest block records do not match the plan.")
     else:
         if manifest_path.exists():
             raise Pass2Error(
@@ -435,14 +436,59 @@ def run_pass2(
         record = block_records.get(block.block_id)
         if not isinstance(record, dict):
             raise Pass2Error(f"Pass 2 manifest is missing block {block.block_id}.")
-        artifact_path = output_directory / record.get(
+        artifact_name = record.get(
             "artifact", f"blocks/{_safe_block_filename(block.block_id)}"
         )
+        if not isinstance(artifact_name, str):
+            raise Pass2Error(f"Pass 2 manifest has an invalid artifact path for {block.block_id}.")
+        artifact_path = (output_directory / artifact_name).resolve()
+        try:
+            artifact_path.relative_to(output_directory)
+        except ValueError:
+            raise Pass2Error("Pass 2 manifest artifact path escapes the run directory.") from None
         if record.get("status") == "completed":
             if not artifact_path.is_file():
                 raise Pass2Error(
                     f"Completed Pass 2 block artifact is missing: {artifact_path}"
                 )
+            continue
+        if artifact_path.is_file():
+            recovered = _read_json(artifact_path)
+            if (
+                recovered.get("schema_version") != PASS2_SCHEMA_VERSION
+                or recovered.get("block_id") != block.block_id
+                or recovered.get("input") != {
+                    "archive_id": pass2_input.draft.archive_id,
+                    "source_run_id": pass2_input.draft.source_run_id,
+                    "scene_id": pass2_input.draft.scene_id,
+                    "revision": pass2_input.revision,
+                    "revision_sha256": pass2_input.revision_sha256,
+                    "decision_fingerprint": pass2_input.draft.decision_fingerprint,
+                    "movie": {
+                        "source_path": pass2_input.movie.source_path,
+                        "file_size_bytes": pass2_input.movie.file_size_bytes,
+                        "modified_time_ns": pass2_input.movie.modified_time_ns,
+                        "fingerprint": pass2_input.movie.fingerprint,
+                    },
+                }
+            ):
+                raise Pass2Error(
+                    f"Refusing to adopt an incompatible existing block artifact: {artifact_path}"
+                )
+            record.update(
+                {
+                    "status": "completed",
+                    "completed_at": datetime.now(UTC).isoformat(),
+                    "artifact": artifact_path.relative_to(output_directory).as_posix(),
+                    "final_cut_interval": recovered.get("final_cut_interval"),
+                    "recovered_orphan_artifact": True,
+                }
+            )
+            completed += 1
+            manifest["blocks"] = block_records
+            _atomic_json(manifest_path, manifest)
+            if progress_callback is not None:
+                progress_callback(completed, len(plan.blocks), block.block_id, "recovered")
             continue
 
         try:
@@ -514,7 +560,7 @@ def run_pass2(
         manifest["status"] = "running"
         _atomic_json(manifest_path, manifest)
 
-    failed += sum(record.get("status") == "failed" for record in block_records.values()) - failed
+    failed = sum(record.get("status") == "failed" for record in block_records.values())
     status = "completed" if failed == 0 else "completed_with_failures"
     manifest["status"] = status
     manifest["finished_at"] = datetime.now(UTC).isoformat()
