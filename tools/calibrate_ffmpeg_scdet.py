@@ -131,6 +131,11 @@ def main() -> int:
         )
         matched_count = len(comparison.matches)
         precision_denominator = matched_count + len(comparison.unmatched_detection_timestamps)
+        reviewed_fp_comparison = compare_timestamps_one_to_one(
+            reviewed_false_positives,
+            comparison.unmatched_detection_timestamps,
+            tolerance=args.tolerance,
+        )
         result_payload = {
             "threshold": _decimal(threshold),
             "raw_detection_count": len(result.detections),
@@ -155,6 +160,18 @@ def main() -> int:
             ],
             "unmatched_candidates": [
                 _decimal(item) for item in comparison.unmatched_detection_timestamps
+            ],
+            "unmatched_candidates_near_previously_reviewed_false_positives": [
+                {
+                    "reviewed_reference_timestamp": _decimal(item.reference_timestamp),
+                    "candidate_timestamp": _decimal(item.detection_timestamp),
+                    "absolute_delta_seconds": _decimal(item.delta_seconds),
+                }
+                for item in reviewed_fp_comparison.matches
+            ],
+            "unmatched_candidates_not_near_previously_reviewed_false_positives": [
+                _decimal(item)
+                for item in reviewed_fp_comparison.unmatched_detection_timestamps
             ],
             "candidates": [_detection_payload(item) for item in result.clusters],
             "previously_reviewed_false_positive_reference_timestamps": [
