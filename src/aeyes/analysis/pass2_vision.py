@@ -199,7 +199,15 @@ class IterativeBoundaryVisionRefiner:
                 task.envelope.start
                 + (Decimal(0) if task.envelope.include_start else left_tick),
             )
-            if not task.envelope.contains(next_target):
+            reference_targets = {
+                value
+                for value in (
+                    task.keep_reference_timestamp,
+                    task.cut_reference_timestamp,
+                )
+                if value is not None
+            }
+            if not task.envelope.contains(next_target) and next_target not in reference_targets:
                 self.termination_reason = "search_envelope_exhausted"
                 return None
 
