@@ -41,10 +41,10 @@ class ScdetDetection:
             raise ValueError("scdet event time must be finite and non-negative.")
 
 
-_LOG_PREFIX = r"(?:\\[[^\\]]+\\]\\s*)?"
-_FRAME_HEADER = re.compile(rf"^{_LOG_PREFIX}frame:(\\d+)\\s+pts:(-?\\d+)(?:\\s+pts_time:(\\S+))?$")
-_SCORE = re.compile(rf"^{_LOG_PREFIX}lavfi\\.scd\\.score=(\\S+)$")
-_EVENT_TIME = re.compile(rf"^{_LOG_PREFIX}lavfi\\.scd\\.time=(\\S+)$")
+_LOG_PREFIX = r"(?:\[[^\]]+\]\s*)?"
+_FRAME_HEADER = re.compile(rf"^{_LOG_PREFIX}frame:(\d+)\s+pts:(-?\d+)(?:\s+pts_time:(\S+))?$")
+_SCORE = re.compile(rf"^{_LOG_PREFIX}lavfi\.scd\.score=(\S+)$")
+_EVENT_TIME = re.compile(rf"^{_LOG_PREFIX}lavfi\.scd\.time=(\S+)$")
 
 
 def parse_scdet_metadata(
