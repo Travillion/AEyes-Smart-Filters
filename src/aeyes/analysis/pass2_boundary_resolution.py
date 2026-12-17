@@ -34,6 +34,7 @@ class BoundaryResolution:
     scdet_error: str | None
     vision_attempted: bool
     vision_error: str | None
+    fallback_method: str | None = None
 
     @property
     def requires_conservative_fallback(self) -> bool:
@@ -68,6 +69,13 @@ def _validate_vision_timestamp(task: BoundaryTask, timestamp: Decimal) -> None:
         raise ValueError("Vision refinement returned a start boundary after its CUT anchor.")
     if task.side == BoundarySide.END and timestamp < task.anchor_timestamp:
         raise ValueError("Vision refinement returned an end boundary before its CUT anchor.")
+
+
+def _fallback_boundary(task: BoundaryTask) -> tuple[Decimal, str]:
+    if task.keep_reference_timestamp is not None:
+        return task.keep_reference_timestamp, "defaulted_to_keep"
+    timestamp = task.envelope.start if task.side is BoundarySide.START else task.envelope.end
+    return timestamp, "defaulted_to_range_limit"
 
 
 def resolve_boundary(
@@ -123,19 +131,22 @@ def resolve_boundary(
     try:
         vision_timestamp = vision_refiner(task)
         if vision_timestamp is None:
+            fallback_timestamp, fallback_method = _fallback_boundary(task)
             return BoundaryResolution(
                 task_id=task.task_id,
                 status=BoundaryResolutionStatus.DEFAULTED,
-                boundary_timestamp=None,
+                boundary_timestamp=fallback_timestamp,
                 scdet_attempted=True,
                 scdet_evidence=evidence,
                 scdet_error=scdet_error,
                 vision_attempted=True,
                 vision_error=None,
+                fallback_method=fallback_method,
             )
         _validate_vision_timestamp(task, vision_timestamp)
     except (VisionRefinementError, ValueError) as exc:
         vision_error = f"{type(exc).__name__}: {exc}"
+        fallback_timestamp, fallback_method = _fallback_boundary(task)
         log.warning(
             "Pass 2 vision refinement failed; conservative fallback required. "
             "block=%s boundary=%s reason=%s",
@@ -146,12 +157,13 @@ def resolve_boundary(
         return BoundaryResolution(
             task_id=task.task_id,
             status=BoundaryResolutionStatus.DEFAULTED,
-            boundary_timestamp=None,
+            boundary_timestamp=fallback_timestamp,
             scdet_attempted=True,
             scdet_evidence=evidence,
             scdet_error=scdet_error,
             vision_attempted=True,
             vision_error=vision_error,
+            fallback_method=fallback_method,
         )
 
     return BoundaryResolution(
