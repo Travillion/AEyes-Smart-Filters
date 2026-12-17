@@ -176,7 +176,7 @@ class IterativeBoundaryVisionRefiner:
             if left_timestamp >= right_timestamp:
                 return None
 
-        left_frame: SampledFrame | Any = keep if task.side is BoundarySide.START else cut
+        left_frame: Any = keep if task.side is BoundarySide.START else cut
         right_frame: SampledFrame | Any = cut if task.side is BoundarySide.START else keep
         evaluated: dict[tuple[int, int, int], CandidateEvaluation] = {}
 
@@ -186,9 +186,6 @@ class IterativeBoundaryVisionRefiner:
             left_tick = self._time_base(left_frame)
             next_target = self._timestamp(left_frame) + left_tick
             if not task.envelope.contains(next_target):
-                # The right reference can be the exclusive KEEP barrier on an END search.
-                if self._same_source_frame(left_frame, right_frame):
-                    return self._boundary_timestamp(task, left_frame, right_frame)
                 return None
 
             try:
@@ -354,12 +351,7 @@ class IterativeBoundaryVisionRefiner:
         return cls._frame_identity(first) == cls._frame_identity(second)
 
     @classmethod
-    def _boundary_timestamp(
-        cls,
-        task: BoundaryTask,
-        left_frame: Any,
-        right_frame: Any,
-    ) -> Decimal:
+    def _boundary_timestamp(cls, right_frame: Any) -> Decimal:
         # Start boundaries begin at the first flagged frame; end boundaries
         # terminate at the first clear KEEP frame (exclusive cut end).
         return cls._timestamp(right_frame)
