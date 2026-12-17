@@ -252,7 +252,7 @@ Run a new Pass 2 job against a saved Block Builder revision:
 
 ```powershell
 aeyes-pass2 `
-  --archive "D:\\Path\\To\\DirectedArchive" `
+  --archive "D:\Path\To\DirectedArchive" `
   --revision 1 `
   --run-id "pass2-alien-test" `
   --decoder d3d11va `
@@ -260,8 +260,8 @@ aeyes-pass2 `
 ```
 
 The run writes an archive-local directory at
-`<archive>\\review\\pass2\\<run-id>\\`, containing `pass2-manifest.json`,
-one immutable JSON artifact per CUT block under `blocks\\`, and `run-summary.json`.
+`<archive>\review\pass2\<run-id>\`, containing `pass2-manifest.json`,
+one immutable JSON artifact per CUT block under `blocks\`, and `run-summary.json`.
 Each boundary records detector evidence, operational errors, whether a model request
 actually occurred, the candidate evaluation ledger, resolved adjacent-frame bracket
 when vision succeeds, and the exact fallback method when it does not.
@@ -270,7 +270,7 @@ Resume an interrupted run with the same run ID and compatible configuration:
 
 ```powershell
 aeyes-pass2 `
-  --archive "D:\\Path\\To\\DirectedArchive" `
+  --archive "D:\Path\To\DirectedArchive" `
   --revision 1 `
   --run-id "pass2-alien-test" `
   --resume `
