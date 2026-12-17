@@ -17,7 +17,10 @@ from aeyes.analysis.pass2_boundary_resolution import (
     BoundaryResolutionStatus,
     resolve_boundary,
 )
-from aeyes.analysis.pass2_context_video import write_scene_context_video
+from aeyes.analysis.pass2_context_video import (
+    write_scene_context_preview,
+    write_scene_context_video,
+)
 from aeyes.analysis.pass2_frame_provider import BoundaryFrameError, BoundaryFrameProvider
 from aeyes.analysis.pass2_handoff import load_pass2_input
 from aeyes.analysis.pass2_models import (
@@ -364,6 +367,7 @@ def _configuration_payload(config: Pass2RunConfig) -> dict[str, Any]:
             "container": "matroska",
             "mode": "stream_copy",
             "trailing_padding_seconds": "30",
+            "preview": {"container": "mp4", "video_mode": "h264_aac_preview"},
         },
     }
 
@@ -634,6 +638,22 @@ def run_pass2(
             "video_mode": context_video.video_mode,
             "scope": "directed_scene",
         }
+        try:
+            preview = write_scene_context_preview(
+                context_video.path,
+                output_directory / "scene-context-preview.mp4",
+            )
+            context_video_payload["preview"] = {
+                "status": "completed",
+                "path": preview.path.relative_to(output_directory).as_posix(),
+                "container": preview.container,
+                "video_mode": preview.video_mode,
+            }
+        except (Pass2Error, OSError) as exc:
+            context_video_payload["preview"] = {
+                "status": "failed",
+                "error": f"{type(exc).__name__}: {exc}",
+            }
     except (Pass2Error, OSError) as exc:
         context_video_payload = {
             "status": "failed",
