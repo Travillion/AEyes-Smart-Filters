@@ -87,8 +87,10 @@ def test_duplicate_detection_frame_is_rejected() -> None:
 def test_metadata_parser_uses_integer_pts_and_stream_time_base() -> None:
     metadata = """frame:12 pts:12012 pts_time:0.5005
 lavfi.scd.score=2.750000
+lavfi.scd.time=0.5005
 frame:18 pts:18018 pts_time:0.75075
 lavfi.scd.score=8.125000
+lavfi.scd.time=0.75075
 """
     detections = parse_scdet_metadata(
         metadata,
@@ -100,6 +102,7 @@ lavfi.scd.score=8.125000
     assert detections[0].pts == 12012
     assert detections[0].timestamp == Decimal(12012) / Decimal(24000)
     assert detections[0].score == 2.75
+    assert detections[0].scdet_time == Decimal("0.5005")
     assert detections[1].frame_number == 18
     assert detections[1].timestamp == Decimal(18018) / Decimal(24000)
 
@@ -115,13 +118,10 @@ def test_metadata_parser_applies_movie_timeline_origin() -> None:
 
 
 def test_metadata_parser_ignores_frames_without_scdet_score() -> None:
-    detections = parse_scdet_metadata(
-        "frame:0 pts:0 pts_time:0\nframe:1 pts:1001 pts_time:0.0417\nlavfi.scd.score=3.0\nlavfi.scd.time=0.0417\n",
-        time_base=Fraction(1, 24000),
-    )
-
-    assert len(detections) == 1
-    assert detections[0].frame_number == 1
+    metadata = """frame:0 pts:0 pts_time:0
+frame:1 pts:1001 pts_time:0.0417
+"""
+    assert parse_scdet_metadata(metadata, time_base=Fraction(1, 24000)) == ()
 
 
 def test_metadata_parser_requires_event_marker_even_when_score_is_present() -> None:
