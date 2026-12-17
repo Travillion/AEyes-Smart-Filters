@@ -73,7 +73,7 @@ def test_empty_detection_list_returns_no_clusters() -> None:
 
 
 @pytest.mark.parametrize("gap", [-1, True, 1.5])
-def test_invalid_frame_gap_is_rejected(gap: int) -> None:
+def test_invalid_frame_gap_is_rejected(gap: object) -> None:
     with pytest.raises(ValueError, match="non-negative integer"):
         consolidate_scdet_detections((), max_frame_gap=gap)  # type: ignore[arg-type]
 
@@ -83,7 +83,6 @@ def test_duplicate_detection_frame_is_rejected() -> None:
         consolidate_scdet_detections(
             (detection(10, "0.417", 2.0), detection(10, "0.418", 3.0))
         )
-
 
 
 def test_metadata_parser_uses_integer_pts_and_stream_time_base() -> None:
