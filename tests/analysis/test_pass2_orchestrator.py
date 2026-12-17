@@ -104,7 +104,7 @@ def test_orchestrator_runs_scdet_first_and_persists_both_boundary_results(
 
     pass2_input = _pass2_input(tmp_path)
     plan = _plan()
-    monkeypatch.setattr(orchestrator, "load_pass2_input", lambda *_: pass2_input)
+    monkeypatch.setattr(orchestrator, "load_pass2_input", lambda *_, **__: pass2_input)
     monkeypatch.setattr(orchestrator, "plan_pass2_boundaries", lambda _: plan)
 
     class FakeProvider:
@@ -175,7 +175,7 @@ def test_resume_adopts_completed_block_artifact_without_rerunning_boundary_work(
 
     pass2_input = _pass2_input(tmp_path)
     plan = _plan()
-    monkeypatch.setattr(orchestrator, "load_pass2_input", lambda *_: pass2_input)
+    monkeypatch.setattr(orchestrator, "load_pass2_input", lambda *_, **__: pass2_input)
     monkeypatch.setattr(orchestrator, "plan_pass2_boundaries", lambda _: plan)
 
     class FakeProvider:
