@@ -59,6 +59,7 @@ class BoundaryVisionConfig:
 
 @dataclass(frozen=True)
 class CandidateEvaluation:
+    requested_timestamp: Decimal
     timestamp: Decimal
     pts: int
     time_base_numerator: int
@@ -122,6 +123,8 @@ class IterativeBoundaryVisionRefiner:
         if self.analyzer.max_images < 3:
             raise ValueError("Pass 2 vision analyzer must support three attached images.")
 
+        self.evaluations: list[CandidateEvaluation] = []
+        self.termination_reason: str | None = None
         self._frames_by_key = {frame.frame_key: frame for frame in session.frames}
         archive_directory = session.archive_directory
         if archive_directory is None:
@@ -167,7 +170,10 @@ class IterativeBoundaryVisionRefiner:
 
         keep = self._keep_reference
         cut = self._cut_reference
+        self.evaluations.clear()
+        self.termination_reason = None
         if keep is None:
+            self.termination_reason = "missing_keep_reference"
             return None
         if task.side is BoundarySide.START:
             left_timestamp = keep.actual_timestamp
@@ -194,6 +200,7 @@ class IterativeBoundaryVisionRefiner:
                 + (Decimal(0) if task.envelope.include_start else left_tick),
             )
             if not task.envelope.contains(next_target):
+                self.termination_reason = "search_envelope_exhausted"
                 return None
 
             try:
@@ -202,11 +209,13 @@ class IterativeBoundaryVisionRefiner:
                 raise BoundaryVisionError(f"Unable to acquire the next boundary frame: {exc}") from exc
 
             if self._same_source_frame(next_frame, right_frame):
+                self.termination_reason = "adjacent_source_frames"
                 return self._boundary_timestamp(right_frame)
 
             left_timestamp = self._timestamp(left_frame)
             right_timestamp = self._timestamp(right_frame)
             if not left_timestamp < next_frame.timestamp < right_timestamp:
+                self.termination_reason = "no_intermediate_source_frame"
                 return None
 
             midpoint = (left_timestamp + right_timestamp) / Decimal(2)
@@ -223,6 +232,7 @@ class IterativeBoundaryVisionRefiner:
             if not left_timestamp < candidate.timestamp < right_timestamp:
                 candidate = next_frame
             if not left_timestamp < candidate.timestamp < right_timestamp:
+                self.termination_reason = "no_intermediate_source_frame"
                 return None
 
             key = self._frame_identity(candidate)
@@ -230,6 +240,7 @@ class IterativeBoundaryVisionRefiner:
             if previous is None:
                 classification = self._classify_candidate(candidate)
                 previous = CandidateEvaluation(
+                    requested_timestamp=candidate.requested_timestamp,
                     timestamp=candidate.timestamp,
                     pts=candidate.pts,
                     time_base_numerator=candidate.time_base.numerator,
@@ -237,6 +248,7 @@ class IterativeBoundaryVisionRefiner:
                     classification=classification,
                 )
                 evaluated[key] = previous
+                self.evaluations.append(previous)
 
             if task.side is BoundarySide.START:
                 if previous.classification is CandidateClassification.CLEAR:
