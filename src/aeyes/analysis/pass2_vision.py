@@ -179,6 +179,7 @@ class IterativeBoundaryVisionRefiner:
             left_timestamp = keep.actual_timestamp
             right_timestamp = cut.actual_timestamp
             if left_timestamp >= right_timestamp:
+                self.termination_reason = "invalid_reference_order"
                 return None
         else:
             left_timestamp = cut.actual_timestamp
@@ -246,7 +247,11 @@ class IterativeBoundaryVisionRefiner:
             key = self._frame_identity(candidate)
             previous = evaluated.get(key)
             if previous is None:
-                classification = self._classify_candidate(candidate)
+                try:
+                    classification = self._classify_candidate(candidate)
+                except BoundaryVisionError:
+                    self.termination_reason = "candidate_classification_failed"
+                    raise
                 previous = CandidateEvaluation(
                     requested_timestamp=candidate.requested_timestamp,
                     timestamp=candidate.timestamp,
