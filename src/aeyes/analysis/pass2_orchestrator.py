@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from aeyes.analysis.ollama import LocalOllamaAnalyzer
+from aeyes.analysis.pass2_context_video import write_scene_context_video
 from aeyes.analysis.pass2_boundary_resolution import (
     BoundaryResolution,
     BoundaryResolutionStatus,
@@ -359,6 +360,11 @@ def _configuration_payload(config: Pass2RunConfig) -> dict[str, Any]:
         "vision_timeout_seconds": config.vision.timeout_seconds,
         "vision_image_max_side": config.vision.image_max_side,
         "vision_jpeg_quality": config.vision.jpeg_quality,
+        "scene_context_video": {
+            "container": "matroska",
+            "mode": "stream_copy",
+            "trailing_padding_seconds": "30",
+        },
     }
 
 
@@ -609,6 +615,43 @@ def run_pass2(
         manifest["status"] = "running"
         _atomic_json(manifest_path, manifest)
 
+    # One context video represents the complete Directed Scene, not individual CUT blocks.
+    try:
+        context_video = write_scene_context_video(
+            pass2_input.movie.source_path,
+            pass2_input.session.scene_start,
+            pass2_input.session.scene_end,
+            output_directory / "scene-context.mkv",
+        )
+        context_video_payload = {
+            "status": "completed",
+            "path": context_video.path.relative_to(output_directory).as_posix(),
+            "scene_start_seconds": _decimal(context_video.scene_start),
+            "scene_end_seconds": _decimal(context_video.scene_end),
+            "scene_duration_seconds": _decimal(context_video.duration_seconds),
+            "trailing_padding_seconds": _decimal(
+                context_video.trailing_padding_seconds
+            ),
+            "container": context_video.container,
+            "video_mode": context_video.video_mode,
+            "scope": "directed_scene",
+        }
+    except (Pass2Error, OSError) as exc:
+        context_video_payload = {
+            "status": "failed",
+            "error": f"{type(exc).__name__}: {exc}",
+            "scope": "directed_scene",
+        }
+    manifest["scene_context_video"] = context_video_payload
+    if progress_callback is not None:
+        progress_callback(
+            completed + failed,
+            len(plan.blocks),
+            "scene-context-video",
+            "context_video",
+        )
+    _atomic_json(manifest_path, manifest)
+
     failed = sum(record.get("status") == "failed" for record in block_records.values())
     status = "completed" if failed == 0 else "completed_with_failures"
     manifest["status"] = status
@@ -626,6 +669,7 @@ def run_pass2(
         "total_blocks": len(plan.blocks),
         "completed_blocks": completed,
         "failed_blocks": failed,
+        "scene_context_video": context_video_payload,
         "block_artifacts": [
             record["artifact"]
             for record in block_records.values()
