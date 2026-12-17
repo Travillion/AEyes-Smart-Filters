@@ -74,3 +74,44 @@ def test_scene_context_video_rejects_non_mp4_destination(tmp_path: Path) -> None
     source.write_bytes(b"source")
     with pytest.raises(Pass2Error, match="must use the .mp4"):
         write_scene_context_video(source, "0", "10", tmp_path / "scene-context.mkv")
+
+
+@pytest.mark.parametrize(("transfer", "expected_hdr"), [("16", True), ("18", True), ("1", False)])
+def test_scene_video_filter_uses_established_color_normalization(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, transfer: str, expected_hdr: bool
+) -> None:
+    import aeyes.analysis.pass2_context_video as context_video
+
+    frame = SimpleNamespace(
+        color_range=1,
+        colorspace=9,
+        color_primaries=9,
+        color_trc=transfer,
+    )
+
+    class FakeContainer:
+        streams = SimpleNamespace(video=[object()])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def decode(self, _stream):
+            return iter([frame])
+
+    calls = []
+    monkeypatch.setattr(context_video.av, "open", lambda *_args, **_kwargs: FakeContainer())
+
+    def fake_build(is_hdr, source_color):
+        calls.append((is_hdr, source_color))
+        return "shared-normalization-filter"
+
+    monkeypatch.setattr(context_video, "build_normalization_filter", fake_build)
+
+    result = context_video._scene_video_filter(tmp_path / "movie.mkv")
+
+    assert result == "shared-normalization-filter,format=yuv420p"
+    assert calls[0][0] is expected_hdr
+    assert calls[0][1]["color_trc"] == transfer
