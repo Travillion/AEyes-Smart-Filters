@@ -866,7 +866,15 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
                     "method": "shot_aligned",
                     "boundary_timestamp": "12.5",
                     "status": "shot_aligned",
-                    "scdet_evidence": {"threshold": "2", "max_frame_gap": 2, "raw_detections": [{"timestamp": "12.5", "pts": 375, "score": 18.0, "scdet_time": "12.5"}], "clusters": [], "selected_cluster_index": 0},
+                    "scdet_evidence": {
+                        "threshold": "2",
+                        "max_frame_gap": 2,
+                        "raw_detections": [
+                            {"timestamp": "12.5", "pts": 375, "score": 18.0, "scdet_time": "12.5"}
+                        ],
+                        "clusters": [],
+                        "selected_cluster_index": 0,
+                    },
                     "vision": {"candidate_evaluations": [], "model_requests_attempted": 0},
                 },
                 "end": {
@@ -874,27 +882,51 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
                     "boundary_timestamp": "18.0",
                     "status": "content_refined",
                     "scdet_evidence": None,
-                    "vision": {"model": "test-model", "model_requests_attempted": 2, "termination_reason": "adjacent_source_frames", "candidate_evaluations": [{"requested_timestamp": "17.9", "timestamp": "17.9", "pts": 537, "classification": "clear"}], "resolved_bracket": None},
+                    "vision": {
+                        "model": "test-model",
+                        "model_requests_attempted": 2,
+                        "termination_reason": "adjacent_source_frames",
+                        "candidate_evaluations": [
+                            {
+                                "requested_timestamp": "17.9",
+                                "timestamp": "17.9",
+                                "pts": 537,
+                                "classification": "clear",
+                            }
+                        ],
+                        "resolved_bracket": None,
+                    },
                 },
             },
         }
         (artifact_dir / "block-0001.json").write_text(json.dumps(artifact), encoding="utf-8")
         (output_directory / "pass2-manifest.json").write_text(
-            json.dumps({
-                "run_id": config.run_id,
-                "blocks": {"block-0001": {"status": "completed", "artifact": "blocks/block-0001.json"}},
-            }),
+            json.dumps(
+                {
+                    "run_id": config.run_id,
+                    "blocks": {
+                        "block-0001": {"status": "completed", "artifact": "blocks/block-0001.json"}
+                    },
+                }
+            ),
             encoding="utf-8",
         )
         (output_directory / "run-summary.json").write_text(
-            json.dumps({
-                "run_id": config.run_id,
-                "status": "completed",
-                "completed_blocks": 2,
-                "failed_blocks": 0,
-                "total_blocks": 2,
-                "scene_context_video": {"status": "completed", "scope": "directed_scene", "scene_start_seconds": "0", "scene_end_seconds": "30"},
-            }),
+            json.dumps(
+                {
+                    "run_id": config.run_id,
+                    "status": "completed",
+                    "completed_blocks": 2,
+                    "failed_blocks": 0,
+                    "total_blocks": 2,
+                    "scene_context_video": {
+                        "status": "completed",
+                        "scope": "directed_scene",
+                        "scene_start_seconds": "0",
+                        "scene_end_seconds": "30",
+                    },
+                }
+            ),
             encoding="utf-8",
         )
         result = SimpleNamespace(
@@ -953,8 +985,18 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
             "start_seconds": "12.5",
             "end_seconds_exclusive": "18.0",
         }
-        assert results["blocks"][0]["payload"]["boundaries"]["start"]["scdet_evidence"]["raw_detections"][0]["score"] == 18.0
-        assert results["blocks"][0]["payload"]["boundaries"]["end"]["vision"]["candidate_evaluations"][0]["classification"] == "clear"
+        assert (
+            results["blocks"][0]["payload"]["boundaries"]["start"]["scdet_evidence"][
+                "raw_detections"
+            ][0]["score"]
+            == 18.0
+        )
+        assert (
+            results["blocks"][0]["payload"]["boundaries"]["end"]["vision"]["candidate_evaluations"][
+                0
+            ]["classification"]
+            == "clear"
+        )
     finally:
         server.shutdown()
         server.server_close()

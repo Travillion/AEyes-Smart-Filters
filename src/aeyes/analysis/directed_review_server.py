@@ -771,7 +771,9 @@ def create_directed_review_server(session, *, token=None):
                             try:
                                 artifact_path.relative_to(output_directory)
                             except ValueError:
-                                raise ValueError("Pass 2 artifact path escapes its run directory.") from None
+                                raise ValueError(
+                                    "Pass 2 artifact path escapes its run directory."
+                                ) from None
                             payload = json.loads(artifact_path.read_text(encoding="utf-8"))
                             if not isinstance(payload, dict) or payload.get("block_id") != block_id:
                                 raise ValueError(f"Pass 2 artifact identity is invalid: {block_id}")
