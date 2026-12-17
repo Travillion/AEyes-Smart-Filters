@@ -18,6 +18,9 @@ from aeyes.analysis.directed_blocks import (
     build_block_draft,
     save_block_draft,
 )
+from aeyes.analysis.pass2_orchestrator import Pass2RunConfig, run_pass2
+from aeyes.analysis.pass2_vision import BoundaryVisionConfig
+from aeyes.analysis.pass2_models import Pass2Error
 from aeyes.analysis.directed_review import (
     DEFAULT_REVIEW_GROUP_SIZE,
     DirectedReviewError,
@@ -225,7 +228,8 @@ async function loadBlockBuilder(){
    '<div class="metric-sub">Starting point: flagged content is cut; cleared content is kept. Click a frame’s CUT/KEEP control to make an editorial decision. These choices never change model or human content decisions. Cut frames are dimmed to 70%; kept frames remain at full opacity.</div></section>'+
    blockTimeline(d)+
    '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">Showing '+visibleFrameCount+' assessed frames · '+concealedImageCount+' images concealed · click a visible image to inspect</span></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
-   '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><div class="visibility-controls"><select id="savedBlockRevision"><option value="">Choose saved revision…</option></select><button id="loadBlockRevision">Load saved build</button><button id="saveBlockDraft" class="confirm">Save block revision</button></div></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>';
+   '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><div class="visibility-controls"><select id="savedBlockRevision"><option value="">Choose saved revision…</option></select><button id="loadBlockRevision">Load saved build</button><button id="saveBlockDraft" class="confirm">Save block revision</button></div></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>'+
+  '<section class="group" id="pass2Launch"><div class="block-section-title"><h2>Pass 2 · Directed Scene boundary resolution</h2><span class="groupmeta">One run processes every CUT block in the selected revision.</span></div><div class="visibility-controls"><select id="pass2Decoder"><option value="d3d11va">Hardware decoder · D3D11VA</option><option value="software">Software decoder</option></select><input id="pass2Model" value="'+esc(data.pass2_default_model||'qwen3-vl:8b-instruct')+'" aria-label="Ollama model" placeholder="Ollama vision model"><button id="runPass2" class="confirm" disabled>Run Pass 2 for this Directed Scene</button></div><div id="pass2Status" class="metric-sub">Save or select a Block Builder revision to enable Pass 2.</div></section>';
   host.querySelectorAll('[data-open-frame]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.openFrame));
   host.querySelectorAll('[data-toggle-frame]').forEach(button=>button.onclick=()=>{
    const item=d.frames.find(frame=>frame.frame_key===button.dataset.toggleFrame);
@@ -236,6 +240,15 @@ async function loadBlockBuilder(){
    loadBlockBuilder();
   });
   await refreshSavedBlockRevisions();const load=$('loadBlockRevision');if(load)load.onclick=async()=>{const revision=$('savedBlockRevision').value;if(!revision){alert('Choose a saved revision first.');return}try{const loaded=await api('/api/blocks/load',{method:'POST',body:JSON.stringify({revision:Number(revision)})});editorialOverrides=loaded.draft.editorial_overrides||{};await loadBlockBuilder()}catch(error){alert('Could not load saved block: '+error.message)}};const save=$('saveBlockDraft');
+  const pass2Button=$('runPass2'),revisionSelect=$('savedBlockRevision');
+  if(pass2Button&&revisionSelect){pass2Button.disabled=!revisionSelect.value;revisionSelect.onchange=()=>{pass2Button.disabled=!revisionSelect.value}}
+  if(pass2Button)pass2Button.onclick=async()=>{
+   const revision=Number(revisionSelect.value);if(!revision)return;
+   pass2Button.disabled=true;pass2Button.textContent='Starting Pass 2…';
+   try{await api('/api/pass2/run',{method:'POST',body:JSON.stringify({revision,decoder:$('pass2Decoder').value,model:$('pass2Model').value.trim()})});await refreshPass2Status(true)}
+   catch(error){alert('Could not start Pass 2: '+error.message);pass2Button.disabled=false;pass2Button.textContent='Run Pass 2 for this Directed Scene'}
+  };
+  await refreshPass2Status(false);
   if(save)save.onclick=async()=>{
    try{
     const saved=await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:true})});
@@ -249,6 +262,7 @@ async function loadBlockBuilder(){
   $('groups').innerHTML='<div class="empty">'+esc(message)+'</div>';
  }
 }
+async function refreshPass2Status(poll=true){const host=$('pass2Status');if(!host)return;try{const result=await api('/api/pass2/status'),job=result.job;if(!job){host.textContent='Save or select a Block Builder revision to enable Pass 2.';return}host.textContent='Run '+job.run_id+' · '+job.status+' · '+job.completed_blocks+'/'+job.total_blocks+' blocks completed'+(job.failed_blocks?' · '+job.failed_blocks+' failed':'')+(job.current_block_id?' · '+job.current_block_id+' ('+job.phase+')':'')+(job.error?' · '+job.error:'')+(job.output_directory?' · Output: '+job.output_directory:'');const button=$('runPass2');if(button){const active=job.status==='running';button.disabled=active||!$('savedBlockRevision')?.value;button.textContent=active?'Pass 2 running…':job.status==='completed'?'Run Pass 2 again':'Run Pass 2 for this Directed Scene'}if(poll&&job.status==='running')setTimeout(()=>refreshPass2Status(true),1500)}catch(error){host.textContent='Unable to read Pass 2 status: '+error.message}}
 async function refreshSavedBlockRevisions(){const select=$('savedBlockRevision');if(!select)return;try{const result=await api('/api/blocks/revisions');select.innerHTML='<option value="">Choose saved revision…</option>'+result.revisions.map(item=>'<option value="'+item.revision+'">Revision '+String(item.revision).padStart(3,'0')+' · '+esc(item.created_at)+' · '+item.cut_count+' cut</option>').join('')}catch(error){select.innerHTML='<option value="">Could not load saved revisions</option>'}}
 async function frameDecision(key,action){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});editorialOverrides={};await refresh()}catch(e){alert('Could not save human decision: '+e.message)}}
 async function clearDecision(key){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'DELETE'});editorialOverrides={};await refresh()}catch(e){alert('Could not clear human decision: '+e.message)}}
@@ -403,7 +417,65 @@ def _performance(session, decisions):
 def create_directed_review_server(session, *, token=None):
     access_token = token or secrets.token_urlsafe(32)
     lock = threading.RLock()
-    state = {"session": session}
+    state = {"session": session, "pass2_job": None}
+    pass2_job_lock = threading.RLock()
+
+    def start_pass2_job(revision: int, decoder: str, model: str) -> dict:
+        with lock:
+            active = state["session"]
+            archive_root = (active.archive_directory or active.run_directory).resolve()
+            revision_path = archive_root / "review" / "block-configurations" / f"revision-{revision:03d}.json"
+            if not revision_path.is_file():
+                raise DirectedReviewError(f"Saved Block Builder revision {revision:03d} was not found.")
+            revision_payload = json.loads(revision_path.read_text(encoding="utf-8"))
+            if (revision_payload.get("archive_id") != active.archive_id
+                    or revision_payload.get("source_run_id") != active.run_id
+                    or revision_payload.get("scene_id") != active.scene_id):
+                raise DirectedReviewError("Saved Block Builder revision belongs to a different Directed Scene.")
+        with pass2_job_lock:
+            current = state["pass2_job"]
+            if current and current.get("status") == "running":
+                raise DirectedReviewError("Pass 2 is already running for this review server.")
+            run_id = f"pass2-ui-{secrets.token_hex(6)}"
+            job = {
+                "run_id": run_id, "revision": revision, "status": "running",
+                "completed_blocks": 0, "failed_blocks": 0,
+                "total_blocks": len(revision_payload.get("blocks", [])),
+                "current_block_id": None, "phase": "starting",
+                "error": None, "output_directory": None,
+            }
+            state["pass2_job"] = job
+
+        def progress(completed, total, block_id, phase):
+            with pass2_job_lock:
+                job.update({"completed_blocks": completed if phase != "failed" else job["completed_blocks"],
+                            "total_blocks": total, "current_block_id": block_id, "phase": phase})
+                if phase == "failed":
+                    job["failed_blocks"] += 1
+
+        def worker():
+            try:
+                result = run_pass2(
+                    archive_root, revision,
+                    Pass2RunConfig(run_id=run_id, decoder=decoder,
+                                   vision=BoundaryVisionConfig(model=model)),
+                    progress_callback=progress,
+                )
+                with pass2_job_lock:
+                    job.update({"status": result.status, "completed_blocks": result.completed_blocks,
+                                "failed_blocks": result.failed_blocks, "total_blocks": result.total_blocks,
+                                "output_directory": str(result.output_directory), "phase": "finished"})
+            except (Pass2Error, DirectedReviewError, OSError, ValueError, RuntimeError) as exc:
+                LOGGER.exception("Pass 2 background run %s failed", run_id)
+                with pass2_job_lock:
+                    job.update({"status": "failed", "error": f"{type(exc).__name__}: {exc}", "phase": "failed"})
+            except Exception as exc:  # noqa: BLE001 - contain unexpected failures at the worker boundary.
+                LOGGER.exception("Unexpected Pass 2 background run failure: %s", run_id)
+                with pass2_job_lock:
+                    job.update({"status": "failed", "error": f"{type(exc).__name__}: {exc}", "phase": "failed"})
+
+        threading.Thread(target=worker, name=f"aeyes-pass2-{run_id}", daemon=True).start()
+        return dict(job)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "AEyesDirectedReview/2.0"
@@ -531,6 +603,10 @@ def create_directed_review_server(session, *, token=None):
                         )
                 except DirectedReviewError as exc:
                     self.send_json(409, {"error": str(exc)})
+                return
+            if parsed.path == "/api/pass2/status":
+                with pass2_job_lock:
+                    self.send_json(200, {"job": dict(state["pass2_job"]) if state["pass2_job"] else None})
                 return
             if parsed.path == "/api/blocks":
                 try:
@@ -714,6 +790,19 @@ def create_directed_review_server(session, *, token=None):
                             else None,
                         },
                     )
+                    return
+                if path == "/api/pass2/run":
+                    revision = body.get("revision")
+                    decoder = body.get("decoder", "d3d11va")
+                    model = body.get("model", BoundaryVisionConfig().model)
+                    if isinstance(revision, bool) or not isinstance(revision, int) or revision <= 0:
+                        raise ValueError("A positive saved Block Builder revision is required.")
+                    if decoder not in {"d3d11va", "software"}:
+                        raise ValueError("Decoder must be d3d11va or software.")
+                    if not isinstance(model, str) or not model.strip():
+                        raise ValueError("A local Ollama vision model is required.")
+                    job = start_pass2_job(revision, decoder, model.strip())
+                    self.send_json(202, {"job": job})
                     return
                 if path != "/api/group-decisions":
                     self.send_json(404, {"error": "Not found."})
