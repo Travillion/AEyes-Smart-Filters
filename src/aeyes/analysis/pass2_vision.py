@@ -67,6 +67,26 @@ class CandidateEvaluation:
     classification: CandidateClassification
 
 
+@dataclass(frozen=True)
+class BoundaryFramePosition:
+    requested_timestamp: Decimal
+    timestamp: Decimal
+    pts: int
+    time_base_numerator: int
+    time_base_denominator: int
+
+
+@dataclass(frozen=True)
+class ResolvedBoundaryBracket:
+    side: BoundarySide
+    keep: BoundaryFramePosition
+    cut: BoundaryFramePosition
+
+    @property
+    def boundary_timestamp(self) -> Decimal:
+        return self.cut.timestamp if self.side is BoundarySide.START else self.keep.timestamp
+
+
 _SYSTEM_PROMPT = """You are the Pass 2 boundary frame classifier for AEyes Smart Filters.
 
 Exactly three images are attached, in this order:
@@ -124,6 +144,7 @@ class IterativeBoundaryVisionRefiner:
             raise ValueError("Pass 2 vision analyzer must support three attached images.")
 
         self.evaluations: list[CandidateEvaluation] = []
+        self.resolved_bracket: ResolvedBoundaryBracket | None = None
         self.termination_reason: str | None = None
         self._frames_by_key = {frame.frame_key: frame for frame in session.frames}
         archive_directory = session.archive_directory
@@ -171,6 +192,7 @@ class IterativeBoundaryVisionRefiner:
         keep = self._keep_reference
         cut = self._cut_reference
         self.evaluations.clear()
+        self.resolved_bracket = None
         self.termination_reason = None
         if keep is None:
             self.termination_reason = "missing_keep_reference"
@@ -224,7 +246,8 @@ class IterativeBoundaryVisionRefiner:
 
             if self._same_source_frame(next_frame, right_frame):
                 self.termination_reason = "adjacent_source_frames"
-                return self._boundary_timestamp(right_frame)
+                self.resolved_bracket = self._build_bracket(task, left_frame, right_frame)
+                return self.resolved_bracket.boundary_timestamp
 
             left_timestamp = self._timestamp(left_frame)
             right_timestamp = self._timestamp(right_frame)
@@ -396,7 +419,34 @@ class IterativeBoundaryVisionRefiner:
         return cls._frame_identity(first) == cls._frame_identity(second)
 
     @classmethod
-    def _boundary_timestamp(cls, right_frame: Any) -> Decimal:
-        # Start boundaries begin at the first flagged frame; end boundaries
-        # terminate at the first clear KEEP frame (exclusive cut end).
-        return cls._timestamp(right_frame)
+    def _position(cls, frame: Any) -> BoundaryFramePosition:
+        if hasattr(frame, "time_base_numerator"):
+            numerator = frame.time_base_numerator
+            denominator = frame.time_base_denominator
+        else:
+            numerator = frame.time_base.numerator
+            denominator = frame.time_base.denominator
+        return BoundaryFramePosition(
+            requested_timestamp=frame.requested_timestamp,
+            timestamp=cls._timestamp(frame),
+            pts=frame.pts,
+            time_base_numerator=numerator,
+            time_base_denominator=denominator,
+        )
+
+    @classmethod
+    def _build_bracket(
+        cls,
+        task: BoundaryTask,
+        left_frame: Any,
+        right_frame: Any,
+    ) -> ResolvedBoundaryBracket:
+        if task.side is BoundarySide.START:
+            keep_frame, cut_frame = left_frame, right_frame
+        else:
+            cut_frame, keep_frame = left_frame, right_frame
+        return ResolvedBoundaryBracket(
+            side=task.side,
+            keep=cls._position(keep_frame),
+            cut=cls._position(cut_frame),
+        )
