@@ -259,10 +259,52 @@ def _match_one_to_one(
     return matches, missed, unmatched
 
 
-def _assessment_payload(item: ShotBoundaryAssessment) -> dict[str, Any]:
+def _assessment_payload(
+    item: ShotBoundaryAssessment,
+    config: ShotDetectionConfig,
+) -> dict[str, Any]:
     metrics = asdict(item.candidate_metrics) if item.candidate_metrics is not None else None
+    score = item.candidate_metrics.change_score if item.candidate_metrics is not None else None
+    left_pass = (
+        item.left_consistency is not None
+        and item.left_consistency <= config.maximum_side_change_score
+    )
+    right_pass = (
+        item.right_consistency is not None
+        and item.right_consistency <= config.maximum_side_change_score
+    )
+    ratio_pass = (
+        item.consistency_ratio is not None
+        and item.consistency_ratio >= config.minimum_consistency_ratio
+    )
+    consistency_pass = left_pass and right_pass and ratio_pass
+    failures = []
+    if score is None:
+        failures.append("insufficient_candidate_metrics")
+    elif score < config.minimum_change_score:
+        failures.append("minimum_change_score")
+    if item.left_consistency is None:
+        failures.append("left_context_unavailable")
+    elif not left_pass:
+        failures.append("left_consistency")
+    if item.right_consistency is None:
+        failures.append("right_context_unavailable")
+    elif not right_pass:
+        failures.append("right_consistency")
+    if item.consistency_ratio is None:
+        failures.append("consistency_ratio_unavailable")
+    elif not ratio_pass:
+        failures.append("consistency_ratio")
     return {
         "status": item.status.value,
+        "acceptance_gates": {
+            "score_pass": score is not None and score >= config.minimum_change_score,
+            "left_consistency_pass": left_pass,
+            "right_consistency_pass": right_pass,
+            "consistency_ratio_pass": ratio_pass,
+            "consistency_pass": consistency_pass,
+        },
+        "failed_gates": failures,
         "candidate_timestamp": str(item.candidate_timestamp),
         "transition_timestamp": (
             str(item.transition_timestamp) if item.transition_timestamp is not None else None
@@ -296,6 +338,29 @@ def _write_html_report(path: Path, result: Mapping[str, Any]) -> None:
             )
         )
     table_rows = "".join(rows) or '<tr><td colspan="4">No unmatched accepted transitions.</td></tr>'
+    diagnostic_rows = []
+    for item in result["assessments"]:
+        candidate_metrics = item["candidate_metrics"] or {}
+        values = [
+            item["candidate_timestamp"],
+            candidate_metrics.get("change_score"),
+            item["left_consistency"],
+            item["right_consistency"],
+            item["consistency_ratio"],
+            ", ".join(item["failed_gates"]) or "none",
+        ]
+        cells = [
+            html.escape(str(value)) if value is not None else "n/a"
+            for value in values
+        ]
+        diagnostic_rows.append(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+                *cells
+            )
+        )
+    diagnostics_table = "".join(diagnostic_rows) or (
+        '<tr><td colspan="6">No assessable candidate boundaries.</td></tr>'
+    )
     report = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AEyes hard-cut calibration</title>
@@ -317,6 +382,12 @@ small,.muted{{color:#555}}code{{overflow-wrap:anywhere}}
 <div class="metric"><div>Reviewed precision</div><div class="value">{metrics["reviewed_precision"] if metrics["reviewed_precision"] is not None else "n/a"}</div></div>
 </div>
 <p>Unmatched accepted transitions are <strong>not counted as false positives</strong> until reviewed. Add confirmed non-cuts to <code>reviewed_false_positives</code> in the reference JSON and rerun.</p>
+<h2>Threshold sweep</h2>
+<p>Score-only recall ignores consistency gates. Combined recall applies the configured left/right stability and ratio gates. Candidate counts are evaluated against every archived boundary; this table does not change production defaults.</p>
+<table><thead><tr><th>Score threshold</th><th>Score candidates</th><th>Score-only recall</th><th>Consistency-qualified</th><th>Combined recall</th></tr></thead><tbody>{''.join('<tr><td>{:.3f}</td><td>{}</td><td>{:.1%}</td><td>{}</td><td>{:.1%}</td></tr>'.format(row['minimum_change_score'], row['score_candidate_count'], row['score_only_recall'] or 0.0, row['consistency_qualified_count'], row['combined_recall'] or 0.0) for row in result['threshold_sweep'])}</tbody></table>
+<h2>Candidate gate diagnostics</h2>
+<p>Every archived boundary is listed with its measured score, left/right within-shot change, consistency ratio, and failed gates. A value of “none” means all configured gates passed.</p>
+<table><thead><tr><th>Timestamp</th><th>Change score</th><th>Left consistency</th><th>Right consistency</th><th>Ratio</th><th>Failed gates</th></tr></thead><tbody>{diagnostics_table}</tbody></table>
 <h2>Unmatched accepted transitions to review</h2>
 <table><thead><tr><th>Timestamp</th><th>Change score</th><th>Consistency ratio</th><th>Reason</th></tr></thead><tbody>{table_rows}</tbody></table>
 <h2>Run details</h2><pre>{html.escape(json.dumps(result["config"], indent=2))}</pre>
@@ -373,6 +444,51 @@ def calibrate_hard_cuts(
         for item in assessments
         if item.status == ShotDetectionStatus.TRANSITION and item.transition_timestamp is not None
     }
+    thresholds = sorted(
+        {round(value / 100, 2) for value in range(10, 51, 5)}
+        | {settings.minimum_change_score}
+    )
+    threshold_sweep = []
+    for threshold in thresholds:
+        score_candidates = [
+            item.candidate_timestamp
+            for item in assessments
+            if item.candidate_metrics is not None
+            and item.candidate_metrics.change_score >= threshold
+        ]
+        consistency_candidates = [
+            item.candidate_timestamp
+            for item in assessments
+            if item.candidate_metrics is not None
+            and item.candidate_metrics.change_score >= threshold
+            and item.left_consistency is not None
+            and item.right_consistency is not None
+            and item.consistency_ratio is not None
+            and item.left_consistency <= settings.maximum_side_change_score
+            and item.right_consistency <= settings.maximum_side_change_score
+            and item.consistency_ratio >= settings.minimum_consistency_ratio
+        ]
+        score_matches, _, _ = _match_one_to_one(hard_cuts, score_candidates, tolerance_seconds)
+        combined_matches, _, _ = _match_one_to_one(
+            hard_cuts, consistency_candidates, tolerance_seconds
+        )
+        threshold_sweep.append(
+            {
+                "minimum_change_score": threshold,
+                "score_candidate_count": len(score_candidates),
+                "score_only_matched_count": len(score_matches),
+                "score_only_recall": (
+                    round(len(score_matches) / len(hard_cuts), 4) if hard_cuts else None
+                ),
+                "consistency_qualified_count": len(consistency_candidates),
+                "combined_matched_count": len(combined_matches),
+                "combined_recall": (
+                    round(len(combined_matches) / len(hard_cuts), 4)
+                    if hard_cuts
+                    else None
+                ),
+            }
+        )
     unmatched_payload = []
     for timestamp in unmatched:
         item = by_timestamp[timestamp]
@@ -420,8 +536,9 @@ def calibrate_hard_cuts(
             for reference_time, detected_time in matches
         ],
         "missed_hard_cuts": [str(value) for value in missed],
+        "threshold_sweep": threshold_sweep,
         "unmatched_detections": unmatched_payload,
-        "assessments": [_assessment_payload(item) for item in assessments],
+        "assessments": [_assessment_payload(item, settings) for item in assessments],
     }
     destination = Path(output_path).expanduser().resolve()
     _atomic_json(destination, result)

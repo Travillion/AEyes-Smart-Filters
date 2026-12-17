@@ -146,12 +146,32 @@ def test_calibration_writes_json_and_html_and_reports_hard_cut_recall(tmp_path):
     assert result["metrics"]["recall"] == 1.0
     assert result["metrics"]["reviewed_false_positive_count"] == 1
     assert result["metrics"]["reviewed_precision"] == 0.5
+    sweep = result["threshold_sweep"]
+    assert {row["minimum_change_score"] for row in sweep} >= {0.1, 0.42, 0.5}
+    assert all(
+        row["score_candidate_count"] >= row["consistency_qualified_count"]
+        for row in sweep
+    )
+    cut_assessment = next(
+        item for item in result["assessments"] if item["candidate_timestamp"] == "0.3"
+    )
+    assert cut_assessment["acceptance_gates"]["score_pass"] is True
+    assert cut_assessment["acceptance_gates"]["consistency_pass"] is True
+    assert cut_assessment["failed_gates"] == []
     assert output.with_suffix(".html").is_file()
 
 
 def test_visual_review_saves_exact_frame_timestamps_and_restores_labels(tmp_path):
     archive_path = _write_test_archive(tmp_path)
-    server = create_shot_calibration_server(archive_path)
+    server = create_shot_calibration_server(
+        archive_path,
+        minimum_change_score=0.2,
+        maximum_side_change_score=0.25,
+        minimum_consistency_ratio=1.5,
+    )
+    assert server.minimum_change_score == 0.2
+    assert server.maximum_side_change_score == 0.25
+    assert server.minimum_consistency_ratio == 1.5
     worker = Thread(target=server.serve_forever, daemon=True)
     worker.start()
     base_url = f"http://127.0.0.1:{server.server_port}"
