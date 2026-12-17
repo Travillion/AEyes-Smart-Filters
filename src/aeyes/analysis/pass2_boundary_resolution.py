@@ -166,7 +166,7 @@ def resolve_boundary(
             scdet_attempted=True,
             scdet_evidence=evidence,
             scdet_error=scdet_error,
-            vision_attempted=True,
+            vision_attempted=_vision_request_attempted(vision_refiner),
             vision_error=vision_error,
             fallback_method=fallback_method,
         )
