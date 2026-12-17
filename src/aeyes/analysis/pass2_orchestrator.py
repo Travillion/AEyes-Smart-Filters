@@ -22,7 +22,6 @@ from aeyes.analysis.pass2_handoff import load_pass2_input
 from aeyes.analysis.pass2_models import (
     PASS2_ALGORITHM_VERSION,
     PASS2_SCHEMA_VERSION,
-    BoundarySide,
     BoundaryTask,
     Pass2BlockPlan,
     Pass2Error,
