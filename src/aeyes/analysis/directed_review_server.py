@@ -421,7 +421,11 @@ def create_directed_review_server(session, *, token=None):
     pass2_job_lock = threading.RLock()
 
     def start_pass2_job(
-        revision: int, decoder: str, model: str, requested_run_id: str | None, resume: bool
+        revision: int,
+        decoder: str,
+        model: str,
+        requested_run_id: str | None,
+        resume: bool,
     ) -> dict:
         with lock:
             active = state["session"]
@@ -438,7 +442,9 @@ def create_directed_review_server(session, *, token=None):
                 )
             revision_payload = json.loads(revision_path.read_text(encoding="utf-8"))
             if not isinstance(revision_payload, dict):
-                raise DirectedReviewError("Saved Block Builder revision is not a JSON object.")
+                raise DirectedReviewError(
+                    "Saved Block Builder revision is not a JSON object."
+                )
             if (
                 revision_payload.get("archive_id") != active.archive_id
                 or revision_payload.get("source_run_id") != active.run_id
@@ -535,7 +541,7 @@ def create_directed_review_server(session, *, token=None):
                             "phase": "failed",
                         }
                     )
-            except Exception as exc:  # noqa: BLE001 - contain failures at the worker boundary.
+            except Exception as exc:  # noqa: BLE001
                 LOGGER.exception("Unexpected Pass 2 background run failure: %s", run_id)
                 with pass2_job_lock:
                     job.update(
@@ -683,7 +689,10 @@ def create_directed_review_server(session, *, token=None):
                 return
             if parsed.path == "/api/pass2/status":
                 with pass2_job_lock:
-                    self.send_json(200, {"job": dict(state["pass2_job"]) if state["pass2_job"] else None})
+                    self.send_json(
+                    200,
+                    {"job": dict(state["pass2_job"]) if state["pass2_job"] else None},
+                )
                 return
             if parsed.path == "/api/blocks":
                 try:
@@ -746,9 +755,15 @@ def create_directed_review_server(session, *, token=None):
                 with pass2_job_lock:
                     job = state["pass2_job"]
                     output_directory = job.get("output_directory") if job else None
-                    video_path = Path(output_directory) / "scene-context.mkv" if output_directory else None
+                    video_path = (
+                        Path(output_directory) / "scene-context.mkv"
+                        if output_directory
+                        else None
+                    )
                 if video_path is None or not video_path.is_file():
-                    self.send_json(404, {"error": "Directed Scene context video is not available."})
+                    self.send_json(
+                        404, {"error": "Directed Scene context video is not available."}
+                    )
                     return
                 self.send_response(200)
                 self.send_header("Content-Type", "video/x-matroska")
@@ -895,16 +910,25 @@ def create_directed_review_server(session, *, token=None):
                     model = body.get("model", BoundaryVisionConfig().model)
                     requested_run_id = body.get("run_id")
                     resume = body.get("resume", False)
-                    if isinstance(revision, bool) or not isinstance(revision, int) or revision <= 0:
-                        raise ValueError("A positive saved Block Builder revision is required.")
+                    if (
+                        isinstance(revision, bool)
+                        or not isinstance(revision, int)
+                        or revision <= 0
+                    ):
+                        raise ValueError(
+                            "A positive saved Block Builder revision is required."
+                        )
                     if decoder not in {"d3d11va", "software"}:
                         raise ValueError("Decoder must be d3d11va or software.")
                     if not isinstance(model, str) or not model.strip():
                         raise ValueError("A local Ollama vision model is required.")
                     if requested_run_id is not None and (
-                        not isinstance(requested_run_id, str) or not requested_run_id.strip()
+                        not isinstance(requested_run_id, str)
+                        or not requested_run_id.strip()
                     ):
-                        raise ValueError("run_id must be a non-empty string when supplied.")
+                        raise ValueError(
+                            "run_id must be a non-empty string when supplied."
+                        )
                     if not isinstance(resume, bool):
                         raise ValueError("resume must be true or false.")
                     job = start_pass2_job(
