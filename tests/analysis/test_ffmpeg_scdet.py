@@ -17,6 +17,7 @@ def detection(frame: int, timestamp: str, score: float) -> ScdetDetection:
         pts=frame * 1001,
         time_base=Fraction(1, 24000),
         score=score,
+        scdet_time=Decimal(timestamp),
     )
 
 
@@ -105,7 +106,7 @@ lavfi.scd.score=8.125000
 
 def test_metadata_parser_applies_movie_timeline_origin() -> None:
     detections = parse_scdet_metadata(
-        "frame:2 pts:48000 pts_time:2.0\nlavfi.scd.score=4.0\n",
+        "frame:2 pts:48000 pts_time:2.0\nlavfi.scd.score=4.0\nlavfi.scd.time=2.0\n",
         time_base=Fraction(1, 24000),
         timeline_origin=Decimal("1.25"),
     )
@@ -113,11 +114,33 @@ def test_metadata_parser_applies_movie_timeline_origin() -> None:
     assert detections[0].timestamp == Decimal("0.75")
 
 
-def test_metadata_parser_ignores_frames_without_scdet_score() -> None:
+def test_metadata_parser_ignores_score_only_frames() -> None:
     detections = parse_scdet_metadata(
-        "frame:0 pts:0 pts_time:0\nframe:1 pts:1001 pts_time:0.0417\nlavfi.scd.score=3.0\n",
+        "frame:0 pts:0 pts_time:0\nframe:1 pts:1001 pts_time:0.0417\nlavfi.scd.score=3.0\nlavfi.scd.time=0.0417\n",
         time_base=Fraction(1, 24000),
     )
 
     assert len(detections) == 1
     assert detections[0].frame_number == 1
+
+
+def test_metadata_parser_requires_event_marker_even_when_score_is_present() -> None:
+    metadata = """frame:0 pts:0 pts_time:0
+lavfi.scd.score=0.000
+frame:1 pts:1001 pts_time:0.0417
+lavfi.scd.score=0.238
+lavfi.scd.time=0.0417
+"""
+    detections = parse_scdet_metadata(metadata, time_base=Fraction(1, 24000))
+
+    assert len(detections) == 1
+    assert detections[0].frame_number == 1
+    assert detections[0].score == 0.238
+    assert detections[0].scdet_time == Decimal("0.0417")
+
+
+def test_metadata_parser_ignores_event_marker_without_score() -> None:
+    metadata = """frame:0 pts:100 pts_time:0.1
+lavfi.scd.time=0.1
+"""
+    assert parse_scdet_metadata(metadata, time_base=Fraction(1, 1000)) == ()
