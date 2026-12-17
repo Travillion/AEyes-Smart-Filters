@@ -5,7 +5,7 @@ import os
 import re
 import tempfile
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -17,7 +17,7 @@ from aeyes.analysis.pass2_boundary_resolution import (
     BoundaryResolutionStatus,
     resolve_boundary,
 )
-from aeyes.analysis.pass2_frame_provider import BoundaryFrameProvider
+from aeyes.analysis.pass2_frame_provider import BoundaryFrameError, BoundaryFrameProvider
 from aeyes.analysis.pass2_handoff import load_pass2_input
 from aeyes.analysis.pass2_models import (
     PASS2_ALGORITHM_VERSION,
@@ -43,8 +43,8 @@ class Pass2RunConfig:
 
     run_id: str | None = None
     decoder: str = "d3d11va"
-    scdet: ScdetBoundaryConfig = ScdetBoundaryConfig()
-    vision: BoundaryVisionConfig = BoundaryVisionConfig()
+    scdet: ScdetBoundaryConfig = field(default_factory=ScdetBoundaryConfig)
+    vision: BoundaryVisionConfig = field(default_factory=BoundaryVisionConfig)
     resume: bool = False
 
     def __post_init__(self) -> None:
@@ -594,7 +594,7 @@ def run_pass2(
             completed += 1
             if progress_callback is not None:
                 progress_callback(completed, len(plan.blocks), block.block_id, "completed")
-        except Exception as exc:
+        except (Pass2Error, BoundaryFrameError, OSError, ValueError) as exc:
             record.update(
                 {
                     "status": "failed",
