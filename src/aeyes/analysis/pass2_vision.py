@@ -1,0 +1,348 @@
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from decimal import Decimal
+from enum import StrEnum
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+from PIL import Image
+
+from aeyes.analysis.ollama import (
+    DEFAULT_IMAGE_MAX_SIDE,
+    DEFAULT_JPEG_QUALITY,
+    DEFAULT_MODEL,
+    DEFAULT_OLLAMA_URL,
+    LocalOllamaAnalyzer,
+    LocalOllamaError,
+    _encode_image,
+)
+from aeyes.analysis.pass2_frame_provider import BoundaryFrameError, BoundaryFrameProvider
+from aeyes.analysis.pass2_models import BoundarySide, BoundaryTask
+from aeyes.video.sampler import SampledFrame
+
+if TYPE_CHECKING:
+    from aeyes.analysis.directed_review import DirectedReviewSession
+
+
+class CandidateClassification(StrEnum):
+    CLEAR = "clear"
+    FLAGGED = "flagged"
+
+
+class BoundaryVisionError(RuntimeError):
+    """Raised when one Pass 2 candidate cannot be classified or refined."""
+
+
+@dataclass(frozen=True)
+class BoundaryVisionConfig:
+    """Local vision-model settings for one-candidate Pass 2 requests."""
+
+    base_url: str = DEFAULT_OLLAMA_URL
+    model: str = DEFAULT_MODEL
+    timeout_seconds: float = 600.0
+    image_max_side: int = DEFAULT_IMAGE_MAX_SIDE
+    jpeg_quality: int = DEFAULT_JPEG_QUALITY
+
+    def __post_init__(self) -> None:
+        if not self.model.strip():
+            raise ValueError("Pass 2 vision model must be non-empty.")
+        if self.timeout_seconds <= 0:
+            raise ValueError("Pass 2 vision timeout must be positive.")
+        if self.image_max_side < 1:
+            raise ValueError("Pass 2 image_max_side must be positive.")
+        if not 1 <= self.jpeg_quality <= 100:
+            raise ValueError("Pass 2 JPEG quality must be between 1 and 100.")
+
+
+@dataclass(frozen=True)
+class CandidateEvaluation:
+    timestamp: Decimal
+    pts: int
+    time_base_numerator: int
+    time_base_denominator: int
+    classification: CandidateClassification
+
+
+_SYSTEM_PROMPT = """You are the Pass 2 boundary frame classifier for AEyes Smart Filters.
+
+Exactly three images are attached, in this order:
+1. The original Block Builder KEEP reference.
+2. The original Block Builder CUT reference.
+3. The new candidate frame to evaluate.
+
+The first two images are visual context only. Their KEEP/CUT decisions are authoritative,
+immutable editorial decisions supplied by Block Builder. Never reclassify, challenge,
+reinterpret, or override either reference frame. Do not return classifications for them.
+
+Classify ONLY the third image against the supplied objectionable-content instructions.
+Return "flagged" only when the described objectionable content is visibly present in
+the candidate. Otherwise return "clear". Do not infer content from either reference
+image or from the scene description alone.
+
+Return exactly one JSON object with exactly one field:
+{"classification":"clear"}
+or
+{"classification":"flagged"}
+
+Do not return confidence, explanations, timestamps, additional fields, markdown, or prose."""
+
+
+class IterativeBoundaryVisionRefiner:
+    """Refine one Pass 2 boundary with orchestrator-owned candidate selection.
+
+    Block Builder reference decisions remain fixed. Each model request attaches
+    the KEEP reference, CUT reference, and exactly one candidate; only the
+    candidate receives a clear/flagged classification.
+    """
+
+    def __init__(
+        self,
+        task: BoundaryTask,
+        session: DirectedReviewSession,
+        frame_provider: BoundaryFrameProvider,
+        *,
+        config: BoundaryVisionConfig | None = None,
+        analyzer: LocalOllamaAnalyzer | None = None,
+    ) -> None:
+        self.task = task
+        self.session = session
+        self.frame_provider = frame_provider
+        self.config = config or BoundaryVisionConfig()
+        self.analyzer = analyzer or LocalOllamaAnalyzer(
+            base_url=self.config.base_url,
+            model=self.config.model,
+            timeout_seconds=self.config.timeout_seconds,
+            max_images=3,
+            image_max_side=self.config.image_max_side,
+            jpeg_quality=self.config.jpeg_quality,
+        )
+        if self.analyzer.max_images < 3:
+            raise ValueError("Pass 2 vision analyzer must support three attached images.")
+
+        self._frames_by_key = {frame.frame_key: frame for frame in session.frames}
+        archive_directory = session.archive_directory
+        if archive_directory is None:
+            raise BoundaryVisionError("Directed scene archive directory is unavailable.")
+        manifest_path = Path(archive_directory) / "archive-manifest.json"
+        try:
+            archive = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise BoundaryVisionError(f"Unable to read directed archive metadata: {exc}") from exc
+        scene = archive.get("scene") if isinstance(archive, dict) else None
+        if not isinstance(scene, dict):
+            raise BoundaryVisionError("Directed archive is missing scene metadata.")
+        if archive.get("archive_id") != session.archive_id or scene.get("id") != session.scene_id:
+            raise BoundaryVisionError("Directed archive identity does not match the Pass 2 session.")
+        self._scene_title = str(scene.get("title", session.scene_title))
+        self._scene_description = scene.get("description")
+        self._filters = scene.get("filters")
+        if not isinstance(self._scene_description, str) or not self._scene_description.strip():
+            raise BoundaryVisionError("Directed scene description is missing.")
+        if not isinstance(self._filters, list) or not self._filters:
+            raise BoundaryVisionError("Directed scene content filters are missing.")
+
+        keep_key = task.keep_reference_frame_key
+        cut_key = task.cut_reference_frame_key
+        if not keep_key or not cut_key:
+            raise BoundaryVisionError("Both original Block Builder reference frames are required.")
+        try:
+            self._keep_reference = self._frames_by_key[keep_key]
+            self._cut_reference = self._frames_by_key[cut_key]
+        except KeyError as exc:
+            raise BoundaryVisionError(f"Block Builder reference frame is missing: {exc}") from exc
+        if task.keep_reference_timestamp != self._keep_reference.actual_timestamp:
+            raise BoundaryVisionError("KEEP reference timestamp does not match its archived frame.")
+        if task.cut_reference_timestamp != self._cut_reference.actual_timestamp:
+            raise BoundaryVisionError("CUT reference timestamp does not match its archived frame.")
+
+    def __call__(self, task: BoundaryTask) -> Decimal | None:
+        """Return the resolved boundary timestamp, or None when no bracket is found."""
+        if task.task_id != self.task.task_id:
+            raise BoundaryVisionError("Vision refiner received a different boundary task.")
+
+        keep = self._keep_reference
+        cut = self._cut_reference
+        if task.side is BoundarySide.START:
+            left_timestamp = keep.actual_timestamp
+            right_timestamp = cut.actual_timestamp
+            if left_timestamp >= right_timestamp:
+                return None
+        else:
+            left_timestamp = cut.actual_timestamp
+            right_timestamp = keep.actual_timestamp
+            if left_timestamp >= right_timestamp:
+                return None
+
+        left_frame: SampledFrame | Any = keep if task.side is BoundarySide.START else cut
+        right_frame: SampledFrame | Any = cut if task.side is BoundarySide.START else keep
+        evaluated: dict[tuple[int, int, int], CandidateEvaluation] = {}
+
+        while True:
+            # The next source frame after the left bracket proves adjacency when
+            # it is the right reference. Reference PTS is preserved by the archive.
+            left_tick = Decimal(left_frame.time_base_numerator) / Decimal(
+                left_frame.time_base_denominator
+            ) if hasattr(left_frame, "time_base_numerator") else (
+                Decimal(left_frame.time_base.numerator) / Decimal(left_frame.time_base.denominator)
+            )
+            next_target = left_frame.timestamp + left_tick
+            if not task.envelope.contains(next_target):
+                # The right reference can be the exclusive KEEP barrier on an END search.
+                if self._same_source_frame(left_frame, right_frame):
+                    return self._boundary_timestamp(task, left_frame, right_frame)
+                return None
+
+            try:
+                next_frame = self.frame_provider.extract(task, (next_target,)).frames[0]
+            except BoundaryFrameError as exc:
+                raise BoundaryVisionError(f"Unable to acquire the next boundary frame: {exc}") from exc
+
+            if self._same_source_frame(next_frame, right_frame):
+                return self._boundary_timestamp(task, left_frame, right_frame)
+
+            left_timestamp = left_frame.timestamp
+            right_timestamp = right_frame.timestamp
+            if not left_timestamp < next_frame.timestamp < right_timestamp:
+                return None
+
+            midpoint = (left_timestamp + right_timestamp) / Decimal(2)
+            try:
+                candidate = self.frame_provider.extract(task, (midpoint,)).frames[0]
+            except BoundaryFrameError as exc:
+                raise BoundaryVisionError(f"Unable to acquire a boundary candidate: {exc}") from exc
+
+            if not left_timestamp < candidate.timestamp < right_timestamp:
+                candidate = next_frame
+            if not left_timestamp < candidate.timestamp < right_timestamp:
+                return None
+
+            key = self._frame_identity(candidate)
+            previous = evaluated.get(key)
+            if previous is None:
+                classification = self._classify_candidate(candidate)
+                previous = CandidateEvaluation(
+                    timestamp=candidate.timestamp,
+                    pts=candidate.pts,
+                    time_base_numerator=candidate.time_base.numerator,
+                    time_base_denominator=candidate.time_base.denominator,
+                    classification=classification,
+                )
+                evaluated[key] = previous
+
+            if task.side is BoundarySide.START:
+                if previous.classification is CandidateClassification.CLEAR:
+                    left_frame = candidate
+                else:
+                    right_frame = candidate
+            else:
+                if previous.classification is CandidateClassification.FLAGGED:
+                    left_frame = candidate
+                else:
+                    right_frame = candidate
+
+    def _classify_candidate(self, candidate: SampledFrame) -> CandidateClassification:
+        images = [
+            self._load_reference_image(self._keep_reference.image_path),
+            self._load_reference_image(self._cut_reference.image_path),
+            candidate.image,
+        ]
+        encoded = [
+            _encode_image(image, self.config.image_max_side, self.config.jpeg_quality)
+            for image in images
+        ]
+        filter_lines: list[str] = []
+        for item in self._filters:
+            if not isinstance(item, dict):
+                raise BoundaryVisionError("Directed scene contains a malformed content filter.")
+            category = item.get("category")
+            instructions = item.get("instructions")
+            exclusions = item.get("exclusions", [])
+            if not isinstance(category, str) or not isinstance(instructions, str):
+                raise BoundaryVisionError("Directed scene content filter is incomplete.")
+            filter_lines.extend(
+                (f"Category: {category}", f"Target instructions: {instructions}")
+            )
+            if not isinstance(exclusions, list) or any(
+                not isinstance(value, str) for value in exclusions
+            ):
+                raise BoundaryVisionError("Directed scene filter exclusions are malformed.")
+            if exclusions:
+                filter_lines.append("Explicit exclusions:")
+                filter_lines.extend(f"- {value}" for value in exclusions)
+
+        user_prompt = (
+            f"Scene title: {self._scene_title}\n"
+            f"Scene description: {self._scene_description}\n\n"
+            f"Objectionable content to remove:\n{chr(10).join(filter_lines)}\n\n"
+            "Image 1 is the original Block Builder KEEP reference (context only). "
+            "Image 2 is the original Block Builder CUT reference (context only). "
+            f"Image 3 is the only frame to classify: candidate timestamp {candidate.timestamp} seconds. "
+            "Return only the candidate's classification."
+        )
+        try:
+            response = self.analyzer._request_json(
+                "POST",
+                "/api/chat",
+                {
+                    "model": self.analyzer.model,
+                    "stream": False,
+                    "format": "json",
+                    "think": False,
+                    "keep_alive": "10m",
+                    "options": {"temperature": 0},
+                    "messages": [
+                        {"role": "system", "content": _SYSTEM_PROMPT},
+                        {"role": "user", "content": user_prompt, "images": encoded},
+                    ],
+                },
+            )
+        except LocalOllamaError as exc:
+            raise BoundaryVisionError(f"Local vision request failed: {exc}") from exc
+
+        message = response.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, str) or not content.strip():
+            raise BoundaryVisionError("Vision model returned an empty or non-text response.")
+        try:
+            payload = json.loads(content)
+        except json.JSONDecodeError as exc:
+            raise BoundaryVisionError("Vision model response was not valid JSON.") from exc
+        if not isinstance(payload, dict) or set(payload) != {"classification"}:
+            raise BoundaryVisionError(
+                "Vision model response must contain only the classification field."
+            )
+        try:
+            return CandidateClassification(payload["classification"])
+        except (TypeError, ValueError):
+            raise BoundaryVisionError(
+                "Vision model classification must be exactly 'clear' or 'flagged'."
+            ) from None
+
+    @staticmethod
+    def _load_reference_image(path: Path) -> np.ndarray:
+        try:
+            with Image.open(path) as image:
+                return np.asarray(image.convert("RGB"), dtype=np.uint8).copy()
+        except OSError as exc:
+            raise BoundaryVisionError(f"Unable to load Block Builder reference image: {exc}") from exc
+
+    @staticmethod
+    def _frame_identity(frame: SampledFrame) -> tuple[int, int, int]:
+        return (frame.pts, frame.time_base.numerator, frame.time_base.denominator)
+
+    @classmethod
+    def _same_source_frame(cls, first: Any, second: Any) -> bool:
+        return cls._frame_identity(first) == cls._frame_identity(second)
+
+    @staticmethod
+    def _boundary_timestamp(
+        task: BoundaryTask,
+        left_frame: Any,
+        right_frame: Any,
+    ) -> Decimal:
+        # Start boundaries begin at the first flagged frame; end boundaries
+        # terminate at the first clear KEEP frame (exclusive cut end).
+        return right_frame.timestamp if task.side is BoundarySide.START else right_frame.timestamp
