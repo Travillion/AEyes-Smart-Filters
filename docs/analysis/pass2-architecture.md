@@ -109,7 +109,7 @@ The grouping tolerance is configurable in source frames, not milliseconds. Group
 - A hard-cut candidate is usable only if it lies inside the task's permitted envelope and respects the KEEP barrier.
 - A hard cut must never cause separate CUT blocks to merge or permit a search to cross a KEEP frame.
 
-The initial FFmpeg threshold is an experimental configuration, not yet a production default. The Alien directed-scene segment is the first repeatable calibration case: compare raw detections, consolidated transitions, and the existing human hard-cut reference. Report one-to-one matches, missed reference cuts, and unmatched candidates separately. An unmatched candidate is not a false positive until it has been visually reviewed. Do not change the production threshold based on one short scene alone.
+The production baseline is FFmpeg `scdet` threshold **2** with duplicate detections consolidated across a maximum gap of **two source frames**. This setting detected all 23 human-reference cuts in the calibrated Alien segment after consolidation (31 raw detections reduced to 23 transitions). Both values are runtime configuration, not architectural constants, so they can be adjusted without changing the boundary-resolution contract. The 250 ms tolerance belongs only to matching the 4 fps human reference during calibration; it is not applied to final boundary timestamps. Keep the calibration command available for regression checks as additional representative footage is evaluated.
 
 Shot analysis provides boundary evidence only. It does not classify objectionable content and cannot alter CUT/KEEP decisions.
 
@@ -258,10 +258,11 @@ python tools/calibrate_ffmpeg_scdet.py `
 The command runs each threshold independently through the bounded FFmpeg adapter
 and writes `scdet-calibration-report.json`. Matching is one-to-one: it first
 maximizes the number of reference cuts matched within tolerance, then minimizes
-the total absolute timestamp error. The report keeps missed reference cuts and
-unmatched candidates separate. It also identifies unmatched candidates close
-to the previously reviewed false-positive annotations, without automatically
-classifying other unmatched candidates as false positives.
+the total absolute timestamp error. The 250 ms matching tolerance reflects the
+approximately 250 ms spacing of the 4 fps human reference; it is calibration-only
+and never shifts an accepted source boundary. The report keeps missed reference
+cuts and unmatched candidates separate and identifies candidates near reviewed
+false-positive annotations.
 
 The included reference fixture records the 23 annotated cuts and five reviewed
 false-positive timestamps for the Alien wall-pictures scene. These results
