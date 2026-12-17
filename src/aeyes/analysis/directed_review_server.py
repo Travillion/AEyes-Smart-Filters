@@ -749,13 +749,13 @@ def create_directed_review_server(session, *, token=None):
                     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
                     summary = json.loads(summary_path.read_text(encoding="utf-8"))
                     if not isinstance(manifest, dict) or not isinstance(summary, dict):
-                        raise ValueError("Pass 2 manifest and summary must be JSON objects.")
+                        raise TypeError("Pass 2 manifest and summary must be JSON objects.")
                     if manifest.get("run_id") != job.get("run_id"):
                         raise ValueError("Pass 2 run identity does not match the active job.")
                     blocks = []
                     records = manifest.get("blocks", {})
                     if not isinstance(records, dict):
-                        raise ValueError("Pass 2 manifest block records are invalid.")
+                        raise TypeError("Pass 2 manifest block records are invalid.")
                     for block_id, record in records.items():
                         if not isinstance(record, dict):
                             continue
