@@ -146,14 +146,16 @@ class IterativeBoundaryVisionRefiner:
 
         keep_key = task.keep_reference_frame_key
         cut_key = task.cut_reference_frame_key
-        if not keep_key or not cut_key:
-            raise BoundaryVisionError("Both original Block Builder reference frames are required.")
+        if not cut_key:
+            raise BoundaryVisionError("Original Block Builder CUT reference frame is required.")
         try:
-            self._keep_reference = self._frames_by_key[keep_key]
+            self._keep_reference = self._frames_by_key[keep_key] if keep_key else None
             self._cut_reference = self._frames_by_key[cut_key]
         except KeyError as exc:
             raise BoundaryVisionError(f"Block Builder reference frame is missing: {exc}") from exc
-        if task.keep_reference_timestamp != self._keep_reference.actual_timestamp:
+        if self._keep_reference is not None and (
+            task.keep_reference_timestamp != self._keep_reference.actual_timestamp
+        ):
             raise BoundaryVisionError("KEEP reference timestamp does not match its archived frame.")
         if task.cut_reference_timestamp != self._cut_reference.actual_timestamp:
             raise BoundaryVisionError("CUT reference timestamp does not match its archived frame.")
@@ -165,6 +167,8 @@ class IterativeBoundaryVisionRefiner:
 
         keep = self._keep_reference
         cut = self._cut_reference
+        if keep is None:
+            return None
         if task.side is BoundarySide.START:
             left_timestamp = keep.actual_timestamp
             right_timestamp = cut.actual_timestamp
@@ -184,7 +188,11 @@ class IterativeBoundaryVisionRefiner:
             # The next source frame after the left bracket proves adjacency when
             # it is the right reference. Reference PTS is preserved by the archive.
             left_tick = self._time_base(left_frame)
-            next_target = self._timestamp(left_frame) + left_tick
+            next_target = max(
+                self._timestamp(left_frame) + left_tick,
+                task.envelope.start
+                + (Decimal(0) if task.envelope.include_start else left_tick),
+            )
             if not task.envelope.contains(next_target):
                 return None
 
@@ -202,10 +210,15 @@ class IterativeBoundaryVisionRefiner:
                 return None
 
             midpoint = (left_timestamp + right_timestamp) / Decimal(2)
-            try:
-                candidate = self.frame_provider.extract(task, (midpoint,)).frames[0]
-            except BoundaryFrameError as exc:
-                raise BoundaryVisionError(f"Unable to acquire a boundary candidate: {exc}") from exc
+            if midpoint == next_target or not task.envelope.contains(midpoint):
+                candidate = next_frame
+            else:
+                try:
+                    candidate = self.frame_provider.extract(task, (midpoint,)).frames[0]
+                except BoundaryFrameError as exc:
+                    raise BoundaryVisionError(
+                        f"Unable to acquire a boundary candidate: {exc}"
+                    ) from exc
 
             if not left_timestamp < candidate.timestamp < right_timestamp:
                 candidate = next_frame
