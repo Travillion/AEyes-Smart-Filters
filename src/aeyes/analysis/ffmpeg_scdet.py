@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from itertools import pairwise
 
@@ -38,6 +38,7 @@ class ScdetDetection:
 
 _FRAME_HEADER = re.compile(r"^frame:(\d+)\s+pts:(-?\d+)\s+pts_time:(\S+)$")
 _SCORE = re.compile(r"^lavfi\.scd\.score=(\S+)$")
+_EVENT_TIME = re.compile(r"^lavfi\.scd\.time=(\S+)$")
 
 
 def parse_scdet_metadata(
@@ -104,7 +105,7 @@ def parse_scdet_metadata(
         if event_match:
             try:
                 event_time = Decimal(event_match.group(1))
-            except Exception:
+            except InvalidOperation:
                 raise ValueError("FFmpeg emitted a non-numeric scdet event time.") from None
             if not event_time.is_finite() or event_time < 0:
                 raise ValueError("FFmpeg emitted an invalid scdet event time.")
