@@ -245,7 +245,7 @@ async function loadBlockBuilder(){
   if(pass2Button)pass2Button.onclick=async()=>{
    const revision=Number(revisionSelect.value);if(!revision)return;
    pass2Button.disabled=true;pass2Button.textContent='Starting Pass 2…';
-   try{await api('/api/pass2/run',{method:'POST',body:JSON.stringify({revision,decoder:$('pass2Decoder').value,model:$('pass2Model').value.trim()})});await refreshPass2Status(true)}
+   try{await api('/api/pass2/run',{method:'POST',body:JSON.stringify({revision,decoder:$('pass2Decoder').value,model:$('pass2Model').value.trim(),run_id:$('pass2RunId').value.trim()||null,resume:$('pass2Resume').checked})});await refreshPass2Status(true)}
    catch(error){alert('Could not start Pass 2: '+error.message);pass2Button.disabled=false;pass2Button.textContent='Run Pass 2 for this Directed Scene'}
   };
   await refreshPass2Status(true);
@@ -420,7 +420,7 @@ def create_directed_review_server(session, *, token=None):
     state = {"session": session, "pass2_job": None}
     pass2_job_lock = threading.RLock()
 
-    def start_pass2_job(revision: int, decoder: str, model: str) -> dict:
+    def start_pass2_job(\n        revision: int, decoder: str, model: str, requested_run_id: str | None, resume: bool\n    ) -> dict:
         with lock:
             active = state["session"]
             archive_root = (active.archive_directory or active.run_directory).resolve()
@@ -457,10 +457,17 @@ def create_directed_review_server(session, *, token=None):
                 raise DirectedReviewError(
                     "Pass 2 is already running for this review server."
                 )
-            run_id = f"pass2-ui-{secrets.token_hex(6)}"
+            run_id = requested_run_id or f"pass2-ui-{secrets.token_hex(6)}"
+            run_config = Pass2RunConfig(
+                run_id=run_id,
+                decoder=decoder,
+                vision=BoundaryVisionConfig(model=model),
+                resume=resume,
+            )
             job = {
                 "run_id": run_id,
                 "revision": revision,
+                "resume": resume,
                 "status": "running",
                 "completed_blocks": 0,
                 "failed_blocks": 0,
@@ -492,11 +499,7 @@ def create_directed_review_server(session, *, token=None):
                 result = run_pass2(
                     archive_root,
                     revision,
-                    Pass2RunConfig(
-                        run_id=run_id,
-                        decoder=decoder,
-                        vision=BoundaryVisionConfig(model=model),
-                    ),
+                    run_config,
                     progress_callback=progress,
                 )
                 summary_path = result.output_directory / "run-summary.json"
@@ -888,13 +891,27 @@ def create_directed_review_server(session, *, token=None):
                     revision = body.get("revision")
                     decoder = body.get("decoder", "d3d11va")
                     model = body.get("model", BoundaryVisionConfig().model)
+                    requested_run_id = body.get("run_id")
+                    resume = body.get("resume", False)
                     if isinstance(revision, bool) or not isinstance(revision, int) or revision <= 0:
                         raise ValueError("A positive saved Block Builder revision is required.")
                     if decoder not in {"d3d11va", "software"}:
                         raise ValueError("Decoder must be d3d11va or software.")
                     if not isinstance(model, str) or not model.strip():
                         raise ValueError("A local Ollama vision model is required.")
-                    job = start_pass2_job(revision, decoder, model.strip())
+                    if requested_run_id is not None and (
+                        not isinstance(requested_run_id, str) or not requested_run_id.strip()
+                    ):
+                        raise ValueError("run_id must be a non-empty string when supplied.")
+                    if not isinstance(resume, bool):
+                        raise ValueError("resume must be true or false.")
+                    job = start_pass2_job(
+                        revision,
+                        decoder,
+                        model.strip(),
+                        requested_run_id.strip() if requested_run_id else None,
+                        resume,
+                    )
                     self.send_json(202, {"job": job})
                     return
                 if path != "/api/group-decisions":
