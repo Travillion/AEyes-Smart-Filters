@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -213,7 +214,7 @@ def run_scdet(
         "-vf", filtergraph,
         "-fps_mode", "passthrough",
         "-f", "null",
-        "NUL" if shutil.os.name == "nt" else "/dev/null",
+        os.devnull,
     )
     try:
         result = subprocess.run(
