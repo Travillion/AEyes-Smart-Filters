@@ -18,9 +18,6 @@ from aeyes.analysis.directed_blocks import (
     build_block_draft,
     save_block_draft,
 )
-from aeyes.analysis.pass2_orchestrator import Pass2RunConfig, run_pass2
-from aeyes.analysis.pass2_vision import BoundaryVisionConfig
-from aeyes.analysis.pass2_models import Pass2Error
 from aeyes.analysis.directed_review import (
     DEFAULT_REVIEW_GROUP_SIZE,
     DirectedReviewError,
@@ -34,6 +31,9 @@ from aeyes.analysis.directed_review import (
     save_human_classifications,
     write_human_reference,
 )
+from aeyes.analysis.pass2_models import Pass2Error
+from aeyes.analysis.pass2_orchestrator import Pass2RunConfig, run_pass2
+from aeyes.analysis.pass2_vision import BoundaryVisionConfig
 
 LOGGER = logging.getLogger(__name__)
 MAX_BODY = 20 * 1024 * 1024
