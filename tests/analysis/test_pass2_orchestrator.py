@@ -224,9 +224,20 @@ def test_resume_adopts_completed_block_artifact_without_rerunning_boundary_work(
                         "fingerprint": "movie-fingerprint",
                     },
                 },
+                "source_cut": {"frame_keys": ["cut-1", "cut-2"]},
                 "final_cut_interval": {
                     "start_seconds": "10",
                     "end_seconds_exclusive": "20",
+                },
+                "boundaries": {
+                    "start": {
+                        "boundary_timestamp": "10",
+                        "method": "shot_aligned",
+                    },
+                    "end": {
+                        "boundary_timestamp": "20",
+                        "method": "content_refined",
+                    },
                 },
             }
         ),
