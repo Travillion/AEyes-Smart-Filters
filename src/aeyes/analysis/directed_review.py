@@ -58,6 +58,7 @@ class DirectedReviewSession:
     batch_size: int
     frames: tuple[DirectedFrame, ...]
     archive_directory: Path | None = None
+    manifest_path: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -262,6 +263,7 @@ def load_directed_review_session(run_directory: str | Path) -> DirectedReviewSes
         batch_size=batch_size,
         frames=tuple(frames),
         archive_directory=experiment_root.resolve(),
+        manifest_path=manifest_path.resolve(),
     )
 
 
