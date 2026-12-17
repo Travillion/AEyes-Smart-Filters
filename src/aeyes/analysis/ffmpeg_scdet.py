@@ -3,8 +3,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
-from fractions import Fraction
 import re
+from fractions import Fraction
 
 
 @dataclass(frozen=True)
@@ -29,7 +29,7 @@ class ScdetDetection:
 
 
 _FRAME_HEADER = re.compile(r"^frame:(\d+)\s+pts:(-?\d+)\s+pts_time:(\S+)$")
-_SCORE = re.compile(r"^lavfi\\.scd\\.score=(\\S+)$")
+_SCORE = re.compile(r"^lavfi\.scd\.score=(\S+)$")
 
 
 def parse_scdet_metadata(
