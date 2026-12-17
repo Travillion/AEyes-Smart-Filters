@@ -66,6 +66,10 @@ class BoundaryTask:
     anchor_timestamp: Decimal
     envelope: SearchEnvelope
     barrier_frame_key: str | None
+    keep_reference_frame_key: str | None = None
+    cut_reference_frame_key: str | None = None
+    keep_reference_timestamp: Decimal | None = None
+    cut_reference_timestamp: Decimal | None = None
 
 
 @dataclass(frozen=True)
