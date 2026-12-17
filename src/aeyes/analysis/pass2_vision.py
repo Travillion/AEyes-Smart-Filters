@@ -177,7 +177,7 @@ class IterativeBoundaryVisionRefiner:
                 return None
 
         left_frame: Any = keep if task.side is BoundarySide.START else cut
-        right_frame: SampledFrame | Any = cut if task.side is BoundarySide.START else keep
+        right_frame: Any = cut if task.side is BoundarySide.START else keep
         evaluated: dict[tuple[int, int, int], CandidateEvaluation] = {}
 
         while True:
@@ -194,7 +194,7 @@ class IterativeBoundaryVisionRefiner:
                 raise BoundaryVisionError(f"Unable to acquire the next boundary frame: {exc}") from exc
 
             if self._same_source_frame(next_frame, right_frame):
-                return self._boundary_timestamp(task, left_frame, right_frame)
+                return self._boundary_timestamp(right_frame)
 
             left_timestamp = self._timestamp(left_frame)
             right_timestamp = self._timestamp(right_frame)
