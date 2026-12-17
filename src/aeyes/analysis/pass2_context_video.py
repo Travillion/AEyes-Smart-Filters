@@ -114,7 +114,7 @@ def write_scene_context_video(
         "-sn", "-dn", "-map_metadata", "-1",
         "-vf", video_filter,
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
-        "-pix_fmt", "yuv420p",
+        "-pix_fmt", "yuv420p", "-color_range", "tv",
         "-color_primaries", "bt709", "-color_trc", "bt709",
         "-colorspace", "bt709",
         "-c:a", "aac", "-b:a", "160k", "-ac", "2",
