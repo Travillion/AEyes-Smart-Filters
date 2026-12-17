@@ -2,6 +2,7 @@ import shutil
 import subprocess
 from decimal import Decimal
 from fractions import Fraction
+from pathlib import Path
 
 import av
 import pytest
