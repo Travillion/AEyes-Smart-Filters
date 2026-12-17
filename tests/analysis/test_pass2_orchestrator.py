@@ -257,6 +257,7 @@ def test_resume_adopts_completed_block_artifact_without_rerunning_boundary_work(
                 "container": "matroska",
                 "mode": "stream_copy",
                 "trailing_padding_seconds": "30",
+                "preview": {"container": "mp4", "video_mode": "h264_aac_preview"},
             },
         },
         "blocks": {
