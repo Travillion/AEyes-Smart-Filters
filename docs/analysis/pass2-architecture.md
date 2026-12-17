@@ -235,3 +235,34 @@ CLI and review-interface integration should follow once these core contracts are
 - One failed block does not discard completed block results.
 - Review clips contain the full cut plus available five-second context, preserve A/V synchronization, and never change boundary timestamps.
 - Clip generation can be retried without rerunning boundary analysis.
+
+## 8.1 FFmpeg scdet calibration command
+
+The repeatable Alien reference comparison is available as
+`tools/calibrate_ffmpeg_scdet.py`. From the repository root on Windows:
+
+```powershell
+python tools/calibrate_ffmpeg_scdet.py `
+  --movie "D:\\Temp Projects\\ALIEN\\Alien.mkv" `
+  --reference tests/fixtures/hard-cut-reference.json `
+  --start 4919 `
+  --duration 62 `
+  --threshold 2 `
+  --threshold 3 `
+  --threshold 5 `
+  --tolerance 0.250 `
+  --max-frame-gap 2 `
+  --output "D:\\Temp Projects\\ALIEN\\scdet-calibration"
+```
+
+The command runs each threshold independently through the bounded FFmpeg adapter
+and writes `scdet-calibration-report.json`. Matching is one-to-one: it first
+maximizes the number of reference cuts matched within tolerance, then minimizes
+the total absolute timestamp error. The report keeps missed reference cuts and
+unmatched candidates separate. It also identifies unmatched candidates close
+to the previously reviewed false-positive annotations, without automatically
+classifying other unmatched candidates as false positives.
+
+The included reference fixture records the 23 annotated cuts and five reviewed
+false-positive timestamps for the Alien wall-pictures scene. These results
+calibrate a short sample only; they do not establish a production-wide threshold.
