@@ -59,7 +59,7 @@ def _pass2_input(tmp_path: Path):
         revision_sha256="revision-sha256",
         draft=draft,
         movie=movie,
-        session=object(),
+        session=SimpleNamespace(scene_start=Decimal(0), scene_end=Decimal(30)),
     )
 
 
