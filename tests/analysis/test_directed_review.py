@@ -533,10 +533,7 @@ def test_browser_can_load_a_matching_run_manifest_into_archive_session(tmp_path)
     archive_session = load_directed_review_session_from_archive(experiment)
     manifest_path = run / "run-manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    # Simulate a browser upload when the selected manifest is not already
-    # present under the canonical archive's runs/<run_id> directory.
-    manifest_path.unlink()
-    run.rmdir()
+    # The physical directory name intentionally differs from the manifest run_id.
     server = create_directed_review_server(archive_session, token="test-secret")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -550,8 +547,8 @@ def test_browser_can_load_a_matching_run_manifest_into_archive_session(tmp_path)
         )
         assert status == 200
         assert json.loads(body)["run_id"] == "manifest-upload"
-        persisted_manifest = experiment / "runs" / "manifest-upload" / "run-manifest.json"
-        assert json.loads(persisted_manifest.read_text(encoding="utf-8")) == manifest
+        assert json.loads(manifest_path.read_text(encoding="utf-8")) == manifest
+        assert not (experiment / "runs" / "manifest-upload" / "run-manifest.json").exists()
         status, body = _request(server, "/api/session", token="test-secret")
         assert status == 200
         assert json.loads(body)["model_id"] == "test-model"
@@ -856,7 +853,9 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
     finished = threading.Event()
     calls = []
 
-    def fake_run_pass2(archive_directory, revision, config, *, progress_callback):
+    def fake_run_pass2(
+        archive_directory, revision, config, *, progress_callback, source_manifest_path=None
+    ):
         calls.append(
             (
                 archive_directory,
@@ -864,6 +863,7 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
                 config.run_id,
                 config.decoder,
                 config.context_video_padding_seconds,
+                source_manifest_path,
             )
         )
         progress_callback(1, 2, "block-0001", "completed")
@@ -997,6 +997,7 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
         assert calls[0][1] == 1
         assert calls[0][3] == "software"
         assert calls[0][4] == 12.5
+        assert calls[0][5] == (run / "run-manifest.json").resolve()
         status, preview = _request(
             server,
             "/api/pass2/context-video/preview",
