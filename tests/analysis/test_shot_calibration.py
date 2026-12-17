@@ -148,10 +148,7 @@ def test_calibration_writes_json_and_html_and_reports_hard_cut_recall(tmp_path):
     assert result["metrics"]["reviewed_precision"] == 0.5
     sweep = result["threshold_sweep"]
     assert {row["minimum_change_score"] for row in sweep} >= {0.1, 0.42, 0.5}
-    assert all(
-        row["score_candidate_count"] >= row["consistency_qualified_count"]
-        for row in sweep
-    )
+    assert all(row["score_candidate_count"] >= row["consistency_qualified_count"] for row in sweep)
     cut_assessment = next(
         item for item in result["assessments"] if item["candidate_timestamp"] == "0.3"
     )

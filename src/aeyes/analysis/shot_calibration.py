@@ -349,10 +349,7 @@ def _write_html_report(path: Path, result: Mapping[str, Any]) -> None:
             item["consistency_ratio"],
             ", ".join(item["failed_gates"]) or "none",
         ]
-        cells = [
-            html.escape(str(value)) if value is not None else "n/a"
-            for value in values
-        ]
+        cells = [html.escape(str(value)) if value is not None else "n/a" for value in values]
         diagnostic_rows.append(
             "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
                 *cells
@@ -384,7 +381,7 @@ small,.muted{{color:#555}}code{{overflow-wrap:anywhere}}
 <p>Unmatched accepted transitions are <strong>not counted as false positives</strong> until reviewed. Add confirmed non-cuts to <code>reviewed_false_positives</code> in the reference JSON and rerun.</p>
 <h2>Threshold sweep</h2>
 <p>Score-only recall ignores consistency gates. Combined recall applies the configured left/right stability and ratio gates. Candidate counts are evaluated against every archived boundary; this table does not change production defaults.</p>
-<table><thead><tr><th>Score threshold</th><th>Score candidates</th><th>Score-only recall</th><th>Consistency-qualified</th><th>Combined recall</th></tr></thead><tbody>{''.join('<tr><td>{:.3f}</td><td>{}</td><td>{:.1%}</td><td>{}</td><td>{:.1%}</td></tr>'.format(row['minimum_change_score'], row['score_candidate_count'], row['score_only_recall'] or 0.0, row['consistency_qualified_count'], row['combined_recall'] or 0.0) for row in result['threshold_sweep'])}</tbody></table>
+<table><thead><tr><th>Score threshold</th><th>Score candidates</th><th>Score-only recall</th><th>Consistency-qualified</th><th>Combined recall</th></tr></thead><tbody>{"".join("<tr><td>{:.3f}</td><td>{}</td><td>{:.1%}</td><td>{}</td><td>{:.1%}</td></tr>".format(row["minimum_change_score"], row["score_candidate_count"], row["score_only_recall"] or 0.0, row["consistency_qualified_count"], row["combined_recall"] or 0.0) for row in result["threshold_sweep"])}</tbody></table>
 <h2>Candidate gate diagnostics</h2>
 <p>Every archived boundary is listed with its measured score, left/right within-shot change, consistency ratio, and failed gates. A value of “none” means all configured gates passed.</p>
 <table><thead><tr><th>Timestamp</th><th>Change score</th><th>Left consistency</th><th>Right consistency</th><th>Ratio</th><th>Failed gates</th></tr></thead><tbody>{diagnostics_table}</tbody></table>
@@ -445,8 +442,7 @@ def calibrate_hard_cuts(
         if item.status == ShotDetectionStatus.TRANSITION and item.transition_timestamp is not None
     }
     thresholds = sorted(
-        {round(value / 100, 2) for value in range(10, 51, 5)}
-        | {settings.minimum_change_score}
+        {round(value / 100, 2) for value in range(10, 51, 5)} | {settings.minimum_change_score}
     )
     threshold_sweep = []
     for threshold in thresholds:
@@ -483,9 +479,7 @@ def calibrate_hard_cuts(
                 "consistency_qualified_count": len(consistency_candidates),
                 "combined_matched_count": len(combined_matches),
                 "combined_recall": (
-                    round(len(combined_matches) / len(hard_cuts), 4)
-                    if hard_cuts
-                    else None
+                    round(len(combined_matches) / len(hard_cuts), 4) if hard_cuts else None
                 ),
             }
         )
