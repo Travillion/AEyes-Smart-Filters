@@ -4,6 +4,8 @@ import argparse
 import json
 import logging
 import mimetypes
+import os
+import re
 import secrets
 import shutil
 import tempfile
@@ -992,12 +994,45 @@ def create_directed_review_server(session, *, token=None):
                         runs.mkdir(parents=True, exist_ok=True)
                         temp_dir = Path(tempfile.mkdtemp(prefix=".review-manifest-", dir=runs))
                         try:
-                            (temp_dir / "run-manifest.json").write_text(
-                                json.dumps(manifest), encoding="utf-8"
+                            temporary_manifest = temp_dir / "run-manifest.json"
+                            temporary_manifest.write_text(
+                                json.dumps(manifest, ensure_ascii=False), encoding="utf-8"
                             )
-                            state["session"] = load_directed_review_session_from_archive(
-                                archive_root, temp_dir / "run-manifest.json"
+                            validated_session = load_directed_review_session_from_archive(
+                                archive_root, temporary_manifest
                             )
+
+                            # Pass 2 resolves the selected run by its manifest run_id.
+                            # Keep the validated manifest at that durable archive path;
+                            # the temporary upload directory is only for validation.
+                            run_id = validated_session.run_id
+                            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", run_id):
+                                raise DirectedReviewError(
+                                    "Uploaded model manifest has an invalid run_id for archive storage."
+                                )
+                            run_directory = runs / run_id
+                            run_directory.mkdir(parents=True, exist_ok=True)
+                            persisted_manifest = run_directory / "run-manifest.json"
+                            if persisted_manifest.is_file():
+                                try:
+                                    existing_manifest = json.loads(
+                                        persisted_manifest.read_text(encoding="utf-8")
+                                    )
+                                except (OSError, json.JSONDecodeError) as exc:
+                                    raise DirectedReviewError(
+                                        f"Unable to verify existing run manifest: {exc}"
+                                    ) from exc
+                                if existing_manifest != manifest:
+                                    raise DirectedReviewError(
+                                        f"A different manifest is already stored for run {run_id!r}."
+                                    )
+                            else:
+                                staged_manifest = run_directory / ".run-manifest.json.tmp"
+                                staged_manifest.write_text(
+                                    json.dumps(manifest, ensure_ascii=False), encoding="utf-8"
+                                )
+                                os.replace(staged_manifest, persisted_manifest)
+                            state["session"] = validated_session
                         finally:
                             shutil.rmtree(temp_dir, ignore_errors=True)
                     self.send_json(200, {"loaded": True, "run_id": state["session"].run_id})
