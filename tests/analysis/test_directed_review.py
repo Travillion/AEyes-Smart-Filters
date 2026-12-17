@@ -546,9 +546,9 @@ def test_browser_can_load_a_matching_run_manifest_into_archive_session(tmp_path)
             body={"manifest": manifest},
         )
         assert status == 200
-        assert json.loads(body)["run_id"] == "manifest-upload"
+        assert json.loads(body)["run_id"] == "run-manifest-upload"
         assert json.loads(manifest_path.read_text(encoding="utf-8")) == manifest
-        assert not (experiment / "runs" / "manifest-upload" / "run-manifest.json").exists()
+        assert not (experiment / "runs" / "run-manifest-upload" / "run-manifest.json").exists()
         status, body = _request(server, "/api/session", token="test-secret")
         assert status == 200
         assert json.loads(body)["model_id"] == "test-model"
