@@ -197,16 +197,18 @@ The manifest records input revision identity/hash, movie identity, configuration
 
 ## 10. Directed Scene context video
 
-Generate exactly one local context video for the complete Directed Scene represented by the selected Block Builder revision. It is not one clip per CUT block. A Directed Scene may contain many CUT blocks/windows separated by KEEP intervals; all of those blocks share this single scene-level context artifact.
+Generate exactly one local review preview for the complete Directed Scene represented by the selected Block Builder revision. It is not one clip per CUT block. A Directed Scene may contain many CUT blocks/windows separated by KEEP intervals; all of those blocks share this single scene-level artifact.
 
 - Use the canonical Directed Scene start/end timestamps from the archive session, not the union of individual CUT intervals.
-- Generate the context video once per Pass 2 run at `scene-context.mkv`.
-- Keep the original source streams through FFmpeg stream copy so the artifact preserves source codecs and HDR data rather than silently tone-mapping or recompressing the movie.
-- Input seeking is keyframe-aligned. The context clip may contain keyframe preroll before the exact Directed Scene start; a trailing pad protects the complete Directed Scene end from seek preroll.
-- Record the exact Directed Scene interval, duration, trailing padding, container, stream-copy mode, output path, and generation status in the run manifest and summary.
+- Generate one browser-compatible `scene-context.mp4` directly from the original movie; do not create an intermediate stream-copied MKV or a second preview transcode.
+- Encode the primary video stream as H.264 and reuse the established frame-extraction normalization filter: HDR sources receive the validated HDR-to-SDR tone map, while SDR sources receive the established SDR range normalization. Tag the result as BT.709 SDR.
+- Map only the primary audio stream, downmix it to stereo, and encode AAC. Do not include alternate soundtracks, subtitles, attachments, or data streams.
+- Use keyframe-aligned input seeking. The preview may contain keyframe preroll before the exact Directed Scene start; configurable trailing padding protects the scene end from seek preroll. The default is 30 seconds, configurable in the review interface and with `--context-video-padding-seconds`.
+- Record the exact Directed Scene interval, duration, trailing padding, container, encoding mode, output path, and generation status in the run manifest and summary.
+- Serve the MP4 through the local review interface with HTTP byte-range support for native browser playback. No separate download workflow is provided; the original movie remains the user's local source of truth.
 - Context-video generation is independent of individual boundary results. A context-video failure is recorded in the run summary and does not invalidate already finalized block boundaries.
 
-The review interface should expose this one scene-level context video alongside the list of all resolved CUT blocks. Selecting a CUT block should navigate/seek within the same scene video to that block's proposed interval; it must not create or load a separate clip for each cut. The first implementation provides a downloadable Matroska artifact; embedded browser playback can be added after confirming codec support across the user's local Windows/browser setup.
+The review interface exposes this one scene-level player alongside the list of all resolved CUT blocks. It does not create or load a separate clip for each cut.
 
 ## 11. Suggested module boundaries
 
@@ -220,7 +222,7 @@ Names are provisional; keep modules cohesive and avoid one large Pass 2 orchestr
 - `ffmpeg_scdet_runner.py`: FFprobe timing inspection and bounded, fast-seeking FFmpeg invocation.
 - `pass2_vision.py`: three-image candidate classification and Python-owned iterative bracket refinement.
 - `pass2_orchestrator.py`: scdet-first boundary resolution, lazy vision refinement, atomic manifest/block artifacts, resume recovery, and run summary.
-- `pass2_context_video.py`: one full-Directed-Scene context video, shared across all CUT blocks in the run.
+- `pass2_context_video.py`: one normalized H.264/AAC-stereo MP4 for the full Directed Scene, shared across all CUT blocks in the run.
 - `pass2_cli.py`: local command-line configuration and progress reporting.
 
 The production orchestration and CLI entry point are now implemented. Review-clip generation,
