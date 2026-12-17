@@ -107,7 +107,7 @@ lavfi.scd.score=8.125000
 
 def test_metadata_parser_applies_movie_timeline_origin() -> None:
     detections = parse_scdet_metadata(
-        "frame:2 pts:48000 pts_time:2.0\\nlavfi.scd.score=4.0\\n",
+        "frame:2 pts:48000 pts_time:2.0\nlavfi.scd.score=4.0\n",
         time_base=Fraction(1, 24000),
         timeline_origin=Decimal("1.25"),
     )
@@ -117,8 +117,8 @@ def test_metadata_parser_applies_movie_timeline_origin() -> None:
 
 def test_metadata_parser_ignores_frames_without_scdet_score() -> None:
     detections = parse_scdet_metadata(
-        "frame:0 pts:0 pts_time:0\\nframe:1 pts:1001 pts_time:0.0417\\n"
-        "lavfi.scd.score=3.0\\n",
+        "frame:0 pts:0 pts_time:0\nframe:1 pts:1001 pts_time:0.0417\n"
+        "lavfi.scd.score=3.0\n",
         time_base=Fraction(1, 24000),
     )
 
