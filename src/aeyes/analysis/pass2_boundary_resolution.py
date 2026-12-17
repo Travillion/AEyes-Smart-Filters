@@ -91,9 +91,9 @@ def resolve_boundary(
 
     Operational scdet failures are explicitly warned about and retained in the
     result. They do not masquerade as a successful scan with no suitable cut.
-    Vision refinement remains constrained to the same task envelope. If neither
-    method establishes a valid boundary, the caller applies the planner's
-    conservative KEEP/range-limit fallback.
+    Vision refinement remains constrained to the task envelope. If it cannot
+    establish a boundary, this resolver returns the exact Block Builder KEEP
+    timestamp or the existing scene-range limit as the fallback.
     """
     log = logger or logging.getLogger(__name__)
     evidence: ScdetBoundaryEvidence | None = None
