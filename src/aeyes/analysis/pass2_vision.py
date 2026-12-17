@@ -185,6 +185,7 @@ class IterativeBoundaryVisionRefiner:
             left_timestamp = cut.actual_timestamp
             right_timestamp = keep.actual_timestamp
             if left_timestamp >= right_timestamp:
+                self.termination_reason = "invalid_reference_order"
                 return None
 
         left_frame: Any = keep if task.side is BoundarySide.START else cut
