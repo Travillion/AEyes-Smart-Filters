@@ -115,20 +115,42 @@ Shot analysis provides boundary evidence only. It does not classify objectionabl
 
 ## 7. Iterative content refinement
 
-Use the existing local vision model only for boundaries not established by a suitable hard cut. This includes both successful scdet scans with no suitable transition and operational scdet failures; the latter must first produce a visible warning and remain explicitly recorded in provenance.
+Invoke local vision refinement only when scene detection does not identify an eligible shot-change boundary. The vision model refines the content boundary already established by Directed Scene Analysis; it is not a second general-purpose content scan and is not responsible for finding missed brief flashes.
 
-Refinement is localized and bracket-based:
+### Fixed inputs and model contract
 
-1. Start from the nearest known CUT evidence and the permitted KEEP/analysis boundary.
-2. Sample frames outward around the candidate transition.
-3. Increase temporal density progressively, narrowing the interval between the last objectionable frame and the first cleared frame.
-4. Each newly sampled frame is independently classified by the model under the relevant content definitions. The model does not author timestamps or workflow decisions.
-5. Python resolves model frame IDs to actual decoded PTS and maintains the bracket.
-6. Stop when the immediately adjacent source frames are established: the last objectionable frame and the next cleared frame (or the first excluded KEEP frame), for an end boundary; the last cleared/KEEP frame and the first objectionable frame, for a start boundary.
+The orchestrator receives the original, immutable Block Builder KEEP and CUT reference frames, the directed scene description, and the target filter instructions/exclusions from the canonical archive. It retains both reference frames and their editorial decisions throughout the search.
 
-The earlier exploratory density ladder (for example 125 ms, 62.5 ms, 31.25 ms, 15.625 ms, 7.8125 ms, and 3.90625 ms) is a possible sampling schedule, not a promise of boundary precision. The true stopping condition is adjacent source frames, using the movie's actual frame cadence and PTS. Avoid repeatedly sampling a timestamp that resolves to a frame already in the evidence ledger.
+Every model request contains exactly three images, in this order:
 
-If the model cannot establish a boundary within the permitted envelope or configured refinement budget, use the KEEP boundary (or movie/analysis-range boundary when no KEEP exists) as the conservative fallback. Mark the boundary as `defaulted_to_keep` or `defaulted_to_range_limit`; do not raise a run-level error.
+1. The original Block Builder KEEP reference (visual context only).
+2. The original Block Builder CUT reference (visual context only).
+3. One newly sampled candidate frame (the only frame to classify).
+
+The model must never reclassify or override either reference. It classifies only the candidate against the directed scene's objectionable-content instructions and returns exactly one of:
+
+- `{"classification":"clear"}`
+- `{"classification":"flagged"}`
+
+Do not request or accept confidence estimates, probabilities, explanations, timestamps, model-selected sampling instructions, or classifications for the reference images. There are no retries. A failed, malformed, or unusable model response makes this boundary unresolved and invokes the deterministic fallback.
+
+The directed scene description supplies context; the filter instructions and exclusions define the target content. Do not pass prior model explanations for KEEP/CUT reference frames because Block Builder decisions may be editorial rather than content-based.
+
+### Orchestrator-owned search
+
+The orchestrator owns all timestamps, frame acquisition, candidate selection, result tracking, and termination. The model sees one candidate per request and has no control over the search.
+
+- The permitted search interval is exactly the interval in the immutable Block Builder boundary task. Do not add a hardcoded one-second limit or any other independent duration cap.
+- The original Block Builder KEEP and CUT references are fixed anchors. For a start boundary, KEEP is before CUT; for an end boundary, CUT is before KEEP.
+- Select a candidate inside the remaining bracket (using the midpoint to narrow the interval), decode it through the shared frame provider, and classify that candidate once.
+- For a start boundary, `clear` advances the KEEP side and `flagged` moves the CUT side backward.
+- For an end boundary, `flagged` advances the CUT side and `clear` moves the KEEP side backward.
+- Retain each candidate's requested timestamp, actual PTS/time-base timestamp, and clear/flagged result. Never submit the same source frame twice.
+- Resolve only when the source frames on the two sides of the bracket are immediately adjacent in presentation order. The start pair is last KEEP then first CUT; the end pair is last CUT then first KEEP.
+
+The two reference decisions are never reassessed. Candidate classifications refine the bracket; they do not alter any Block Builder editorial decision. Scene detection has already had first opportunity to identify a shot change, so this short-range content refinement does not need to reason about shot changes or perform a new flash-detection pass.
+
+If the interval is exhausted without an acceptable adjacent KEEP/CUT pair, or the candidate request/response fails, use the original Block Builder KEEP reference as the conservative boundary. When no neighboring KEEP reference exists because the block reaches a directed-scene limit, use that existing scene-range limit; do not invent a synthetic KEEP classification.
 
 Start and end results are independent. A start may be shot-aligned while the end is content-refined, for example.
 
@@ -143,8 +165,8 @@ Persist a structured result for every block, including:
 - Final half-open cut interval with source PTS/time-base evidence for each boundary.
 - Per-boundary method: `shot_aligned`, `content_refined`, `defaulted_to_keep`, or `defaulted_to_range_limit`.
 - FFmpeg version, `scdet` threshold/configuration, raw detection metadata, consolidation tolerance, representative transition, and cluster membership. Record operational detector failures and whether vision was attempted afterward.
-- Vision model ID, prompt/schema versions, requested sample timestamps, actual frame PTS, validated classifications, and attempt history where applicable.
-- Refinement rounds, termination reason, and whether either boundary used a fallback.
+- Vision model ID, prompt/schema versions, immutable KEEP/CUT reference frame keys and PTS, and the ordered candidate evaluation ledger (requested timestamps, actual PTS/time base, and clear/flagged classifications).
+- Candidate evaluation count, termination reason, and whether either boundary used a fallback.
 - Processing timings and decoder diagnostics.
 
 A model classification and a shot-boundary result are different evidence types and must remain separately represented. Do not collapse them into a single confidence score.
@@ -197,7 +219,7 @@ Names are provisional; keep modules cohesive and avoid one large Pass 2 orchestr
 - `boundary_frame_provider.py`: fast-seek, local decode, PTS preservation, and cache.
 - `ffmpeg_scdet.py`: metadata parsing and source-frame-aware duplicate consolidation.
 - `ffmpeg_scdet_runner.py`: FFprobe timing inspection and bounded, fast-seeking FFmpeg invocation.
-- `boundary_refinement.py`: iterative vision requests and Python-owned bracket refinement.
+- `pass2_vision.py`: three-image candidate classification and Python-owned iterative bracket refinement.
 - `pass2_artifacts.py`: atomic manifest, per-block artifacts, summary, and resume validation.
 - `review_clip_writer.py`: contextual review clip generation after boundaries are finalized.
 - `pass2_orchestrator.py`: run lifecycle, task scheduling, retries, and progress.
