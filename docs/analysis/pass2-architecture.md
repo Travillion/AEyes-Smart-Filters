@@ -242,16 +242,20 @@ CLI and review-interface integration should follow once these core contracts are
 - First, middle, and last CUT blocks; no preceding/following KEEP; movie and analysis-range edges.
 - One or multiple KEEP frames between CUT blocks; prove no search or final interval crosses a KEEP barrier.
 - Start and end independently resolved by hard-cut detection, content refinement, or fallback.
-- Suitable high-confidence hard cut accepted without any model call or subsequent vision refinement.
+- Suitable confirmed hard cut accepted without any model call or subsequent vision refinement.
 - No suitable hard cut invokes vision refinement.
 - Operational scdet failure emits a warning and still invokes vision refinement.
 - A scdet failure followed by successful vision refinement is recorded as degraded-mode content refinement.
-- A scdet failure followed by failed/ambiguous vision refinement uses the conservative fallback and preserves both failure records.
+- A scdet failure followed by a failed or malformed single-candidate vision response uses the conservative fallback and preserves the detector/model failure records.
 - Duplicate scdet detections within two source frames consolidate to one transition and retain the earliest frame even when a later detection has a higher score.
 - Detections separated by more than the configured source-frame gap remain distinct.
 - Every raw detection, score, PTS, and timestamp remains available after consolidation.
 - Gradual transition, camera movement, flash, explosion, and lighting change do not automatically become hard cuts.
-- Vision refinement stops only when adjacent source frames establish the transition, or uses the conservative fallback.
+- Every vision request attaches exactly the original KEEP reference, original CUT reference, and one candidate; only the candidate is classified.
+- The model response accepts only the exact `clear` or `flagged` classification and contains no confidence or explanation fields.
+- Each candidate source frame is evaluated at most once; no vision retries occur.
+- Candidate history records requested timestamps, actual PTS/time base, and classifications.
+- Vision refinement stops only when adjacent source frames establish the transition, or uses the original Block Builder KEEP reference (or existing scene-range limit when no KEEP exists).
 - Variable-frame-rate media and non-zero stream start times preserve actual PTS.
 - Fast seek begins at a preceding keyframe and does not decode from movie start; instrumentation verifies bounded local decode work.
 - Overlapping boundary tasks reuse cached frames.
