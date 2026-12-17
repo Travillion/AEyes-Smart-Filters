@@ -234,6 +234,7 @@ def test_missing_block_builder_keep_reference_uses_fallback(tmp_path) -> None:
     assert refiner(task) is None
     assert analyzer.requests == []
     assert refiner.termination_reason == "missing_keep_reference"
+    assert refiner.model_requests_attempted == 0
     assert refiner.resolved_bracket is None
 
 
@@ -255,4 +256,5 @@ def test_candidate_request_failure_is_not_retried(tmp_path) -> None:
         refiner(task)
 
     assert len(analyzer.requests) == 1
+    assert refiner.model_requests_attempted == 1
     assert refiner.evaluations == []
