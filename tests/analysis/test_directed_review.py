@@ -855,8 +855,7 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
         progress_callback(2, 2, "block-0002", "completed")
         output_directory = tmp_path / "pass2-output"
         output_directory.mkdir(exist_ok=True)
-        (output_directory / "scene-context.mkv").write_bytes(b"scene context")
-        (output_directory / "scene-context-preview.mp4").write_bytes(b"browser preview")
+        (output_directory / "scene-context.mp4").write_bytes(b"browser preview")
         artifact_dir = output_directory / "blocks"
         artifact_dir.mkdir(exist_ok=True)
         artifact = {
@@ -925,12 +924,10 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
                         "scope": "directed_scene",
                         "scene_start_seconds": "0",
                         "scene_end_seconds": "30",
-                        "preview": {
-                            "status": "completed",
-                            "path": "scene-context-preview.mp4",
-                            "container": "mp4",
-                            "video_mode": "h264_aac_preview",
-                        },
+                        "path": "scene-context.mp4",
+                        "container": "mp4",
+                        "video_mode": "h264_aac_stereo_preview",
+                        "trailing_padding_seconds": "30",
                     },
                 }
             ),
@@ -979,9 +976,6 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
         assert job["completed_blocks"] == 2
         assert calls[0][1] == 1
         assert calls[0][3] == "software"
-        status, video = _request(server, "/api/pass2/context-video", token="test-secret")
-        assert status == 200
-        assert video == b"scene context"
         status, preview = _request(
             server,
             "/api/pass2/context-video/preview",
