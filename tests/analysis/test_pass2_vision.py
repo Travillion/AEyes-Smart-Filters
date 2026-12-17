@@ -11,7 +11,11 @@ from PIL import Image
 
 from aeyes.analysis.directed_review import DirectedFrame, DirectedReviewSession
 from aeyes.analysis.pass2_models import BoundarySide, BoundaryTask, SearchEnvelope
-from aeyes.analysis.pass2_vision import IterativeBoundaryVisionRefiner
+from aeyes.analysis.ollama import LocalOllamaError
+from aeyes.analysis.pass2_vision import (
+    BoundaryVisionError,
+    IterativeBoundaryVisionRefiner,
+)
 from aeyes.video.sampler import SampledFrame
 
 
@@ -225,3 +229,26 @@ def test_missing_block_builder_keep_reference_uses_fallback(tmp_path) -> None:
     assert refiner(task) is None
     assert analyzer.requests == []
     assert refiner.termination_reason == "missing_keep_reference"
+
+
+
+class FailingAnalyzer(FakeAnalyzer):
+    def _request_json(self, method, path, payload):
+        self.requests.append((method, path, payload))
+        raise LocalOllamaError("local model unavailable")
+
+
+def test_candidate_request_failure_is_not_retried(tmp_path) -> None:
+    session = _session(tmp_path)
+    provider = FakeFrameProvider(tuple(_sampled_frame(i) for i in range(4)))
+    analyzer = FailingAnalyzer([])
+    task = _task(BoundarySide.START)
+    refiner = IterativeBoundaryVisionRefiner(task, session, provider, analyzer=analyzer)
+
+    import pytest
+
+    with pytest.raises(BoundaryVisionError, match="Local vision request failed"):
+        refiner(task)
+
+    assert len(analyzer.requests) == 1
+    assert refiner.evaluations == []
