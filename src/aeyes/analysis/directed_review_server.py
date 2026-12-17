@@ -248,7 +248,7 @@ async function loadBlockBuilder(){
    try{await api('/api/pass2/run',{method:'POST',body:JSON.stringify({revision,decoder:$('pass2Decoder').value,model:$('pass2Model').value.trim()})});await refreshPass2Status(true)}
    catch(error){alert('Could not start Pass 2: '+error.message);pass2Button.disabled=false;pass2Button.textContent='Run Pass 2 for this Directed Scene'}
   };
-  await refreshPass2Status(false);
+  await refreshPass2Status(true);
   if(save)save.onclick=async()=>{
    try{
     const saved=await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:true})});
@@ -579,6 +579,7 @@ def create_directed_review_server(session, *, token=None):
                                 "scene_title": active.scene_title,
                                 "scene_start": str(active.scene_start),
                                 "scene_end": str(active.scene_end),
+                                "pass2_default_model": BoundaryVisionConfig().model,
                                 "model_id": active.model_id,
                                 "sampling_rate": active.sampling_rate,
                                 "batch_size": active.batch_size,
