@@ -216,15 +216,16 @@ Names are provisional; keep modules cohesive and avoid one large Pass 2 orchestr
 - `pass2_models.py`: immutable input, task, boundary, provenance, and result data models.
 - `pass2_handoff.py`: load/validate the exact saved Block Builder revision and source movie.
 - `pass2_planner.py`: CUT block boundary tasks, KEEP barriers, and permitted envelopes.
-- `boundary_frame_provider.py`: fast-seek, local decode, PTS preservation, and cache.
+- `pass2_frame_provider.py`: fast-seek, local decode, PTS preservation, and cache.
 - `ffmpeg_scdet.py`: metadata parsing and source-frame-aware duplicate consolidation.
 - `ffmpeg_scdet_runner.py`: FFprobe timing inspection and bounded, fast-seeking FFmpeg invocation.
 - `pass2_vision.py`: three-image candidate classification and Python-owned iterative bracket refinement.
-- `pass2_artifacts.py`: atomic manifest, per-block artifacts, summary, and resume validation.
+- `pass2_orchestrator.py`: scdet-first boundary resolution, lazy vision refinement, atomic manifest/block artifacts, resume recovery, and run summary.
 - `review_clip_writer.py`: contextual review clip generation after boundaries are finalized.
-- `pass2_orchestrator.py`: run lifecycle, task scheduling, retries, and progress.
+- `pass2_cli.py`: local command-line configuration and progress reporting.
 
-CLI and review-interface integration should follow once these core contracts are tested.
+The production orchestration and CLI entry point are now implemented. Review-clip generation,
+review-interface integration, and EDL handoff remain downstream work.
 
 ## 12. Implementation sequence
 
@@ -233,9 +234,53 @@ CLI and review-interface integration should follow once these core contracts are
 3. **Boundary frame provider:** implement keyframe seeking, local decode, PTS validation, and cache instrumentation. Benchmark against known timestamps.
 4. **FFmpeg hard-cut adapter:** invoke `scdet`, parse source-frame/PTS metadata, consolidate duplicate detections by source-frame gap while retaining the earliest frame, and test raw-to-consolidated provenance.
 5. **Boundary decision engine:** accept suitable hard cuts directly; invoke iterative content refinement only when no suitable hard cut establishes the boundary; preserve conservative fallback.
-6. **Durable orchestration:** manifest, immutable per-block artifacts, recovery, and summary.
-7. **Review clips and interface:** generate five-second-context clips and add playback/markers to review UI.
-8. **EDL handoff:** consume finalized Pass 2 intervals in a separate downstream step.
+6. **Durable orchestration:** implemented in `pass2_orchestrator.py`. Each block resolves its start and end independently; scdet runs first, and the vision refiner is constructed only when needed. Block artifacts are atomically written before the manifest is marked complete. Resume validates the exact input/configuration identity and adopts a compatible orphan artifact after a crash.
+7. **CLI:** implemented as `aeyes-pass2`, with archive/revision, decoder, scdet, local Ollama model, and resume options.
+8. **Review clips and interface:** generate five-second-context clips and add playback/markers to review UI.
+9. **EDL handoff:** consume finalized Pass 2 intervals in a separate downstream step.
+
+
+## 12.1 Running the integrated Pass 2 pipeline
+
+Install the project in editable mode so the command entry point is registered:
+
+```powershell
+pip install -e .
+```
+
+Run a new Pass 2 job against a saved Block Builder revision:
+
+```powershell
+aeyes-pass2 `
+  --archive "D:\\Path\\To\\DirectedArchive" `
+  --revision 1 `
+  --run-id "pass2-alien-test" `
+  --decoder d3d11va `
+  --model "qwen3-vl:8b-instruct"
+```
+
+The run writes an archive-local directory at
+`<archive>\\review\\pass2\\<run-id>\\`, containing `pass2-manifest.json`,
+one immutable JSON artifact per CUT block under `blocks\\`, and `run-summary.json`.
+Each boundary records detector evidence, operational errors, whether a model request
+actually occurred, the candidate evaluation ledger, resolved adjacent-frame bracket
+when vision succeeds, and the exact fallback method when it does not.
+
+Resume an interrupted run with the same run ID and compatible configuration:
+
+```powershell
+aeyes-pass2 `
+  --archive "D:\\Path\\To\\DirectedArchive" `
+  --revision 1 `
+  --run-id "pass2-alien-test" `
+  --resume `
+  --decoder d3d11va `
+  --model "qwen3-vl:8b-instruct"
+```
+
+A completed block is never recomputed. If the process stops after atomically writing a
+block artifact but before updating the manifest, resume validates the artifact's input
+identity and adopts it instead of issuing more detector/model requests.
 
 ## 13. Initial test matrix
 
