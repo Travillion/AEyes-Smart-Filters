@@ -355,3 +355,49 @@ false-positive annotations.
 The included reference fixture records the 23 annotated cuts and five reviewed
 false-positive timestamps for the Alien wall-pictures scene. These results
 calibrate a short sample only; they do not establish a production-wide threshold.
+
+
+## 14. Kodi EDL export
+
+After all CUT blocks have finalized boundaries, Pass 2 writes a Kodi-compatible
+MPlayer EDL beside the source movie. The filename is the movie basename with
+`.edl` as its extension (for example, `Alien.mkv` produces `Alien.edl`).
+
+The file contains only one three-field record per finalized CUT interval:
+
+```text
+01:22:00.040 01:22:04.044 0
+01:22:05.379 01:22:10.884 0
+```
+
+- Action `0` is Kodi's Cut action.
+- Both timestamps use readable `HH:MM:SS.sss` notation and the original movie timeline.
+- No comments, headers, blank records, or metadata are written. This intentionally
+  avoids comment handling because some Kodi installations do not tolerate it.
+- Overlapping and adjacent half-open CUT intervals are merged before export.
+- The EDL is generated only from finalized Pass 2 CUT boundaries; preview padding
+  and temporary analysis ranges are never included.
+- An existing same-basename EDL is protected. An identical existing AEyes output
+  is accepted as an idempotent repeat; different existing content is left untouched
+  and the EDL export status is recorded as failed. Use the standalone exporter with
+  `--overwrite` only when replacement is intended.
+
+A completed run can regenerate the EDL from its saved block artifacts without
+rerunning scdet or vision:
+
+```powershell
+python tools\\export_pass2_kodi_edl.py --run-directory "D:\\Path\\To\\Pass2\\Run"
+```
+
+Add `--overwrite` to deliberately replace an existing EDL. The source movie's
+size and modification time are checked against the saved Pass 2 identity before
+the utility exports.
+
+AEyes stores boundaries as half-open intervals `[start, end)`, with the end
+timestamp identifying the first source frame to retain. The current exporter
+writes that exclusive end boundary directly at Kodi's millisecond precision.
+Kodi's documentation explicitly describes inclusive endpoints for frame-number
+entries but does not make the same endpoint rule clear for decimal timestamps;
+validate the first EDL in the target Kodi installation before relying on
+millisecond endpoint behavior. Do not change this conversion without a playback
+test that confirms the exact boundary behavior.
