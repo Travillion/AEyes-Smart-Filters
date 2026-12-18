@@ -146,6 +146,23 @@ def test_orchestrator_runs_scdet_first_and_persists_both_boundary_results(
         )
 
     monkeypatch.setattr(orchestrator, "resolve_boundary", fake_resolve)
+    preview_calls = []
+
+    def fake_write_cut_preview(source, intervals, output, *, padding_seconds):
+        preview_calls.append((source, intervals, output, padding_seconds))
+        output.write_bytes(b"edited preview")
+        return SimpleNamespace(
+            path=output,
+            preview_start=Decimal(5),
+            preview_end=Decimal(25),
+            duration_seconds=Decimal(10),
+            padding_seconds=Decimal(5),
+            cut_intervals=((Decimal(10), Decimal(20)),),
+            keep_intervals=((Decimal(5), Decimal(10)), (Decimal(20), Decimal(25))),
+            has_audio=True,
+        )
+
+    monkeypatch.setattr(orchestrator, "write_cut_preview", fake_write_cut_preview)
     result = run_pass2(
         tmp_path,
         3,
@@ -155,6 +172,12 @@ def test_orchestrator_runs_scdet_first_and_persists_both_boundary_results(
     assert calls == [BoundarySide.START, BoundarySide.END]
     assert result.status == "completed"
     assert result.completed_blocks == 1
+    assert preview_calls[0][1] == [("10", "20")]
+    assert preview_calls[0][3] == Decimal(5)
+    summary = json.loads((result.output_directory / "run-summary.json").read_text(encoding="utf-8"))
+    assert summary["cut_preview"]["status"] == "completed"
+    assert summary["cut_preview"]["preview_start_seconds"] == "5"
+    assert summary["cut_preview"]["preview_end_seconds"] == "25"
     artifact = json.loads(
         (result.output_directory / "blocks" / "block-1.json").read_text(encoding="utf-8")
     )
