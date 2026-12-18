@@ -58,11 +58,14 @@ def main() -> int:
         summary = json.loads(summary_path.read_text(encoding="utf-8"))
         if not isinstance(manifest, dict) or not isinstance(summary, dict):
             raise ValueError("run manifest and summary must be JSON objects")
+        if manifest.get("run_id") != summary.get("run_id"):
+            raise ValueError("Pass 2 manifest and summary run identities do not match")
         records = manifest.get("blocks")
         if not isinstance(records, dict) or not records:
             raise ValueError("Pass 2 manifest has no CUT block records")
         intervals = []
         source_path = None
+        movie_identity = None
         for block_id, record in records.items():
             if not isinstance(record, dict) or record.get("status") != "completed":
                 raise ValueError(f"{block_id} is not completed; a complete preview cannot be built")
@@ -76,13 +79,25 @@ def main() -> int:
                 raise ValueError(f"Block artifact identity mismatch: {block_id}")
             interval = artifact.get("final_cut_interval", {})
             intervals.append((interval["start_seconds"], interval["end_seconds_exclusive"]))
-            candidate_source = artifact.get("input", {}).get("movie", {}).get("source_path")
+            candidate_movie = artifact.get("input", {}).get("movie", {})
+            candidate_source = candidate_movie.get("source_path")
             if not isinstance(candidate_source, str) or not candidate_source:
                 raise ValueError(f"{block_id} does not identify the source movie")
             if source_path is None:
                 source_path = candidate_source
-            elif Path(candidate_source).resolve() != Path(source_path).resolve():
-                raise ValueError("Block artifacts refer to different source movies")
+                movie_identity = candidate_movie
+            elif (
+                Path(candidate_source).resolve() != Path(source_path).resolve()
+                or candidate_movie != movie_identity
+            ):
+                raise ValueError("Block artifacts refer to different source movie identities")
+        source = Path(source_path).expanduser().resolve()
+        source_stat = source.stat()
+        if (
+            source_stat.st_size != movie_identity.get("file_size_bytes")
+            or source_stat.st_mtime_ns != movie_identity.get("modified_time_ns")
+        ):
+            raise ValueError("Source movie size or modification time changed since Pass 2")
         preview = write_cut_preview(
             source_path,
             intervals,
