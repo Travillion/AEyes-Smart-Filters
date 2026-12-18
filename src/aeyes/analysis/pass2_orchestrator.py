@@ -675,7 +675,9 @@ def run_pass2(
     # Existing unrelated EDL files are never overwritten automatically.
     try:
         if failed:
-            raise Pass2Error("Kodi EDL export requires every CUT block to have finalized boundaries.")
+            raise Pass2Error(
+                "Kodi EDL export requires every CUT block to have finalized boundaries."
+            )
         edl_intervals = []
         for block in plan.blocks:
             record = block_records[block.block_id]
