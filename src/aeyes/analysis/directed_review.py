@@ -58,6 +58,7 @@ class DirectedReviewSession:
     batch_size: int
     frames: tuple[DirectedFrame, ...]
     archive_directory: Path | None = None
+    manifest_path: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -262,6 +263,7 @@ def load_directed_review_session(run_directory: str | Path) -> DirectedReviewSes
         batch_size=batch_size,
         frames=tuple(frames),
         archive_directory=experiment_root.resolve(),
+        manifest_path=manifest_path.resolve(),
     )
 
 
@@ -550,11 +552,21 @@ def _migrate_legacy_run_decisions(session: DirectedReviewSession) -> dict[str, H
             "archive_id": session.archive_id,
             "movie_fingerprint": session.movie_fingerprint,
             "scene_id": session.scene_id,
-            "scene_start_seconds": str(session.scene_start),
-            "scene_end_seconds": str(session.scene_end),
             "sampling_rate": session.sampling_rate,
         }
         if any(payload.get(key) != value for key, value in expected.items()):
+            continue
+        # Older per-run review files stored the preview crop start rather than
+        # the canonical scene start. That value is run-specific and must not be
+        # used to reject decisions belonging to the same archived scene.
+        optional_scene_identity = {
+            "scene_start_seconds": str(session.scene_start),
+            "scene_end_seconds": str(session.scene_end),
+        }
+        if any(
+            key in payload and payload[key] != value
+            for key, value in optional_scene_identity.items()
+        ):
             continue
         raw = payload.get("decisions")
         if not isinstance(raw, Mapping):

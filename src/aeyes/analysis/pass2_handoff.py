@@ -158,7 +158,12 @@ def _validate_revision_payload(
     return draft
 
 
-def load_pass2_input(archive_directory: str | Path, revision: int) -> Pass2Input:
+def load_pass2_input(
+    archive_directory: str | Path,
+    revision: int,
+    *,
+    manifest_path: str | Path | None = None,
+) -> Pass2Input:
     """Load and validate one exact immutable Block Builder revision."""
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
         raise Pass2Error("A positive Block Builder revision number is required.")
@@ -171,8 +176,18 @@ def load_pass2_input(archive_directory: str | Path, revision: int) -> Pass2Input
     source_run_id = payload.get("source_run_id")
     if not isinstance(source_run_id, str) or not source_run_id.strip():
         raise Pass2Error("Saved Block Builder revision is missing source_run_id.")
-    run_manifest = root / "runs" / source_run_id / "run-manifest.json"
+    run_manifest = (
+        Path(manifest_path).expanduser().resolve()
+        if manifest_path is not None
+        else root / "runs" / source_run_id / "run-manifest.json"
+    )
+    try:
+        run_manifest.relative_to(root)
+    except ValueError:
+        raise Pass2Error("Selected model run manifest is outside the archive.") from None
     session = load_directed_review_session_from_archive(root, run_manifest)
+    if session.run_id != source_run_id:
+        raise Pass2Error("Selected model manifest does not match the saved Block Builder revision.")
     movie = _validate_movie_identity(archive)
     if Path(session.movie_path).expanduser().resolve() != Path(movie.source_path):
         raise Pass2Error("Selected model run references a different source movie.")

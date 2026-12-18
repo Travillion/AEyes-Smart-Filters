@@ -1,9 +1,12 @@
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
 from decimal import Decimal
+from types import SimpleNamespace
 
+import aeyes.analysis.directed_review_server as review_server
 from aeyes.analysis.directed_review import (
     apply_human_reference,
     export_human_reference,
@@ -102,9 +105,9 @@ def _write_run(tmp_path, name, classifications):
     return run, frames
 
 
-def _request(server, path, *, token, method="GET", body=None):
+def _request(server, path, *, token, method="GET", body=None, extra_headers=None):
     data = json.dumps(body).encode() if body is not None else None
-    headers = {"X-AEyes-Token": token}
+    headers = {"X-AEyes-Token": token, **(extra_headers or {})}
     if data is not None:
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(
@@ -461,7 +464,7 @@ def test_legacy_run_decisions_migrate_to_archive_store(tmp_path):
                 "archive_id": "canonical-archive-001",
                 "movie_fingerprint": "movie-fingerprint",
                 "scene_id": "alien-wall-pictures",
-                "scene_start_seconds": "0",
+                "preview_start_seconds": "7.5",
                 "scene_end_seconds": "10",
                 "sampling_rate": "4fps",
                 "decisions": {
@@ -501,7 +504,7 @@ def test_legacy_run_decision_migration_rejects_conflicting_labels(tmp_path):
                     "archive_id": "canonical-archive-001",
                     "movie_fingerprint": "movie-fingerprint",
                     "scene_id": "alien-wall-pictures",
-                    "scene_start_seconds": "0",
+                    "preview_start_seconds": "7.5",
                     "scene_end_seconds": "10",
                     "sampling_rate": "4fps",
                     "decisions": {
@@ -528,7 +531,9 @@ def test_browser_can_load_a_matching_run_manifest_into_archive_session(tmp_path)
     run, _ = _write_run(tmp_path, "manifest-upload", ["flagged", "cleared"])
     experiment = run.parent.parent
     archive_session = load_directed_review_session_from_archive(experiment)
-    manifest = json.loads((run / "run-manifest.json").read_text(encoding="utf-8"))
+    manifest_path = run / "run-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    # The physical directory name intentionally differs from the manifest run_id.
     server = create_directed_review_server(archive_session, token="test-secret")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -542,6 +547,8 @@ def test_browser_can_load_a_matching_run_manifest_into_archive_session(tmp_path)
         )
         assert status == 200
         assert json.loads(body)["run_id"] == "run-manifest-upload"
+        assert json.loads(manifest_path.read_text(encoding="utf-8")) == manifest
+        assert not (experiment / "runs" / "run-manifest-upload" / "run-manifest.json").exists()
         status, body = _request(server, "/api/session", token="test-secret")
         assert status == 200
         assert json.loads(body)["model_id"] == "test-model"
@@ -827,6 +834,200 @@ def test_block_builder_api_rejects_unassessed_frames_until_directed_review_is_co
         )
         assert status == 400
         assert "remain unassessed" in json.loads(body)["error"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revision(
+    tmp_path, monkeypatch
+):
+    run, _ = _write_run(
+        tmp_path, "pass2-scene-launch", ["flagged", "cleared", "flagged", "cleared"]
+    )
+    session = load_directed_review_session(run)
+    server = create_directed_review_server(session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    finished = threading.Event()
+    calls = []
+
+    def fake_run_pass2(
+        archive_directory, revision, config, *, progress_callback, source_manifest_path=None
+    ):
+        calls.append(
+            (
+                archive_directory,
+                revision,
+                config.run_id,
+                config.decoder,
+                config.cut_preview_padding_seconds,
+                source_manifest_path,
+            )
+        )
+        progress_callback(1, 2, "block-0001", "completed")
+        progress_callback(2, 2, "block-0002", "completed")
+        output_directory = tmp_path / "pass2-output"
+        output_directory.mkdir(exist_ok=True)
+        (output_directory / "cut-preview.mp4").write_bytes(b"browser preview")
+        artifact_dir = output_directory / "blocks"
+        artifact_dir.mkdir(exist_ok=True)
+        artifact = {
+            "block_id": "block-0001",
+            "final_cut_interval": {"start_seconds": "12.5", "end_seconds_exclusive": "18.0"},
+            "boundaries": {
+                "start": {
+                    "method": "shot_aligned",
+                    "boundary_timestamp": "12.5",
+                    "status": "shot_aligned",
+                    "scdet_evidence": {
+                        "threshold": "2",
+                        "max_frame_gap": 2,
+                        "raw_detections": [
+                            {"timestamp": "12.5", "pts": 375, "score": 18.0, "scdet_time": "12.5"}
+                        ],
+                        "clusters": [],
+                        "selected_cluster_index": 0,
+                    },
+                    "vision": {"candidate_evaluations": [], "model_requests_attempted": 0},
+                },
+                "end": {
+                    "method": "content_refined",
+                    "boundary_timestamp": "18.0",
+                    "status": "content_refined",
+                    "scdet_evidence": None,
+                    "vision": {
+                        "model": "test-model",
+                        "model_requests_attempted": 2,
+                        "termination_reason": "adjacent_source_frames",
+                        "candidate_evaluations": [
+                            {
+                                "requested_timestamp": "17.9",
+                                "timestamp": "17.9",
+                                "pts": 537,
+                                "classification": "clear",
+                            }
+                        ],
+                        "resolved_bracket": None,
+                    },
+                },
+            },
+        }
+        (artifact_dir / "block-0001.json").write_text(json.dumps(artifact), encoding="utf-8")
+        (output_directory / "pass2-manifest.json").write_text(
+            json.dumps(
+                {
+                    "run_id": config.run_id,
+                    "blocks": {
+                        "block-0001": {"status": "completed", "artifact": "blocks/block-0001.json"}
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        (output_directory / "run-summary.json").write_text(
+            json.dumps(
+                {
+                    "run_id": config.run_id,
+                    "status": "completed",
+                    "completed_blocks": 2,
+                    "failed_blocks": 0,
+                    "total_blocks": 2,
+                    "cut_preview": {
+                        "status": "completed",
+                        "scope": "first_cut_start_to_last_cut_end_with_padding",
+                        "preview_start_seconds": "7.5",
+                        "preview_end_seconds": "22.5",
+                        "path": "cut-preview.mp4",
+                        "container": "mp4",
+                        "video_mode": "edited_keep_segments_h264_aac_stereo",
+                        "padding_seconds": "5",
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        result = SimpleNamespace(
+            run_id=config.run_id,
+            output_directory=output_directory,
+            status="completed",
+            completed_blocks=2,
+            failed_blocks=0,
+            total_blocks=2,
+        )
+        finished.set()
+        return result
+
+    monkeypatch.setattr(review_server, "run_pass2", fake_run_pass2)
+    try:
+        status, body = _request(
+            server,
+            "/api/blocks",
+            token="test-secret",
+            method="POST",
+            body={"editorial_overrides": {}, "save": True},
+        )
+        assert status == 200
+        status, body = _request(
+            server,
+            "/api/pass2/run",
+            token="test-secret",
+            method="POST",
+            body={
+                "revision": 1,
+                "decoder": "software",
+                "model": "test-model",
+                "cut_preview_padding_seconds": "12.5",
+            },
+        )
+        assert status == 202
+        started = json.loads(body)["job"]
+        assert started["total_blocks"] == 2
+        assert finished.wait(timeout=2)
+        for _ in range(100):
+            status, body = _request(server, "/api/pass2/status", token="test-secret")
+            if json.loads(body)["job"]["status"] != "running":
+                break
+            time.sleep(0.01)
+        assert status == 200
+        job = json.loads(body)["job"]
+        assert job["status"] == "completed"
+        assert job["completed_blocks"] == 2
+        assert calls[0][1] == 1
+        assert calls[0][3] == "software"
+        assert calls[0][4] == 12.5
+        assert calls[0][5] == (run / "run-manifest.json").resolve()
+        status, preview = _request(
+            server,
+            "/api/pass2/cut-preview/preview",
+            token="test-secret",
+            extra_headers={"Range": "bytes=0-6"},
+        )
+        assert status == 206
+        assert preview == b"browser"
+        status, body = _request(server, "/api/pass2/results", token="test-secret")
+        assert status == 200
+        results = json.loads(body)
+        assert results["run_id"] == calls[0][2]
+        assert results["cut_preview"]["scope"] == "first_cut_start_to_last_cut_end_with_padding"
+        assert len(results["blocks"]) == 1
+        assert results["blocks"][0]["payload"]["final_cut_interval"] == {
+            "start_seconds": "12.5",
+            "end_seconds_exclusive": "18.0",
+        }
+        assert (
+            results["blocks"][0]["payload"]["boundaries"]["start"]["scdet_evidence"][
+                "raw_detections"
+            ][0]["score"]
+            == 18.0
+        )
+        assert (
+            results["blocks"][0]["payload"]["boundaries"]["end"]["vision"]["candidate_evaluations"][
+                0
+            ]["classification"]
+            == "clear"
+        )
     finally:
         server.shutdown()
         server.server_close()

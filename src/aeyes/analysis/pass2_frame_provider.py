@@ -130,6 +130,25 @@ class BoundaryFrameProvider:
         while len(self._target_cache) > 4096:
             self._target_cache.popitem(last=False)
 
+    def _timestamp_allowed(self, task: BoundaryTask, timestamp: Decimal) -> bool:
+        if task.envelope.contains(timestamp):
+            return True
+        if (
+            task.side.value == "end"
+            and task.envelope.upper_keep_frame_key is not None
+            and timestamp == task.envelope.end
+        ):
+            return True
+
+        return timestamp in {
+            value
+            for value in (
+                task.keep_reference_timestamp,
+                task.cut_reference_timestamp,
+            )
+            if value is not None
+        }
+
     def extract(
         self,
         task: BoundaryTask,
@@ -147,7 +166,7 @@ class BoundaryFrameProvider:
             not isinstance(timestamp, Decimal)
             or not timestamp.is_finite()
             or timestamp < 0
-            or not task.envelope.contains(timestamp)
+            or not self._timestamp_allowed(task, timestamp)
             for timestamp in requested
         ):
             raise BoundaryFrameError(
@@ -170,7 +189,7 @@ class BoundaryFrameProvider:
                 continue
             self._cache.move_to_end(cache_key)
             self._target_cache.move_to_end(target)
-            if not task.envelope.contains(cached.timestamp):
+            if not self._timestamp_allowed(task, cached.timestamp):
                 raise BoundaryFrameError(
                     f"Cached frame at {cached.timestamp} crosses the permitted boundary."
                 )
@@ -197,7 +216,7 @@ class BoundaryFrameProvider:
                     raise BoundaryFrameError(
                         f"Sampler returned frame at {frame.timestamp} before target {target}."
                     )
-                if not task.envelope.contains(frame.timestamp):
+                if not self._timestamp_allowed(task, frame.timestamp):
                     raise BoundaryFrameError(
                         f"Target {target} resolves to frame at {frame.timestamp}, "
                         "outside the permitted boundary envelope."
@@ -223,7 +242,7 @@ class BoundaryFrameProvider:
             for index, target in enumerate(requested)
         )
         for frame in output:
-            if not task.envelope.contains(frame.timestamp):
+            if not self._timestamp_allowed(task, frame.timestamp):
                 raise BoundaryFrameError(
                     f"Decoded frame at {frame.timestamp} crosses the permitted boundary."
                 )

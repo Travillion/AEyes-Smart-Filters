@@ -9,6 +9,8 @@ import shutil
 import tempfile
 import threading
 import webbrowser
+from dataclasses import replace
+from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
@@ -31,6 +33,9 @@ from aeyes.analysis.directed_review import (
     save_human_classifications,
     write_human_reference,
 )
+from aeyes.analysis.pass2_models import Pass2Error
+from aeyes.analysis.pass2_orchestrator import Pass2RunConfig, run_pass2
+from aeyes.analysis.pass2_vision import BoundaryVisionConfig
 
 LOGGER = logging.getLogger(__name__)
 MAX_BODY = 20 * 1024 * 1024
@@ -67,7 +72,7 @@ button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:
 .pill.flagged{background:#563235}.pill.cleared{background:#284638}.pill.human{background:#344d6b}.pill.window{background:#594727}
 .actions{display:flex;gap:6px}.actions button{flex:1;padding:6px 5px;font-size:12px}
 .reason{color:var(--muted);font-size:12px;margin:7px 0 0;max-height:3.6em;overflow:auto}
-.block-timeline{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0}.timeline-track{height:34px;position:relative;background:#303844;border-radius:6px;margin:14px 0}.timeline-segment{position:absolute;top:0;height:100%;min-width:4px;cursor:pointer;border:1px solid rgba(255,255,255,.22);border-radius:4px}.timeline-segment.sequence{background:#286d49}.timeline-segment.gap{background:#657080}.timeline-segment.unresolved{background:#9a6331}.timeline-segment.excluded{background:#9b5558}.block-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}.block-card{background:#11161d;border:1px solid var(--line);border-radius:9px;padding:10px;scroll-margin-top:90px}.block-cardhead{display:flex;justify-content:space-between;gap:8px}.thumbstrip{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px}.thumb{flex:0 0 112px;width:112px;cursor:zoom-in;background:#080a0d;border:1px solid var(--line);border-radius:5px;padding:3px;color:var(--muted);text-align:left}.thumb img{display:block;width:100%;height:62px;object-fit:contain}.thumb span,.block-meta{display:block;color:var(--muted);font-size:11px;margin-top:4px}.block-gap{display:block;background:#11161d;border:1px solid var(--line);border-radius:8px;padding:10px;margin:10px 0}.block-section-title{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.block-unresolved{border-left:4px solid #b8793c}.block-excluded{border-left:4px solid #b85c61}.sequence-frames{display:flex;gap:8px;overflow-x:auto;padding:4px 0 8px}.sequence-frame{flex:0 0 124px;min-width:124px}.sequence-frame .thumb{width:100%}.sequence-frame label{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);padding:4px 2px}.sequence-frame input{accent-color:#b85c61}@media(max-width:700px){.block-grid{grid-template-columns:1fr}}
+.block-timeline{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0}.timeline-track{height:34px;position:relative;background:#303844;border-radius:6px;margin:14px 0}.timeline-segment{position:absolute;top:0;height:100%;min-width:4px;cursor:pointer;border:1px solid rgba(255,255,255,.22);border-radius:4px}.timeline-segment.sequence{background:#286d49}.timeline-segment.gap{background:#657080}.timeline-segment.unresolved{background:#9a6331}.timeline-segment.excluded{background:#9b5558}.block-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}.block-card{background:#11161d;border:1px solid var(--line);border-radius:9px;padding:10px;scroll-margin-top:90px}.block-cardhead{display:flex;justify-content:space-between;gap:8px}.thumbstrip{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px}.thumb{flex:0 0 112px;width:112px;cursor:zoom-in;background:#080a0d;border:1px solid var(--line);border-radius:5px;padding:3px;color:var(--muted);text-align:left}.thumb img{display:block;width:100%;height:62px;object-fit:contain}.thumb span,.block-meta{display:block;color:var(--muted);font-size:11px;margin-top:4px}.block-gap{display:block;background:#11161d;border:1px solid var(--line);border-radius:8px;padding:10px;margin:10px 0}.block-section-title{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.block-unresolved{border-left:4px solid #b8793c}.block-excluded{border-left:4px solid #b85c61}.scene-player{margin-top:12px;padding:12px;background:#11161d;border:1px solid var(--line);border-radius:8px}.scene-player video{display:block;width:100%;max-height:70vh;background:#000;border-radius:6px;margin-top:8px}.scene-player a{color:#a9c8f0;font-size:12px}.evidence-table{width:100%;border-collapse:collapse;margin:8px 0;font-size:12px}.evidence-table th,.evidence-table td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.evidence-table th{color:var(--muted)}details{margin:8px 0;padding:7px;background:#151a21;border:1px solid var(--line);border-radius:6px}summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;color:var(--muted);font-size:11px}.sequence-frames{display:flex;gap:8px;overflow-x:auto;padding:4px 0 8px}.sequence-frame{flex:0 0 124px;min-width:124px}.sequence-frame .thumb{width:100%}.sequence-frame label{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);padding:4px 2px}.sequence-frame input{accent-color:#b85c61}@media(max-width:700px){.block-grid{grid-template-columns:1fr}}
 .editorial-frame-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:9px}
 .editorial-frame{min-width:0;background:#11161d;border:1px solid var(--line);border-radius:8px;padding:7px}
 .editorial-frame.cut{opacity:.7;border-color:#8b5559}.editorial-frame.keep{opacity:1;border-color:#397b5b}
@@ -225,7 +230,8 @@ async function loadBlockBuilder(){
    '<div class="metric-sub">Starting point: flagged content is cut; cleared content is kept. Click a frame’s CUT/KEEP control to make an editorial decision. These choices never change model or human content decisions. Cut frames are dimmed to 70%; kept frames remain at full opacity.</div></section>'+
    blockTimeline(d)+
    '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">Showing '+visibleFrameCount+' assessed frames · '+concealedImageCount+' images concealed · click a visible image to inspect</span></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
-   '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><div class="visibility-controls"><select id="savedBlockRevision"><option value="">Choose saved revision…</option></select><button id="loadBlockRevision">Load saved build</button><button id="saveBlockDraft" class="confirm">Save block revision</button></div></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>';
+   '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><div class="visibility-controls"><select id="savedBlockRevision"><option value="">Choose saved revision…</option></select><button id="loadBlockRevision">Load saved build</button><button id="saveBlockDraft" class="confirm">Save block revision</button></div></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>'+
+  '<section class="group" id="pass2Launch"><div class="block-section-title"><h2>Pass 2 · Directed Scene boundary resolution</h2><span class="groupmeta">One run processes every CUT block in the selected revision.</span></div><div class="visibility-controls"><select id="pass2Decoder"><option value="d3d11va">Hardware decoder · D3D11VA</option><option value="software">Software decoder</option></select><input id="pass2Model" value="'+esc(data.pass2_default_model||'qwen3-vl:8b-instruct')+'" aria-label="Ollama model" placeholder="Ollama vision model"><input id="pass2RunId" aria-label="Optional Pass 2 run ID" placeholder="Optional run ID"><label>Cut preview padding (seconds) <input id="pass2Padding" type="number" min="0" step="1" value="5" aria-label="Cut preview lead-in and lead-out padding in seconds" style="width:90px"></label><label><input id="pass2Resume" type="checkbox"> Resume existing run</label><button id="runPass2" class="confirm" disabled>Run Pass 2 for this Directed Scene</button></div><div class="metric-sub">To resume after restarting the review server, enter the existing Pass 2 run ID and select Resume.</div><div id="pass2Status" class="metric-sub">Save or select a Block Builder revision to enable Pass 2.</div><div id="pass2Results"></div></section>';
   host.querySelectorAll('[data-open-frame]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.openFrame));
   host.querySelectorAll('[data-toggle-frame]').forEach(button=>button.onclick=()=>{
    const item=d.frames.find(frame=>frame.frame_key===button.dataset.toggleFrame);
@@ -236,6 +242,15 @@ async function loadBlockBuilder(){
    loadBlockBuilder();
   });
   await refreshSavedBlockRevisions();const load=$('loadBlockRevision');if(load)load.onclick=async()=>{const revision=$('savedBlockRevision').value;if(!revision){alert('Choose a saved revision first.');return}try{const loaded=await api('/api/blocks/load',{method:'POST',body:JSON.stringify({revision:Number(revision)})});editorialOverrides=loaded.draft.editorial_overrides||{};await loadBlockBuilder()}catch(error){alert('Could not load saved block: '+error.message)}};const save=$('saveBlockDraft');
+  const pass2Button=$('runPass2'),revisionSelect=$('savedBlockRevision');
+  if(pass2Button&&revisionSelect){pass2Button.disabled=!revisionSelect.value;revisionSelect.onchange=()=>{pass2Button.disabled=!revisionSelect.value}}
+  if(pass2Button)pass2Button.onclick=async()=>{
+   const revision=Number(revisionSelect.value);if(!revision)return;
+   pass2Button.disabled=true;pass2Button.textContent='Starting Pass 2…';
+   try{await api('/api/pass2/run',{method:'POST',body:JSON.stringify({revision,decoder:$('pass2Decoder').value,model:$('pass2Model').value.trim(),run_id:$('pass2RunId').value.trim()||null,resume:$('pass2Resume').checked,cut_preview_padding_seconds:$('pass2Padding').value})});await refreshPass2Status(true)}
+   catch(error){alert('Could not start Pass 2: '+error.message);pass2Button.disabled=false;pass2Button.textContent='Run Pass 2 for this Directed Scene'}
+  };
+  await refreshPass2Status(true);
   if(save)save.onclick=async()=>{
    try{
     const saved=await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:true})});
@@ -249,6 +264,54 @@ async function loadBlockBuilder(){
   $('groups').innerHTML='<div class="empty">'+esc(message)+'</div>';
  }
 }
+function renderPass2Results(result){
+ const host=$('pass2Results');if(!host)return;
+ const blocks=result.blocks||[];
+ let html='<section class="metrics"><h3>Pass 2 boundary evidence · '+esc(result.run_id)+'</h3><div class="metric-sub">'+esc(result.status)+' · '+(result.completed_blocks||0)+' completed · '+(result.failed_blocks||0)+' failed · '+(result.total_blocks||blocks.length)+' total CUT blocks</div>';
+ const video=result.cut_preview||{};
+ if(video.status==='completed'){
+  html+='<div class="scene-player"><strong>Edited scene preview · CUT intervals removed</strong><div class="block-meta">'+esc(video.preview_start_seconds||'')+'–'+esc(video.preview_end_seconds||'')+' sec · MP4 · lead-in/out padding '+esc(video.padding_seconds||'0')+' sec</div><video controls preload="metadata" playsinline src="/api/pass2/cut-preview/preview?token='+encodeURIComponent(TOKEN)+'"></video></div>';
+ }
+ else if(video.status==='failed')html+='<div class="metric-sub">Cut preview failed: '+esc(video.error||'See run summary.')+'</div>';
+ html+='</section>';
+ for(const item of blocks){
+  html+='<article class="group"><div class="block-section-title"><h3>'+esc(item.block_id)+'</h3><span class="pill '+(item.status==='completed'?'cleared':'flagged')+'">'+esc(item.status)+'</span></div>';
+  if(item.error)html+='<p class="reason">'+esc(item.error)+'</p>';
+  const p=item.payload;if(!p){html+='</article>';continue}
+  const interval=p.final_cut_interval||{};
+  html+='<div class="metric-sub"><strong>Final half-open CUT interval:</strong> '+esc(interval.start_seconds||'—')+' – '+esc(interval.end_seconds_exclusive||'—')+' sec · source frames '+esc((p.source_cut?.frame_keys||[]).join(', '))+'</div>';
+  for(const side of ['start','end']){
+   const b=p.boundaries?.[side]||{},v=b.vision||{},sc=b.scdet_evidence||{};
+   html+='<section class="block-card"><h4>'+side.toUpperCase()+' boundary · '+esc(b.method||'unknown')+'</h4><div class="block-meta">Resolved timestamp: '+esc(b.boundary_timestamp||'—')+' sec · Status: '+esc(b.status||'—')+'</div>';
+   html+='<div class="block-meta">Search envelope: '+esc(b.search_envelope?.start||'—')+' – '+esc(b.search_envelope?.end||'—')+' sec · KEEP reference '+esc(b.keep_reference?.timestamp||'—')+' · CUT reference '+esc(b.cut_reference?.timestamp||'—')+'</div>';
+   if(b.scdet_error)html+='<p class="reason">scdet error: '+esc(b.scdet_error)+'</p>';
+   if(sc){
+    const detections=sc.raw_detections||[];
+    html+='<details><summary>FFmpeg scdet evidence · '+detections.length+' raw detections · '+((sc.clusters||[]).length)+' clusters</summary><div class="block-meta">Threshold '+esc(sc.threshold)+' · duplicate gap '+esc(sc.max_frame_gap)+' frames · selected cluster '+esc(sc.selected_cluster_index??'none')+'</div>';
+    if(detections.length)html+='<table class="evidence-table"><thead><tr><th>Timestamp</th><th>PTS</th><th>Score</th><th>scdet time</th></tr></thead><tbody>'+detections.map(d=>'<tr><td>'+esc(d.timestamp)+'</td><td>'+esc(d.pts)+'</td><td>'+esc(d.score)+'</td><td>'+esc(d.scdet_time)+'</td></tr>').join('')+'</tbody></table>';
+    if(sc.ffmpeg_stderr_tail)html+='<details><summary>FFmpeg diagnostic tail</summary><pre>'+esc(sc.ffmpeg_stderr_tail)+'</pre></details>';
+    html+='</details>';
+   }else html+='<div class="block-meta">No scdet evidence payload was recorded.</div>';
+   if(b.vision_error)html+='<p class="reason">Vision error: '+esc(b.vision_error)+'</p>';
+   const evaluations=v.candidate_evaluations||[];
+   html+='<details><summary>Vision refinement · '+esc(v.model||'not invoked')+' · '+esc(v.model_requests_attempted||0)+' requests · '+evaluations.length+' candidate evaluations</summary>';
+   if(v.termination_reason)html+='<div class="block-meta">Termination: '+esc(v.termination_reason)+'</div>';
+   if(evaluations.length)html+='<table class="evidence-table"><thead><tr><th>Requested</th><th>Decoded</th><th>PTS</th><th>Classification</th></tr></thead><tbody>'+evaluations.map(e=>'<tr><td>'+esc(e.requested_timestamp)+'</td><td>'+esc(e.timestamp)+'</td><td>'+esc(e.pts)+'</td><td>'+esc(e.classification)+'</td></tr>').join('')+'</tbody></table>';
+   const bracket=v.resolved_bracket;
+   if(bracket)html+='<div class="block-meta">Resolved adjacent bracket · '+esc(bracket.side)+' · KEEP '+esc(bracket.keep.timestamp)+' (PTS '+esc(bracket.keep.pts)+') · CUT '+esc(bracket.cut.timestamp)+' (PTS '+esc(bracket.cut.pts)+')</div>';
+   else html+='<div class="block-meta">No vision bracket recorded.</div>';
+   html+='</details></section>';
+  }
+  html+='</article>';
+ }
+ host.innerHTML=html;
+}
+async function loadPass2Results(){
+ const host=$('pass2Results');if(!host)return;
+ try{const result=await api('/api/pass2/results');renderPass2Results(result)}
+ catch(error){host.innerHTML='<div class="metric-sub">Pass 2 evidence is not available yet: '+esc(error.message)+'</div>'}
+}
+async function refreshPass2Status(poll=true){const host=$('pass2Status');if(!host)return;try{const result=await api('/api/pass2/status'),job=result.job;if(!job){host.textContent='Save or select a Block Builder revision to enable Pass 2.';return}host.innerHTML='Run '+esc(job.run_id)+' · '+esc(job.status)+' · '+job.completed_blocks+'/'+job.total_blocks+' blocks completed'+(job.failed_blocks?' · '+job.failed_blocks+' failed':'')+(job.current_block_id?' · '+esc(job.current_block_id)+' ('+esc(job.phase)+')':'')+(job.error?' · '+esc(job.error):'')+(job.output_directory?' · Output: '+esc(job.output_directory):'')+(job.cut_preview_status==='failed'?' · Cut preview generation failed; see run-summary.json.':'');const button=$('runPass2');if(button){const active=job.status==='running';button.disabled=active||!$('savedBlockRevision')?.value;button.textContent=active?'Pass 2 running…':job.status==='completed'?'Run Pass 2 again':'Run Pass 2 for this Directed Scene'}if(job.status==='completed'||job.status==='completed_with_failures')await loadPass2Results();if(poll&&job.status==='running')setTimeout(()=>refreshPass2Status(true),1500)}catch(error){host.textContent='Unable to read Pass 2 status: '+error.message}}
 async function refreshSavedBlockRevisions(){const select=$('savedBlockRevision');if(!select)return;try{const result=await api('/api/blocks/revisions');select.innerHTML='<option value="">Choose saved revision…</option>'+result.revisions.map(item=>'<option value="'+item.revision+'">Revision '+String(item.revision).padStart(3,'0')+' · '+esc(item.created_at)+' · '+item.cut_count+' cut</option>').join('')}catch(error){select.innerHTML='<option value="">Could not load saved revisions</option>'}}
 async function frameDecision(key,action){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});editorialOverrides={};await refresh()}catch(e){alert('Could not save human decision: '+e.message)}}
 async function clearDecision(key){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'DELETE'});editorialOverrides={};await refresh()}catch(e){alert('Could not clear human decision: '+e.message)}}
@@ -403,7 +466,144 @@ def _performance(session, decisions):
 def create_directed_review_server(session, *, token=None):
     access_token = token or secrets.token_urlsafe(32)
     lock = threading.RLock()
-    state = {"session": session}
+    state = {"session": session, "pass2_job": None}
+    pass2_job_lock = threading.RLock()
+
+    def start_pass2_job(
+        revision: int,
+        decoder: str,
+        model: str,
+        requested_run_id: str | None,
+        resume: bool,
+        cut_preview_padding_seconds: Decimal,
+    ) -> dict:
+        with lock:
+            active = state["session"]
+            archive_root = (active.archive_directory or active.run_directory).resolve()
+            source_manifest_path = active.manifest_path
+            revision_path = (
+                archive_root / "review" / "block-configurations" / f"revision-{revision:03d}.json"
+            )
+            if not revision_path.is_file():
+                raise DirectedReviewError(
+                    f"Saved Block Builder revision {revision:03d} was not found."
+                )
+            revision_payload = json.loads(revision_path.read_text(encoding="utf-8"))
+            if not isinstance(revision_payload, dict):
+                raise DirectedReviewError("Saved Block Builder revision is not a JSON object.")
+            if (
+                revision_payload.get("archive_id") != active.archive_id
+                or revision_payload.get("source_run_id") != active.run_id
+                or revision_payload.get("scene_id") != active.scene_id
+            ):
+                raise DirectedReviewError(
+                    "Saved Block Builder revision belongs to a different Directed Scene."
+                )
+            blocks = revision_payload.get("blocks")
+            if not isinstance(blocks, list) or not blocks:
+                raise DirectedReviewError(
+                    "The selected Block Builder revision contains no CUT blocks."
+                )
+
+        with pass2_job_lock:
+            current = state["pass2_job"]
+            if current and current.get("status") == "running":
+                raise DirectedReviewError("Pass 2 is already running for this review server.")
+            run_id = requested_run_id or f"pass2-ui-{secrets.token_hex(6)}"
+            run_config = Pass2RunConfig(
+                run_id=run_id,
+                decoder=decoder,
+                vision=BoundaryVisionConfig(model=model),
+                resume=resume,
+                cut_preview_padding_seconds=cut_preview_padding_seconds,
+            )
+            job = {
+                "run_id": run_id,
+                "revision": revision,
+                "resume": resume,
+                "status": "running",
+                "completed_blocks": 0,
+                "failed_blocks": 0,
+                "total_blocks": len(blocks),
+                "current_block_id": None,
+                "phase": "starting",
+                "error": None,
+                "output_directory": None,
+            }
+            state["pass2_job"] = job
+
+        def progress(completed, total, block_id, phase):
+            with pass2_job_lock:
+                job.update(
+                    {
+                        "completed_blocks": (
+                            completed if phase != "failed" else job["completed_blocks"]
+                        ),
+                        "total_blocks": total,
+                        "current_block_id": block_id,
+                        "phase": phase,
+                    }
+                )
+                if phase == "failed":
+                    job["failed_blocks"] += 1
+
+        def worker():
+            try:
+                result = run_pass2(
+                    archive_root,
+                    revision,
+                    run_config,
+                    progress_callback=progress,
+                    source_manifest_path=source_manifest_path,
+                )
+                summary_path = result.output_directory / "run-summary.json"
+                summary = json.loads(summary_path.read_text(encoding="utf-8"))
+                cut_preview = summary.get("cut_preview", {})
+                with pass2_job_lock:
+                    job.update(
+                        {
+                            "status": result.status,
+                            "completed_blocks": result.completed_blocks,
+                            "failed_blocks": result.failed_blocks,
+                            "total_blocks": result.total_blocks,
+                            "output_directory": str(result.output_directory),
+                            "cut_preview_status": cut_preview.get("status"),
+                            "phase": "finished",
+                        }
+                    )
+            except (
+                Pass2Error,
+                DirectedReviewError,
+                OSError,
+                ValueError,
+                RuntimeError,
+            ) as exc:
+                LOGGER.exception("Pass 2 background run %s failed", run_id)
+                with pass2_job_lock:
+                    job.update(
+                        {
+                            "status": "failed",
+                            "error": f"{type(exc).__name__}: {exc}",
+                            "phase": "failed",
+                        }
+                    )
+            except Exception as exc:
+                LOGGER.exception("Unexpected Pass 2 background run failure: %s", run_id)
+                with pass2_job_lock:
+                    job.update(
+                        {
+                            "status": "failed",
+                            "error": f"{type(exc).__name__}: {exc}",
+                            "phase": "failed",
+                        }
+                    )
+
+        threading.Thread(
+            target=worker,
+            name=f"aeyes-pass2-{run_id}",
+            daemon=True,
+        ).start()
+        return dict(job)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "AEyesDirectedReview/2.0"
@@ -507,6 +707,7 @@ def create_directed_review_server(session, *, token=None):
                                 "scene_title": active.scene_title,
                                 "scene_start": str(active.scene_start),
                                 "scene_end": str(active.scene_end),
+                                "pass2_default_model": BoundaryVisionConfig().model,
                                 "model_id": active.model_id,
                                 "sampling_rate": active.sampling_rate,
                                 "batch_size": active.batch_size,
@@ -531,6 +732,76 @@ def create_directed_review_server(session, *, token=None):
                         )
                 except DirectedReviewError as exc:
                     self.send_json(409, {"error": str(exc)})
+                return
+            if parsed.path == "/api/pass2/status":
+                with pass2_job_lock:
+                    self.send_json(
+                        200,
+                        {"job": dict(state["pass2_job"]) if state["pass2_job"] else None},
+                    )
+                return
+            if parsed.path == "/api/pass2/results":
+                with pass2_job_lock:
+                    job = dict(state["pass2_job"]) if state["pass2_job"] else None
+                if not job or job.get("status") not in {"completed", "completed_with_failures"}:
+                    self.send_json(409, {"error": "Pass 2 results are not complete yet."})
+                    return
+                output_value = job.get("output_directory")
+                if not isinstance(output_value, str) or not output_value:
+                    self.send_json(404, {"error": "Pass 2 output directory is unavailable."})
+                    return
+                output_directory = Path(output_value).resolve()
+                manifest_path = output_directory / "pass2-manifest.json"
+                summary_path = output_directory / "run-summary.json"
+                try:
+                    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+                    if not isinstance(manifest, dict) or not isinstance(summary, dict):
+                        raise TypeError("Pass 2 manifest and summary must be JSON objects.")
+                    if manifest.get("run_id") != job.get("run_id"):
+                        raise ValueError("Pass 2 run identity does not match the active job.")
+                    blocks = []
+                    records = manifest.get("blocks", {})
+                    if not isinstance(records, dict):
+                        raise TypeError("Pass 2 manifest block records are invalid.")
+                    for block_id, record in records.items():
+                        if not isinstance(record, dict):
+                            continue
+                        item = {
+                            "block_id": block_id,
+                            "status": record.get("status", "unknown"),
+                            "error": record.get("error"),
+                            "payload": None,
+                        }
+                        artifact = record.get("artifact")
+                        if item["status"] == "completed" and isinstance(artifact, str):
+                            artifact_path = (output_directory / artifact).resolve()
+                            try:
+                                artifact_path.relative_to(output_directory)
+                            except ValueError:
+                                raise ValueError(
+                                    "Pass 2 artifact path escapes its run directory."
+                                ) from None
+                            payload = json.loads(artifact_path.read_text(encoding="utf-8"))
+                            if not isinstance(payload, dict) or payload.get("block_id") != block_id:
+                                raise ValueError(f"Pass 2 artifact identity is invalid: {block_id}")
+                            item["payload"] = payload
+                        blocks.append(item)
+                    self.send_json(
+                        200,
+                        {
+                            "run_id": summary.get("run_id"),
+                            "status": summary.get("status"),
+                            "completed_blocks": summary.get("completed_blocks"),
+                            "failed_blocks": summary.get("failed_blocks"),
+                            "total_blocks": summary.get("total_blocks"),
+                            "cut_preview": summary.get("cut_preview", {}),
+                            "blocks": blocks,
+                        },
+                    )
+                except (OSError, ValueError, json.JSONDecodeError) as exc:
+                    LOGGER.exception("Unable to load Pass 2 evidence for run %s", job.get("run_id"))
+                    self.send_json(500, {"error": f"Unable to load Pass 2 results: {exc}"})
                 return
             if parsed.path == "/api/blocks":
                 try:
@@ -589,6 +860,85 @@ def create_directed_review_server(session, *, token=None):
                 except (DirectedReviewError, OSError) as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
+            if parsed.path == "/api/pass2/cut-preview/preview":
+                with pass2_job_lock:
+                    job = dict(state["pass2_job"]) if state["pass2_job"] else None
+                output_value = job.get("output_directory") if job else None
+                if not isinstance(output_value, str) or not output_value:
+                    self.send_json(404, {"error": "Edited cut preview is unavailable."})
+                    return
+                output_directory = Path(output_value).resolve()
+                summary_path = output_directory / "run-summary.json"
+                try:
+                    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+                    video = summary.get("cut_preview", {}) if isinstance(summary, dict) else {}
+                    relative_path = (
+                        video.get("path") if video.get("status") == "completed" else None
+                    )
+                    if not isinstance(relative_path, str) or not relative_path:
+                        self.send_json(404, {"error": "Edited cut preview is unavailable."})
+                        return
+                    video_path = (output_directory / relative_path).resolve()
+                    video_path.relative_to(output_directory)
+                    if not video_path.is_file():
+                        self.send_json(404, {"error": "Edited cut preview file is missing."})
+                        return
+                    size = video_path.stat().st_size
+                    start, end, status = 0, size - 1, 200
+                    range_header = self.headers.get("Range")
+                    if range_header:
+                        if not range_header.startswith("bytes=") or "," in range_header:
+                            self.send_response(416)
+                            self.send_header("Content-Range", f"bytes */{size}")
+                            self.end_headers()
+                            return
+                        spec = range_header[6:]
+                        first, separator, last = spec.partition("-")
+                        if not separator:
+                            first, last = spec, ""
+                        try:
+                            if first:
+                                start = int(first)
+                                end = int(last) if last else size - 1
+                            else:
+                                suffix = int(last)
+                                if suffix <= 0:
+                                    raise ValueError
+                                start = max(0, size - suffix)
+                                end = size - 1
+                        except ValueError:
+                            start, end = size, size - 1
+                        if start < 0 or start >= size or end < start:
+                            self.send_response(416)
+                            self.send_header("Content-Range", f"bytes */{size}")
+                            self.end_headers()
+                            return
+                        end = min(end, size - 1)
+                        status = 206
+                    length = end - start + 1
+                    self.send_response(status)
+                    self.send_header("Content-Type", "video/mp4")
+                    self.send_header("Content-Length", str(length))
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Cache-Control", "private, no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Content-Disposition", 'inline; filename="scene-context.mp4"')
+                    if status == 206:
+                        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                    self.end_headers()
+                    with video_path.open("rb") as stream:
+                        stream.seek(start)
+                        remaining = length
+                        while remaining:
+                            chunk = stream.read(min(1024 * 1024, remaining))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            remaining -= len(chunk)
+                except (OSError, ValueError, json.JSONDecodeError) as exc:
+                    LOGGER.exception("Unable to stream Pass 2 scene context preview.")
+                    self.send_json(500, {"error": f"Unable to stream scene context preview: {exc}"})
+                return
             if parsed.path.startswith("/api/image/"):
                 with lock:
                     active = state["session"]
@@ -639,11 +989,55 @@ def create_directed_review_server(session, *, token=None):
                         runs.mkdir(parents=True, exist_ok=True)
                         temp_dir = Path(tempfile.mkdtemp(prefix=".review-manifest-", dir=runs))
                         try:
-                            (temp_dir / "run-manifest.json").write_text(
-                                json.dumps(manifest), encoding="utf-8"
+                            temporary_manifest = temp_dir / "run-manifest.json"
+                            temporary_manifest.write_text(
+                                json.dumps(manifest, ensure_ascii=False), encoding="utf-8"
                             )
-                            state["session"] = load_directed_review_session_from_archive(
-                                archive_root, temp_dir / "run-manifest.json"
+                            validated_session = load_directed_review_session_from_archive(
+                                archive_root, temporary_manifest
+                            )
+
+                            # Reuse the archive's existing manifest whenever possible.
+                            # Browser uploads do not expose the client's local file path,
+                            # so only an upload with no archive match needs durable storage.
+                            existing_path = None
+                            for candidate in runs.glob("*/run-manifest.json"):
+                                if candidate.parent == temp_dir:
+                                    continue
+                                try:
+                                    existing = json.loads(candidate.read_text(encoding="utf-8"))
+                                except (OSError, json.JSONDecodeError):
+                                    continue
+                                if existing == manifest:
+                                    existing_path = candidate.resolve()
+                                    break
+
+                            if existing_path is None:
+                                run_id = validated_session.run_id
+                                if (
+                                    not run_id
+                                    or Path(run_id).name != run_id
+                                    or run_id in {".", ".."}
+                                ):
+                                    raise DirectedReviewError(
+                                        "Uploaded model manifest has an invalid run_id for archive storage."
+                                    )
+                                run_directory = runs / run_id
+                                run_directory.mkdir(parents=True, exist_ok=True)
+                                persisted_manifest = run_directory / "run-manifest.json"
+                                if persisted_manifest.exists():
+                                    raise DirectedReviewError(
+                                        f"A different manifest is already stored for run {run_id!r}."
+                                    )
+                                staged_manifest = run_directory / ".run-manifest.json.tmp"
+                                staged_manifest.write_text(
+                                    json.dumps(manifest, ensure_ascii=False), encoding="utf-8"
+                                )
+                                staged_manifest.replace(persisted_manifest)
+                                existing_path = persisted_manifest.resolve()
+
+                            state["session"] = replace(
+                                validated_session, manifest_path=existing_path
                             )
                         finally:
                             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -714,6 +1108,46 @@ def create_directed_review_server(session, *, token=None):
                             else None,
                         },
                     )
+                    return
+                if path == "/api/pass2/run":
+                    revision = body.get("revision")
+                    decoder = body.get("decoder", "d3d11va")
+                    model = body.get("model", BoundaryVisionConfig().model)
+                    requested_run_id = body.get("run_id")
+                    resume = body.get("resume", False)
+                    padding_value = body.get("cut_preview_padding_seconds", "5")
+                    try:
+                        cut_preview_padding_seconds = Decimal(str(padding_value))
+                    except (InvalidOperation, TypeError, ValueError):
+                        raise ValueError(
+                            "Cut preview padding must be a non-negative number."
+                        ) from None
+                    if (
+                        not cut_preview_padding_seconds.is_finite()
+                        or cut_preview_padding_seconds < 0
+                    ):
+                        raise ValueError("Cut preview padding must be a non-negative number.")
+                    if isinstance(revision, bool) or not isinstance(revision, int) or revision <= 0:
+                        raise ValueError("A positive saved Block Builder revision is required.")
+                    if decoder not in {"d3d11va", "software"}:
+                        raise ValueError("Decoder must be d3d11va or software.")
+                    if not isinstance(model, str) or not model.strip():
+                        raise ValueError("A local Ollama vision model is required.")
+                    if requested_run_id is not None and (
+                        not isinstance(requested_run_id, str) or not requested_run_id.strip()
+                    ):
+                        raise ValueError("run_id must be a non-empty string when supplied.")
+                    if not isinstance(resume, bool):
+                        raise ValueError("resume must be true or false.")
+                    job = start_pass2_job(
+                        revision,
+                        decoder,
+                        model.strip(),
+                        requested_run_id.strip() if requested_run_id else None,
+                        resume,
+                        cut_preview_padding_seconds,
+                    )
+                    self.send_json(202, {"job": job})
                     return
                 if path != "/api/group-decisions":
                     self.send_json(404, {"error": "Not found."})

@@ -1,7 +1,7 @@
 # Pass 2 architecture
 
-**Status:** Design proposal  
-**Scope:** Architecture and behavioral contract for temporal boundary refinement after Directed Scene Review and Block Builder. This document does not implement the runtime.
+**Status:** Implemented runtime and edited-preview review integration  
+**Scope:** Runtime and behavioral contract for temporal boundary refinement after Directed Scene Review and Block Builder.
 
 ## 1. Purpose
 
@@ -13,8 +13,8 @@ The final deliverables are:
 
 - A durable, resumable Pass 2 run with a refined interval for every CUT block.
 - Boundary provenance and evidence sufficient to audit every decision.
-- A contextual review clip for every finalized cut, containing approximately five seconds before and after the proposed cut.
-- A result suitable for downstream EDL generation (EDL generation itself remains a separate downstream concern).
+- One edited scene preview with all finalized CUT intervals removed, retaining KEEP footage only between the padded outermost CUT boundaries.
+- A minimal Kodi-compatible EDL written beside the source movie, with a standalone exporter for regeneration.
 
 ## 2. Invariants
 
@@ -22,7 +22,7 @@ The final deliverables are:
 2. **Content and editorial decisions remain separate.** Pass 2 does not rewrite model classifications, human review decisions, or CUT/KEEP statuses.
 3. **KEEP is an absolute barrier.** A boundary search must not cross or include an established KEEP frame. Separate CUT blocks separated by KEEP remain separate.
 4. **Refine each CUT block independently.** Start and end boundaries are separate tasks and may use different methods.
-5. **Prefer deterministic evidence.** A sufficiently reliable Python shot-boundary result is accepted without a vision-model call. Vision refinement is used only when shot analysis cannot establish the boundary.
+5. **Prefer deterministic evidence.** FFmpeg's `scdet` hard-cut detection is evaluated first. A suitable confirmed hard cut directly resolves the corresponding CUT boundary without a vision-model call. Vision refinement is used only when no suitable hard cut establishes that boundary.
 6. **Fail conservatively, not catastrophically.** If a boundary cannot be established, default that boundary to its neighboring KEEP limit (or the applicable movie/analysis-range limit when no KEEP frame exists). Record the fallback; do not fail the entire run.
 7. **Use source presentation timestamps.** Requested timestamps are seek targets only. Persist actual decoded PTS/time-base-derived timestamps for selected frames and final boundaries.
 8. **Never infer a boundary across an editorial barrier.** A shot detector or vision model may propose evidence only inside the permitted search envelope.
@@ -82,44 +82,75 @@ The current `PyAVAdditionalFrameProvider` and shared PyAV timestamp sampler are 
 
 Initial shot analysis should use CPU image analysis. Hardware decoding may still be used if it is already supported and validated for the source; CPU analysis should not compete with Ollama for GPU resources. Keep the provider and detector interfaces backend-independent so a GPU analysis backend can be benchmarked later.
 
-## 6. Shot analysis before vision inference
+## 6. Hard-cut detection with FFmpeg scdet
 
-Run shot analysis locally before calling the vision model.
+Use FFmpeg's built-in `scdet` video filter as the deterministic hard-cut detector. Do not maintain a parallel custom pixel-difference, histogram, or structural-similarity detector for production Pass 2. `scdet` identifies abrupt visual shot changes; it does not identify semantic scene changes or objectionable content.
 
-The initial implementation should use deterministic computer-vision signals (for example, frame-difference, histogram, and structural-similarity features) over a short sequence around the candidate boundary. Do not classify a shot transition from one large pairwise difference alone.
+Run FFmpeg locally against the source movie and the task's permitted search region. The `aeyes.analysis.ffmpeg_scdet_runner.run_scdet` adapter probes the selected video stream timing, then invokes FFmpeg with input-side `-ss` and `-t` plus `-copyts` so the operation fast-seeks to the bounded interval while retaining source PTS. It maps only the selected video stream and captures per-frame metadata. FFmpeg's printed frame ordinal is local to that invocation; it preserves decoded source-frame order and is used only for duplicate grouping within that run. Exact movie-relative timestamps are reconstructed from integer PTS and the probed stream time base, adjusted by the source timeline origin, never from rounded `pts_time` text. A frame is a detection only when its metadata record contains both `lavfi.scd.time` (the scdet event marker) and `lavfi.scd.score`; `lavfi.scd.score` alone is emitted for ordinary frames and must not be treated as a transition. Preserve the event-time value for diagnostics, while deriving the authoritative movie-relative timestamp from integer PTS and stream time base.
 
-A high-confidence shot transition requires temporal evidence that distinguishes a real edit from motion, flashes, explosions, or lighting changes. The detector should examine multiple frames on both sides and assess within-shot consistency. A local PySceneDetect integration may be evaluated, but the first implementation should keep the detector interface small and testable.
+### Duplicate consolidation
 
-The initial prototype lives in `aeyes.analysis.shot_detection`. It compares adjacent frames using normalized RGB pixel difference, per-channel histogram distance, and a global structural-similarity change measure. It identifies the candidate pair from the first decoded frame at or after the requested candidate timestamp, then checks median within-shot change on both sides. A transition is returned only when the cross-boundary score is strong and clearly isolated from changes within both adjacent shots. Low change is reported as no transition; unstable or insufficient context is ambiguous.
+FFmpeg can emit detections on adjacent or nearly adjacent source frames for one visual transition. Consolidate those duplicates after detection without modifying FFmpeg's raw output:
 
-The prototype's weights and thresholds are provisional engineering defaults, not calibrated production thresholds. They must be evaluated against representative directed-scene footage, including hard cuts, camera motion, flashes, explosions, and lighting changes, before the result is allowed to bypass vision refinement in production. The detector consumes actual decoded frame timestamps and returns the actual timestamp of the first frame after an accepted transition. It does not infer content, duration, or editorial intent.
+1. Sort detections in source presentation order.
+2. Group successive detections when the gap between their source-frame ordinals is no more than the configured maximum; initially use **two source frames**.
+3. Treat each group as one transition.
+4. Retain the **earliest source frame and its exact timestamp/PTS** as the representative. Never choose the highest-scoring later frame.
+5. Retain every raw detection, score, PTS, and timestamp in the cluster diagnostics.
 
-Decision behavior:
+The grouping tolerance is configurable in source frames, not milliseconds. Grouping must use the decoded source-frame ordinal so it remains correct for variable-frame-rate media. The initial default is two frames, subject to validation against additional footage.
 
-- At a CUT block's start, if a high-confidence transition identifies the beginning of the CUT shot, accept the first source frame of that shot as the cut start.
-- At a CUT block's end, if a high-confidence transition identifies the beginning of the following KEEP shot, use that shot's first source frame as the exclusive cut end.
-- A shot boundary is accepted only if it lies inside the task's permitted envelope and respects the KEEP barrier.
-- If shot analysis is high-confidence, do not send that boundary to the vision model.
-- If shot analysis is absent or ambiguous, continue to iterative content refinement.
+### Boundary decision behavior
+
+- At a CUT block's start, if a confirmed hard cut identifies the beginning of the CUT shot inside the permitted envelope, accept the first source frame of that shot as the cut start.
+- At a CUT block's end, if a confirmed hard cut identifies the beginning of the following KEEP shot inside the permitted envelope, use that shot's first source frame as the exclusive cut end.
+- A suitable confirmed hard cut resolves that boundary directly. **Do not invoke vision refinement to reduce or adjust an already established hard-cut boundary.**
+- If no suitable hard cut exists at the boundary, continue to iterative content refinement.
+- A hard-cut candidate is usable only if it lies inside the task's permitted envelope and respects the KEEP barrier.
+- A hard cut must never cause separate CUT blocks to merge or permit a search to cross a KEEP frame.
+
+The production baseline is FFmpeg `scdet` threshold **2** with duplicate detections consolidated across a maximum gap of **two source frames**. This setting detected all 23 human-reference cuts in the calibrated Alien segment after consolidation (31 raw detections reduced to 23 transitions). Both values are runtime configuration, not architectural constants, so they can be adjusted without changing the boundary-resolution contract. The 250 ms tolerance belongs only to matching the 4 fps human reference during calibration; it is not applied to final boundary timestamps. Keep the calibration command available for regression checks as additional representative footage is evaluated.
 
 Shot analysis provides boundary evidence only. It does not classify objectionable content and cannot alter CUT/KEEP decisions.
 
 ## 7. Iterative content refinement
 
-Use the existing local vision model only for boundaries not established by shot analysis.
+Invoke local vision refinement only when scene detection does not identify an eligible shot-change boundary. The vision model refines the content boundary already established by Directed Scene Analysis; it is not a second general-purpose content scan and is not responsible for finding missed brief flashes.
 
-Refinement is localized and bracket-based:
+### Fixed inputs and model contract
 
-1. Start from the nearest known CUT evidence and the permitted KEEP/analysis boundary.
-2. Sample frames outward around the candidate transition.
-3. Increase temporal density progressively, narrowing the interval between the last objectionable frame and the first cleared frame.
-4. Each newly sampled frame is independently classified by the model under the relevant content definitions. The model does not author timestamps or workflow decisions.
-5. Python resolves model frame IDs to actual decoded PTS and maintains the bracket.
-6. Stop when the immediately adjacent source frames are established: the last objectionable frame and the next cleared frame (or the first excluded KEEP frame), for an end boundary; the last cleared/KEEP frame and the first objectionable frame, for a start boundary.
+The orchestrator receives the original, immutable Block Builder KEEP and CUT reference frames, the directed scene description, and the target filter instructions/exclusions from the canonical archive. It retains both reference frames and their editorial decisions throughout the search.
 
-The earlier exploratory density ladder (for example 125 ms, 62.5 ms, 31.25 ms, 15.625 ms, 7.8125 ms, and 3.90625 ms) is a possible sampling schedule, not a promise of boundary precision. The true stopping condition is adjacent source frames, using the movie's actual frame cadence and PTS. Avoid repeatedly sampling a timestamp that resolves to a frame already in the evidence ledger.
+Every model request contains exactly three images, in this order:
 
-If the model cannot establish a boundary within the permitted envelope or configured refinement budget, use the KEEP boundary (or movie/analysis-range boundary when no KEEP exists) as the conservative fallback. Mark the boundary as `defaulted_to_keep` or `defaulted_to_range_limit`; do not raise a run-level error.
+1. The original Block Builder KEEP reference (visual context only).
+2. The original Block Builder CUT reference (visual context only).
+3. One newly sampled candidate frame (the only frame to classify).
+
+The model must never reclassify or override either reference. It classifies only the candidate against the directed scene's objectionable-content instructions and returns exactly one of:
+
+- `{"classification":"clear"}`
+- `{"classification":"flagged"}`
+
+Do not request or accept confidence estimates, probabilities, explanations, timestamps, model-selected sampling instructions, or classifications for the reference images. There are no retries. A failed, malformed, or unusable model response makes this boundary unresolved and invokes the deterministic fallback.
+
+The directed scene description supplies context; the filter instructions and exclusions define the target content. Do not pass prior model explanations for KEEP/CUT reference frames because Block Builder decisions may be editorial rather than content-based.
+
+### Orchestrator-owned search
+
+The orchestrator owns all timestamps, frame acquisition, candidate selection, result tracking, and termination. The model sees one candidate per request and has no control over the search.
+
+- The permitted search interval is exactly the interval in the immutable Block Builder boundary task. Do not add a hardcoded one-second limit or any other independent duration cap.
+- The original Block Builder KEEP and CUT references are fixed anchors. For a start boundary, KEEP is before CUT; for an end boundary, CUT is before KEEP.
+- Select a candidate inside the remaining bracket (using the midpoint to narrow the interval), decode it through the shared frame provider, and classify that candidate once.
+- For a start boundary, `clear` advances the KEEP side and `flagged` moves the CUT side backward.
+- For an end boundary, `flagged` advances the CUT side and `clear` moves the KEEP side backward.
+- Retain each candidate's requested timestamp, actual PTS/time-base timestamp, and clear/flagged result. Never submit the same source frame twice.
+- Resolve only when the source frames on the two sides of the bracket are immediately adjacent in presentation order. The start pair is last KEEP then first CUT; the end pair is last CUT then first KEEP.
+
+The two reference decisions are never reassessed. Candidate classifications refine the bracket; they do not alter any Block Builder editorial decision. Scene detection has already had first opportunity to identify a shot change, so this short-range content refinement does not need to reason about shot changes or perform a new flash-detection pass.
+
+If the interval is exhausted without an acceptable adjacent KEEP/CUT pair, or the candidate request/response fails, use the original Block Builder KEEP reference as the conservative boundary. When no neighboring KEEP reference exists because the block reaches a directed-scene limit, use that existing scene-range limit; do not invent a synthetic KEEP classification.
 
 Start and end results are independent. A start may be shot-aligned while the end is content-refined, for example.
 
@@ -131,11 +162,11 @@ Persist a structured result for every block, including:
 - Exact input revision number and revision-payload hash.
 - Archive ID, source run ID, scene ID, source movie identity, and decision fingerprint.
 - Permitted start/end search envelopes and neighboring KEEP barriers.
-- Final half-open cut interval with source PTS/time-base evidence for each boundary.
+- Final half-open cut interval and the resolved adjacent KEEP/CUT frame pair, with source PTS/time-base evidence for both sides of each boundary.
 - Per-boundary method: `shot_aligned`, `content_refined`, `defaulted_to_keep`, or `defaulted_to_range_limit`.
-- Shot detector signals, threshold/configuration version, and relevant frame references where applicable.
-- Vision model ID, prompt/schema versions, requested sample timestamps, actual frame PTS, validated classifications, and attempt history where applicable.
-- Refinement rounds, termination reason, and whether either boundary used a fallback.
+- FFmpeg version, `scdet` threshold/configuration, raw detection metadata, consolidation tolerance, representative transition, and cluster membership. Record operational detector failures and whether vision was attempted afterward.
+- Vision model ID, prompt/schema versions, immutable KEEP/CUT reference frame keys and PTS, and the ordered candidate evaluation ledger (requested timestamps, actual PTS/time base, and clear/flagged classifications).
+- Candidate evaluation count, termination reason, and whether either boundary used a fallback.
 - Processing timings and decoder diagnostics.
 
 A model classification and a shot-boundary result are different evidence types and must remain separately represented. Do not collapse them into a single confidence score.
@@ -164,19 +195,33 @@ The manifest records input revision identity/hash, movie identity, configuration
 - Keep recoverable operational failures separate from a legitimate unresolved-boundary fallback.
 - A failure in one block must not discard completed blocks or prevent independent blocks from being resumed.
 
-## 10. Contextual review clips
+## 10. Edited scene preview
 
-After a block's final boundaries are fixed, generate a local review clip containing:
+Generate exactly one local edited MP4 after all CUT boundaries have been finalized. This is a review of the resulting edit, not a context clip of the original Directed Scene.
 
-- Approximately five seconds before the final cut start.
-- The complete proposed cut interval.
-- Approximately five seconds after the final cut end.
+- Collect every finalized CUT interval from the completed block artifacts and sort them chronologically.
+- Treat intervals as half-open: `[cut_start, cut_end)`. Merge overlapping and adjacent intervals before constructing the edit.
+- Calculate the preview window from the outermost finalized cuts only:
+  - Preview start = first CUT start − configurable lead-in padding, clamped to movie time zero.
+  - Preview end = last CUT end + configurable lead-out padding, clamped to the movie duration.
+  - The current setting applies the same configurable padding to both ends; default is **5 seconds**.
+- Do not use Directed Scene start/end as the preview bounds. KEEP footage that happens to bookend the Directed Scene is not retained unless it falls within the calculated padding window.
+- Inside the preview window, concatenate every KEEP segment in source order and remove every finalized CUT interval. KEEP footage between CUT blocks remains intact.
+- Preserve A/V synchronization by trimming video and primary audio to the same half-open KEEP segments, resetting timestamps per segment, then concatenating them in order.
+- Encode one browser-compatible H.264/AAC-stereo MP4. Reuse AEyes' established frame-extraction color normalization, including the validated HDR-to-SDR tone map and SDR range handling. Tag output as BT.709 SDR. Omit subtitles, alternate audio tracks, attachments, and data streams.
+- Record preview bounds, padding, merged CUT intervals, retained KEEP intervals, output path, encoding mode, and generation status in the manifest and run summary.
+- Preview generation is independent of boundary validity. If preview encoding fails, record the error without invalidating completed boundary artifacts.
+- The local review interface embeds this single edited preview with HTTP byte-range support. No separate download workflow is required.
 
-Clamp only to the actual movie start/end, not to the narrower directed-analysis range, so the reviewer can see context outside the selected analysis interval when available.
+For a completed Pass 2 run created before this preview implementation, regenerate the MP4 from its immutable boundary artifacts without rerunning scdet or vision:
 
-Preserve audio/video synchronization. Clip generation is downstream of boundary finalization and cannot modify the boundary result. Persist clip start/end source timestamps, output path, encoding/copy mode, and generation status. Clip-generation failure should be recoverable independently and must not invalidate the finalized boundary.
+```powershell
+python tools/build_pass2_cut_preview.py `
+  --run-directory "<archive>\\review\\pass2\\<run-id>" `
+  --padding-seconds 5
+```
 
-The review interface should play the clip alongside the proposed cut interval and visually identify the cut start/end. Codec/container strategy (stream copy versus re-encode) should be selected during implementation after testing frame-accurate seeking and boundary behavior on representative MKV/MP4 sources.
+The utility validates every block artifact and source movie identity, writes `cut-preview.mp4`, and updates the run manifest and summary. It refuses to create a partial preview when any CUT block is not completed.
 
 ## 11. Suggested module boundaries
 
@@ -185,40 +230,176 @@ Names are provisional; keep modules cohesive and avoid one large Pass 2 orchestr
 - `pass2_models.py`: immutable input, task, boundary, provenance, and result data models.
 - `pass2_handoff.py`: load/validate the exact saved Block Builder revision and source movie.
 - `pass2_planner.py`: CUT block boundary tasks, KEEP barriers, and permitted envelopes.
-- `boundary_frame_provider.py`: fast-seek, local decode, PTS preservation, and cache.
-- `shot_detection.py`: CPU shot-boundary evidence and deterministic decision thresholds.
-- `boundary_refinement.py`: iterative vision requests and Python-owned bracket refinement.
-- `pass2_artifacts.py`: atomic manifest, per-block artifacts, summary, and resume validation.
-- `review_clip_writer.py`: contextual review clip generation after boundaries are finalized.
-- `pass2_orchestrator.py`: run lifecycle, task scheduling, retries, and progress.
+- `pass2_frame_provider.py`: fast-seek, local decode, PTS preservation, and cache.
+- `ffmpeg_scdet.py`: metadata parsing and source-frame-aware duplicate consolidation.
+- `ffmpeg_scdet_runner.py`: FFprobe timing inspection and bounded, fast-seeking FFmpeg invocation.
+- `pass2_vision.py`: three-image candidate classification and Python-owned iterative bracket refinement.
+- `pass2_orchestrator.py`: scdet-first boundary resolution, lazy vision refinement, atomic manifest/block artifacts, resume recovery, and run summary.
+- `pass2_cut_preview.py`: one normalized H.264/AAC-stereo MP4 made by concatenating the KEEP segments inside the padded outermost CUT interval.
+- `pass2_kodi_edl.py`: minimal Kodi action-0 EDL formatting and safe same-basename export.
+- `pass2_cli.py`: local command-line configuration and progress reporting.
 
-CLI and review-interface integration should follow once these core contracts are tested.
+The production orchestration and CLI entry point are now implemented. Review-clip generation,
+review-interface integration, and EDL handoff remain downstream work.
 
 ## 12. Implementation sequence
 
 1. **Contract and data models:** define immutable input identity, boundary task, search envelope, result schema, and status enums. Add fixtures for CUT/KEEP layouts and edge cases.
 2. **Handoff and planner:** load exact saved revisions, validate identities, and prove KEEP barriers/search envelopes with unit tests.
 3. **Boundary frame provider:** implement keyframe seeking, local decode, PTS validation, and cache instrumentation. Benchmark against known timestamps.
-4. **Shot-analysis prototype:** compare paired/multi-frame regions on the directed-scene archive; measure false shot boundaries and missed transitions before setting acceptance thresholds.
-5. **Boundary decision engine:** integrate high-confidence shot alignment, then iterative content refinement and conservative fallback.
-6. **Durable orchestration:** manifest, immutable per-block artifacts, recovery, and summary.
-7. **Review clips and interface:** generate five-second-context clips and add playback/markers to review UI.
-8. **EDL handoff:** consume finalized Pass 2 intervals in a separate downstream step.
+4. **FFmpeg hard-cut adapter:** invoke `scdet`, parse source-frame/PTS metadata, consolidate duplicate detections by source-frame gap while retaining the earliest frame, and test raw-to-consolidated provenance.
+5. **Boundary decision engine:** accept suitable hard cuts directly; invoke iterative content refinement only when no suitable hard cut establishes the boundary; preserve conservative fallback.
+6. **Durable orchestration:** implemented in `pass2_orchestrator.py`. Each block resolves its start and end independently; scdet runs first, and the vision refiner is constructed only when needed. Block artifacts are atomically written before the manifest is marked complete. Resume validates the exact input/configuration identity and adopts a compatible orphan artifact after a crash.
+7. **CLI:** implemented as `aeyes-pass2`, with archive/revision, decoder, scdet, local Ollama model, and resume options.
+8. **Review interface:** show the edited scene preview once and let the reviewer navigate among all resolved CUT blocks without splitting the Directed Scene into per-cut jobs.
+9. **EDL handoff:** consume finalized Pass 2 intervals in a separate downstream step.
+
+
+## 12.1 Running the integrated Pass 2 pipeline
+
+Install the project in editable mode so the command entry point is registered:
+
+```powershell
+pip install -e .
+```
+
+Run a new Pass 2 job against a saved Block Builder revision:
+
+```powershell
+aeyes-pass2 `
+  --archive "D:\Path\To\DirectedArchive" `
+  --revision 1 `
+  --run-id "pass2-alien-test" `
+  --decoder d3d11va `
+  --model "qwen3-vl:8b-instruct"
+```
+
+The run writes an archive-local directory at
+`<archive>\review\pass2\<run-id>\`, containing `pass2-manifest.json`,
+one immutable JSON artifact per CUT block under `blocks\`, and `run-summary.json`.
+Each boundary records detector evidence, operational errors, whether a model request
+actually occurred, the candidate evaluation ledger, resolved adjacent-frame bracket
+when vision succeeds, and the exact fallback method when it does not.
+
+Resume an interrupted run with the same run ID and compatible configuration:
+
+```powershell
+aeyes-pass2 `
+  --archive "D:\Path\To\DirectedArchive" `
+  --revision 1 `
+  --run-id "pass2-alien-test" `
+  --resume `
+  --decoder d3d11va `
+  --model "qwen3-vl:8b-instruct"
+```
+
+A completed block is never recomputed. If the process stops after atomically writing a
+block artifact but before updating the manifest, resume validates the artifact's input
+identity and adopts it instead of issuing more detector/model requests.
 
 ## 13. Initial test matrix
 
 - First, middle, and last CUT blocks; no preceding/following KEEP; movie and analysis-range edges.
 - One or multiple KEEP frames between CUT blocks; prove no search or final interval crosses a KEEP barrier.
-- Start and end independently resolved by shot analysis, content refinement, or fallback.
-- High-confidence hard cut accepted without any model call.
+- Start and end independently resolved by hard-cut detection, content refinement, or fallback.
+- Suitable confirmed hard cut accepted without any model call or subsequent vision refinement.
+- No suitable hard cut invokes vision refinement.
+- Operational scdet failure emits a warning and still invokes vision refinement.
+- A scdet failure followed by successful vision refinement is recorded as degraded-mode content refinement.
+- A scdet failure followed by a failed or malformed single-candidate vision response uses the conservative fallback and preserves the detector/model failure records.
+- Duplicate scdet detections within two source frames consolidate to one transition and retain the earliest frame even when a later detection has a higher score.
+- Detections separated by more than the configured source-frame gap remain distinct.
+- Every raw detection, score, PTS, and timestamp remains available after consolidation.
 - Gradual transition, camera movement, flash, explosion, and lighting change do not automatically become hard cuts.
-- Ambiguous shot result invokes vision refinement.
-- Vision refinement stops only when adjacent source frames establish the transition, or uses the conservative fallback.
+- Every vision request attaches exactly the original KEEP reference, original CUT reference, and one candidate; only the candidate is classified.
+- The model response accepts only the exact `clear` or `flagged` classification and contains no confidence or explanation fields.
+- Each candidate source frame is evaluated at most once; no vision retries occur.
+- Candidate history records requested timestamps, actual PTS/time base, and classifications.
+- Vision refinement stops only when adjacent source frames establish the transition, or uses the original Block Builder KEEP reference (or existing scene-range limit when no KEEP exists).
 - Variable-frame-rate media and non-zero stream start times preserve actual PTS.
 - Fast seek begins at a preceding keyframe and does not decode from movie start; instrumentation verifies bounded local decode work.
 - Overlapping boundary tasks reuse cached frames.
 - Changed source movie, changed revision payload, changed decision fingerprint, or incompatible configuration blocks resume.
 - Crash after block artifact write but before manifest update is reconciled safely.
 - One failed block does not discard completed block results.
-- Review clips contain the full cut plus available five-second context, preserve A/V synchronization, and never change boundary timestamps.
-- Clip generation can be retried without rerunning boundary analysis.
+- The edited preview uses padding from the first finalized CUT start and last finalized CUT end, removes all CUT intervals, retains intervening KEEP footage, preserves A/V synchronization, and never changes boundary timestamps.
+- Edited preview generation can be retried from immutable block artifacts without rerunning boundary analysis.
+- Kodi EDL export uses only finalized CUT intervals, writes no comments or metadata, and protects existing same-basename EDL files.
+
+## 8.1 FFmpeg scdet calibration command
+
+The repeatable Alien reference comparison is available as
+`tools/calibrate_ffmpeg_scdet.py`. From the repository root on Windows:
+
+```powershell
+python tools/calibrate_ffmpeg_scdet.py `
+  --movie "D:\\Temp Projects\\ALIEN\\Alien.mkv" `
+  --reference tests/fixtures/hard-cut-reference.json `
+  --start 4919 `
+  --duration 62 `
+  --threshold 2 `
+  --threshold 3 `
+  --threshold 5 `
+  --tolerance 0.250 `
+  --max-frame-gap 2 `
+  --output "D:\\Temp Projects\\ALIEN\\scdet-calibration"
+```
+
+The command runs each threshold independently through the bounded FFmpeg adapter
+and writes `scdet-calibration-report.json`. Matching is one-to-one: it first
+maximizes the number of reference cuts matched within tolerance, then minimizes
+the total absolute timestamp error. The 250 ms matching tolerance reflects the
+approximately 250 ms spacing of the 4 fps human reference; it is calibration-only
+and never shifts an accepted source boundary. The report keeps missed reference
+cuts and unmatched candidates separate and identifies candidates near reviewed
+false-positive annotations.
+
+The included reference fixture records the 23 annotated cuts and five reviewed
+false-positive timestamps for the Alien wall-pictures scene. These results
+calibrate a short sample only; they do not establish a production-wide threshold.
+
+
+## 14. Kodi EDL export
+
+After all CUT blocks have finalized boundaries, Pass 2 writes a Kodi-compatible
+MPlayer EDL beside the source movie. The filename is the movie basename with
+`.edl` as its extension (for example, `Alien.mkv` produces `Alien.edl`).
+
+The file contains only one three-field record per finalized CUT interval:
+
+```text
+01:22:00.040 01:22:04.044 0
+01:22:05.379 01:22:10.884 0
+```
+
+- Action `0` is Kodi's Cut action.
+- Both timestamps use readable `HH:MM:SS.sss` notation and the original movie timeline.
+- No comments, headers, blank records, or metadata are written. This intentionally
+  avoids comment handling because some Kodi installations do not tolerate it.
+- Overlapping and adjacent half-open CUT intervals are merged before export.
+- The EDL is generated only from finalized Pass 2 CUT boundaries; preview padding
+  and temporary analysis ranges are never included.
+- An existing same-basename EDL is protected. An identical existing AEyes output
+  is accepted as an idempotent repeat; different existing content is left untouched
+  and the EDL export status is recorded as failed. Use the standalone exporter with
+  `--overwrite` only when replacement is intended.
+
+A completed run can regenerate the EDL from its saved block artifacts without
+rerunning scdet or vision:
+
+```powershell
+python tools\export_pass2_kodi_edl.py --run-directory "D:\Path\To\Pass2\Run"
+```
+
+Add `--overwrite` to deliberately replace an existing EDL. The source movie's
+size and modification time are checked against the saved Pass 2 identity before
+the utility exports.
+
+AEyes stores boundaries as half-open intervals `[start, end)`, with the end
+timestamp identifying the first source frame to retain. The current exporter
+writes that exclusive end boundary directly at Kodi's millisecond precision.
+Kodi's documentation explicitly describes inclusive endpoints for frame-number
+entries but does not make the same endpoint rule clear for decimal timestamps;
+validate the first EDL in the target Kodi installation before relying on
+millisecond endpoint behavior. Do not change this conversion without a playback
+test that confirms the exact boundary behavior.

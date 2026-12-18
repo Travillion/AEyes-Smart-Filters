@@ -2,6 +2,7 @@ import shutil
 import subprocess
 from decimal import Decimal
 from fractions import Fraction
+from pathlib import Path
 
 import av
 import pytest
@@ -295,8 +296,103 @@ def test_exact_timestamp_sampling_uses_shared_d3d11va_schedule(tmp_path, monkeyp
     path, schedule, decoder = calls[0]
     assert path == media.resolve()
     assert schedule.requested_timestamps == requested
-    assert schedule.time_range == TimeRange(Decimal("1.1"), Decimal(10))
+    assert schedule.time_range == TimeRange(Decimal("1.1"), Decimal("9.753"))
     assert decoder == "d3d11va"
+
+
+def test_exact_timestamp_sampling_bounds_decode_tail_at_movie_end(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from aeyes.video.sampler import iter_frames_at_timestamps
+
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"fixture")
+    monkeypatch.setattr(
+        "aeyes.video.probe.probe_media",
+        lambda path: SimpleNamespace(primary_video=object(), duration=Decimal(10)),
+    )
+    captured = []
+
+    def fake_scheduled_frames(path, schedule, decoder):
+        captured.append(schedule)
+        return iter(())
+
+    monkeypatch.setattr("aeyes.video.sampler.iter_scheduled_frames", fake_scheduled_frames)
+    requested = (Decimal("9.5"), Decimal("9.9"))
+
+    list(iter_frames_at_timestamps(media, requested, decoder="d3d11va"))
+
+    assert captured[0].requested_timestamps == requested
+    assert captured[0].time_range == TimeRange(Decimal("9.5"), Decimal(10))
+
+
+def test_d3d11va_timestamp_sampler_stops_after_requested_frames(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from aeyes.video.sampler import _iter_d3d11va_scheduled_frames
+
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"fixture")
+    video_info = SimpleNamespace(
+        index=0,
+        codec="h264",
+        pixel_format="yuv420p",
+        is_hdr=False,
+    )
+    monkeypatch.setattr(
+        "aeyes.video.probe.probe_media",
+        lambda path: SimpleNamespace(primary_video=video_info),
+    )
+
+    class FakeContainer:
+        start_time = None
+        streams = SimpleNamespace(
+            video=[SimpleNamespace(time_base=Fraction(1, 1000), start_time=None)]
+        )
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def decode(self, stream):
+            return iter(
+                (
+                    SimpleNamespace(
+                        pts=1100,
+                        time_base=Fraction(1, 1000),
+                        width=640,
+                        height=360,
+                        to_ndarray=lambda format: np.zeros((360, 640, 3), dtype=np.uint8),
+                    ),
+                )
+            )
+
+    monkeypatch.setattr("aeyes.video.sampler.av.open", lambda *args, **kwargs: FakeContainer())
+    monkeypatch.setattr("aeyes.video.sampler.shutil.which", lambda executable: "ffmpeg.exe")
+    captured = {}
+
+    def fake_run(command, **kwargs):
+        captured["command"] = command
+        Path(command[-1]).write_bytes(b"normalized")
+        return subprocess.CompletedProcess(command, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr("aeyes.video.sampler.subprocess.run", fake_run)
+    schedule = ExplicitTimestampPolicy((Decimal("1.1"),)).build_schedule(
+        TimeRange(Decimal(1), Decimal(2))
+    )
+
+    frames = list(_iter_d3d11va_scheduled_frames(media, schedule, "ffmpeg"))
+
+    command = captured["command"]
+    assert command[command.index("-ss") + 1] == "1"
+    assert command[command.index("-t") + 1] == "1"
+    assert command[command.index("-frames:v") + 1] == "1"
+    assert len(frames) == 1
+    assert frames[0].timestamp == Decimal("1.1")
 
 
 def test_explicit_schedule_is_consumed_by_software_sampler(sample_video):

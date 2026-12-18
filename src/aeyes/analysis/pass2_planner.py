@@ -26,6 +26,7 @@ def plan_pass2_boundaries(pass2_input: Pass2Input) -> Pass2Plan:
         raise Pass2Error("Cannot plan Pass 2 without assessed editorial frames.")
 
     frame_positions = {frame.frame_key: index for index, frame in enumerate(frames)}
+    source_frames = {frame.frame_key: frame for frame in session.frames}
     plans: list[Pass2BlockPlan] = []
 
     for block in draft.blocks:
@@ -97,6 +98,12 @@ def plan_pass2_boundaries(pass2_input: Pass2Input) -> Pass2Plan:
             anchor_timestamp=start_anchor,
             envelope=start_envelope,
             barrier_frame_key=previous_keep.frame_key if previous_keep else None,
+            keep_reference_frame_key=previous_keep.frame_key if previous_keep else None,
+            cut_reference_frame_key=first_cut.frame_key,
+            keep_reference_timestamp=(
+                source_frames[previous_keep.frame_key].actual_timestamp if previous_keep else None
+            ),
+            cut_reference_timestamp=source_frames[first_cut.frame_key].actual_timestamp,
         )
         end_task = BoundaryTask(
             task_id=f"{block.block_id}:end",
@@ -105,6 +112,12 @@ def plan_pass2_boundaries(pass2_input: Pass2Input) -> Pass2Plan:
             anchor_timestamp=end_anchor,
             envelope=end_envelope,
             barrier_frame_key=following_keep.frame_key if following_keep else None,
+            keep_reference_frame_key=following_keep.frame_key if following_keep else None,
+            cut_reference_frame_key=last_cut.frame_key,
+            keep_reference_timestamp=(
+                source_frames[following_keep.frame_key].actual_timestamp if following_keep else None
+            ),
+            cut_reference_timestamp=source_frames[last_cut.frame_key].actual_timestamp,
         )
         plans.append(
             Pass2BlockPlan(

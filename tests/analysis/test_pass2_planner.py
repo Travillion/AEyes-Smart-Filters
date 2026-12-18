@@ -144,6 +144,14 @@ def test_planner_keeps_each_cut_run_separate_and_bounds_search_by_nearest_keep(t
     assert first.start_task.envelope.include_start is False
     assert first.start_task.envelope.end == Decimal(1)
     assert first.start_task.envelope.include_end is True
+    assert first.start_task.keep_reference_frame_key == frames[0]["frame_key"]
+    assert first.start_task.cut_reference_frame_key == frames[1]["frame_key"]
+    assert first.start_task.keep_reference_timestamp == Decimal(0)
+    assert first.start_task.cut_reference_timestamp == Decimal(1)
+    assert first.end_task.keep_reference_frame_key == frames[3]["frame_key"]
+    assert first.end_task.cut_reference_frame_key == frames[2]["frame_key"]
+    assert first.end_task.keep_reference_timestamp == Decimal(3)
+    assert first.end_task.cut_reference_timestamp == Decimal(2)
     assert first.end_task.envelope.start == Decimal(2)
     assert first.end_task.envelope.end == Decimal(3)
     assert first.end_task.envelope.include_end is False
@@ -169,6 +177,8 @@ def test_planner_uses_scene_limits_when_no_neighboring_keep_exists(tmp_path):
     assert block.start_task.envelope.include_start is True
     assert block.end_task.envelope.end == Decimal(10)
     assert block.end_task.envelope.include_end is False
+    assert block.start_task.keep_reference_frame_key is None
+    assert block.end_task.keep_reference_frame_key is None
 
 
 def test_handoff_rejects_tampered_saved_revision(tmp_path):
