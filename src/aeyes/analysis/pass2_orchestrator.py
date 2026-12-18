@@ -17,7 +17,7 @@ from aeyes.analysis.pass2_boundary_resolution import (
     BoundaryResolutionStatus,
     resolve_boundary,
 )
-from aeyes.analysis.pass2_context_video import write_scene_context_video
+from aeyes.analysis.pass2_cut_preview import write_cut_preview
 from aeyes.analysis.pass2_frame_provider import BoundaryFrameError, BoundaryFrameProvider
 from aeyes.analysis.pass2_handoff import load_pass2_input
 from aeyes.analysis.pass2_models import (
@@ -47,7 +47,7 @@ class Pass2RunConfig:
     scdet: ScdetBoundaryConfig = field(default_factory=ScdetBoundaryConfig)
     vision: BoundaryVisionConfig = field(default_factory=BoundaryVisionConfig)
     resume: bool = False
-    context_video_padding_seconds: Decimal = Decimal(30)
+    cut_preview_padding_seconds: Decimal = Decimal(5)
 
     def __post_init__(self) -> None:
         if self.run_id is not None and not re.fullmatch(
@@ -59,14 +59,14 @@ class Pass2RunConfig:
         if self.decoder not in {"d3d11va", "software"}:
             raise ValueError("Pass 2 decoder must be 'd3d11va' or 'software'.")
         try:
-            padding = Decimal(str(self.context_video_padding_seconds))
+            padding = Decimal(str(self.cut_preview_padding_seconds))
         except (InvalidOperation, TypeError, ValueError):
             raise ValueError(
-                "Context video padding must be a non-negative decimal value."
+                "Cut preview padding must be a non-negative decimal value."
             ) from None
         if not padding.is_finite() or padding < 0:
             raise ValueError("Context video padding must be a non-negative decimal value.")
-        object.__setattr__(self, "context_video_padding_seconds", padding)
+        object.__setattr__(self, "cut_preview_padding_seconds", padding)
         if self.resume and not self.run_id:
             raise ValueError("A stable run_id is required when resuming Pass 2.")
 
@@ -370,10 +370,10 @@ def _configuration_payload(config: Pass2RunConfig) -> dict[str, Any]:
         "vision_timeout_seconds": config.vision.timeout_seconds,
         "vision_image_max_side": config.vision.image_max_side,
         "vision_jpeg_quality": config.vision.jpeg_quality,
-        "scene_context_video": {
+        "cut_preview": {
             "container": "mp4",
-            "mode": "h264_aac_stereo_preview",
-            "trailing_padding_seconds": _decimal(config.context_video_padding_seconds),
+            "mode": "edited_keep_segments_h264_aac_stereo",
+            "padding_seconds": _decimal(config.cut_preview_padding_seconds),
             "video_color_normalization": "aeyes_frame_extraction",
             "audio": "primary_track_aac_stereo",
         },
@@ -628,40 +628,53 @@ def run_pass2(
         manifest["status"] = "running"
         _atomic_json(manifest_path, manifest)
 
-    # One context video represents the complete Directed Scene, not individual CUT blocks.
+    # Build one edited preview from the finalized half-open CUT intervals.
     try:
-        context_video = write_scene_context_video(
+        if failed:
+            raise Pass2Error("Cut preview requires every CUT block to have finalized boundaries.")
+        intervals = []
+        for block in plan.blocks:
+            record = block_records[block.block_id]
+            artifact_path = (output_directory / record["artifact"]).resolve()
+            artifact_path.relative_to(output_directory)
+            artifact = _read_json(artifact_path)
+            interval = artifact["final_cut_interval"]
+            intervals.append((interval["start_seconds"], interval["end_seconds_exclusive"]))
+        preview = write_cut_preview(
             pass2_input.movie.source_path,
-            pass2_input.session.scene_start,
-            pass2_input.session.scene_end,
-            output_directory / "scene-context.mp4",
-            trailing_padding_seconds=settings.context_video_padding_seconds,
+            intervals,
+            output_directory / "cut-preview.mp4",
+            padding_seconds=settings.cut_preview_padding_seconds,
         )
-        context_video_payload = {
+        preview_payload = {
             "status": "completed",
-            "path": context_video.path.relative_to(output_directory).as_posix(),
-            "scene_start_seconds": _decimal(context_video.scene_start),
-            "scene_end_seconds": _decimal(context_video.scene_end),
-            "scene_duration_seconds": _decimal(context_video.duration_seconds),
-            "trailing_padding_seconds": _decimal(context_video.trailing_padding_seconds),
-            "container": context_video.container,
-            "video_mode": context_video.video_mode,
-            "scope": "directed_scene",
+            "path": preview.path.relative_to(output_directory).as_posix(),
+            "preview_start_seconds": _decimal(preview.preview_start),
+            "preview_end_seconds": _decimal(preview.preview_end),
+            "duration_seconds": _decimal(preview.duration_seconds),
+            "padding_seconds": _decimal(preview.padding_seconds),
+            "cut_intervals": [
+                {"start_seconds": _decimal(start), "end_seconds_exclusive": _decimal(end)}
+                for start, end in preview.cut_intervals
+            ],
+            "keep_intervals": [
+                {"start_seconds": _decimal(start), "end_seconds_exclusive": _decimal(end)}
+                for start, end in preview.keep_intervals
+            ],
+            "container": "mp4",
+            "video_mode": "edited_keep_segments_h264_aac_stereo",
+            "scope": "first_cut_start_to_last_cut_end_with_padding",
+            "audio": "primary_track_aac_stereo" if preview.has_audio else "none",
         }
-    except (Pass2Error, OSError) as exc:
-        context_video_payload = {
+    except (Pass2Error, OSError, KeyError, TypeError, ValueError) as exc:
+        preview_payload = {
             "status": "failed",
             "error": f"{type(exc).__name__}: {exc}",
-            "scope": "directed_scene",
+            "scope": "first_cut_start_to_last_cut_end_with_padding",
         }
-    manifest["scene_context_video"] = context_video_payload
+    manifest["cut_preview"] = preview_payload
     if progress_callback is not None:
-        progress_callback(
-            completed + failed,
-            len(plan.blocks),
-            "scene-context-video",
-            "context_video",
-        )
+        progress_callback(completed + failed, len(plan.blocks), "cut-preview", "cut_preview")
     _atomic_json(manifest_path, manifest)
 
     failed = sum(record.get("status") == "failed" for record in block_records.values())
@@ -681,7 +694,7 @@ def run_pass2(
         "total_blocks": len(plan.blocks),
         "completed_blocks": completed,
         "failed_blocks": failed,
-        "scene_context_video": context_video_payload,
+        "cut_preview": preview_payload,
         "block_artifacts": [
             record["artifact"]
             for record in block_records.values()
