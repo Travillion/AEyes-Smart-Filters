@@ -69,10 +69,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--scdet-max-frame-gap", type=int, default=2)
     parser.add_argument("--scdet-timeout", type=_positive_float, default=300.0)
     parser.add_argument(
-        "--context-video-padding-seconds",
+        "--cut-preview-padding-seconds",
         type=_non_negative_decimal,
-        default=Decimal(30),
-        help="Trailing seconds appended to the scene context MP4 (default: 30).",
+        default=Decimal(5),
+        help="Lead-in and lead-out padding around the outermost CUT boundaries (default: 5).",
     )
     return parser
 
@@ -95,7 +95,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         run_id=args.run_id,
         decoder=args.decoder,
         resume=args.resume,
-        context_video_padding_seconds=args.context_video_padding_seconds,
+        cut_preview_padding_seconds=args.context_video_padding_seconds,
         scdet=ScdetBoundaryConfig(
             threshold=args.scdet_threshold,
             max_frame_gap=args.scdet_max_frame_gap,
