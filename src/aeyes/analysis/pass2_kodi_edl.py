@@ -84,6 +84,12 @@ def write_kodi_edl(
     destination = source.with_suffix(".edl")
     destination.parent.mkdir(parents=True, exist_ok=True)
     content = render_kodi_edl(intervals)
+    if destination.is_file() and not overwrite:
+        try:
+            if destination.read_text(encoding="utf-8") == content:
+                return destination
+        except OSError as exc:
+            raise Pass2Error(f"Unable to inspect existing Kodi EDL {destination}: {exc}") from exc
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{destination.stem}.", suffix=".edl.tmp", dir=destination.parent
     )
