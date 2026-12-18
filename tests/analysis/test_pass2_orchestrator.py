@@ -255,7 +255,7 @@ def test_resume_adopts_completed_block_artifact_without_rerunning_boundary_work(
             "vision_jpeg_quality": BoundaryVisionConfig().jpeg_quality,
             "cut_preview": {
                 "container": "mp4",
-                "mode": "h264_aac_stereo_preview",
+                "mode": "edited_keep_segments_h264_aac_stereo",
                 "padding_seconds": "5",
                 "video_color_normalization": "aeyes_frame_extraction",
                 "audio": "primary_track_aac_stereo",
