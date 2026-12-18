@@ -30,7 +30,7 @@ def main() -> int:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         summary = json.loads(summary_path.read_text(encoding="utf-8"))
         if not isinstance(manifest, dict) or not isinstance(summary, dict):
-            raise ValueError("Pass 2 manifest and summary must be JSON objects.")
+            raise TypeError("Pass 2 manifest and summary must be JSON objects.")
         if manifest.get("run_id") != summary.get("run_id"):
             raise ValueError("Pass 2 manifest and summary run identities do not match.")
         records = manifest.get("blocks")
@@ -44,7 +44,7 @@ def main() -> int:
                 raise ValueError(f"{block_id} is not completed; cannot export a complete EDL.")
             artifact_value = record.get("artifact")
             if not isinstance(artifact_value, str):
-                raise ValueError(f"{block_id} has no artifact path.")
+                raise TypeError(f"{block_id} has no artifact path.")
             artifact_path = (run_directory / artifact_value).resolve()
             artifact_path.relative_to(run_directory)
             artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
@@ -52,7 +52,7 @@ def main() -> int:
                 raise ValueError(f"Block artifact identity mismatch: {block_id}")
             interval = artifact.get("final_cut_interval")
             if not isinstance(interval, dict):
-                raise ValueError(f"{block_id} has no finalized CUT interval.")
+                raise TypeError(f"{block_id} has no finalized CUT interval.")
             intervals.append((interval["start_seconds"], interval["end_seconds_exclusive"]))
             candidate_movie = artifact.get("input", {}).get("movie", {})
             candidate_source = candidate_movie.get("source_path")
