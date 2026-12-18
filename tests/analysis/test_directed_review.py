@@ -464,7 +464,7 @@ def test_legacy_run_decisions_migrate_to_archive_store(tmp_path):
                 "archive_id": "canonical-archive-001",
                 "movie_fingerprint": "movie-fingerprint",
                 "scene_id": "alien-wall-pictures",
-                "scene_start_seconds": "0",
+                "preview_start_seconds": "7.5",
                 "scene_end_seconds": "10",
                 "sampling_rate": "4fps",
                 "decisions": {
@@ -504,7 +504,7 @@ def test_legacy_run_decision_migration_rejects_conflicting_labels(tmp_path):
                     "archive_id": "canonical-archive-001",
                     "movie_fingerprint": "movie-fingerprint",
                     "scene_id": "alien-wall-pictures",
-                    "scene_start_seconds": "0",
+                    "preview_start_seconds": "7.5",
                     "scene_end_seconds": "10",
                     "sampling_rate": "4fps",
                     "decisions": {
@@ -937,11 +937,11 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
                     "cut_preview": {
                         "status": "completed",
                         "scope": "first_cut_start_to_last_cut_end_with_padding",
-                        "scene_start_seconds": "0",
-                        "scene_end_seconds": "30",
+                        "preview_start_seconds": "7.5",
+                        "preview_end_seconds": "22.5",
                         "path": "cut-preview.mp4",
                         "container": "mp4",
-                        "video_mode": "h264_aac_stereo_preview",
+                        "video_mode": "edited_keep_segments_h264_aac_stereo",
                         "padding_seconds": "5",
                     },
                 }
@@ -1000,7 +1000,7 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
         assert calls[0][5] == (run / "run-manifest.json").resolve()
         status, preview = _request(
             server,
-            "/api/pass2/context-video/preview",
+            "/api/pass2/cut-preview/preview",
             token="test-secret",
             extra_headers={"Range": "bytes=0-6"},
         )
