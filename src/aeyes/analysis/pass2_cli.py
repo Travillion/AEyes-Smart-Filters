@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import math
 from collections.abc import Sequence
@@ -126,6 +127,19 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     print(f"Pass 2 run: {result.run_id}")
     print(f"Output: {result.output_directory}")
+    try:
+        summary = json.loads(
+            (result.output_directory / "run-summary.json").read_text(encoding="utf-8")
+        )
+        edl = summary.get("kodi_edl", {})
+        if edl.get("status") == "completed":
+            print(f"Kodi EDL: {edl.get('path')}")
+        else:
+            print(f"Kodi EDL: {edl.get('status', 'unavailable')}")
+            if edl.get("error"):
+                print(f"Kodi EDL detail: {edl['error']}")
+    except (OSError, json.JSONDecodeError):
+        print("Kodi EDL: see run-summary.json for export status")
     print(
         f"Status: {result.status} "
         f"({result.completed_blocks}/{result.total_blocks} blocks completed, "
