@@ -63,6 +63,9 @@ def test_cut_preview_removes_all_cuts_and_keeps_only_padded_outer_window(
     assert output.read_bytes() == b"edited-preview"
 
     command = calls[0][0]
+    assert command[command.index("-ss") + 1] == "95"
+    assert command[command.index("-t") + 1] == "35"
+    assert "-copyts" in command
     graph = command[command.index("-filter_complex") + 1]
     assert "trim=start=95:end=100" in graph
     assert "trim=start=108:end=120" in graph
