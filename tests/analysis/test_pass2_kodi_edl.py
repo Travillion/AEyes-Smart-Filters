@@ -57,6 +57,20 @@ def test_render_kodi_edl_contains_only_timestamps_and_cut_action() -> None:
         [("NaN", "2")],
     ],
 )
+def test_render_kodi_edl_merges_ranges_that_touch_at_millisecond_precision() -> None:
+    assert render_kodi_edl(
+        [
+            ("1.0004", "1.0006"),
+            ("1.0011", "1.002"),
+        ]
+    ) == "00:00:01.000 00:00:01.002 0\\n"
+
+
+def test_render_kodi_edl_rejects_ranges_collapsed_by_millisecond_rounding() -> None:
+    with pytest.raises(Pass2Error, match="start before end"):
+        render_kodi_edl([("1.0001", "1.0004")])
+
+
 def test_render_kodi_edl_rejects_invalid_intervals(intervals: list[tuple[str, str]]) -> None:
     with pytest.raises(Pass2Error):
         render_kodi_edl(intervals)
