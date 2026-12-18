@@ -150,8 +150,7 @@ def write_cut_preview(
     concat_inputs: list[str] = []
     if len(keep) > 1:
         filters.append(
-            f"[0:v:0]split={len(keep)}"
-            + "".join(f"[vsrc{index}]" for index in range(len(keep)))
+            f"[0:v:0]split={len(keep)}" + "".join(f"[vsrc{index}]" for index in range(len(keep)))
         )
         if has_audio:
             filters.append(
@@ -242,8 +241,7 @@ def write_cut_preview(
         os.replace(temporary, destination)
     except subprocess.TimeoutExpired as exc:
         raise Pass2Error(
-            "FFmpeg timed out creating the edited cut preview "
-            f"after {timeout_seconds:g}s."
+            f"FFmpeg timed out creating the edited cut preview after {timeout_seconds:g}s."
         ) from exc
     except OSError as exc:
         raise Pass2Error(f"Unable to create edited cut preview: {exc}") from exc

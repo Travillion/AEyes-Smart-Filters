@@ -41,9 +41,7 @@ def _setup(monkeypatch, tmp_path, *, has_audio=True, duration="200"):
     return module, source, calls
 
 
-def test_cut_preview_removes_all_cuts_and_keeps_only_padded_outer_window(
-    tmp_path, monkeypatch
-):
+def test_cut_preview_removes_all_cuts_and_keeps_only_padded_outer_window(tmp_path, monkeypatch):
     module, source, calls = _setup(monkeypatch, tmp_path)
     output = tmp_path / "cut-preview.mp4"
 

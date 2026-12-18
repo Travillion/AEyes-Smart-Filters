@@ -871,23 +871,17 @@ def create_directed_review_server(session, *, token=None):
                 summary_path = output_directory / "run-summary.json"
                 try:
                     summary = json.loads(summary_path.read_text(encoding="utf-8"))
-                    video = (
-                        summary.get("cut_preview", {}) if isinstance(summary, dict) else {}
-                    )
+                    video = summary.get("cut_preview", {}) if isinstance(summary, dict) else {}
                     relative_path = (
                         video.get("path") if video.get("status") == "completed" else None
                     )
                     if not isinstance(relative_path, str) or not relative_path:
-                        self.send_json(
-                            404, {"error": "Edited cut preview is unavailable."}
-                        )
+                        self.send_json(404, {"error": "Edited cut preview is unavailable."})
                         return
                     video_path = (output_directory / relative_path).resolve()
                     video_path.relative_to(output_directory)
                     if not video_path.is_file():
-                        self.send_json(
-                            404, {"error": "Edited cut preview file is missing."}
-                        )
+                        self.send_json(404, {"error": "Edited cut preview file is missing."})
                         return
                     size = video_path.stat().st_size
                     start, end, status = 0, size - 1, 200

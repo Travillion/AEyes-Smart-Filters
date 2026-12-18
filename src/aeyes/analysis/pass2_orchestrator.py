@@ -61,9 +61,7 @@ class Pass2RunConfig:
         try:
             padding = Decimal(str(self.cut_preview_padding_seconds))
         except (InvalidOperation, TypeError, ValueError):
-            raise ValueError(
-                "Cut preview padding must be a non-negative decimal value."
-            ) from None
+            raise ValueError("Cut preview padding must be a non-negative decimal value.") from None
         if not padding.is_finite() or padding < 0:
             raise ValueError("Cut preview padding must be a non-negative decimal value.")
         object.__setattr__(self, "cut_preview_padding_seconds", padding)

@@ -92,10 +92,9 @@ def main() -> int:
                 raise ValueError("Block artifacts refer to different source movie identities")
         source = Path(source_path).expanduser().resolve()
         source_stat = source.stat()
-        if (
-            source_stat.st_size != movie_identity.get("file_size_bytes")
-            or source_stat.st_mtime_ns != movie_identity.get("modified_time_ns")
-        ):
+        if source_stat.st_size != movie_identity.get(
+            "file_size_bytes"
+        ) or source_stat.st_mtime_ns != movie_identity.get("modified_time_ns"):
             raise ValueError("Source movie size or modification time changed since Pass 2")
         preview = write_cut_preview(
             source_path,
