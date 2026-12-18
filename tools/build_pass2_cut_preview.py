@@ -56,7 +56,7 @@ def main() -> int:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         summary = json.loads(summary_path.read_text(encoding="utf-8"))
         if not isinstance(manifest, dict) or not isinstance(summary, dict):
-            raise ValueError("run manifest and summary must be JSON objects")
+            raise TypeError("run manifest and summary must be JSON objects")
         if manifest.get("run_id") != summary.get("run_id"):
             raise ValueError("Pass 2 manifest and summary run identities do not match")
         records = manifest.get("blocks")
@@ -70,7 +70,7 @@ def main() -> int:
                 raise ValueError(f"{block_id} is not completed; a complete preview cannot be built")
             artifact_value = record.get("artifact")
             if not isinstance(artifact_value, str):
-                raise ValueError(f"{block_id} has no artifact path")
+                raise TypeError(f"{block_id} has no artifact path")
             artifact_path = (run_directory / artifact_value).resolve()
             artifact_path.relative_to(run_directory)
             artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
