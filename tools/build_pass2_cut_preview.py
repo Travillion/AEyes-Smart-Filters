@@ -12,7 +12,11 @@ from aeyes.analysis.pass2_models import Pass2Error
 
 
 def _atomic_json(path: Path, payload: dict) -> None:
-    descriptor, temporary_name = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=".tmp", dir=path.parent)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.stem}.",
+        suffix=".tmp",
+        dir=path.parent,
+    )
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
             json.dump(payload, stream, indent=2, ensure_ascii=False, allow_nan=False)
@@ -27,10 +31,21 @@ def _atomic_json(path: Path, payload: dict) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Build or regenerate the edited MP4 preview from completed Pass 2 CUT boundaries."
+        description=(
+            "Build or regenerate the edited MP4 preview from completed Pass 2 CUT boundaries."
+        )
     )
-    parser.add_argument("--run-directory", required=True, type=Path, help="Existing Pass 2 run directory.")
-    parser.add_argument("--padding-seconds", default="5", help="Lead-in and lead-out padding (default: 5).")
+    parser.add_argument(
+        "--run-directory",
+        required=True,
+        type=Path,
+        help="Existing Pass 2 run directory.",
+    )
+    parser.add_argument(
+        "--padding-seconds",
+        default="5",
+        help="Lead-in and lead-out padding (default: 5).",
+    )
     args = parser.parse_args()
     try:
         padding = Decimal(args.padding_seconds)
@@ -100,9 +115,20 @@ def main() -> int:
         _atomic_json(summary_path, summary)
         print(f"Edited preview: {preview.path}")
         print(f"Preview window: {preview.preview_start}–{preview.preview_end} seconds")
-        print(f"KEEP segments: {len(preview.keep_intervals)} · CUT intervals removed: {len(preview.cut_intervals)}")
+        print(
+            f"KEEP segments: {len(preview.keep_intervals)} · "
+            f"CUT intervals removed: {len(preview.cut_intervals)}"
+        )
         return 0
-    except (ArithmeticError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError, Pass2Error) as exc:
+    except (
+        ArithmeticError,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        json.JSONDecodeError,
+        Pass2Error,
+    ) as exc:
         parser.exit(2, f"Unable to build edited preview: {exc}\n")
 
 
