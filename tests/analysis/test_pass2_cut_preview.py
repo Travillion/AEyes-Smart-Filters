@@ -67,6 +67,8 @@ def test_cut_preview_removes_all_cuts_and_keeps_only_padded_outer_window(
     assert "trim=start=108:end=120" in graph
     assert "trim=start=125:end=130" in graph
     assert "atrim=start=95:end=100" in graph
+    assert "split=3[vsrc0][vsrc1][vsrc2]" in graph
+    assert "asplit=3[asrc0][asrc1][asrc2]" in graph
     assert "concat=n=3:v=1:a=1" in graph
     assert "[joinedv]validated-hdr-sdr-filter[outv]" in graph
     assert "[joineda]anull[outa]" in graph
