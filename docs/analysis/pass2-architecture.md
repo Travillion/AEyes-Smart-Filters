@@ -321,7 +321,7 @@ identity and adopts it instead of issuing more detector/model requests.
 - Changed source movie, changed revision payload, changed decision fingerprint, or incompatible configuration blocks resume.
 - Crash after block artifact write but before manifest update is reconciled safely.
 - One failed block does not discard completed block results.
-- Review clips contain the full cut plus available five-second context, preserve A/V synchronization, and never change boundary timestamps.
+- The edited preview uses padding from the first finalized CUT start and last finalized CUT end, removes all CUT intervals, retains intervening KEEP footage, preserves A/V synchronization, and never changes boundary timestamps.
 - Edited preview generation can be retried from immutable block artifacts without rerunning boundary analysis.
 
 ## 8.1 FFmpeg scdet calibration command
