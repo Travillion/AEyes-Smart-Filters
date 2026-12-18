@@ -102,7 +102,7 @@ def main() -> int:
         print(f"Preview window: {preview.preview_start}–{preview.preview_end} seconds")
         print(f"KEEP segments: {len(preview.keep_intervals)} · CUT intervals removed: {len(preview.cut_intervals)}")
         return 0
-    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError, Pass2Error) as exc:
+    except (ArithmeticError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError, Pass2Error) as exc:
         parser.exit(2, f"Unable to build edited preview: {exc}\n")
 
 
