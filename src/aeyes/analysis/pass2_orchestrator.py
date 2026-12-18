@@ -18,9 +18,9 @@ from aeyes.analysis.pass2_boundary_resolution import (
     resolve_boundary,
 )
 from aeyes.analysis.pass2_cut_preview import write_cut_preview
-from aeyes.analysis.pass2_kodi_edl import write_kodi_edl
 from aeyes.analysis.pass2_frame_provider import BoundaryFrameError, BoundaryFrameProvider
 from aeyes.analysis.pass2_handoff import load_pass2_input
+from aeyes.analysis.pass2_kodi_edl import write_kodi_edl
 from aeyes.analysis.pass2_models import (
     PASS2_ALGORITHM_VERSION,
     PASS2_SCHEMA_VERSION,
@@ -685,9 +685,7 @@ def run_pass2(
             artifact_path.relative_to(output_directory)
             artifact = _read_json(artifact_path)
             interval = artifact["final_cut_interval"]
-            edl_intervals.append(
-                (interval["start_seconds"], interval["end_seconds_exclusive"])
-            )
+            edl_intervals.append((interval["start_seconds"], interval["end_seconds_exclusive"]))
         edl_path = write_kodi_edl(pass2_input.movie.source_path, edl_intervals)
         edl_payload = {
             "status": "completed",

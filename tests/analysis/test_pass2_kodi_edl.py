@@ -17,7 +17,7 @@ from aeyes.analysis.pass2_models import Pass2Error
 def test_format_kodi_timestamp_uses_readable_hours_and_milliseconds() -> None:
     assert format_kodi_timestamp(Decimal("4920.04")) == "01:22:00.040"
     assert format_kodi_timestamp(Decimal("3661.9996")) == "01:01:02.000"
-    assert format_kodi_timestamp(Decimal("90000")) == "25:00:00.000"
+    assert format_kodi_timestamp(Decimal(90000)) == "25:00:00.000"
 
 
 def test_merge_cut_intervals_sorts_and_merges_overlapping_and_adjacent_ranges() -> None:
@@ -28,7 +28,7 @@ def test_merge_cut_intervals_sorts_and_merges_overlapping_and_adjacent_ranges() 
             ("12", "14"),
             ("13", "21"),
         ]
-    ) == ((Decimal("10"), Decimal("25")),)
+    ) == ((Decimal(10), Decimal(25)),)
 
 
 def test_render_kodi_edl_contains_only_timestamps_and_cut_action() -> None:
@@ -38,22 +38,22 @@ def test_render_kodi_edl_contains_only_timestamps_and_cut_action() -> None:
             ("4920.040", "4924.044"),
         ]
     )
-    assert rendered == (
-        "01:22:00.040 01:22:04.044 0\n"
-        "01:22:05.379 01:22:10.884 0\n"
-    )
+    assert rendered == ("01:22:00.040 01:22:04.044 0\n01:22:05.379 01:22:10.884 0\n")
     assert all(line.count(" ") == 2 for line in rendered.splitlines())
     assert "##" not in rendered
     assert "#" not in rendered
 
 
 def test_render_kodi_edl_merges_ranges_that_touch_at_millisecond_precision() -> None:
-    assert render_kodi_edl(
-        [
-            ("1.0004", "1.0006"),
-            ("1.0011", "1.002"),
-        ]
-    ) == "00:00:01.000 00:00:01.002 0\n"
+    assert (
+        render_kodi_edl(
+            [
+                ("1.0004", "1.0006"),
+                ("1.0011", "1.002"),
+            ]
+        )
+        == "00:00:01.000 00:00:01.002 0\n"
+    )
 
 
 def test_render_kodi_edl_rejects_ranges_collapsed_by_millisecond_rounding() -> None:

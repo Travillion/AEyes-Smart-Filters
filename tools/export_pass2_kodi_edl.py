@@ -53,9 +53,7 @@ def main() -> int:
             interval = artifact.get("final_cut_interval")
             if not isinstance(interval, dict):
                 raise ValueError(f"{block_id} has no finalized CUT interval.")
-            intervals.append(
-                (interval["start_seconds"], interval["end_seconds_exclusive"])
-            )
+            intervals.append((interval["start_seconds"], interval["end_seconds_exclusive"]))
             candidate_movie = artifact.get("input", {}).get("movie", {})
             candidate_source = candidate_movie.get("source_path")
             if not isinstance(candidate_source, str) or not candidate_source:
@@ -69,10 +67,9 @@ def main() -> int:
                 raise ValueError("Block artifacts refer to different source movie identities.")
         source = Path(source_path).expanduser().resolve()
         stat = source.stat()
-        if (
-            stat.st_size != movie_identity.get("file_size_bytes")
-            or stat.st_mtime_ns != movie_identity.get("modified_time_ns")
-        ):
+        if stat.st_size != movie_identity.get(
+            "file_size_bytes"
+        ) or stat.st_mtime_ns != movie_identity.get("modified_time_ns"):
             raise ValueError("Source movie size or modification time changed since Pass 2.")
         output = write_kodi_edl(source, intervals, overwrite=args.overwrite)
         print(f"Kodi EDL: {output}")

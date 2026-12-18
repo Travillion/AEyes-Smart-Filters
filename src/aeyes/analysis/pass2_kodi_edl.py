@@ -3,13 +3,13 @@ from __future__ import annotations
 import os
 import tempfile
 from collections.abc import Iterable
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
 from aeyes.analysis.pass2_models import Pass2Error
 
 
-def _decimal(value: Decimal | int | float | str) -> Decimal:
+def _decimal(value: Decimal | float | str) -> Decimal:
     try:
         result = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError):
@@ -42,14 +42,12 @@ def merge_cut_intervals(
     return tuple(merged)
 
 
-def _millisecond_timestamp(value: Decimal | int | float | str) -> Decimal:
-    milliseconds = int(
-        (_decimal(value) * 1000).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-    )
+def _millisecond_timestamp(value: Decimal | float | str) -> Decimal:
+    milliseconds = int((_decimal(value) * 1000).quantize(Decimal(1), rounding=ROUND_HALF_UP))
     return Decimal(milliseconds) / 1000
 
 
-def format_kodi_timestamp(value: Decimal | int | float | str) -> str:
+def format_kodi_timestamp(value: Decimal | float | str) -> str:
     """Format a non-negative source timestamp as Kodi HH:MM:SS.sss."""
     milliseconds = int(_millisecond_timestamp(value) * 1000)
     hours, remainder = divmod(milliseconds, 3_600_000)
@@ -68,13 +66,11 @@ def render_kodi_edl(
     behavior for decimal-time entries should be verified in Kodi.
     """
     quantized = (
-        (_millisecond_timestamp(start), _millisecond_timestamp(end))
-        for start, end in intervals
+        (_millisecond_timestamp(start), _millisecond_timestamp(end)) for start, end in intervals
     )
     merged = merge_cut_intervals(quantized)
     lines = [
-        f"{format_kodi_timestamp(start)} {format_kodi_timestamp(end)} 0"
-        for start, end in merged
+        f"{format_kodi_timestamp(start)} {format_kodi_timestamp(end)} 0" for start, end in merged
     ]
     return "\n".join(lines) + "\n"
 
