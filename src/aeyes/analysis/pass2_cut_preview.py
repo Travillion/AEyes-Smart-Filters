@@ -148,14 +148,26 @@ def write_cut_preview(
 
     filters: list[str] = []
     concat_inputs: list[str] = []
-    for index, (start, end) in enumerate(keep):
+    if len(keep) > 1:
         filters.append(
-            f"[0:v:0]trim=start={format(start, 'f')}:end={format(end, 'f')},"
-            f"setpts=PTS-STARTPTS[v{index}]"
+            f"[0:v:0]split={len(keep)}"
+            + "".join(f"[vsrc{index}]" for index in range(len(keep)))
         )
         if has_audio:
             filters.append(
-                f"[0:a:0]atrim=start={format(start, 'f')}:end={format(end, 'f')},"
+                f"[0:a:0]asplit={len(keep)}"
+                + "".join(f"[asrc{index}]" for index in range(len(keep)))
+            )
+    for index, (start, end) in enumerate(keep):
+        video_source = f"[vsrc{index}]" if len(keep) > 1 else "[0:v:0]"
+        filters.append(
+            f"{video_source}trim=start={format(start, 'f')}:end={format(end, 'f')},"
+            f"setpts=PTS-STARTPTS[v{index}]"
+        )
+        if has_audio:
+            audio_source = f"[asrc{index}]" if len(keep) > 1 else "[0:a:0]"
+            filters.append(
+                f"{audio_source}atrim=start={format(start, 'f')}:end={format(end, 'f')},"
                 f"asetpts=PTS-STARTPTS[a{index}]"
             )
         concat_inputs.append(f"[v{index}]")
