@@ -8,7 +8,6 @@ from decimal import Decimal
 from pathlib import Path
 
 from aeyes.analysis.pass2_cut_preview import write_cut_preview
-from aeyes.analysis.pass2_models import Pass2Error
 
 
 def _atomic_json(path: Path, payload: dict) -> None:
@@ -141,8 +140,6 @@ def main() -> int:
         ValueError,
         KeyError,
         TypeError,
-        json.JSONDecodeError,
-        Pass2Error,
     ) as exc:
         parser.exit(2, f"Unable to build edited preview: {exc}\n")
 
