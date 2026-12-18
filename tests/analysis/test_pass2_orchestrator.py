@@ -178,6 +178,11 @@ def test_orchestrator_runs_scdet_first_and_persists_both_boundary_results(
     assert summary["cut_preview"]["status"] == "completed"
     assert summary["cut_preview"]["preview_start_seconds"] == "5"
     assert summary["cut_preview"]["preview_end_seconds"] == "25"
+    assert summary["kodi_edl"]["status"] == "completed"
+    assert summary["kodi_edl"]["action"] == 0
+    assert (tmp_path / "movie.edl").read_text(encoding="utf-8") == (
+        "00:00:10.000 00:00:20.000 0\\n"
+    )
     artifact = json.loads(
         (result.output_directory / "blocks" / "block-1.json").read_text(encoding="utf-8")
     )
