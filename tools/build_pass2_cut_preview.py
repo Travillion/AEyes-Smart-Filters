@@ -4,7 +4,7 @@ import argparse
 import json
 import os
 import tempfile
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 
 from aeyes.analysis.pass2_cut_preview import write_cut_preview
