@@ -231,7 +231,7 @@ async function loadBlockBuilder(){
    blockTimeline(d)+
    '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">Showing '+visibleFrameCount+' assessed frames · '+concealedImageCount+' images concealed · click a visible image to inspect</span></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
    '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><div class="visibility-controls"><select id="savedBlockRevision"><option value="">Choose saved revision…</option></select><button id="loadBlockRevision">Load saved build</button><button id="saveBlockDraft" class="confirm">Save block revision</button></div></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>'+
-  '<section class="group" id="pass2Launch"><div class="block-section-title"><h2>Pass 2 · Directed Scene boundary resolution</h2><span class="groupmeta">One run processes every CUT block in the selected revision.</span></div><div class="visibility-controls"><select id="pass2Decoder"><option value="d3d11va">Hardware decoder · D3D11VA</option><option value="software">Software decoder</option></select><input id="pass2Model" value="'+esc(data.pass2_default_model||'qwen3-vl:8b-instruct')+'" aria-label="Ollama model" placeholder="Ollama vision model"><input id="pass2RunId" aria-label="Optional Pass 2 run ID" placeholder="Optional run ID"><label>Context padding (seconds) <input id="pass2Padding" type="number" min="0" step="1" value="30" aria-label="Context video trailing padding in seconds" style="width:90px"></label><label><input id="pass2Resume" type="checkbox"> Resume existing run</label><button id="runPass2" class="confirm" disabled>Run Pass 2 for this Directed Scene</button></div><div class="metric-sub">To resume after restarting the review server, enter the existing Pass 2 run ID and select Resume.</div><div id="pass2Status" class="metric-sub">Save or select a Block Builder revision to enable Pass 2.</div><div id="pass2Results"></div></section>';
+  '<section class="group" id="pass2Launch"><div class="block-section-title"><h2>Pass 2 · Directed Scene boundary resolution</h2><span class="groupmeta">One run processes every CUT block in the selected revision.</span></div><div class="visibility-controls"><select id="pass2Decoder"><option value="d3d11va">Hardware decoder · D3D11VA</option><option value="software">Software decoder</option></select><input id="pass2Model" value="'+esc(data.pass2_default_model||'qwen3-vl:8b-instruct')+'" aria-label="Ollama model" placeholder="Ollama vision model"><input id="pass2RunId" aria-label="Optional Pass 2 run ID" placeholder="Optional run ID"><label>Cut preview padding (seconds) <input id="pass2Padding" type="number" min="0" step="1" value="5" aria-label="Cut preview lead-in and lead-out padding in seconds" style="width:90px"></label><label><input id="pass2Resume" type="checkbox"> Resume existing run</label><button id="runPass2" class="confirm" disabled>Run Pass 2 for this Directed Scene</button></div><div class="metric-sub">To resume after restarting the review server, enter the existing Pass 2 run ID and select Resume.</div><div id="pass2Status" class="metric-sub">Save or select a Block Builder revision to enable Pass 2.</div><div id="pass2Results"></div></section>';
   host.querySelectorAll('[data-open-frame]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.openFrame));
   host.querySelectorAll('[data-toggle-frame]').forEach(button=>button.onclick=()=>{
    const item=d.frames.find(frame=>frame.frame_key===button.dataset.toggleFrame);
@@ -247,7 +247,7 @@ async function loadBlockBuilder(){
   if(pass2Button)pass2Button.onclick=async()=>{
    const revision=Number(revisionSelect.value);if(!revision)return;
    pass2Button.disabled=true;pass2Button.textContent='Starting Pass 2…';
-   try{await api('/api/pass2/run',{method:'POST',body:JSON.stringify({revision,decoder:$('pass2Decoder').value,model:$('pass2Model').value.trim(),run_id:$('pass2RunId').value.trim()||null,resume:$('pass2Resume').checked,context_video_padding_seconds:$('pass2Padding').value})});await refreshPass2Status(true)}
+   try{await api('/api/pass2/run',{method:'POST',body:JSON.stringify({revision,decoder:$('pass2Decoder').value,model:$('pass2Model').value.trim(),run_id:$('pass2RunId').value.trim()||null,resume:$('pass2Resume').checked,cut_preview_padding_seconds:$('pass2Padding').value})});await refreshPass2Status(true)}
    catch(error){alert('Could not start Pass 2: '+error.message);pass2Button.disabled=false;pass2Button.textContent='Run Pass 2 for this Directed Scene'}
   };
   await refreshPass2Status(true);
@@ -268,9 +268,9 @@ function renderPass2Results(result){
  const host=$('pass2Results');if(!host)return;
  const blocks=result.blocks||[];
  let html='<section class="metrics"><h3>Pass 2 boundary evidence · '+esc(result.run_id)+'</h3><div class="metric-sub">'+esc(result.status)+' · '+(result.completed_blocks||0)+' completed · '+(result.failed_blocks||0)+' failed · '+(result.total_blocks||blocks.length)+' total CUT blocks</div>';
- const video=result.scene_context_video||{};
+ const video=result.cut_preview||{};
  if(video.status==='completed'){
-  html+='<div class="scene-player"><strong>Directed Scene context video</strong><div class="block-meta">'+esc(video.scene_start_seconds||'')+'–'+esc(video.scene_end_seconds||'')+' sec · MP4 preview · trailing padding '+esc(video.trailing_padding_seconds||'0')+' sec</div><video controls preload="metadata" playsinline src="/api/pass2/context-video/preview?token='+encodeURIComponent(TOKEN)+'"></video></div>';
+  html+='<div class="scene-player"><strong>Edited cut preview</strong><div class="block-meta">'+esc(video.preview_start_seconds||'')+'–'+esc(video.preview_end_seconds||'')+' sec · MP4 · lead-in/out padding '+esc(video.padding_seconds||'0')+' sec</div><video controls preload="metadata" playsinline src="/api/pass2/cut-preview/preview?token='+encodeURIComponent(TOKEN)+'"></video></div>';
  }
  else if(video.status==='failed')html+='<div class="metric-sub">Context video failed: '+esc(video.error||'See run summary.')+'</div>';
  html+='</section>';
@@ -311,7 +311,7 @@ async function loadPass2Results(){
  try{const result=await api('/api/pass2/results');renderPass2Results(result)}
  catch(error){host.innerHTML='<div class="metric-sub">Pass 2 evidence is not available yet: '+esc(error.message)+'</div>'}
 }
-async function refreshPass2Status(poll=true){const host=$('pass2Status');if(!host)return;try{const result=await api('/api/pass2/status'),job=result.job;if(!job){host.textContent='Save or select a Block Builder revision to enable Pass 2.';return}host.innerHTML='Run '+esc(job.run_id)+' · '+esc(job.status)+' · '+job.completed_blocks+'/'+job.total_blocks+' blocks completed'+(job.failed_blocks?' · '+job.failed_blocks+' failed':'')+(job.current_block_id?' · '+esc(job.current_block_id)+' ('+esc(job.phase)+')':'')+(job.error?' · '+esc(job.error):'')+(job.output_directory?' · Output: '+esc(job.output_directory):'')+(job.context_video_status==='failed'?' · Context video generation failed; see run-summary.json.':'');const button=$('runPass2');if(button){const active=job.status==='running';button.disabled=active||!$('savedBlockRevision')?.value;button.textContent=active?'Pass 2 running…':job.status==='completed'?'Run Pass 2 again':'Run Pass 2 for this Directed Scene'}if(job.status==='completed'||job.status==='completed_with_failures')await loadPass2Results();if(poll&&job.status==='running')setTimeout(()=>refreshPass2Status(true),1500)}catch(error){host.textContent='Unable to read Pass 2 status: '+error.message}}
+async function refreshPass2Status(poll=true){const host=$('pass2Status');if(!host)return;try{const result=await api('/api/pass2/status'),job=result.job;if(!job){host.textContent='Save or select a Block Builder revision to enable Pass 2.';return}host.innerHTML='Run '+esc(job.run_id)+' · '+esc(job.status)+' · '+job.completed_blocks+'/'+job.total_blocks+' blocks completed'+(job.failed_blocks?' · '+job.failed_blocks+' failed':'')+(job.current_block_id?' · '+esc(job.current_block_id)+' ('+esc(job.phase)+')':'')+(job.error?' · '+esc(job.error):'')+(job.output_directory?' · Output: '+esc(job.output_directory):'')+(job.cut_preview_status==='failed'?' · Context video generation failed; see run-summary.json.':'');const button=$('runPass2');if(button){const active=job.status==='running';button.disabled=active||!$('savedBlockRevision')?.value;button.textContent=active?'Pass 2 running…':job.status==='completed'?'Run Pass 2 again':'Run Pass 2 for this Directed Scene'}if(job.status==='completed'||job.status==='completed_with_failures')await loadPass2Results();if(poll&&job.status==='running')setTimeout(()=>refreshPass2Status(true),1500)}catch(error){host.textContent='Unable to read Pass 2 status: '+error.message}}
 async function refreshSavedBlockRevisions(){const select=$('savedBlockRevision');if(!select)return;try{const result=await api('/api/blocks/revisions');select.innerHTML='<option value="">Choose saved revision…</option>'+result.revisions.map(item=>'<option value="'+item.revision+'">Revision '+String(item.revision).padStart(3,'0')+' · '+esc(item.created_at)+' · '+item.cut_count+' cut</option>').join('')}catch(error){select.innerHTML='<option value="">Could not load saved revisions</option>'}}
 async function frameDecision(key,action){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});editorialOverrides={};await refresh()}catch(e){alert('Could not save human decision: '+e.message)}}
 async function clearDecision(key){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'DELETE'});editorialOverrides={};await refresh()}catch(e){alert('Could not clear human decision: '+e.message)}}
@@ -475,7 +475,7 @@ def create_directed_review_server(session, *, token=None):
         model: str,
         requested_run_id: str | None,
         resume: bool,
-        context_video_padding_seconds: Decimal,
+        cut_preview_padding_seconds: Decimal,
     ) -> dict:
         with lock:
             active = state["session"]
@@ -515,7 +515,7 @@ def create_directed_review_server(session, *, token=None):
                 decoder=decoder,
                 vision=BoundaryVisionConfig(model=model),
                 resume=resume,
-                context_video_padding_seconds=context_video_padding_seconds,
+                cut_preview_padding_seconds=cut_preview_padding_seconds,
             )
             job = {
                 "run_id": run_id,
@@ -558,7 +558,7 @@ def create_directed_review_server(session, *, token=None):
                 )
                 summary_path = result.output_directory / "run-summary.json"
                 summary = json.loads(summary_path.read_text(encoding="utf-8"))
-                context_video = summary.get("scene_context_video", {})
+                cut_preview = summary.get("cut_preview", {})
                 with pass2_job_lock:
                     job.update(
                         {
@@ -567,7 +567,7 @@ def create_directed_review_server(session, *, token=None):
                             "failed_blocks": result.failed_blocks,
                             "total_blocks": result.total_blocks,
                             "output_directory": str(result.output_directory),
-                            "context_video_status": context_video.get("status"),
+                            "cut_preview_status": cut_preview.get("status"),
                             "phase": "finished",
                         }
                     )
@@ -795,7 +795,7 @@ def create_directed_review_server(session, *, token=None):
                             "completed_blocks": summary.get("completed_blocks"),
                             "failed_blocks": summary.get("failed_blocks"),
                             "total_blocks": summary.get("total_blocks"),
-                            "scene_context_video": summary.get("scene_context_video", {}),
+                            "cut_preview": summary.get("cut_preview", {}),
                             "blocks": blocks,
                         },
                     )
@@ -860,33 +860,33 @@ def create_directed_review_server(session, *, token=None):
                 except (DirectedReviewError, OSError) as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
-            if parsed.path == "/api/pass2/context-video/preview":
+            if parsed.path == "/api/pass2/cut-preview/preview":
                 with pass2_job_lock:
                     job = dict(state["pass2_job"]) if state["pass2_job"] else None
                 output_value = job.get("output_directory") if job else None
                 if not isinstance(output_value, str) or not output_value:
-                    self.send_json(404, {"error": "Directed Scene context preview is unavailable."})
+                    self.send_json(404, {"error": "Edited cut preview is unavailable."})
                     return
                 output_directory = Path(output_value).resolve()
                 summary_path = output_directory / "run-summary.json"
                 try:
                     summary = json.loads(summary_path.read_text(encoding="utf-8"))
                     video = (
-                        summary.get("scene_context_video", {}) if isinstance(summary, dict) else {}
+                        summary.get("cut_preview", {}) if isinstance(summary, dict) else {}
                     )
                     relative_path = (
                         video.get("path") if video.get("status") == "completed" else None
                     )
                     if not isinstance(relative_path, str) or not relative_path:
                         self.send_json(
-                            404, {"error": "Directed Scene context video is unavailable."}
+                            404, {"error": "Edited cut preview is unavailable."}
                         )
                         return
                     video_path = (output_directory / relative_path).resolve()
                     video_path.relative_to(output_directory)
                     if not video_path.is_file():
                         self.send_json(
-                            404, {"error": "Directed Scene context video file is missing."}
+                            404, {"error": "Edited cut preview file is missing."}
                         )
                         return
                     size = video_path.stat().st_size
@@ -1121,18 +1121,18 @@ def create_directed_review_server(session, *, token=None):
                     model = body.get("model", BoundaryVisionConfig().model)
                     requested_run_id = body.get("run_id")
                     resume = body.get("resume", False)
-                    padding_value = body.get("context_video_padding_seconds", "30")
+                    padding_value = body.get("cut_preview_padding_seconds", "5")
                     try:
-                        context_video_padding_seconds = Decimal(str(padding_value))
+                        cut_preview_padding_seconds = Decimal(str(padding_value))
                     except (InvalidOperation, TypeError, ValueError):
                         raise ValueError(
-                            "Context video padding must be a non-negative number."
+                            "Cut preview padding must be a non-negative number."
                         ) from None
                     if (
-                        not context_video_padding_seconds.is_finite()
-                        or context_video_padding_seconds < 0
+                        not cut_preview_padding_seconds.is_finite()
+                        or cut_preview_padding_seconds < 0
                     ):
-                        raise ValueError("Context video padding must be a non-negative number.")
+                        raise ValueError("Cut preview padding must be a non-negative number.")
                     if isinstance(revision, bool) or not isinstance(revision, int) or revision <= 0:
                         raise ValueError("A positive saved Block Builder revision is required.")
                     if decoder not in {"d3d11va", "software"}:
@@ -1151,7 +1151,7 @@ def create_directed_review_server(session, *, token=None):
                         model.strip(),
                         requested_run_id.strip() if requested_run_id else None,
                         resume,
-                        context_video_padding_seconds,
+                        cut_preview_padding_seconds,
                     )
                     self.send_json(202, {"job": job})
                     return
