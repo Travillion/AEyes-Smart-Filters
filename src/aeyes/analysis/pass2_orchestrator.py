@@ -18,6 +18,7 @@ from aeyes.analysis.pass2_boundary_resolution import (
     resolve_boundary,
 )
 from aeyes.analysis.pass2_cut_preview import write_cut_preview
+from aeyes.analysis.pass2_kodi_edl import write_kodi_edl
 from aeyes.analysis.pass2_frame_provider import BoundaryFrameError, BoundaryFrameProvider
 from aeyes.analysis.pass2_handoff import load_pass2_input
 from aeyes.analysis.pass2_models import (
@@ -670,6 +671,40 @@ def run_pass2(
             "error": f"{type(exc).__name__}: {exc}",
             "scope": "first_cut_start_to_last_cut_end_with_padding",
         }
+    # Export the finalized CUT intervals as a minimal Kodi EDL beside the movie.
+    # Existing unrelated EDL files are never overwritten automatically.
+    try:
+        if failed:
+            raise Pass2Error("Kodi EDL export requires every CUT block to have finalized boundaries.")
+        edl_intervals = []
+        for block in plan.blocks:
+            record = block_records[block.block_id]
+            artifact_path = (output_directory / record["artifact"]).resolve()
+            artifact_path.relative_to(output_directory)
+            artifact = _read_json(artifact_path)
+            interval = artifact["final_cut_interval"]
+            edl_intervals.append(
+                (interval["start_seconds"], interval["end_seconds_exclusive"])
+            )
+        edl_path = write_kodi_edl(pass2_input.movie.source_path, edl_intervals)
+        edl_payload = {
+            "status": "completed",
+            "path": str(edl_path),
+            "format": "HH:MM:SS.sss",
+            "action": 0,
+            "interval_count": len(edl_intervals),
+            "contents": "timestamps_and_action_only",
+            "timeline": "original_movie",
+            "interval_semantics": "half_open_end_emitted_at_exclusive_boundary",
+        }
+    except (Pass2Error, OSError, KeyError, TypeError, ValueError) as exc:
+        edl_payload = {
+            "status": "failed",
+            "error": f"{type(exc).__name__}: {exc}",
+            "format": "HH:MM:SS.sss",
+            "action": 0,
+        }
+    manifest["kodi_edl"] = edl_payload
     manifest["cut_preview"] = preview_payload
     if progress_callback is not None:
         progress_callback(completed + failed, len(plan.blocks), "cut-preview", "cut_preview")
@@ -693,6 +728,7 @@ def run_pass2(
         "completed_blocks": completed,
         "failed_blocks": failed,
         "cut_preview": preview_payload,
+        "kodi_edl": edl_payload,
         "block_artifacts": [
             record["artifact"]
             for record in block_records.values()
