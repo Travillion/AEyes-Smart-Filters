@@ -42,11 +42,16 @@ def merge_cut_intervals(
     return tuple(merged)
 
 
-def format_kodi_timestamp(value: Decimal | int | float | str) -> str:
-    """Format a non-negative source timestamp as Kodi HH:MM:SS.sss."""
+def _millisecond_timestamp(value: Decimal | int | float | str) -> Decimal:
     milliseconds = int(
         (_decimal(value) * 1000).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
     )
+    return Decimal(milliseconds) / 1000
+
+
+def format_kodi_timestamp(value: Decimal | int | float | str) -> str:
+    """Format a non-negative source timestamp as Kodi HH:MM:SS.sss."""
+    milliseconds = int(_millisecond_timestamp(value) * 1000)
     hours, remainder = divmod(milliseconds, 3_600_000)
     minutes, remainder = divmod(remainder, 60_000)
     seconds, millis = divmod(remainder, 1000)
@@ -58,11 +63,15 @@ def render_kodi_edl(
 ) -> str:
     """Render minimal Kodi MPlayer EDL: timestamps and action 0 only.
 
-    AEyes intervals are half-open [start, end); their stored boundaries are
-    emitted unchanged (rounded to Kodi's documented millisecond precision).
-    Endpoint behavior for decimal-time entries should be verified in Kodi.
+    AEyes intervals are half-open [start, end); their boundaries are rounded
+    to Kodi's millisecond precision before merging and rendering. Endpoint
+    behavior for decimal-time entries should be verified in Kodi.
     """
-    merged = merge_cut_intervals(intervals)
+    quantized = (
+        (_millisecond_timestamp(start), _millisecond_timestamp(end))
+        for start, end in intervals
+    )
+    merged = merge_cut_intervals(quantized)
     lines = [
         f"{format_kodi_timestamp(start)} {format_kodi_timestamp(end)} 0"
         for start, end in merged
