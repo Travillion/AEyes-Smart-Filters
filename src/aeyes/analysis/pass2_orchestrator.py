@@ -65,7 +65,7 @@ class Pass2RunConfig:
                 "Cut preview padding must be a non-negative decimal value."
             ) from None
         if not padding.is_finite() or padding < 0:
-            raise ValueError("Context video padding must be a non-negative decimal value.")
+            raise ValueError("Cut preview padding must be a non-negative decimal value.")
         object.__setattr__(self, "cut_preview_padding_seconds", padding)
         if self.resume and not self.run_id:
             raise ValueError("A stable run_id is required when resuming Pass 2.")
