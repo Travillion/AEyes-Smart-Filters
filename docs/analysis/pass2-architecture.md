@@ -386,7 +386,7 @@ A completed run can regenerate the EDL from its saved block artifacts without
 rerunning scdet or vision:
 
 ```powershell
-python tools\\export_pass2_kodi_edl.py --run-directory "D:\\Path\\To\\Pass2\\Run"
+python tools\export_pass2_kodi_edl.py --run-directory "D:\Path\To\Pass2\Run"
 ```
 
 Add `--overwrite` to deliberately replace an existing EDL. The source movie's
