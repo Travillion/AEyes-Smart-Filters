@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-from decimal import Decimal
 from pathlib import Path
 
 from aeyes.analysis.pass2_kodi_edl import write_kodi_edl
@@ -10,7 +9,9 @@ from aeyes.analysis.pass2_kodi_edl import write_kodi_edl
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Export a minimal Kodi EDL beside the source movie from a completed Pass 2 run."
+        description=(
+            "Export a minimal Kodi EDL beside the source movie from a completed Pass 2 run."
+        )
     )
     parser.add_argument("--run-directory", required=True, type=Path)
     parser.add_argument(
@@ -21,8 +22,10 @@ def main() -> int:
     args = parser.parse_args()
     try:
         run_directory = args.run_directory.expanduser().resolve()
-        manifest = json.loads((run_directory / "pass2-manifest.json").read_text(encoding="utf-8"))
-        summary = json.loads((run_directory / "run-summary.json").read_text(encoding="utf-8"))
+        manifest_path = run_directory / "pass2-manifest.json"
+        summary_path = run_directory / "run-summary.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
         if not isinstance(manifest, dict) or not isinstance(summary, dict):
             raise ValueError("Pass 2 manifest and summary must be JSON objects.")
         if manifest.get("run_id") != summary.get("run_id"):
