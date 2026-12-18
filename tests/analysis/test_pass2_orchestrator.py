@@ -253,10 +253,10 @@ def test_resume_adopts_completed_block_artifact_without_rerunning_boundary_work(
             "vision_timeout_seconds": 600.0,
             "vision_image_max_side": BoundaryVisionConfig().image_max_side,
             "vision_jpeg_quality": BoundaryVisionConfig().jpeg_quality,
-            "scene_context_video": {
+            "cut_preview": {
                 "container": "mp4",
                 "mode": "h264_aac_stereo_preview",
-                "trailing_padding_seconds": "30",
+                "padding_seconds": "5",
                 "video_color_normalization": "aeyes_frame_extraction",
                 "audio": "primary_track_aac_stereo",
             },
