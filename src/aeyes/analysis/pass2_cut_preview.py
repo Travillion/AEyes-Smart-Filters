@@ -5,8 +5,8 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 import av
 
@@ -41,7 +41,11 @@ def _source_properties(source: Path) -> tuple[Decimal, bool, dict[str, str]]:
             if container.duration is not None:
                 duration = Decimal(container.duration) / Decimal(av.time_base)
             elif video.duration is not None and video.time_base is not None:
-                duration = Decimal(video.duration) * Decimal(video.time_base.numerator) / Decimal(video.time_base.denominator)
+                duration = (
+                    Decimal(video.duration)
+                    * Decimal(video.time_base.numerator)
+                    / Decimal(video.time_base.denominator)
+                )
             else:
                 raise Pass2Error("Unable to determine the source movie duration.")
             color = {
@@ -165,17 +169,47 @@ def write_cut_preview(
         filters.append("[joineda]anull[outa]")
 
     command = [
-        ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(source),
-        "-filter_complex", ";".join(filters), "-map", "[outv]",
+        ffmpeg,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        str(source),
+        "-filter_complex",
+        ";".join(filters),
+        "-map",
+        "[outv]",
     ]
     if has_audio:
         command.extend(["-map", "[outa]", "-c:a", "aac", "-b:a", "160k", "-ac", "2"])
-    command.extend([
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
-        "-pix_fmt", "yuv420p", "-color_range", "tv",
-        "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-        "-map_metadata", "-1", "-sn", "-dn", "-movflags", "+faststart", str(temporary),
-    ])
+    command.extend(
+        [
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "22",
+            "-pix_fmt",
+            "yuv420p",
+            "-color_range",
+            "tv",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+            "-colorspace",
+            "bt709",
+            "-map_metadata",
+            "-1",
+            "-sn",
+            "-dn",
+            "-movflags",
+            "+faststart",
+            str(temporary),
+        ]
+    )
     try:
         completed = subprocess.run(
             command, capture_output=True, text=True, check=False, timeout=timeout_seconds
@@ -183,13 +217,17 @@ def write_cut_preview(
         if completed.returncode != 0:
             detail = (completed.stderr or "").strip()[-8000:]
             raise Pass2Error(
-                "FFmpeg could not create the edited cut preview" + (f": {detail}" if detail else ".")
+                "FFmpeg could not create the edited cut preview"
+                + (f": {detail}" if detail else ".")
             )
         if not temporary.is_file() or temporary.stat().st_size == 0:
             raise Pass2Error("FFmpeg produced an empty edited cut preview.")
         os.replace(temporary, destination)
     except subprocess.TimeoutExpired as exc:
-        raise Pass2Error(f"FFmpeg timed out creating the edited cut preview after {timeout_seconds:g}s.") from exc
+        raise Pass2Error(
+            "FFmpeg timed out creating the edited cut preview "
+            f"after {timeout_seconds:g}s."
+        ) from exc
     except OSError as exc:
         raise Pass2Error(f"Unable to create edited cut preview: {exc}") from exc
     finally:
@@ -199,7 +237,10 @@ def write_cut_preview(
         path=destination,
         preview_start=preview_start,
         preview_end=preview_end,
-        duration_seconds=preview_end - preview_start - sum((end - start for start, end in cuts if start >= preview_start and end <= preview_end), Decimal(0)),
+        duration_seconds=sum(
+            (end - start for start, end in keep),
+            Decimal(0),
+        ),
         padding_seconds=padding,
         cut_intervals=cuts,
         keep_intervals=tuple(keep),
