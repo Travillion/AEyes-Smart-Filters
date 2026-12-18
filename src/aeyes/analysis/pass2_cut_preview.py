@@ -3,9 +3,9 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from collections.abc import Iterable
 from pathlib import Path
 
 import av
