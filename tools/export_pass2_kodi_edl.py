@@ -17,7 +17,9 @@ def main() -> int:
     parser.add_argument(
         "--overwrite",
         action="store_true",
-        help="Replace an existing same-basename EDL. Without this flag, existing files are protected.",
+        help=(
+            "Replace an existing same-basename EDL. Without this flag, existing files are protected."
+        ),
     )
     args = parser.parse_args()
     try:
