@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,7 +19,7 @@ def _setup(monkeypatch, tmp_path, *, has_audio=True, duration="200"):
         module,
         "_source_properties",
         lambda _: (
-            __import__("decimal").Decimal(duration),
+            Decimal(duration),
             has_audio,
             {
                 "color_range": "1",
