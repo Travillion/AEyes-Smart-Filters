@@ -1,6 +1,6 @@
 # Pass 2 architecture
 
-**Status:** Implemented runtime with review-interface integration in progress  
+**Status:** Implemented runtime and edited-preview review integration  
 **Scope:** Runtime and behavioral contract for temporal boundary refinement after Directed Scene Review and Block Builder.
 
 ## 1. Purpose
