@@ -102,8 +102,8 @@ def write_kodi_edl(
         if overwrite:
             os.replace(temporary, destination)
         else:
-            # Rename on the same volume is atomic and does not replace an existing file.
-            os.rename(temporary, destination)
+            # A hard-link create is atomic and fails rather than replacing an existing file.
+            os.link(temporary, destination)
     except FileExistsError:
         raise Pass2Error(
             f"An EDL already exists and was left untouched: {destination}. "
