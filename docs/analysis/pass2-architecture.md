@@ -14,7 +14,7 @@ The final deliverables are:
 - A durable, resumable Pass 2 run with a refined interval for every CUT block.
 - Boundary provenance and evidence sufficient to audit every decision.
 - One edited scene preview with all finalized CUT intervals removed, retaining KEEP footage only between the padded outermost CUT boundaries.
-- A result suitable for downstream EDL generation (EDL generation itself remains a separate downstream concern).
+- A minimal Kodi-compatible EDL written beside the source movie, with a standalone exporter for regeneration.
 
 ## 2. Invariants
 
@@ -236,6 +236,7 @@ Names are provisional; keep modules cohesive and avoid one large Pass 2 orchestr
 - `pass2_vision.py`: three-image candidate classification and Python-owned iterative bracket refinement.
 - `pass2_orchestrator.py`: scdet-first boundary resolution, lazy vision refinement, atomic manifest/block artifacts, resume recovery, and run summary.
 - `pass2_cut_preview.py`: one normalized H.264/AAC-stereo MP4 made by concatenating the KEEP segments inside the padded outermost CUT interval.
+- `pass2_kodi_edl.py`: minimal Kodi action-0 EDL formatting and safe same-basename export.
 - `pass2_cli.py`: local command-line configuration and progress reporting.
 
 The production orchestration and CLI entry point are now implemented. Review-clip generation,
@@ -323,6 +324,7 @@ identity and adopts it instead of issuing more detector/model requests.
 - One failed block does not discard completed block results.
 - The edited preview uses padding from the first finalized CUT start and last finalized CUT end, removes all CUT intervals, retains intervening KEEP footage, preserves A/V synchronization, and never changes boundary timestamps.
 - Edited preview generation can be retried from immutable block artifacts without rerunning boundary analysis.
+- Kodi EDL export uses only finalized CUT intervals, writes no comments or metadata, and protects existing same-basename EDL files.
 
 ## 8.1 FFmpeg scdet calibration command
 
