@@ -13,7 +13,7 @@ The final deliverables are:
 
 - A durable, resumable Pass 2 run with a refined interval for every CUT block.
 - Boundary provenance and evidence sufficient to audit every decision.
-- One scene-scoped context video covering the complete Directed Scene, shared by every CUT block in the selected revision.
+- One edited scene preview with all finalized CUT intervals removed, retaining KEEP footage only between the padded outermost CUT boundaries.
 - A result suitable for downstream EDL generation (EDL generation itself remains a separate downstream concern).
 
 ## 2. Invariants
@@ -195,20 +195,33 @@ The manifest records input revision identity/hash, movie identity, configuration
 - Keep recoverable operational failures separate from a legitimate unresolved-boundary fallback.
 - A failure in one block must not discard completed blocks or prevent independent blocks from being resumed.
 
-## 10. Directed Scene context video
+## 10. Edited scene preview
 
-Generate exactly one local review preview for the complete Directed Scene represented by the selected Block Builder revision. It is not one clip per CUT block. A Directed Scene may contain many CUT blocks/windows separated by KEEP intervals; all of those blocks share this single scene-level artifact.
+Generate exactly one local edited MP4 after all CUT boundaries have been finalized. This is a review of the resulting edit, not a context clip of the original Directed Scene.
 
-- Use the canonical Directed Scene start/end timestamps from the archive session, not the union of individual CUT intervals.
-- Generate one browser-compatible `scene-context.mp4` directly from the original movie; do not create an intermediate stream-copied MKV or a second preview transcode.
-- Encode the primary video stream as H.264 and reuse the established frame-extraction normalization filter: HDR sources receive the validated HDR-to-SDR tone map, while SDR sources receive the established SDR range normalization. Tag the result as BT.709 SDR.
-- Map only the primary audio stream, downmix it to stereo, and encode AAC. Do not include alternate soundtracks, subtitles, attachments, or data streams.
-- Use keyframe-aligned input seeking. The preview may contain keyframe preroll before the exact Directed Scene start; configurable trailing padding protects the scene end from seek preroll. The default is 30 seconds, configurable in the review interface and with `--context-video-padding-seconds`.
-- Record the exact Directed Scene interval, duration, trailing padding, container, encoding mode, output path, and generation status in the run manifest and summary.
-- Serve the MP4 through the local review interface with HTTP byte-range support for native browser playback. No separate download workflow is provided; the original movie remains the user's local source of truth.
-- Context-video generation is independent of individual boundary results. A context-video failure is recorded in the run summary and does not invalidate already finalized block boundaries.
+- Collect every finalized CUT interval from the completed block artifacts and sort them chronologically.
+- Treat intervals as half-open: `[cut_start, cut_end)`. Merge overlapping and adjacent intervals before constructing the edit.
+- Calculate the preview window from the outermost finalized cuts only:
+  - Preview start = first CUT start − configurable lead-in padding, clamped to movie time zero.
+  - Preview end = last CUT end + configurable lead-out padding, clamped to the movie duration.
+  - The current setting applies the same configurable padding to both ends; default is **5 seconds**.
+- Do not use Directed Scene start/end as the preview bounds. KEEP footage that happens to bookend the Directed Scene is not retained unless it falls within the calculated padding window.
+- Inside the preview window, concatenate every KEEP segment in source order and remove every finalized CUT interval. KEEP footage between CUT blocks remains intact.
+- Preserve A/V synchronization by trimming video and primary audio to the same half-open KEEP segments, resetting timestamps per segment, then concatenating them in order.
+- Encode one browser-compatible H.264/AAC-stereo MP4. Reuse AEyes' established frame-extraction color normalization, including the validated HDR-to-SDR tone map and SDR range handling. Tag output as BT.709 SDR. Omit subtitles, alternate audio tracks, attachments, and data streams.
+- Record preview bounds, padding, merged CUT intervals, retained KEEP intervals, output path, encoding mode, and generation status in the manifest and run summary.
+- Preview generation is independent of boundary validity. If preview encoding fails, record the error without invalidating completed boundary artifacts.
+- The local review interface embeds this single edited preview with HTTP byte-range support. No separate download workflow is required.
 
-The review interface exposes this one scene-level player alongside the list of all resolved CUT blocks. It does not create or load a separate clip for each cut.
+For a completed Pass 2 run created before this preview implementation, regenerate the MP4 from its immutable boundary artifacts without rerunning scdet or vision:
+
+```powershell
+python tools/build_pass2_cut_preview.py `
+  --run-directory "<archive>\\review\\pass2\\<run-id>" `
+  --padding-seconds 5
+```
+
+The utility validates every block artifact and source movie identity, writes `cut-preview.mp4`, and updates the run manifest and summary. It refuses to create a partial preview when any CUT block is not completed.
 
 ## 11. Suggested module boundaries
 
@@ -222,7 +235,7 @@ Names are provisional; keep modules cohesive and avoid one large Pass 2 orchestr
 - `ffmpeg_scdet_runner.py`: FFprobe timing inspection and bounded, fast-seeking FFmpeg invocation.
 - `pass2_vision.py`: three-image candidate classification and Python-owned iterative bracket refinement.
 - `pass2_orchestrator.py`: scdet-first boundary resolution, lazy vision refinement, atomic manifest/block artifacts, resume recovery, and run summary.
-- `pass2_context_video.py`: one normalized H.264/AAC-stereo MP4 for the full Directed Scene, shared across all CUT blocks in the run.
+- `pass2_cut_preview.py`: one normalized H.264/AAC-stereo MP4 made by concatenating the KEEP segments inside the padded outermost CUT interval.
 - `pass2_cli.py`: local command-line configuration and progress reporting.
 
 The production orchestration and CLI entry point are now implemented. Review-clip generation,
@@ -237,7 +250,7 @@ review-interface integration, and EDL handoff remain downstream work.
 5. **Boundary decision engine:** accept suitable hard cuts directly; invoke iterative content refinement only when no suitable hard cut establishes the boundary; preserve conservative fallback.
 6. **Durable orchestration:** implemented in `pass2_orchestrator.py`. Each block resolves its start and end independently; scdet runs first, and the vision refiner is constructed only when needed. Block artifacts are atomically written before the manifest is marked complete. Resume validates the exact input/configuration identity and adopts a compatible orphan artifact after a crash.
 7. **CLI:** implemented as `aeyes-pass2`, with archive/revision, decoder, scdet, local Ollama model, and resume options.
-8. **Review interface:** show the scene-level context video once and let the reviewer navigate among all resolved CUT blocks without splitting the Directed Scene into per-cut jobs.
+8. **Review interface:** show the edited scene preview once and let the reviewer navigate among all resolved CUT blocks without splitting the Directed Scene into per-cut jobs.
 9. **EDL handoff:** consume finalized Pass 2 intervals in a separate downstream step.
 
 
@@ -309,7 +322,7 @@ identity and adopts it instead of issuing more detector/model requests.
 - Crash after block artifact write but before manifest update is reconciled safely.
 - One failed block does not discard completed block results.
 - Review clips contain the full cut plus available five-second context, preserve A/V synchronization, and never change boundary timestamps.
-- Clip generation can be retried without rerunning boundary analysis.
+- Edited preview generation can be retried from immutable block artifacts without rerunning boundary analysis.
 
 ## 8.1 FFmpeg scdet calibration command
 
