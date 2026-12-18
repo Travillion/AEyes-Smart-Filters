@@ -862,7 +862,7 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
                 revision,
                 config.run_id,
                 config.decoder,
-                config.context_video_padding_seconds,
+                config.cut_preview_padding_seconds,
                 source_manifest_path,
             )
         )
@@ -870,7 +870,7 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
         progress_callback(2, 2, "block-0002", "completed")
         output_directory = tmp_path / "pass2-output"
         output_directory.mkdir(exist_ok=True)
-        (output_directory / "scene-context.mp4").write_bytes(b"browser preview")
+        (output_directory / "cut-preview.mp4").write_bytes(b"browser preview")
         artifact_dir = output_directory / "blocks"
         artifact_dir.mkdir(exist_ok=True)
         artifact = {
@@ -934,15 +934,15 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
                     "completed_blocks": 2,
                     "failed_blocks": 0,
                     "total_blocks": 2,
-                    "scene_context_video": {
+                    "cut_preview": {
                         "status": "completed",
-                        "scope": "directed_scene",
+                        "scope": "first_cut_start_to_last_cut_end_with_padding",
                         "scene_start_seconds": "0",
                         "scene_end_seconds": "30",
-                        "path": "scene-context.mp4",
+                        "path": "cut-preview.mp4",
                         "container": "mp4",
                         "video_mode": "h264_aac_stereo_preview",
-                        "trailing_padding_seconds": "30",
+                        "padding_seconds": "5",
                     },
                 }
             ),
@@ -978,7 +978,7 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
                 "revision": 1,
                 "decoder": "software",
                 "model": "test-model",
-                "context_video_padding_seconds": "12.5",
+                "cut_preview_padding_seconds": "12.5",
             },
         )
         assert status == 202
@@ -1010,7 +1010,7 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
         assert status == 200
         results = json.loads(body)
         assert results["run_id"] == calls[0][2]
-        assert results["scene_context_video"]["scope"] == "directed_scene"
+        assert results["cut_preview"]["scope"] == "first_cut_start_to_last_cut_end_with_padding"
         assert len(results["blocks"]) == 1
         assert results["blocks"][0]["payload"]["final_cut_interval"] == {
             "start_seconds": "12.5",
