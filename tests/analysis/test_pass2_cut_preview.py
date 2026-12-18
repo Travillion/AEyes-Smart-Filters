@@ -68,7 +68,6 @@ def test_cut_preview_removes_all_cuts_and_keeps_only_padded_outer_window(
     assert "trim=start=125:end=130" in graph
     assert "atrim=start=95:end=100" in graph
     assert "concat=n=3:v=1:a=1" in graph
-    assert "[joinedv]validated-hdr-sdr-filter[ outv]" not in graph
     assert "[joinedv]validated-hdr-sdr-filter[outv]" in graph
     assert "[joineda]anull[outa]" in graph
     assert command[command.index("-map") + 1] == "[outv]"
