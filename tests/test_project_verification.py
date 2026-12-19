@@ -17,15 +17,15 @@ def test_clean_empty_project_database_verifies_without_writes():
     connection.close()
 
 
-def test_verifier_reports_missing_migration_without_mutating_database():
+def test_verifier_reports_missing_schema_table_without_mutating_database():
     connection = sqlite3.connect(":memory:")
     initialize_database(connection)
-    connection.execute("DELETE FROM schema_migration")
+    connection.execute("DROP TABLE schema_migration")
     connection.commit()
     before = connection.total_changes
     report = verify_database(connection)
     assert not report.ok
-    assert any(item.code == "SCHEMA_VERSION_UNSUPPORTED" for item in report.findings)
+    assert any(item.code == "SCHEMA_TABLE_MISSING" for item in report.findings)
     assert connection.total_changes == before
     connection.close()
 
