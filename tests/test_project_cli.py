@@ -176,3 +176,61 @@ def test_project_relocate_cli_preserves_source_revision(tmp_path, monkeypatch, c
     assert "Source revision preserved" in output
     assert str(relocated.resolve()) in output
     assert "Previous location retained in history" in output
+
+
+def test_project_add_source_cli_creates_revision_for_new_encode(tmp_path, monkeypatch, capsys):
+    from decimal import Decimal
+    from fractions import Fraction
+
+    from aeyes.video.probe import MediaInfo, VideoStreamInfo
+
+    media = tmp_path / "Alien.mkv"
+    media.write_bytes(b"original encode" * 100)
+    stream = VideoStreamInfo(
+        index=0,
+        codec="h264",
+        width=1920,
+        height=1080,
+        frame_rate=Fraction(24, 1),
+        nominal_frame_rate=Fraction(24, 1),
+        pixel_format="yuv420p",
+        color_transfer="bt709",
+        color_primaries="bt709",
+        color_space="bt709",
+        bits_per_raw_sample=8,
+        time_base=Fraction(1, 1000),
+    )
+
+    def probe_current_file(path, ffprobe_path=None):
+        return MediaInfo(
+            path=media,
+            duration=Decimal(60),
+            format_name="matroska",
+            size_bytes=media.stat().st_size,
+            bit_rate=None,
+            video_streams=(stream,),
+            audio_streams=(),
+        )
+
+    monkeypatch.setattr("aeyes.project.creation.probe_media", probe_current_file)
+    database = tmp_path / "Alien.aeyes"
+    assert main(["project", "create", str(database), "--source", str(media)]) == 0
+    capsys.readouterr()
+
+    media.write_bytes(b"new encode with different frames" * 100)
+    exit_code = main(["project", "add-source", str(database), "--source", str(media)])
+
+    output = capsys.readouterr().out
+    assert exit_code == 0
+    assert "Created source revision 2" in output
+    assert "Supersedes source revision" in output
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute(
+            "SELECT count(*) FROM source_media_revision"
+        ).fetchone()[0] == 2
+        assert connection.execute(
+            "SELECT revision_number FROM source_media_revision ORDER BY revision_number DESC LIMIT 1"
+        ).fetchone()[0] == 2
+    finally:
+        connection.close()
