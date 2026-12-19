@@ -15,9 +15,9 @@ from .semantics import (
     block_builder_hash,
     frame_set_hash,
     handoff_hash,
-    range_selection_hash,
     pass2_config_hash,
     pass2_result_hash,
+    range_selection_hash,
 )
 
 
@@ -449,11 +449,12 @@ def verify_database(
             elif operation["status"] == "interrupted":
                 _finding(findings, "OPERATION_INTERRUPTED", "warning", "operation",
                          operation_id, "Operation requires explicit checkpoint inspection before resuming")
-            elif operation["status"] in {"completed", "failed", "cancelled"}:
-                if operation["completed_at"] is None or any(
+            elif operation["status"] in {"completed", "failed", "cancelled"} and (
+                operation["completed_at"] is None or any(
                     operation[field] is not None
                     for field in ("lease_owner", "lease_expires_at", "heartbeat_at")
-                ):
+                )
+            ):
                     _finding(findings, "OPERATION_TERMINAL_STATE_INVALID", "error", "operation",
                              operation_id, "Terminal operation retains an invalid lease or lacks completion time")
 
