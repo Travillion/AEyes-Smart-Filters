@@ -11,6 +11,7 @@ from pathlib import Path
 
 from aeyes.config import AppConfig
 from aeyes.logging_config import configure_logging
+from aeyes.project.report import report_database
 from aeyes.project.verification import verify_database
 
 logger = logging.getLogger(__name__)
@@ -27,6 +28,10 @@ def _build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--assets-root", type=Path, help="root directory containing managed project assets")
     verify.add_argument("--deep", action="store_true", help="verify full SHA-256 digests where available")
     verify.add_argument("--json", action="store_true", help="emit machine-readable JSON findings")
+
+    report = project_commands.add_parser("report", help="summarize project contents without modifying them")
+    report.add_argument("database", type=Path, help="path to the .aeyes SQLite database")
+    report.add_argument("--json", action="store_true", help="emit machine-readable JSON summary")
     return parser
 
 
@@ -76,12 +81,87 @@ def _verify_project(args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
+def _report_project(args: argparse.Namespace) -> int:
+    database = args.database
+    if not database.is_file():
+        print(f"Project database does not exist or is not a file: {database}", file=sys.stderr)
+        return 2
+    try:
+        database_uri = database.resolve(strict=True).as_uri() + "?mode=ro"
+        connection = sqlite3.connect(database_uri, uri=True, timeout=30.0)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute("PRAGMA busy_timeout=30000")
+        try:
+            report = report_database(connection)
+        finally:
+            connection.close()
+    except (OSError, sqlite3.DatabaseError, ValueError, KeyError, TypeError) as exc:
+        print(f"Unable to report project database: {exc}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        payload = {"database": str(database.resolve()), **report}
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        projects = report["projects"]
+        if not projects:
+            print("Project database contains no project record.")
+        for project in projects:
+            print(f"Project: {project['name']} ({project['project_id']})")
+            print(f"Format version: {project['format_version']}")
+            print(f"Status: {project['status']}")
+        print(
+            f"Sources: {report['sources']['revisions']} revision(s), "
+            f"{report['sources']['current_locations']} current location(s)"
+        )
+        print(
+            f"Frames: {report['frames']['canonical_frames']} canonical frame(s), "
+            f"{report['frames']['streams']} stream(s), "
+            f"{report['frames']['frame_sets']} frame set(s)"
+        )
+        for key, label in (
+            ("dsa_requests", "DSA requests"),
+            ("pass1_scans", "Pass 1 scans"),
+            ("model_invocations", "Model invocations"),
+            ("pass2_runs", "Pass 2 runs"),
+            ("operations", "Operations"),
+        ):
+            print(f"{label}: {_format_status_counts(report['workflows'][key])}")
+        for workflow, counts in report["workflows"]["model_runs"].items():
+            print(f"Model runs ({workflow}): {_format_status_counts(counts)}")
+        print(
+            f"Review: {report['review']['scopes']} scope(s), "
+            f"{report['review']['human_assessments']} human assessment(s)"
+        )
+        print(f"Handoffs: {_format_status_counts(report['editorial']['handoffs'])}")
+        print(
+            "Block Builder revisions: "
+            f"{_format_status_counts(report['editorial']['block_builder_revisions'])}"
+        )
+        print(
+            f"Artifacts: {report['artifacts']['total']} total; "
+            f"{report['reconstruction']['recipes']} reconstruction recipe(s), "
+            f"{report['reconstruction']['dependencies']} dependency edge(s)"
+        )
+    return 0
+
+
+def _format_status_counts(counts: dict[str, int]) -> str:
+    if not counts:
+        return "none"
+    return ", ".join(f"{status}: {count}" for status, count in counts.items())
+
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run a project command or initialize the default application shell."""
     parser = _build_parser()
     args = parser.parse_args(argv)
     if args.command == "project" and args.project_command == "verify":
         return _verify_project(args)
+    if args.command == "project" and args.project_command == "report":
+        return _report_project(args)
     if args.command is not None:
         parser.error("unsupported command")
 
