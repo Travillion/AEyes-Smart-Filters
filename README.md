@@ -24,6 +24,7 @@ Inspect a project without modifying it:
 aeyes project verify "Alien.aeyes"
 aeyes project verify "Alien.aeyes" --deep --json
 aeyes project report "Alien.aeyes"
+aeyes project relocate "Alien.aeyes" --source "E:\\Movies\\Alien.mkv"
 ```
 
-The default managed asset directory is a sibling named `Alien.assets`; move it alongside `Alien.aeyes` when relocating a project. The `--assets-root` option overrides that convention. The verifier opens the SQLite database read-only. It never repairs or changes project state. This foundation is still under development; consult `docs/design/project-database-v1-current-handoff.md` for current validation status and remaining integration work.
+The default managed asset directory is a sibling named `Alien.assets`; move it alongside `Alien.aeyes` when relocating a project. To move the original movie file while preserving its source identity, use `aeyes project relocate` with the new path. The `--assets-root` option overrides that convention. The verifier opens the SQLite database read-only. It never repairs or changes project state. This foundation is still under development; consult `docs/design/project-database-v1-current-handoff.md` for current validation status and remaining integration work.
