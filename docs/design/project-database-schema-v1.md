@@ -1,6 +1,6 @@
 # AEyes Project Database — Schema v1 Design and Implementation Handoff
 
-**Status:** schema prototype validated; repository integration in progress  
+**Status:** schema prototype validated in scratch; repository source integration pending  
 **Branch:** `feature/project-database-foundation`  
 **Scope:** new per-movie `.aeyes` SQLite project database. No existing analysis persistence is migrated or modified in this phase.
 
