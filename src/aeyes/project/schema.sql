@@ -102,7 +102,7 @@ CREATE TABLE frame_acquisition (
     status TEXT NOT NULL CHECK(status IN ('pending','acquired','failed')),
     artifact_id TEXT REFERENCES artifact(artifact_id),
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-    CHECK((requested_time_num IS NULL AND requested_time_den IS NULL) OR (requested_time_num IS NOT NULL AND requested_time_den > 0))
+    CHECK((requested_time_num IS NULL AND requested_time_den IS NULL) OR (requested_time_num IS NOT NULL AND requested_time_den IS NOT NULL AND requested_time_den > 0))
 );
 
 CREATE TABLE frame_set (
