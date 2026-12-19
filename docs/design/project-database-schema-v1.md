@@ -1,0 +1,93 @@
+# AEyes Project Database — Schema v1 Design and Implementation Handoff
+
+**Status:** schema prototype validated; repository integration in progress  
+**Branch:** `feature/project-database-foundation`  
+**Scope:** new per-movie `.aeyes` SQLite project database. No existing analysis persistence is migrated or modified in this phase.
+
+## Design intent
+
+The project database is the authoritative index for one movie. Large image/video assets remain in a managed external asset directory. The project database must preserve analysis history, human decisions, editorial revisions, provenance, and reconstruction metadata even when derived media assets are unavailable.
+
+DSA is the primary workflow. Pass 1 remains a secondary category-oriented workflow and must not dictate DSA semantics or review behavior.
+
+## Core entities
+
+### Project and source identity
+- `project`: stable project identity, format version, name, settings, status, and active source revision.
+- `source_media_revision`: immutable source identity/revision, locator, size, sampled fingerprint, optional full hash, duration, stream/container metadata, verification state, and supersession link.
+- `video_stream`: stream index and immutable stream properties, including rational time base and color metadata.
+- `canonical_frame`: project/source/stream frame identity using signed PTS. The stream owns the time base; requested timestamps and image hashes are provenance/integrity data, not identity.
+- `frame_acquisition`: each attempt to obtain a frame, including requested time, actual PTS, decoder/normalization configuration, status, and optional image artifact.
+- `frame_set` and `frame_set_member`: immutable ordered collections reused by model runs.
+
+### Analysis definitions and workflows
+- Taxonomy, taxonomy revisions, categories, and subcategories are immutable versioned definitions.
+- DSA targets and target revisions hold the specific prompt-directed question, exclusions, and optional taxonomy association.
+- Pass 1 scan profiles and profile revisions hold category-oriented scan configuration.
+- `dsa_request` and `pass1_scan` are durable workflow groupings. `project_operation` records resumable execution state and does not replace these domain records.
+- `model_run` represents an independent execution for DSA, Pass 1, or Pass 2 vision work.
+- `model_invocation` records each exact request/response attempt, including retries and validation failures.
+- `invocation_frame` records each frame's outcome within one invocation.
+- `model_assessment` stores valid per-frame conclusions. DSA uses a Boolean tied to the exact target revision. Pass 1 stores positive category findings only.
+- `run_frame_coverage` independently records effective per-run coverage. For Pass 1, completed coverage plus no positive finding means clear for the applicable taxonomy. Failed, invalid, or unprocessed work is not clear.
+
+### Human review and editorial preparation
+- `review_scope` pins a human assessment to an exact DSA target revision or taxonomy revision/category/subcategory.
+- `human_assessment` is append-only. A correction creates a successor linked to the current assessment; it does not overwrite the old decision.
+- `range_selection`, its immutable revisions, and range entries record inclusive selected frame endpoints and requested/actual padding.
+- `handoff` is an immutable prepared input for Block Builder. `handoff_frame` contains each canonical frame once; `handoff_frame_range` preserves associations to all contributing selected ranges.
+- Newly acquired padding/gap frames remain explicitly unassessed. They still require editorial CUT/KEEP decisions.
+- `block_builder_revision` and `block_builder_decision` preserve a complete editorial snapshot. Finalization requires a ready Handoff and a decision for every Handoff frame.
+
+### Pass 2 and artifacts
+- `pass2_run` pins the exact source, Handoff, finalized Block Builder revision, and both hashes.
+- Boundary tasks/results preserve independent start/end resolution, method, selected frame, and model invocation provenance where applicable.
+- Cut intervals are half-open time ranges and reference their exact boundary results.
+- `artifact`, `reconstruction_recipe`, and `artifact_dependency` track external assets, availability, retention class, and rebuild inputs.
+- Preview configuration belongs in the immutable Pass 2 configuration snapshot; it does not require a separate table.
+
+## Integrity rules encoded in the prototype
+
+- SQLite foreign keys are enabled for every connection.
+- Composite foreign keys and triggers guard project/source/frame ownership.
+- Canonical frame uniqueness is `(stream_id, pts)`; stream time base is authoritative.
+- A DSA request's frame set must belong to its source revision.
+- Invocation frames and coverage records must belong to the model run's input frame set.
+- Assessment type must match workflow type; Pass 1 categories must belong to the run's taxonomy revision.
+- Human assessment supersession is linear and must match frame and review scope.
+- Handoff membership is unique per frame; its acquisition must identify that exact frame.
+- Block Builder decisions may only refer to frames in their Handoff.
+- Finalized Block Builder revisions and historical assessment/invocation/Pass 2 result records are immutable.
+- Pass 2 requires a ready Handoff and finalized Block Builder revision with matching hashes.
+- Cross-row invariants use triggers or transactional application validation; SQLite `CHECK` constraints are not used for subqueries.
+
+## Prototype validation
+
+A scratch SQLite implementation was exercised independently of the existing AEyes workflows. Nine focused pytest cases passed, covering:
+1. schema initialization and foreign-key activation;
+2. duplicate canonical frame identity rejection;
+3. source/stream mismatch rejection;
+4. cross-project frame-set membership rejection;
+5. append-only human assessments and linear supersession;
+6. DSA request/model-run target consistency;
+7. valid DSA `visible=false` assessment with completed coverage;
+8. coverage invocation/run ownership;
+9. finalized Block Builder immutability and complete-decision requirement.
+
+These are prototype tests, not yet a run of the repository's full test suite. Repository integration and the complete SQL migration remain the next implementation tasks.
+
+## Known implementation follow-ups
+
+Before calling the schema production-ready:
+- Add tests for Pass 1 positive-only findings and completed-null coverage semantics.
+- Add tests for taxonomy revision/category/subcategory consistency.
+- Add tests for Handoff range provenance, acquisition ownership, and one-frame/one-membership behavior.
+- Add tests for Pass 2 vision invocation ownership, exact input hashes, boundary-task ownership, and half-open cut interval ordering.
+- Add an explicit project-level verifier for artifact hashes, missing/corrupt assets, frame-set counts/hashes, Handoff counts/hashes, and reconstruction dependency cycles.
+- Add migration/version upgrade tests and transaction rollback tests.
+- Validate SQLite minimum version and Windows path/URI handling.
+- Keep the existing DSA and Pass 1 JSON/manifests untouched until migration strategy is separately designed and approved.
+
+## Next step
+
+Integrate the validated SQL as a readable versioned migration under `src/aeyes/project/`, add the database connection/initialization module and repository tests, run the targeted tests and full suite, then review the resulting schema diff before any workflow migration.
