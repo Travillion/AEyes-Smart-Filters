@@ -292,3 +292,70 @@ def test_verifier_checks_reconstruction_recipe_configuration_and_input_availabil
     assert "RECONSTRUCTION_RECIPE_CONFIG_INVALID" in codes
     assert "RECONSTRUCTION_RECIPE_INPUTS_AVAILABLE" in codes
     connection.close()
+
+
+
+def test_verifier_detects_active_source_revision_from_another_project():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p1',1,'Movie 1')"
+    )
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p2',1,'Movie 2')"
+    )
+    connection.execute(
+        """INSERT INTO source_media_revision(
+               source_revision_id,project_id,revision_number,original_path,file_size,verification_status
+           ) VALUES ('s2','p2',1,'movie-2.mkv',1,'verified')"""
+    )
+    connection.execute("DROP TRIGGER project_active_source_verified_insert")
+    connection.execute(
+        "UPDATE project SET active_source_revision_id='s2' WHERE project_id='p1'"
+    )
+    report = verify_database(connection)
+    finding = next(
+        item for item in report.findings
+        if item.code == "PROJECT_ACTIVE_SOURCE_INVALID"
+    )
+    assert finding.subject_id == "p1"
+    connection.close()
+
+
+def test_verifier_detects_frame_acquisition_from_another_source_revision():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
+    connection.executemany(
+        """INSERT INTO source_media_revision(
+               source_revision_id,project_id,revision_number,original_path,file_size,verification_status
+           ) VALUES (?, 'p', ?, ?, 1, 'verified')""",
+        (("s1", 1, "movie-v1.mkv"), ("s2", 2, "movie-v2.mkv")),
+    )
+    connection.execute(
+        """INSERT INTO video_stream(
+               stream_id,source_revision_id,stream_index,time_base_num,time_base_den
+           ) VALUES ('v1','s1',0,1,1000)"""
+    )
+    connection.execute(
+        """INSERT INTO canonical_frame(
+               frame_id,project_id,source_revision_id,stream_id,pts
+           ) VALUES ('f1','p','s1','v1',10)"""
+    )
+    connection.execute("DROP TRIGGER frame_acquisition_identity_guard")
+    connection.execute(
+        """INSERT INTO frame_acquisition(
+               acquisition_id,frame_id,source_revision_id,status
+           ) VALUES ('a1','f1','s2','pending')"""
+    )
+    report = verify_database(connection)
+    finding = next(
+        item for item in report.findings
+        if item.code == "FRAME_ACQUISITION_SOURCE_MISMATCH"
+    )
+    assert finding.subject_id == "a1"
+    assert finding.expected == "s1"
+    assert finding.actual == "s2"
+    connection.close()
