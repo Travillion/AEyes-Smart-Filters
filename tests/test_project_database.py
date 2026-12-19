@@ -690,3 +690,25 @@ def test_current_source_location_requires_verification_timestamp():
                ) VALUES ('loc','s','D:/Movies/movie.mkv',1)"""
         )
     connection.close()
+
+
+def test_current_source_location_prevents_source_revision_becoming_unverified():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    _insert_minimal_source(connection)
+    connection.execute(
+        """INSERT INTO source_media_location(
+               location_id,source_revision_id,path,is_current,verified_at
+           ) VALUES ('loc','s','D:/Movies/movie.mkv',1,'2026-12-19T12:00:00Z')"""
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="must remain verified"):
+        connection.execute(
+            "UPDATE source_media_revision SET verification_status='mismatch' WHERE source_revision_id='s'"
+        )
+    connection.execute(
+        "UPDATE source_media_location SET is_current=0 WHERE location_id='loc'"
+    )
+    connection.execute(
+        "UPDATE source_media_revision SET verification_status='mismatch' WHERE source_revision_id='s'"
+    )
+    connection.close()
