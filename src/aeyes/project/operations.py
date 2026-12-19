@@ -1,11 +1,11 @@
 """Transactional worker-lease operations for project execution records."""
 from __future__ import annotations
 
-from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
 import sqlite3
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 
 class OperationConflictError(RuntimeError):
