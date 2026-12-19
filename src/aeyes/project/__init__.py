@@ -1,5 +1,11 @@
 """Project database package."""
-from .creation import ProjectCreationError, ProjectCreationResult, create_project_database
+from .creation import (
+    ProjectCreationError,
+    ProjectCreationResult,
+    SourceRegistrationResult,
+    create_project_database,
+    register_source_media,
+)
 from .database import SCHEMA_VERSION, connect_database, initialize_database, initialize_path
 from .fingerprint import SourceChangedError, SourceFingerprint, fingerprint_file
 from .hashing import canonical_json_bytes, semantic_sha256
@@ -34,6 +40,7 @@ __all__ = [
     "SourceFingerprint",
     "SourceIdentityMismatchError",
     "SourceRelocationResult",
+    "SourceRegistrationResult",
     "VerificationFinding",
     "VerificationReport",
     "asset_root_for_project",
@@ -53,6 +60,7 @@ __all__ = [
     "pass2_config_hash",
     "pass2_result_hash",
     "range_selection_hash",
+    "register_source_media",
     "relocate_source_location",
     "report_database",
     "semantic_sha256",
