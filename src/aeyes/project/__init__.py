@@ -13,6 +13,7 @@ from .operations import (
 )
 from .paths import asset_root_for_project
 from .report import report_database
+from .source import SourceIdentityMismatchError, SourceRelocationResult, relocate_source_location
 from .semantics import (
     block_builder_hash,
     frame_set_hash,
@@ -31,6 +32,8 @@ __all__ = [
     "ProjectCreationResult",
     "SourceChangedError",
     "SourceFingerprint",
+    "SourceIdentityMismatchError",
+    "SourceRelocationResult",
     "VerificationFinding",
     "VerificationReport",
     "asset_root_for_project",
@@ -50,6 +53,7 @@ __all__ = [
     "pass2_config_hash",
     "pass2_result_hash",
     "range_selection_hash",
+    "relocate_source_location",
     "report_database",
     "semantic_sha256",
     "verify_database",
