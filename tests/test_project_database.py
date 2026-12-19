@@ -5,8 +5,12 @@ import sqlite3
 import pytest
 
 from aeyes.project import (
-    SCHEMA_VERSION, connect_database, initialize_database, initialize_path,
-    pass2_config_hash, pass2_result_hash,
+    SCHEMA_VERSION,
+    connect_database,
+    initialize_database,
+    initialize_path,
+    pass2_config_hash,
+    pass2_result_hash,
 )
 
 
