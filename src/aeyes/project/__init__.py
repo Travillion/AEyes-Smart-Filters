@@ -2,14 +2,6 @@
 from .database import SCHEMA_VERSION, connect_database, initialize_database, initialize_path
 from .fingerprint import SourceChangedError, SourceFingerprint, fingerprint_file
 from .hashing import canonical_json_bytes, semantic_sha256
-from .semantics import (
-    block_builder_hash,
-    frame_set_hash,
-    handoff_hash,
-    pass2_config_hash,
-    pass2_result_hash,
-    range_selection_hash,
-)
 from .operations import (
     OperationConflictError,
     OperationLease,
@@ -17,6 +9,14 @@ from .operations import (
     finish_operation,
     heartbeat_operation,
     interrupt_expired_operation,
+)
+from .semantics import (
+    block_builder_hash,
+    frame_set_hash,
+    handoff_hash,
+    pass2_config_hash,
+    pass2_result_hash,
+    range_selection_hash,
 )
 from .verification import VerificationFinding, VerificationReport, verify_database
 
