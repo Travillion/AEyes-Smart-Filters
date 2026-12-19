@@ -1,0 +1,182 @@
+from __future__ import annotations
+
+import json
+from decimal import Decimal
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+from aeyes.project import SourceChangedError, create_project_database, verify_database
+from aeyes.project.database import connect_database
+from aeyes.project.creation import ProjectCreationError
+from aeyes.video.probe import MediaInfo, VideoStreamInfo
+
+
+def _media_info(path: Path, *, video_streams=None, size_bytes=None):
+    if video_streams is None:
+        video_streams = (
+            VideoStreamInfo(
+                index=0,
+                codec="hevc",
+                width=3840,
+                height=2160,
+                frame_rate=Fraction(24000, 1001),
+                nominal_frame_rate=Fraction(24000, 1001),
+                pixel_format="yuv420p10le",
+                color_transfer="smpte2084",
+                color_primaries="bt2020",
+                color_space="bt2020nc",
+                bits_per_raw_sample=10,
+                time_base=Fraction(1, 90_000),
+                duration_ts=10_800_000,
+                start_pts=0,
+            ),
+        )
+    return MediaInfo(
+        path=path,
+        duration=Decimal("120.5"),
+        format_name="matroska,webm",
+        size_bytes=size_bytes if size_bytes is not None else path.stat().st_size,
+        bit_rate=15_000_000,
+        video_streams=tuple(video_streams),
+        audio_streams=(),
+    )
+
+
+def test_create_project_registers_verified_source_and_video_stream(tmp_path, monkeypatch):
+    media = tmp_path / "Alien.mkv"
+    media.write_bytes(b"synthetic movie source" * 100)
+    monkeypatch.setattr(
+        "aeyes.project.creation.probe_media",
+        lambda path, ffprobe_path=None: _media_info(Path(path)),
+    )
+    database = tmp_path / "Alien.aeyes"
+
+    result = create_project_database(
+        database, media, name="Alien", include_full_sha256=True
+    )
+
+    connection = connect_database(database)
+    try:
+        project = connection.execute(
+            "SELECT name,active_source_revision_id FROM project WHERE project_id=?",
+            (result.project_id,),
+        ).fetchone()
+        assert project["name"] == "Alien"
+        assert project["active_source_revision_id"] == result.source_revision_id
+
+        source = connection.execute(
+            """SELECT original_path,file_size,sampled_fingerprint,full_sha256,
+                      duration_num,duration_den,verification_status
+               FROM source_media_revision WHERE source_revision_id=?""",
+            (result.source_revision_id,),
+        ).fetchone()
+        assert source["original_path"] == str(media.resolve())
+        assert source["file_size"] == media.stat().st_size
+        assert source["sampled_fingerprint"] == result.fingerprint.sampled_sha256
+        assert source["full_sha256"] == result.fingerprint.full_sha256
+        assert (source["duration_num"], source["duration_den"]) == (241, 2)
+        assert source["verification_status"] == "verified"
+
+        location = connection.execute(
+            "SELECT path,is_current,verified_at FROM source_media_location"
+        ).fetchone()
+        assert location["path"] == str(media.resolve())
+        assert location["is_current"] == 1
+        assert location["verified_at"]
+
+        stream = connection.execute(
+            "SELECT * FROM video_stream WHERE source_revision_id=?",
+            (result.source_revision_id,),
+        ).fetchone()
+        assert stream["time_base_num"] == 1
+        assert stream["time_base_den"] == 90_000
+        assert stream["avg_rate_num"] == 24_000
+        assert stream["avg_rate_den"] == 1001
+        metadata = json.loads(stream["color_metadata_json"])
+        assert metadata["is_hdr"] is True
+        assert metadata["pixel_format"] == "yuv420p10le"
+
+        report = verify_database(connection)
+        assert report.ok
+    finally:
+        connection.close()
+
+
+def test_project_creation_rejects_media_without_video_stream(tmp_path, monkeypatch):
+    media = tmp_path / "audio-only.mkv"
+    media.write_bytes(b"audio source")
+    monkeypatch.setattr(
+        "aeyes.project.creation.probe_media",
+        lambda path, ffprobe_path=None: _media_info(
+            Path(path), video_streams=()
+        ),
+    )
+    database = tmp_path / "audio-only.aeyes"
+
+    with pytest.raises(ProjectCreationError, match="does not contain a video stream"):
+        create_project_database(database, media)
+    assert not database.exists()
+
+
+def test_project_creation_requires_stream_time_base(tmp_path, monkeypatch):
+    media = tmp_path / "no-timebase.mkv"
+    media.write_bytes(b"movie source")
+    stream = VideoStreamInfo(
+        index=0,
+        codec="h264",
+        width=1920,
+        height=1080,
+        frame_rate=None,
+        nominal_frame_rate=None,
+        pixel_format="yuv420p",
+        color_transfer=None,
+        color_primaries=None,
+        color_space=None,
+        bits_per_raw_sample=8,
+        time_base=None,
+    )
+    monkeypatch.setattr(
+        "aeyes.project.creation.probe_media",
+        lambda path, ffprobe_path=None: _media_info(
+            Path(path), video_streams=(stream,)
+        ),
+    )
+    database = tmp_path / "no-timebase.aeyes"
+
+    with pytest.raises(ProjectCreationError, match="valid time base"):
+        create_project_database(database, media)
+    assert not database.exists()
+
+
+def test_project_creation_detects_source_changes_during_probe(tmp_path, monkeypatch):
+    media = tmp_path / "changing.mkv"
+    media.write_bytes(b"before")
+    info = _media_info(media)
+
+    def changing_probe(path, ffprobe_path=None):
+        media.write_bytes(b"after source changed during probe")
+        return info
+
+    monkeypatch.setattr("aeyes.project.creation.probe_media", changing_probe)
+    database = tmp_path / "changing.aeyes"
+
+    with pytest.raises(SourceChangedError, match="changed while"):
+        create_project_database(database, media)
+    assert not database.exists()
+
+
+def test_project_creation_refuses_to_overwrite_existing_database(tmp_path, monkeypatch):
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"movie source")
+    database = tmp_path / "existing.aeyes"
+    database.write_bytes(b"keep this")
+    monkeypatch.setattr(
+        "aeyes.project.creation.probe_media",
+        lambda path, ffprobe_path=None: pytest.fail("probe should not run"),
+    )
+
+    with pytest.raises(FileExistsError, match="Refusing to overwrite"):
+        create_project_database(database, media)
+    assert database.read_bytes() == b"keep this"
