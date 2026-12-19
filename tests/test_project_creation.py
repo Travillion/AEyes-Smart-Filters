@@ -9,6 +9,7 @@ import pytest
 
 from aeyes.project import SourceChangedError, create_project_database, verify_database
 from aeyes.project.creation import ProjectCreationError
+from aeyes.project.paths import asset_root_for_project
 from aeyes.project.database import connect_database
 from aeyes.video.probe import MediaInfo, VideoStreamInfo
 
@@ -180,3 +181,9 @@ def test_project_creation_refuses_to_overwrite_existing_database(tmp_path, monke
     with pytest.raises(FileExistsError, match="Refusing to overwrite"):
         create_project_database(database, media)
     assert database.read_bytes() == b"keep this"
+
+
+
+def test_project_asset_root_is_a_sibling_of_the_database(tmp_path):
+    database = tmp_path / "Movie.aeyes"
+    assert asset_root_for_project(database) == tmp_path / "Movie.assets"
