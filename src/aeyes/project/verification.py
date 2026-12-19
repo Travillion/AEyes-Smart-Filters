@@ -416,6 +416,59 @@ def verify_database(
             _finding(findings, "ACTIVE_SOURCE_REVISION_INVALID", "error", "project",
                      row["project_id"], "Active source revision is missing, unverified, or belongs to another project")
 
+
+    if {"pass2_run", "pass2_boundary_task", "pass2_boundary_result", "pass2_cut_interval"} <= tables:
+        unresolved = _rows(
+            connection,
+            """SELECT p.pass2_run_id, t.boundary_task_id
+               FROM pass2_run p JOIN pass2_boundary_task t ON t.pass2_run_id=p.pass2_run_id
+               WHERE p.status='completed'
+                 AND NOT EXISTS (
+                   SELECT 1 FROM pass2_boundary_result r
+                   WHERE r.boundary_task_id=t.boundary_task_id
+                 )""",
+        )
+        for row in unresolved:
+            _finding(findings, "PASS2_COMPLETED_WITH_UNRESOLVED_BOUNDARY", "error",
+                     "pass2_run", row["pass2_run_id"],
+                     "Completed Pass 2 run contains a boundary task without a result",
+                     "boundary result", row["boundary_task_id"])
+        invalid_intervals = _rows(
+            connection,
+            """SELECT c.cut_interval_id, c.pass2_run_id
+               FROM pass2_cut_interval c
+               JOIN pass2_boundary_result sr ON sr.boundary_result_id=c.start_result_id
+               JOIN pass2_boundary_task st ON st.boundary_task_id=sr.boundary_task_id
+               JOIN pass2_boundary_result er ON er.boundary_result_id=c.end_result_id
+               JOIN pass2_boundary_task et ON et.boundary_task_id=er.boundary_task_id
+               WHERE st.pass2_run_id<>c.pass2_run_id OR et.pass2_run_id<>c.pass2_run_id
+                  OR st.boundary_type<>'start' OR et.boundary_type<>'end'
+                  OR c.end_time_num<=c.start_time_num""",
+        )
+        for row in invalid_intervals:
+            _finding(findings, "PASS2_CUT_INTERVAL_INVALID", "error", "cut_interval",
+                     row["cut_interval_id"],
+                     "Cut interval does not reference matching start/end results from its Pass 2 run")
+
+    if {"artifact_dependency", "reconstruction_recipe"} <= tables:
+        cycles = _rows(
+            connection,
+            """WITH RECURSIVE edges(output_id, input_id) AS (
+                   SELECT r.output_artifact_id, d.input_artifact_id
+                   FROM reconstruction_recipe r
+                   JOIN artifact_dependency d ON d.recipe_id=r.recipe_id
+               ), walk(start_id, current_id) AS (
+                   SELECT output_id, input_id FROM edges
+                   UNION
+                   SELECT walk.start_id, edges.input_id
+                   FROM walk JOIN edges ON edges.output_id=walk.current_id
+               )
+               SELECT DISTINCT start_id FROM walk WHERE start_id=current_id""",
+        )
+        for row in cycles:
+            _finding(findings, "ARTIFACT_DEPENDENCY_CYCLE", "error", "artifact",
+                     row["start_id"], "Reconstruction dependency graph contains a cycle")
+
     if "source_media_revision" in tables and "source_media_location" in tables:
         sources = _rows(
             connection,
