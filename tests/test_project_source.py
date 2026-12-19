@@ -199,7 +199,7 @@ def test_source_registration_creates_new_revision_for_changed_encode(tmp_path, m
     )
     info = MediaInfo(
         path=original,
-        duration=Decimal("65"),
+        duration=Decimal(65),
         format_name="matroska",
         size_bytes=original.stat().st_size,
         bit_rate=None,
