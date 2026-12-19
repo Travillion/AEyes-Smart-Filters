@@ -5,7 +5,12 @@ from fractions import Fraction
 
 import pytest
 
-from aeyes.project import create_project_database, relocate_source_location, verify_database
+from aeyes.project import (
+    create_project_database,
+    register_source_media,
+    relocate_source_location,
+    verify_database,
+)
 from aeyes.project.database import connect_database
 from aeyes.project.source import SourceIdentityMismatchError
 from aeyes.video.probe import MediaInfo, VideoStreamInfo
@@ -148,5 +153,93 @@ def test_relocation_rechecks_stored_full_sha256(tmp_path, monkeypatch):
     try:
         with pytest.raises(SourceIdentityMismatchError, match="full SHA-256"):
             relocate_source_location(connection, candidate)
+    finally:
+        connection.close()
+
+
+def test_source_registration_relocates_when_active_fingerprint_matches(tmp_path, monkeypatch):
+    database, original, created = _create_initial_project(tmp_path, monkeypatch)
+    relocated = tmp_path / "external" / "Original.mkv"
+    relocated.parent.mkdir()
+    original.rename(relocated)
+
+    connection = connect_database(database)
+    try:
+        result = register_source_media(connection, relocated)
+        assert not result.is_new_revision
+        assert result.source_revision_id == created.source_revision_id
+        assert result.revision_number == 1
+        assert result.previous_current_path == str(original.resolve())
+        assert connection.execute(
+            "SELECT count(*) FROM source_media_revision"
+        ).fetchone()[0] == 1
+        assert verify_database(connection).ok
+    finally:
+        connection.close()
+
+
+def test_source_registration_creates_new_revision_for_changed_encode(tmp_path, monkeypatch):
+    database, original, created = _create_initial_project(
+        tmp_path, monkeypatch, full_hash=True
+    )
+    original.write_bytes(b"a different encode with new content" * 100)
+    stream = VideoStreamInfo(
+        index=0,
+        codec="hevc",
+        width=3840,
+        height=2160,
+        frame_rate=Fraction(24000, 1001),
+        nominal_frame_rate=Fraction(24000, 1001),
+        pixel_format="yuv420p10le",
+        color_transfer="smpte2084",
+        color_primaries="bt2020",
+        color_space="bt2020nc",
+        bits_per_raw_sample=10,
+        time_base=Fraction(1, 90_000),
+    )
+    info = MediaInfo(
+        path=original,
+        duration=Decimal("65"),
+        format_name="matroska",
+        size_bytes=original.stat().st_size,
+        bit_rate=None,
+        video_streams=(stream,),
+        audio_streams=(),
+    )
+    monkeypatch.setattr(
+        "aeyes.project.creation.probe_media",
+        lambda path, ffprobe_path=None: info,
+    )
+
+    connection = connect_database(database)
+    try:
+        result = register_source_media(connection, original)
+        assert result.is_new_revision
+        assert result.revision_number == 2
+        assert result.supersedes_revision_id == created.source_revision_id
+        assert result.source_revision_id != created.source_revision_id
+
+        project = connection.execute(
+            "SELECT active_source_revision_id FROM project WHERE project_id=?",
+            (result.project_id,),
+        ).fetchone()
+        assert project[0] == result.source_revision_id
+
+        old_location = connection.execute(
+            """SELECT is_current FROM source_media_location
+               WHERE source_revision_id=?""",
+            (created.source_revision_id,),
+        ).fetchone()
+        assert old_location[0] == 0
+
+        new_source = connection.execute(
+            """SELECT revision_number,supersedes_revision_id,full_sha256
+               FROM source_media_revision WHERE source_revision_id=?""",
+            (result.source_revision_id,),
+        ).fetchone()
+        assert new_source["revision_number"] == 2
+        assert new_source["supersedes_revision_id"] == created.source_revision_id
+        assert new_source["full_sha256"] == result.fingerprint.full_sha256
+        assert verify_database(connection).ok
     finally:
         connection.close()
