@@ -163,3 +163,18 @@ At minimum, test:
 The first implementation of `verify_database()` checks SQLite integrity and foreign keys, required tables and migration version, sealed frame-set hashes/counts, range-selection/Handoff/Block Builder hashes, Pass 2 input pins and boundary results, assessed-frame acquisition provenance, completed coverage ownership, active source revision consistency, sampled source fingerprints, artifact containment/size (and digest in deep mode), and artifact dependency cycles.
 
 Not yet complete: full lifecycle/lease consistency, all review-scope and taxonomy cross-checks, every possible trigger invariant's read-side equivalent, required-artifact policy, richer Pass 2 result/configuration hash persistence, and CLI/report integration. The verifier remains read-only and should not be described as production-complete. Focused tests have been authored but not executed yet.
+
+
+## CLI adapter status
+
+A read-only CLI adapter is now implemented:
+
+```text
+aeyes project verify "Movie.aeyes"
+aeyes project verify "Movie.aeyes" --assets-root "Movie.aeyes-assets"
+aeyes project verify "Movie.aeyes" --deep --json
+```
+
+The command opens the database through SQLite URI `mode=ro`, never initializes or repairs it, and returns exit code 0 when no errors are present, 1 when verification findings include errors, and 2 when the database cannot be opened or does not exist. JSON output includes the database path, profile, overall status, and structured findings. Human output summarizes errors/warnings/info and lists findings.
+
+The CLI adapter has focused tests authored; it remains subject to the current cross-platform lint/test/package run.
