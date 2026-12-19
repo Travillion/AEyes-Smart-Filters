@@ -17,7 +17,11 @@ def test_frame_set_hash_uses_ordered_stream_pts_membership():
         {"ordinal": 1, "stream_id": "v", "pts": 20},
     ]
     first = frame_set_hash("p", "s", "dsa_input", members)
-    second = frame_set_hash("p", "s", "dsa_input", list(reversed(members)))
+    reordered = [
+        {"ordinal": 0, "stream_id": "v", "pts": 20},
+        {"ordinal": 1, "stream_id": "v", "pts": -10},
+    ]
+    second = frame_set_hash("p", "s", "dsa_input", reordered)
     assert first != second
 
 
