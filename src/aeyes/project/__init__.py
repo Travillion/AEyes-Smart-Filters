@@ -10,6 +10,7 @@ from .operations import (
     heartbeat_operation,
     interrupt_expired_operation,
 )
+from .report import report_database
 from .semantics import (
     block_builder_hash,
     frame_set_hash,
@@ -43,6 +44,7 @@ __all__ = [
     "pass2_config_hash",
     "pass2_result_hash",
     "range_selection_hash",
+    "report_database",
     "semantic_sha256",
     "verify_database",
 ]
