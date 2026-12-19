@@ -13,7 +13,6 @@ from .operations import (
 )
 from .paths import asset_root_for_project
 from .report import report_database
-from .source import SourceIdentityMismatchError, SourceRelocationResult, relocate_source_location
 from .semantics import (
     block_builder_hash,
     frame_set_hash,
@@ -22,6 +21,7 @@ from .semantics import (
     pass2_result_hash,
     range_selection_hash,
 )
+from .source import SourceIdentityMismatchError, SourceRelocationResult, relocate_source_location
 from .verification import VerificationFinding, VerificationReport, verify_database
 
 __all__ = [
