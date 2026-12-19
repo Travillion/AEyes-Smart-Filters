@@ -26,6 +26,9 @@ def test_parse_probe_data():
                 "color_primaries": "bt2020",
                 "color_space": "bt2020nc",
                 "bits_per_raw_sample": "10",
+                "time_base": "1/90000",
+                "duration_ts": "648000000",
+                "start_pts": "0",
             },
             {
                 "index": 1,
@@ -51,6 +54,9 @@ def test_parse_probe_data():
     assert video.height == 2160
     assert video.frame_rate == Fraction(24000, 1001)
     assert video.is_hdr
+    assert video.time_base == Fraction(1, 90_000)
+    assert video.duration_ts == 648_000_000
+    assert video.start_pts == 0
     assert result.has_hdr_video
 
     audio = result.audio_streams[0]
