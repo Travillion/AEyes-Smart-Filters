@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from decimal import Decimal
 from fractions import Fraction
-from pathlib import Path
 
 import pytest
 
@@ -31,7 +30,7 @@ def _create_initial_project(tmp_path, monkeypatch, *, full_hash=False):
     )
     info = MediaInfo(
         path=media,
-        duration=Decimal("60"),
+        duration=Decimal(60),
         format_name="matroska",
         size_bytes=media.stat().st_size,
         bit_rate=None,
@@ -121,7 +120,7 @@ def test_relocation_preserves_caller_transaction(tmp_path, monkeypatch):
 
 
 def test_relocation_rechecks_stored_full_sha256(tmp_path, monkeypatch):
-    database, original, created = _create_initial_project(
+    database, original, _created = _create_initial_project(
         tmp_path, monkeypatch, full_hash=True
     )
     candidate = tmp_path / "candidate.mkv"
