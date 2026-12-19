@@ -531,3 +531,63 @@ def test_pass2_vision_boundary_requires_completed_invocation_provenance():
                ) VALUES ('result','task','vision','f')"""
         )
     connection.close()
+
+
+def test_source_revision_identity_is_immutable_and_active_source_stays_verified():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    _insert_minimal_source(connection)
+    connection.execute(
+        "UPDATE project SET active_source_revision_id='s' WHERE project_id='p'"
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="active source revision must remain verified"):
+        connection.execute(
+            "UPDATE source_media_revision SET verification_status='mismatch' WHERE source_revision_id='s'"
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="source revision identity is immutable"):
+        connection.execute(
+            "UPDATE source_media_revision SET file_size=2 WHERE source_revision_id='s'"
+        )
+    connection.close()
+
+
+def test_source_location_path_is_immutable_and_location_history_is_append_only():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    _insert_minimal_source(connection)
+    connection.execute(
+        """INSERT INTO source_media_location(
+               location_id,source_revision_id,path,is_current,verified_at
+           ) VALUES ('loc','s','D:/Movies/movie.mkv',1,'2026-12-19T12:00:00Z')"""
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="source location identity is immutable"):
+        connection.execute(
+            "UPDATE source_media_location SET path='E:/Movies/movie.mkv' WHERE location_id='loc'"
+        )
+    connection.execute(
+        "UPDATE source_media_location SET is_current=0 WHERE location_id='loc'"
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        connection.execute("DELETE FROM source_media_location WHERE location_id='loc'")
+    connection.close()
+
+
+def test_artifact_content_identity_is_immutable_but_availability_can_change():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    _insert_minimal_source(connection)
+    connection.execute(
+        """INSERT INTO artifact(
+               artifact_id,project_id,source_revision_id,role,relative_path,byte_length
+           ) VALUES ('a','p','s','frame_image','frames/f.png',10)"""
+    )
+    connection.execute(
+        "UPDATE artifact SET availability_status='missing' WHERE artifact_id='a'"
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="artifact identity and content metadata are immutable"):
+        connection.execute(
+            "UPDATE artifact SET relative_path='frames/other.png' WHERE artifact_id='a'"
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        connection.execute("DELETE FROM artifact WHERE artifact_id='a'")
+    connection.close()
