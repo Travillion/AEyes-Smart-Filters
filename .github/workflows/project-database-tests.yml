@@ -10,7 +10,7 @@ on:
       - feature/project-database-foundation
 
 concurrency:
-  group: project-database-v7-${{ github.ref }}
+  group: project-database-v8-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
