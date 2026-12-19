@@ -435,7 +435,9 @@ def test_pass2_run_requires_resolved_tasks_and_result_hash_to_complete():
     connection.execute(
         """INSERT INTO pass2_boundary_task(
                boundary_task_id,pass2_run_id,boundary_type,keep_frame_id,cut_frame_id,ordinal
-           ) VALUES ('task','p2','start','f','f',0)"""
+           ) VALUES
+               ('task-start','p2','start','f','f',0),
+               ('task-end','p2','end','f','f',1)"""
     )
     connection.execute(
         "UPDATE pass2_run SET status='running',started_at='2026-12-19T12:00:00Z' WHERE pass2_run_id='p2'"
@@ -448,22 +450,51 @@ def test_pass2_run_requires_resolved_tasks_and_result_hash_to_complete():
     connection.execute(
         """INSERT INTO pass2_boundary_result(
                boundary_result_id,boundary_task_id,method,selected_frame_id
-           ) VALUES ('result','task','scdet','f')"""
+           ) VALUES ('result-start','task-start','scdet','f')"""
+    )
+    connection.execute(
+        """INSERT INTO pass2_boundary_result(
+               boundary_result_id,boundary_task_id,method,selected_frame_id
+           ) VALUES ('result-end','task-end','scdet','f')"""
+    )
+    connection.execute(
+        """INSERT INTO pass2_cut_interval(
+               cut_interval_id,pass2_run_id,start_result_id,end_result_id,
+               start_time_num,end_time_num,time_base_num,time_base_den,ordinal
+           ) VALUES ('cut','p2','result-start','result-end',0,1,1,1000,0)"""
     )
     result_hash = pass2_result_hash(
         'handoff-hash',
         'builder-hash',
+        [
+            {
+                'ordinal': 0,
+                'boundary_type': 'start',
+                'keep_frame_id': 'f',
+                'cut_frame_id': 'f',
+                'selected_frame_id': 'f',
+                'selected_pts': 0,
+                'method': 'scdet',
+                'invocation_id': None,
+            },
+            {
+                'ordinal': 1,
+                'boundary_type': 'end',
+                'keep_frame_id': 'f',
+                'cut_frame_id': 'f',
+                'selected_frame_id': 'f',
+                'selected_pts': 0,
+                'method': 'scdet',
+                'invocation_id': None,
+            },
+        ],
         [{
             'ordinal': 0,
-            'boundary_type': 'start',
-            'keep_frame_id': 'f',
-            'cut_frame_id': 'f',
-            'selected_frame_id': 'f',
-            'selected_pts': 0,
-            'method': 'scdet',
-            'invocation_id': None,
+            'start_pts': 0,
+            'end_pts': 1,
+            'time_base_num': 1,
+            'time_base_den': 1000,
         }],
-        [],
     )
     connection.execute(
         """UPDATE pass2_run SET status='completed',result_hash=?,
