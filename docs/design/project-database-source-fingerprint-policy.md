@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Source Fingerprint and Location Policy
 
-**Status:** proposed policy for implementation review; no source workflow changes have been made.
+**Status:** sampled fingerprint v1 implemented in the new project package; execution and Windows/Python 3.12 validation pending. No existing source workflow changes have been made.
 
 ## 1. Path is a locator, not identity
 
@@ -59,3 +59,8 @@ A practical default is sampled verification for routine discovery/relocation and
 4. Whether source relocation should require only sampled match or require full digest when one exists.
 
 Until these choices are approved, retain both the sampled fingerprint and optional full digest fields in the schema design, and make verification reports state exactly which check was performed.
+
+
+## Initial implementation note
+
+The fresh reconstruction implements `sampled-sha256-v1` in `src/aeyes/project/fingerprint.py` using one open file handle, the proposed 65,536-byte block size and deterministic boundary/interior offsets, file metadata checks before and after reading, and optional full SHA-256. Full-file hashing is opt-in. The implementation is not yet runtime-tested; do not treat it as validated until the focused tests run on Python 3.12 and Windows.
