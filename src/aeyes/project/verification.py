@@ -683,7 +683,7 @@ def verify_database(
     if "source_media_revision" in tables and "source_media_location" in tables:
         sources = _rows(
             connection,
-            """SELECT s.*, l.path AS current_path
+            """SELECT s.*, l.path AS current_path, l.verified_at AS current_verified_at
                FROM source_media_revision s
                LEFT JOIN source_media_location l
                  ON l.source_revision_id=s.source_revision_id AND l.is_current=1""",
@@ -694,6 +694,10 @@ def verify_database(
                          "source_revision", source["source_revision_id"],
                          "No current source location is recorded")
                 continue
+            if source["current_verified_at"] is None:
+                _finding(findings, "SOURCE_LOCATION_VERIFICATION_TIMESTAMP_MISSING", "error",
+                         "source_revision", source["source_revision_id"],
+                         "Current source location lacks its verification timestamp")
             path = Path(source["current_path"])
             if not path.is_file():
                 _finding(findings, "SOURCE_UNAVAILABLE", "warning", "source_revision",
