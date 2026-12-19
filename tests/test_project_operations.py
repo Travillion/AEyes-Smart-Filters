@@ -55,9 +55,9 @@ def test_claim_heartbeat_and_finish_operation():
 
 def test_expired_operation_requires_explicit_interruption_and_validated_resume():
     connection = _database_with_operation()
-    start = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+    start = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
     claim_operation(connection, "op", "worker-a", lease_seconds=30, now=start)
-    expired_at = datetime(2026, 12, 19, 12, 1, tzinfo=timezone.utc)
+    expired_at = datetime(2026, 12, 19, 12, 1, tzinfo=UTC)
     assert interrupt_expired_operation(connection, "op", now=expired_at)
     with pytest.raises(OperationConflictError, match="checkpoint validation"):
         claim_operation(connection, "op", "worker-b", now=expired_at)
@@ -70,7 +70,7 @@ def test_expired_operation_requires_explicit_interruption_and_validated_resume()
 
 def test_wrong_worker_cannot_heartbeat_or_finish():
     connection = _database_with_operation()
-    start = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+    start = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
     claim_operation(connection, "op", "worker-a", now=start)
     with pytest.raises(OperationConflictError, match="heartbeat rejected"):
         heartbeat_operation(connection, "op", "worker-b", now=start)
@@ -92,7 +92,7 @@ def test_operation_service_savepoint_preserves_caller_transaction():
     assert connection.in_transaction
     claim_operation(
         connection, "op", "worker-a",
-        now=datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc),
+        now=datetime(2026, 12, 19, 12, 0, tzinfo=UTC),
     )
     assert connection.in_transaction
     connection.rollback()
