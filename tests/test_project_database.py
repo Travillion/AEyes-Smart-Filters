@@ -281,3 +281,76 @@ def test_model_run_identity_and_terminal_status_are_immutable():
     with pytest.raises(sqlite3.IntegrityError, match="invalid model run status"):
         connection.execute("UPDATE model_run SET status='running',completed_at=NULL WHERE model_run_id='run'")
     connection.close()
+
+
+def test_sealed_frame_set_header_is_immutable():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    _insert_dsa_model_run_fixture(connection)
+    with pytest.raises(sqlite3.IntegrityError, match="sealed frame set is immutable"):
+        connection.execute(
+            "UPDATE frame_set SET member_count=2 WHERE frame_set_id='fs'"
+        )
+    connection.close()
+
+
+def test_frame_acquisition_has_one_terminal_outcome():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    _insert_dsa_model_run_fixture(connection)
+    connection.execute(
+        """INSERT INTO frame_acquisition(
+               acquisition_id,frame_id,source_revision_id,status
+           ) VALUES ('acq','f','s','pending')"""
+    )
+    connection.execute(
+        """UPDATE frame_acquisition SET status='acquired',actual_pts=0,decoder='pyav'
+           WHERE acquisition_id='acq'"""
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="immutable after its terminal outcome"):
+        connection.execute(
+            "UPDATE frame_acquisition SET actual_pts=1 WHERE acquisition_id='acq'"
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        connection.execute("DELETE FROM frame_acquisition WHERE acquisition_id='acq'")
+    connection.close()
+
+
+def test_human_assessment_is_append_only():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    _insert_dsa_model_run_fixture(connection)
+    connection.execute(
+        """INSERT INTO review_scope(
+               review_scope_id,scope_type,target_revision_id,definition_hash
+           ) VALUES ('scope','dsa_target','target-r1','scope-hash')"""
+    )
+    connection.execute(
+        """INSERT INTO human_assessment(
+               human_assessment_id,frame_id,review_scope_id,decision
+           ) VALUES ('human','f','scope','KEEP')"""
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        connection.execute(
+            "UPDATE human_assessment SET decision='CUT' WHERE human_assessment_id='human'"
+        )
+    connection.close()
+
+
+def test_model_invocation_is_one_terminal_attempt():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    _insert_dsa_model_run_fixture(connection)
+    connection.execute(
+        """INSERT INTO model_invocation(invocation_id,model_run_id,attempt_number,status)
+           VALUES ('inv','run',1,'submitted')"""
+    )
+    connection.execute(
+        """UPDATE model_invocation SET status='completed',response_text='{}'
+           WHERE invocation_id='inv'"""
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="single terminal transition"):
+        connection.execute(
+            "UPDATE model_invocation SET response_text='changed' WHERE invocation_id='inv'"
+        )
+    connection.close()
