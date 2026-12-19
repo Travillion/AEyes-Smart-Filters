@@ -14,7 +14,7 @@ DSA is the primary workflow. Pass 1 remains a secondary category-oriented workfl
 
 ### Project and source identity
 - `project`: stable project identity, format version, name, settings, status, and active source revision.
-- `source_media_revision`: immutable source identity/revision, locator, size, sampled fingerprint, optional full hash, duration, stream/container metadata, verification state, and supersession link.
+- `source_media_revision`: immutable source identity/revision, import-time path provenance, size, sampled fingerprint, optional full hash, duration, stream/container metadata, verification state, and supersession link. Current and alternate locators belong in `source_media_location`; a path is not source identity.
 - `video_stream`: stream index and immutable stream properties, including rational time base and color metadata.
 - `canonical_frame`: project/source/stream frame identity using signed PTS. The stream owns the time base; requested timestamps and image hashes are provenance/integrity data, not identity.
 - `frame_acquisition`: each attempt to obtain a frame, including requested time, actual PTS, decoder/normalization configuration, status, and optional image artifact.
