@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Verifier Implementation Contract
 
-**Status:** implementation contract; an initial read-only verifier is implemented in the project package, but is not yet executed or complete against every item in this contract.
+**Status:** read-only verifier and CLI adapter are implemented and runtime-tested; remaining contract gaps are listed below. Verification does not mutate project state.
 **Scope:** define stable behavior for project verification and the services it will call. This supplements the canonical hash and lifecycle proposals; it does not change schema v1.
 
 ## 1. Contract
@@ -162,7 +162,7 @@ At minimum, test:
 
 The first implementation of `verify_database()` checks SQLite integrity and foreign keys, required tables and migration version, sealed frame-set hashes/counts, range-selection/Handoff/Block Builder hashes, Pass 2 input pins and boundary results, assessed-frame acquisition provenance, completed coverage ownership, active source revision consistency, sampled source fingerprints, artifact containment/size (and digest in deep mode), and artifact dependency cycles.
 
-Not yet complete: remaining edge-case lifecycle consistency, all taxonomy/review supersession invariants, every possible trigger invariant's read-side equivalent, required-artifact policy, and CLI report integration. The verifier remains read-only and should not be described as production-complete. The focused verifier and CLI tests are included in a cross-platform Python 3.12 suite; all 63 current focused tests pass on Ubuntu and Windows, with Ruff and wheel/resource smoke checks passing.
+Not yet complete: remaining edge-case lifecycle consistency, all taxonomy/review supersession invariants, every possible trigger invariant's read-side equivalent, required-artifact policy, and reconstruction recipe input availability. The verifier remains read-only and should not be described as production-complete. The focused foundation suite contains 80 tests and passes on Ubuntu and Windows with Python 3.12; Ruff, wheel/resource smoke checks, and the full Ubuntu repository suite (791 passed) also pass.
 
 
 ## CLI adapter status
@@ -175,11 +175,9 @@ aeyes project verify "Movie.aeyes" --assets-root "Movie.aeyes-assets"
 aeyes project verify "Movie.aeyes" --deep --json
 ```
 
-The command opens the database through SQLite URI `mode=ro`, never initializes or repairs it, and returns exit code 0 when no errors are present, 1 when verification findings include errors, and 2 when the database cannot be opened or does not exist. JSON output includes the database path, profile, overall status, and structured findings. Human output summarizes errors/warnings/info and lists findings.
-
-The CLI adapter has focused tests authored; it remains subject to the current cross-platform lint/test/package run.
+The command opens the database through SQLite URI `mode=ro`, never initializes or repairs it, and returns exit code 0 when no errors are present, 1 when verification findings include errors, and 2 when the database cannot be opened or does not exist. JSON output includes the database path, profile, overall status, and structured findings. Human output summarizes errors/warnings/info and lists findings. `aeyes project report` is a separate read-only inventory summary; `aeyes project create` and `aeyes project relocate` are explicit mutating commands.
 
 
 ## Default asset-root convention
 
-Unless explicitly overridden with `--assets-root`, the CLI derives the managed asset directory as a sibling named `<database-stem>.assets`. The directory is not created for an empty project. A missing asset root is an error only when the database actually references artifacts; projects with no artifacts do not require an empty asset directory. The verifier itself never creates the directory.
+Unless explicitly overridden with `--assets-root`, the CLI derives the managed asset directory as a sibling named `<database-stem>.assets`. The directory is not created for an empty project. A missing asset root is an error only when the database actually references artifacts; projects with no artifacts do not require an empty asset directory. The verifier itself never creates the directory. If no artifact rows exist, a missing sibling directory does not produce an error. The CLI defaults to this derived path unless `--assets-root` is supplied.
