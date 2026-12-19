@@ -185,3 +185,16 @@ The database verifier now reports expired/invalid operation leases, interrupted 
 ### Deliberate limitations
 
 This is not yet the full orchestration contract. DSA request and Pass 1 scan parent states remain unmodeled beyond their current pending fields. The database layer does not decide when to recover an expired worker; the verifier only reports it. Application services still need transactional claim/heartbeat/checkpoint APIs. Artifact-role requirements and policy-versioned exclusions are not yet defined. These gaps must be closed before workflow integration.
+
+
+### Worker service API
+
+The first application-facing lease layer is implemented in `aeyes.project.operations`:
+
+- `claim_operation(...)` performs a conditional update so only one caller can move a queued operation to running. Interrupted work is claimable only with explicit `resume_validated=True`, which increments the attempt number.
+- `heartbeat_operation(...)` renews only an unexpired lease owned by the calling worker. Heartbeats cannot move backward in time.
+- `finish_operation(...)` accepts completed, failed, cancelled, or interrupted outcomes and clears the lease atomically.
+- `interrupt_expired_operation(...)` explicitly moves an expired running operation to interrupted. It does not restart work.
+- These helpers use SQLite savepoints so they preserve an outer caller transaction rather than committing it.
+
+The API intentionally does not auto-recover stale work. The caller must inspect checkpoint/provenance state before setting `resume_validated=True`. More granular checkpoint validators and process-level concurrency tests remain future work.
