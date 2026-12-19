@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+from decimal import Decimal
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+from aeyes.project import create_project_database, relocate_source_location, verify_database
+from aeyes.project.creation import SourceChangedError
+from aeyes.project.database import connect_database
+from aeyes.project.source import SourceIdentityMismatchError
+from aeyes.video.probe import MediaInfo, VideoStreamInfo
+
+
+def _create_initial_project(tmp_path, monkeypatch, *, full_hash=False):
+    media = tmp_path / "Original.mkv"
+    media.write_bytes(b"same source bytes" * 100)
+    stream = VideoStreamInfo(
+        index=0,
+        codec="h264",
+        width=1920,
+        height=1080,
+        frame_rate=Fraction(24, 1),
+        nominal_frame_rate=Fraction(24, 1),
+        pixel_format="yuv420p",
+        color_transfer="bt709",
+        color_primaries="bt709",
+        color_space="bt709",
+        bits_per_raw_sample=8,
+        time_base=Fraction(1, 1000),
+    )
+    info = MediaInfo(
+        path=media,
+        duration=Decimal("60"),
+        format_name="matroska",
+        size_bytes=media.stat().st_size,
+        bit_rate=None,
+        video_streams=(stream,),
+        audio_streams=(),
+    )
+    monkeypatch.setattr(
+        "aeyes.project.creation.probe_media",
+        lambda path, ffprobe_path=None: info,
+    )
+    database = tmp_path / "Original.aeyes"
+    result = create_project_database(
+        database, media, include_full_sha256=full_hash
+    )
+    return database, media, result
+
+
+def test_relocation_preserves_source_revision_and_keeps_location_history(tmp_path, monkeypatch):
+    database, original, created = _create_initial_project(tmp_path, monkeypatch)
+    relocated = tmp_path / "new-drive" / "Original.mkv"
+    relocated.parent.mkdir()
+    original.rename(relocated)
+
+    connection = connect_database(database)
+    try:
+        result = relocate_source_location(connection, relocated)
+        assert result.source_revision_id == created.source_revision_id
+        assert result.previous_current_path == str(original.resolve())
+        assert result.path == relocated.resolve()
+
+        locations = connection.execute(
+            """SELECT path,is_current,verified_at FROM source_media_location
+               WHERE source_revision_id=? ORDER BY path""",
+            (created.source_revision_id,),
+        ).fetchall()
+        assert len(locations) == 2
+        by_path = {row["path"]: row for row in locations}
+        assert by_path[str(original.resolve())]["is_current"] == 0
+        assert by_path[str(relocated.resolve())]["is_current"] == 1
+        assert by_path[str(relocated.resolve())]["verified_at"]
+        assert verify_database(connection).ok
+    finally:
+        connection.close()
+
+
+def test_relocation_rejects_different_media_without_changing_current_location(tmp_path, monkeypatch):
+    database, original, created = _create_initial_project(tmp_path, monkeypatch)
+    different = tmp_path / "different.mkv"
+    different.write_bytes(b"different source bytes" * 100)
+
+    connection = connect_database(database)
+    try:
+        with pytest.raises(SourceIdentityMismatchError, match="does not match"):
+            relocate_source_location(connection, different)
+        current = connection.execute(
+            """SELECT path FROM source_media_location
+               WHERE source_revision_id=? AND is_current=1""",
+            (created.source_revision_id,),
+        ).fetchone()[0]
+        assert current == str(original.resolve())
+        assert connection.execute(
+            "SELECT count(*) FROM source_media_location WHERE source_revision_id=?",
+            (created.source_revision_id,),
+        ).fetchone()[0] == 1
+    finally:
+        connection.close()
+
+
+def test_relocation_preserves_caller_transaction(tmp_path, monkeypatch):
+    database, original, created = _create_initial_project(tmp_path, monkeypatch)
+    relocated = tmp_path / "relocated.mkv"
+    original.rename(relocated)
+
+    connection = connect_database(database)
+    try:
+        connection.execute("BEGIN")
+        result = relocate_source_location(connection, relocated)
+        assert result.source_revision_id == created.source_revision_id
+        assert connection.in_transaction
+        connection.rollback()
+        assert connection.execute(
+            "SELECT count(*) FROM source_media_location WHERE source_revision_id=?",
+            (created.source_revision_id,),
+        ).fetchone()[0] == 1
+    finally:
+        connection.close()
+
+
+def test_relocation_rechecks_stored_full_sha256(tmp_path, monkeypatch):
+    database, original, created = _create_initial_project(
+        tmp_path, monkeypatch, full_hash=True
+    )
+    candidate = tmp_path / "candidate.mkv"
+    candidate.write_bytes(original.read_bytes())
+
+    import aeyes.project.source as source_module
+
+    real_fingerprint = source_module.fingerprint_file
+
+    def altered_full_digest(path, *, include_full_sha256=False):
+        fingerprint = real_fingerprint(path, include_full_sha256=include_full_sha256)
+        if include_full_sha256:
+            return type(fingerprint)(
+                file_size=fingerprint.file_size,
+                sampled_sha256=fingerprint.sampled_sha256,
+                algorithm=fingerprint.algorithm,
+                sample_offsets=fingerprint.sample_offsets,
+                block_size=fingerprint.block_size,
+                full_sha256="0" * 64,
+            )
+        return fingerprint
+
+    monkeypatch.setattr(source_module, "fingerprint_file", altered_full_digest)
+    connection = connect_database(database)
+    try:
+        with pytest.raises(SourceIdentityMismatchError, match="full SHA-256"):
+            relocate_source_location(connection, candidate)
+    finally:
+        connection.close()
