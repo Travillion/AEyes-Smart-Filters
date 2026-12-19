@@ -97,7 +97,7 @@ def claim_operation(
             (operation_id,),
         ).fetchone()[0]
 
-    return OperationLease(operation_id, worker_id, next_attempt, heartbeat, expires)
+    return OperationLease(operation_id, worker_id, attempt_number, heartbeat, expires)
 
 
 def heartbeat_operation(
