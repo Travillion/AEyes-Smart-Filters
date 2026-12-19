@@ -152,3 +152,24 @@ def test_verifier_reports_mixed_review_scope_dimensions():
     report = verify_database(connection)
     assert any(item.code == "REVIEW_SCOPE_INVALID" for item in report.findings)
     connection.close()
+
+
+def test_missing_asset_root_is_only_an_error_when_artifacts_exist(tmp_path):
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
+    clean_report = verify_database(connection, asset_root=tmp_path / "missing.assets")
+    assert clean_report.ok
+    assert not any(item.code == "ASSET_ROOT_UNAVAILABLE" for item in clean_report.findings)
+
+    connection.execute(
+        """INSERT INTO artifact(
+               artifact_id,project_id,role,relative_path,byte_length
+           ) VALUES ('a','p','frame_image','frames/frame.png',10)"""
+    )
+    report = verify_database(connection, asset_root=tmp_path / "missing.assets")
+    assert not report.ok
+    assert any(item.code == "ASSET_ROOT_UNAVAILABLE" for item in report.findings)
+    connection.close()
