@@ -106,6 +106,7 @@ These are not repository test results and not a Windows/Python 3.12 validation.
 - [Source location integrity](project-database-schema-v1-source-location.md)
 - [Source revision integrity](project-database-schema-v1-source-revision-integrity.md)
 - [Verification/reconstruction contract draft](project-database-verification-contract-draft.md)
+- [Verification and canonical hash contract](project-database-verification-and-hash-contract.md)
 
 ## Next work
 
