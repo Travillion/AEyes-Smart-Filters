@@ -175,10 +175,7 @@ def test_project_operation_lease_and_transition_lifecycle():
     )
     with pytest.raises(sqlite3.IntegrityError, match="valid worker lease"):
         connection.execute(
-            """UPDATE project_operation SET status='running',lease_owner='worker-c',
-                   lease_expires_at='2026-12-19T15:00:00Z',
-                   heartbeat_at='2026-12-19T14:00:00Z'
-               WHERE operation_id='op'""""
+            "UPDATE project_operation SET status='running' WHERE operation_id='op'"
         )
     connection.execute(
         """UPDATE project_operation SET status='running',lease_owner='worker-a',
@@ -206,12 +203,14 @@ def test_project_operation_lease_and_transition_lifecycle():
     )
     with pytest.raises(sqlite3.IntegrityError, match="invalid project operation"):
         connection.execute(
-            "UPDATE project_operation SET status='running' WHERE operation_id='op'"
+            """UPDATE project_operation SET status='running',lease_owner='worker-c',
+                   lease_expires_at='2026-12-19T15:00:00Z',
+                   heartbeat_at='2026-12-19T14:00:00Z'
+               WHERE operation_id='op'"""
         )
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):
         connection.execute("DELETE FROM project_operation WHERE operation_id='op'")
     connection.close()
-
 
 def _insert_dsa_model_run_fixture(connection):
     _insert_minimal_source(connection)
