@@ -3,7 +3,7 @@
 **Updated:** 2026-12-19  
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created  
-**Implementation status:** schema prototype validated in scratch; repository source integration is the next major step. The branch is ahead of `main`, with design/review documentation changed and no runtime source/test files changed.
+**Implementation status:** fresh repository reconstruction underway; initial schema/package/tests committed but not yet executed. The branch is ahead of `main`, with design/review documentation changed and no runtime source/test files changed.
 
 ## Scratch prototype recovery status
 
@@ -12,6 +12,21 @@ A follow-up recovery check found no copy of the scratch SQL/Python package in th
 Therefore the previously reported 38 passing scratch tests and wheel smoke test remain historical validation results; they cannot currently be rerun or used as evidence for the files now present. The exact 82,921-character SQL source and 1,453-line test file have not been recovered. Do not claim source integration or current reproducibility.
 
 The safe path is to reconstruct the DDL and Python package from the committed schema design and integrity contracts, then recreate adversarial tests from those contracts. Treat this as a new reproducible implementation pass: re-run all tests, packaging checks, and Windows/Python 3.12 validation before integration. Preserve the earlier scratch counts as historical notes only, not acceptance criteria.
+
+## Fresh reconstruction progress
+
+The repository rebuild has now started. This is a new implementation derived from the committed contracts, not a recovery of the missing scratch files.
+
+Initial source files are present:
+- `src/aeyes/project/schema.sql`: first-pass v1 DDL covering the project/source/frame foundation, workflow definitions and runs, model invocation/assessment/coverage, human review, range selection, Handoff, Block Builder, Pass 2, and artifact reconstruction entities.
+- `src/aeyes/project/database.py`: connection setup, foreign-key/busy-timeout configuration, and guarded atomic initialization without `executescript()`.
+- `src/aeyes/project/__init__.py`: public package exports.
+- `tests/test_project_database.py`: initial initialization, transaction-safety, packaging-path, and sealed-frame-set tests.
+- `pyproject.toml`: includes `schema.sql` as package data.
+
+The first-pass schema includes core guards for sealed frame-set membership, workflow-specific input-set purposes, invocation/acquisition provenance, assessed-only model assessments, completed coverage, append-only human-assessment supersession, Handoff sealing, Block Builder finalization, source verification, and artifact dependency cycles.
+
+**Validation status:** files have been committed to the feature branch, but they have not yet been executed in a Python/SQLite runtime. Do not treat this as a passing test suite or production-ready schema. The next pass must execute the schema and tests, fix any SQL/API issues, and expand the adversarial cases. The current DDL is intentionally a starting reconstruction; remaining contract details (including stronger composite ownership checks, range-endpoint provenance, Pass 2 boundary ownership, full immutability coverage, lifecycle transitions, canonical semantic hashes, and verifier behavior) still need implementation and tests.
 
 ## Executive status
 
