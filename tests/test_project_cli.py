@@ -44,3 +44,41 @@ def test_project_verify_cli_does_not_create_missing_database(tmp_path, capsys):
     assert exit_code == 2
     assert not database.exists()
     assert "does not exist" in capsys.readouterr().err
+
+
+def test_project_report_cli_emits_json_inventory(tmp_path, capsys):
+    database = tmp_path / "Report Project.aeyes"
+    initialize_path(database)
+    connection = sqlite3.connect(database)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Alien')"
+    )
+    connection.commit()
+    connection.close()
+
+    exit_code = main(["project", "report", str(database), "--json"])
+
+    output = json.loads(capsys.readouterr().out)
+    assert exit_code == 0
+    assert output["projects"][0]["name"] == "Alien"
+    assert output["frames"]["canonical_frames"] == 0
+    assert output["workflows"]["dsa_requests"] == {}
+
+
+def test_project_report_cli_emits_human_summary(tmp_path, capsys):
+    database = tmp_path / "report.aeyes"
+    initialize_path(database)
+    connection = sqlite3.connect(database)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Alien')"
+    )
+    connection.commit()
+    connection.close()
+
+    exit_code = main(["project", "report", str(database)])
+
+    output = capsys.readouterr().out
+    assert exit_code == 0
+    assert "Project: Alien (p)" in output
+    assert "Frames: 0 canonical frame(s)" in output
+    assert "Artifacts: 0 total" in output
