@@ -1,0 +1,135 @@
+# AEyes Project Database v1 — Artifact Inventory and Reconstruction Policy
+
+**Status:** repository-output audit completed on `feature/project-database-foundation`; this document records observed behavior and a proposed v1 policy. It does not migrate or modify existing workflow outputs.
+
+## 1. Governing principles
+
+- The `.aeyes` SQLite database is the authoritative project record. A sibling `.assets` directory holds large binary payloads; the source movie remains external and is registered by source revision and location.
+- Workflow manifests and summaries are compatibility exports/checkpoints, not competing long-term authorities. While legacy workflows still consume them, preserve them unchanged.
+- Distinguish analytical evidence from rebuildable presentation/cache files. Re-running a model is not reconstruction of the original result.
+- Missing external bytes do not erase the database record that explains what they were. A rebuild creates a new artifact/version and never silently overwrites historical evidence.
+- Reconstruction planning is read-only. Execution, publication, and recovery are separate explicit operations.
+
+## 2. Observed artifact inventory
+
+### Source and project
+
+| Current item | Role | Authority / retention | Rebuildability |
+|---|---|---|---|
+| `Movie.aeyes` | Project identity, source revisions, workflow records, review/editorial history, artifact registry | Authoritative; preserve | Not an artifact to rebuild. Back up as the project database. |
+| `Movie.assets/**` | Managed image/video/report payloads | External payload store; role-specific | Depends on each registered artifact and recipe. |
+| Source movie | Original media input | External source, pinned by immutable source revision | Never copied into the asset root by project creation. A missing source blocks source-dependent recipes. |
+
+### Directed Scene Analysis (DSA)
+
+| Current item | Role | Authority / retention | Rebuildability |
+|---|---|---|---|
+| `scene-specification.json` | User-authored scene scope, target description, filters, and exclusions | Input definition; promote its meaning into an immutable DSA target revision | Can be exported from the database after migration; do not infer it from model output. |
+| `archive-manifest.json` | Canonical archive identity, movie/scene/sampling metadata, ordered frame schedule, paths and image digests | Archive provenance/index; preserve until all dependent runs and review history are migrated | Re-exportable from canonical frame records and artifact registry. |
+| `frame-archive/*.jpg` | Canonical decoded frames shared by model runs, human review, and calibration | Retain as canonical evidence payloads; image hashes are recorded in the archive manifest | Reacquirable from the exact source revision, stream/PTS/time base and decode/normalization settings. Reacquisition is a new acquisition/artifact version; do not claim byte-identical output without verifying its digest. |
+| `runs/<run>/run-manifest.json` | Model-run configuration, sessions, batch status, retry/resume state and aggregate counts | Operational checkpoint while the run is active; database workflow/operation records should supersede it | Summary can be exported from database records; active resume state must be migrated before the JSON can be retired. |
+| `runs/<run>/responses/batch-*-attempt-*.json` | Exact request/response attempt, validation outcome and model metadata | Immutable analytical provenance; preserve every recorded attempt | Not reproducible as the same result. A new inference is a new invocation, not reconstruction. |
+| `review/decisions.json` | Human Flag/Clear decisions and decision history | Human-authored ground truth; highest retention priority; migrate as append-only review events | Cannot be regenerated from model output. It can only be exported from preserved database review history. |
+| `review/human-reference.json` | Reusable reference export derived from reviewed decisions | Derived export | Rebuildable from the canonical human decisions and archive identity. |
+| `review/block-configurations/revision-*.json` | Immutable Block Builder editorial revision | Authoritative input to current Pass 2; preserve exact revision history until database migration | Re-exportable from immutable database revision and ordered CUT/KEEP decisions after migration. |
+
+### Pass 1 legacy window workflow
+
+| Current item | Role | Authority / retention | Rebuildability |
+|---|---|---|---|
+| `window-*.json` | Window analysis, observations, model interactions and raw responses | Canonical analytical record; preserve | Not reproducible as the same model result. |
+| `cutsheet/frames/*.png` | Selected suspicious/qualifying/follow-up frame images | Evidence cache; retain while useful for review | Reacquirable from source plus recorded frame timestamps/PTS and decode settings. |
+| `cutsheet/manifest.json` | Cutsheet frame index, window membership and reasons | Derived index | Rebuildable from window artifacts and the retained/reacquired image payloads. |
+| `cutsheet/index.html` | Human-facing cutsheet page | Presentation export | Rebuildable from cutsheet manifest and images. |
+| Response-error diagnostics | Malformed/failed response context | Diagnostic provenance; preserve when present | Not necessarily reproducible; a retry is a new model attempt. |
+
+A cutsheet is configured per run. When enabled, its configured outputs are written before the completed window artifact is published, so they are part of that run's completion contract. They are not universally required for runs with cutsheets disabled.
+
+### Pass 1 v3 movie workflow
+
+| Current item | Role | Authority / retention | Rebuildability |
+|---|---|---|---|
+| `run-manifest.json` | Movie-level window plan, configuration revisions, sessions, per-window status and artifact references | Operational checkpoint while the run is active; database workflow/operation records should supersede it | Exportable from database state once all plan, revision and checkpoint details are represented there. |
+| `window-*.json` | Validated window result, exact input manifest, submitted frame metadata, raw model response and per-frame assessments | Canonical analytical record; required for each completed window; preserve | Not reproducible as the same model response. |
+| `attempts/window-*-attempt-*.json` | Failed/invalid request attempts and validation diagnostics | Preserve when present as invocation history. A successful first attempt is folded into the canonical window artifact and its temporary attempt file is removed after publication. | Not reproducible as the same attempt. |
+| `review/evidence/*.png` | Evidence snapshots for qualifying/suspicious assessed target frames | Rebuildable review cache; currently persisted before the window is marked complete | Reacquirable from the exact source revision and submitted frame PTS/time base/dimensions. Does not require rerunning inference. |
+| Evidence path metadata in window artifact | Links findings to their stable evidence image paths and submitted frame provenance | Database evidence/artifact relationship should be authoritative | Re-exportable from database findings and artifact records. |
+
+### Pass 2
+
+| Current item | Role | Authority / retention | Rebuildability |
+|---|---|---|---|
+| `review/pass2/<run>/blocks/*.json` | Per-block boundary evidence, scdet detections, vision candidate history, final start/end results and half-open CUT interval | Immutable analytical output; required for a block to be complete; preserve | Not reproducible as the same analysis without the original saved evidence. The database should store the analytical records and register the JSON as an export. |
+| `pass2-manifest.json` | Pinned inputs/configuration, block statuses, resume/recovery state, preview/EDL status | Operational checkpoint while running or resumable; database Pass 2 and operation records should supersede it | Re-exportable from database records and per-block artifacts after migration. |
+| `run-summary.json` | Compact final run/result summary | Derived export | Rebuildable from Pass 2 records, block results and downstream artifact status. |
+| `cut-preview.mp4` | Edited preview containing KEEP footage inside the padded outermost CUT bounds | Optional downstream review artifact; not a prerequisite for boundary-analysis completion | Explicitly rebuildable from the immutable block artifacts and unchanged source movie using `tools/build_pass2_cut_preview.py`. Rebuilt media is a new artifact version. |
+| Same-basename `.edl` beside source movie | Kodi EDL export of finalized half-open CUT intervals | User-facing export; protect existing user EDLs | Rebuildable from finalized CUT intervals. Export must retain the current explicit overwrite protection. |
+
+## 3. Requiredness and retention policy proposal
+
+The schema currently records an artifact's role, path, media type, size, digest, availability and retention class, but it does not yet define a versioned required-artifact policy. The following defaults are proposed for review and implementation:
+
+| Class | Examples | Policy |
+|---|---|---|
+| Essential analytical provenance | DSA model response attempts; Pass 1 canonical window artifacts; Pass 2 per-block results; immutable human decisions; finalized Block Builder revisions | Required to preserve the historical meaning of completed work. Never silently replace with a rerun. |
+| Canonical reusable evidence | DSA canonical frame JPEGs and their acquisition metadata | Retain while referenced by runs, reviews, calibration or reconstruction recipes. If missing, report the dependency and offer explicit reacquisition from the exact source revision. |
+| Rebuildable evidence/cache | Pass 1 evidence PNGs, legacy cutsheet images | Missing bytes affect review convenience and rebuildability, not the validity of the analytical record, provided exact frame provenance remains. |
+| Downstream derived output | Pass 2 cut preview, Kodi EDL, human-reference export | Optional relative to upstream analytical completion. Give each its own generation operation and artifact status. |
+| Operational export/checkpoint | DSA/Pass 1/Pass 2 manifests and run summaries | Required by current legacy runners while active/resumable. Once database orchestration replaces them, manifests/summaries become reproducible exports. |
+| Transient staging | Temporary files and unpublished outputs | Not registered as completed artifacts. Verifier/recovery reports them; it does not clean them up. |
+
+A workflow's analytical completion must be based on its database-native results and required provenance, not the presence of every optional preview or HTML export. During migration, preserve current runner-specific completion behavior until equivalent database transactions exist.
+
+## 4. Reconstruction recipe contract
+
+The current schema provides one output artifact per `reconstruction_recipe`, plus artifact-to-artifact dependency edges. It rejects dependency cycles at insertion time. The application layer still needs a stable recipe vocabulary and a planner.
+
+A recipe should capture, at minimum:
+
+- stable `recipe_type` and recipe schema/version;
+- producing AEyes algorithm/code version and relevant external tool versions;
+- exact output role/media type and expected relative destination policy;
+- immutable database input identities (for example source revision, frame/acquisition IDs, model run, Handoff, Block Builder revision or Pass 2 run);
+- ordered artifact input dependencies, represented by `artifact_dependency`;
+- canonical JSON configuration containing exact parameters, stream/PTS/time-base data, normalization settings and deterministic ordering;
+- whether output is expected to be byte-deterministic or only semantically equivalent.
+
+The current `reconstruction_recipe` table does not have dedicated columns or foreign keys for source revisions and other database-native inputs. Do not hide this gap by treating every input as an artifact. Before implementing the executor, decide whether recipe configuration will carry validated typed database references or whether a small typed recipe-input relation is warranted. Keep this deliberately narrow; avoid a generic workflow engine.
+
+### Planner outcomes
+
+A read-only reconstruction planner should return one of:
+
+- **ready** — every declared input is present and verified, source identity is available, and the recipe implementation is supported;
+- **blocked** — a required input/source is missing, corrupt, mismatched or unavailable;
+- **unsupported** — recipe type/version or required toolchain is unavailable;
+- **already available** — a valid output artifact already exists;
+- **invalid** — dependency cycle, malformed recipe, unsafe path or contradictory provenance.
+
+The plan should include the missing/corrupt output, selected recipe, all dependencies, blockers, expected output role/path policy, and the exact operation that would be needed. Planning must not write files or database rows.
+
+## 5. Important schema/service gaps discovered
+
+1. No versioned required-artifact-role policy exists yet. The verifier currently checks registered paths, sizes and (in deep mode) recorded SHA-256 values, but does not decide whether a missing role makes a workflow incomplete.
+2. The verifier does not yet independently walk the full reconstruction graph or report recipe readiness. The schema trigger prevents a cycle during ordinary insertion, but verification must still detect cycles/corruption in an existing database.
+3. Recipe inputs can currently reference only other artifact rows through `artifact_dependency`. Source revisions and immutable database records need explicit, validated recipe provenance.
+4. There is no recipe registry/dispatcher or reconstruction planner/executor yet. Do not execute arbitrary code or shell commands from recipe JSON.
+5. Manifests are still needed by current runners for resume. Database integration must replace their checkpoint semantics before treating them as disposable exports.
+6. Current source-revision registration (including changed-encode supersession) is implemented in `register_source_media()` and covered by `tests/test_project_source.py`; the older handoff's claim that this remains outstanding is stale.
+
+## 6. Safe implementation sequence
+
+1. Finalize the required-role policy and assign stable artifact role names to the observed outputs above.
+2. Extend verifier output to include artifact inventory, missing required roles, dependency graph integrity, recipe input availability and deterministic reconstruction-readiness findings.
+3. Implement a pure reconstruction planner that returns ready/blocked/unsupported/already-available plans without mutation.
+4. Add explicit, allowlisted recipe handlers for a small set of deterministic derived outputs (start with JSON exports and Pass 2 preview/EDL); never execute arbitrary recipe instructions.
+5. Add atomic staging, output verification, new artifact-version publication and operation history.
+6. Only then plan integration of DSA, Pass 1 and Pass 2 writers with the project database. Existing workflows/manifests remain untouched until that migration is deliberately designed and tested.
+
+## 7. Non-goals for this phase
+
+- No changes to DSA, Pass 1, Block Builder or Pass 2 runtime behavior.
+- No automatic deletion, cleanup, or repair.
+- No model reruns as a substitute for missing historical model responses.
+- No cloud storage or movie upload.
+- No migration of existing JSON manifests in this audit step.
