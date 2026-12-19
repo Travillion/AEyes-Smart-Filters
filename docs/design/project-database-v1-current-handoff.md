@@ -3,7 +3,7 @@
 **Updated:** 2026-12-19  
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created  
-**Implementation status:** fresh repository reconstruction underway; initial schema/package/tests committed but not yet executed. The branch is ahead of `main`, with design/review documentation changed and no runtime source/test files changed.
+**Implementation status:** fresh repository reconstruction underway; the package, schema, semantic hash helpers, verifier, lifecycle guards, focused tests, and cross-platform CI are committed. The latest completed cross-platform run passed 41 tests on Python 3.12; two additional tests and further Pass 2 constraints are awaiting the newest CI run. No existing workflow or project data has been migrated.
 
 ## Scratch prototype recovery status
 
@@ -31,9 +31,9 @@ Initial source files are present:
 - `tests/test_project_verification.py`: read-only behavior, migration mismatch, semantic hash mismatch, artifact path traversal, and profile validation.
 - `pyproject.toml`: includes `schema.sql` as package data.
 
-The first-pass schema currently defines 42 tables, 54 triggers, and 5 explicit indexes, and includes core guards for canonical-frame/source/stream ownership, sealed frame-set membership, workflow-specific input-set purposes, invocation/acquisition provenance, assessed-only model assessments, completed coverage, append-only human-assessment supersession, selected-range Handoff provenance, Handoff sealing, Block Builder finalization, Pass 2 Handoff/boundary ownership, source verification, and artifact dependency cycles.
+The current reconstructed schema defines 42 tables, 125 triggers, and 5 explicit indexes, and includes guards for canonical-frame/source/stream ownership, sealed frame-set membership, workflow-specific input-set purposes, invocation/acquisition provenance, assessed-only model assessments, completed coverage, append-only human-assessment supersession, selected-range Handoff provenance, Handoff sealing, Block Builder finalization, Pass 2 Handoff/boundary ownership, source verification, and artifact dependency cycles.
 
-**Validation status:** 33 focused test cases have been authored across the new package, but none have yet been executed in a Python/SQLite runtime. Do not treat this as a passing test suite or production-ready schema. The next pass must execute the schema and tests, fix any SQL/API issues, and expand the adversarial cases. The sampled fingerprint implementation follows the proposed 10 × 64 KiB deterministic sampling policy; full-file SHA-256 remains opt-in. Semantic hash helpers are implemented, but the table-specific frame-set/range/Handoff/Block Builder/Pass 2 payload builders are not yet connected. The current DDL is intentionally a starting reconstruction. The initial semantic hash helpers and read-only verifier are now present, but they still need execution and adversarial review. Remaining contract details include broader composite ownership checks, update-path coverage for every guard, full immutability coverage, lifecycle transitions, required-artifact policy, and model-run completion policy. Table-specific hash payloads must be treated as versioned contracts and reviewed against real persisted records before integration.
+**Validation status:** 43 focused test cases are now authored across the new package. GitHub Actions has completed a cross-platform Python 3.12 run with 41 passing tests on both Ubuntu and Windows. The latest two tests and subsequent Pass 2 schema changes are awaiting the current CI run; the test count is not yet a verified 43-pass result. The full repository suite, packaging smoke test, and Ruff checks are also pending. The next pass must execute the schema and tests, fix any SQL/API issues, and expand the adversarial cases. The sampled fingerprint implementation follows the proposed 10 × 64 KiB deterministic sampling policy; full-file SHA-256 remains opt-in. Semantic hash helpers are implemented, but the table-specific frame-set/range/Handoff/Block Builder/Pass 2 payload builders are not yet connected. The current DDL is intentionally a starting reconstruction. The semantic hash helpers and read-only verifier are present and have passed the initial focused runtime tests, but they still need broader adversarial review. Remaining contract details include broader composite ownership checks, review-scope verifier coverage, required-artifact policy, parent DSA/Pass 1 workflow lifecycle, and CLI/report integration. Table-specific hash payloads must be treated as versioned contracts and reviewed against real persisted records before integration.
 
 ## Executive status
 
@@ -143,16 +143,16 @@ These are not repository test results and not a Windows/Python 3.12 validation.
 
 ## Next work
 
-1. Reconstruct the SQL and Python package from the committed design/integrity contracts, then add the recreated files to the repository branch:
+1. Complete the current cross-platform CI run, including Ruff and wheel/resource smoke checks.
+2. Reconstruct the SQL and Python package from the committed design/integrity contracts, then add the recreated files to the repository branch:
    - `src/aeyes/project/schema.sql`
    - `src/aeyes/project/database.py`
    - `src/aeyes/project/__init__.py`
    - `tests/test_project_schema.py`
-2. Add `[tool.setuptools.package-data]` to the actual `pyproject.toml`.
-3. Run targeted tests in the repository, then the full AEyes test suite.
-4. Validate on Python 3.12 and Windows before calling the foundation integrated.
+3. Run the full AEyes test suite after the focused foundation tests and package smoke checks are stable.
+4. Validate on the user's Python 3.12.2 / Windows environment before calling the foundation integrated.
 5. Review the resulting repository diff and schema contract before any workflow migration.
-6. Implement the read-only verifier using the [verifier implementation contract](project-database-verifier-implementation-contract.md), then build report/CLI adapters.
+6. Complete read-only verifier coverage using the [verifier implementation contract](project-database-verifier-implementation-contract.md), then build report/CLI adapters.
 7. Keep existing workflow JSON/manifests untouched until migration is separately designed and approved.
 
 ## Open decisions to revisit before production use
