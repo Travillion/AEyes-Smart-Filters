@@ -665,7 +665,6 @@ WHEN NEW.acquisition_id<>OLD.acquisition_id
   OR NEW.source_revision_id<>OLD.source_revision_id
   OR NEW.requested_time_num IS NOT OLD.requested_time_num
   OR NEW.requested_time_den IS NOT OLD.requested_time_den
-  OR NEW.decoder IS NOT OLD.decoder
   OR NEW.normalization_json<>OLD.normalization_json
   OR NEW.created_at<>OLD.created_at
   OR OLD.status<>'pending'
