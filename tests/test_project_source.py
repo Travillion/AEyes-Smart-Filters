@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from aeyes.project import create_project_database, relocate_source_location, verify_database
-from aeyes.project.creation import SourceChangedError
 from aeyes.project.database import connect_database
 from aeyes.project.source import SourceIdentityMismatchError
 from aeyes.video.probe import MediaInfo, VideoStreamInfo
