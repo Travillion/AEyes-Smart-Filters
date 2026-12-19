@@ -15,7 +15,7 @@ def _text(value: Any, field: str) -> str:
 
 def _integer(value: Any, field: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"{field} must be an integer")
+        raise TypeError(f"{field} must be an integer")
     return value
 
 
