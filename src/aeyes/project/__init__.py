@@ -1,7 +1,14 @@
 """Project database package."""
 from .database import SCHEMA_VERSION, connect_database, initialize_database, initialize_path
 from .fingerprint import SourceChangedError, SourceFingerprint, fingerprint_file
-from .hashing import canonical_json_bytes, semantic_sha256\nfrom .semantics import (\n    block_builder_hash,\n    frame_set_hash,\n    handoff_hash,\n    pass2_config_hash,\n    range_selection_hash,\n)
+from .hashing import canonical_json_bytes, semantic_sha256
+from .semantics import (
+    block_builder_hash,
+    frame_set_hash,
+    handoff_hash,
+    pass2_config_hash,
+    range_selection_hash,
+)
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -12,5 +19,10 @@ __all__ = [
     "SourceFingerprint",
     "fingerprint_file",
     "canonical_json_bytes",
-    "semantic_sha256",\n    "frame_set_hash",\n    "range_selection_hash",\n    "handoff_hash",\n    "block_builder_hash",\n    "pass2_config_hash",
+    "semantic_sha256",
+    "frame_set_hash",
+    "range_selection_hash",
+    "handoff_hash",
+    "block_builder_hash",
+    "pass2_config_hash",
 ]
