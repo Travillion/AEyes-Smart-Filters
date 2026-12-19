@@ -1,4 +1,5 @@
 """Project database package."""
+from .creation import ProjectCreationError, ProjectCreationResult, create_project_database
 from .database import SCHEMA_VERSION, connect_database, initialize_database, initialize_path
 from .fingerprint import SourceChangedError, SourceFingerprint, fingerprint_file
 from .hashing import canonical_json_bytes, semantic_sha256
@@ -25,6 +26,8 @@ __all__ = [
     "SCHEMA_VERSION",
     "OperationConflictError",
     "OperationLease",
+    "ProjectCreationError",
+    "ProjectCreationResult",
     "SourceChangedError",
     "SourceFingerprint",
     "VerificationFinding",
@@ -33,6 +36,7 @@ __all__ = [
     "canonical_json_bytes",
     "claim_operation",
     "connect_database",
+    "create_project_database",
     "fingerprint_file",
     "finish_operation",
     "frame_set_hash",
