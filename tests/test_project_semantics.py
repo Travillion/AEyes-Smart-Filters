@@ -123,3 +123,23 @@ def test_semantic_integer_fields_reject_boolean_values_as_type_errors():
         frame_set_hash("p", "s", "dsa_input", [
             {"ordinal": 0, "stream_id": "v", "pts": True}
         ])
+
+
+def test_pass2_result_hash_requires_invocation_only_for_vision_boundaries():
+    base = {
+        "ordinal": 0,
+        "boundary_type": "start",
+        "keep_frame_id": "keep",
+        "cut_frame_id": "cut",
+        "selected_frame_id": "keep",
+        "selected_pts": 100,
+        "method": "vision",
+        "invocation_id": None,
+    }
+    with pytest.raises(ValueError, match="invocation_id"):
+        pass2_result_hash("handoff", "blocks", [base], [])
+    base["invocation_id"] = "inv-1"
+    assert pass2_result_hash("handoff", "blocks", [base], [])
+    base["method"] = "scdet"
+    with pytest.raises(ValueError, match="cannot reference an invocation"):
+        pass2_result_hash("handoff", "blocks", [base], [])
