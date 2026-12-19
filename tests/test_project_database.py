@@ -133,6 +133,22 @@ def test_model_run_rejects_wrong_frame_set_purpose():
            ) VALUES ('f','p','s','v',0)"""
     )
     connection.execute(
+        "INSERT INTO taxonomy(taxonomy_id,name) VALUES ('tax','Taxonomy')"
+    )
+    connection.execute(
+        """INSERT INTO taxonomy_revision(
+               taxonomy_revision_id,taxonomy_id,revision_number,definition_json
+           ) VALUES ('tax-r1','tax',1,'{}')"""
+    )
+    connection.execute(
+        "INSERT INTO pass1_scan_profile(profile_id,project_id,name) VALUES ('profile','p','Profile')"
+    )
+    connection.execute(
+        """INSERT INTO pass1_scan_profile_revision(
+               profile_revision_id,profile_id,revision_number,taxonomy_revision_id,configuration_json
+           ) VALUES ('profile-r1','profile',1,'tax-r1','{}')"""
+    )
+    connection.execute(
         """INSERT INTO frame_set(
                frame_set_id,project_id,source_revision_id,purpose,member_count,semantic_hash,status
            ) VALUES ('fs','p','s','dsa_input',1,'hash','sealed')"""
@@ -140,7 +156,8 @@ def test_model_run_rejects_wrong_frame_set_purpose():
     with pytest.raises(sqlite3.IntegrityError, match="matching workflow purpose"):
         connection.execute(
             """INSERT INTO model_run(
-                   model_run_id,project_id,source_revision_id,workflow_type,input_frame_set_id,model_name
-               ) VALUES ('run','p','s','pass1','fs','test-model')"""
+                   model_run_id,project_id,source_revision_id,workflow_type,input_frame_set_id,
+                   profile_revision_id,model_name
+               ) VALUES ('run','p','s','pass1','fs','profile-r1','test-model')"""
         )
     connection.close()
