@@ -205,7 +205,10 @@ CREATE TABLE pass1_scan (
     pass1_scan_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES project(project_id),
     profile_revision_id TEXT NOT NULL REFERENCES pass1_scan_profile_revision(profile_revision_id),
+    input_frame_set_id TEXT NOT NULL REFERENCES frame_set(frame_set_id),
     status TEXT NOT NULL DEFAULT 'pending'
+        CHECK(status IN ('pending','running','completed','partial','failed','cancelled','interrupted')),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE TABLE model_run (
     model_run_id TEXT PRIMARY KEY,
@@ -213,6 +216,8 @@ CREATE TABLE model_run (
     source_revision_id TEXT NOT NULL REFERENCES source_media_revision(source_revision_id),
     workflow_type TEXT NOT NULL CHECK(workflow_type IN ('dsa','pass1','pass2')),
     input_frame_set_id TEXT NOT NULL REFERENCES frame_set(frame_set_id),
+    dsa_request_id TEXT REFERENCES dsa_request(dsa_request_id),
+    pass1_scan_id TEXT REFERENCES pass1_scan(scan_id),
     target_revision_id TEXT REFERENCES dsa_target_revision(target_revision_id),
     profile_revision_id TEXT REFERENCES pass1_scan_profile_revision(profile_revision_id),
     pass2_run_id TEXT REFERENCES pass2_run(pass2_run_id),
@@ -417,6 +422,90 @@ CREATE TABLE artifact_dependency (
 
 
 -- Durable operation lifecycle and worker lease invariants.
+
+CREATE TRIGGER dsa_request_identity_guard
+BEFORE UPDATE ON dsa_request
+WHEN NEW.dsa_request_id<>OLD.dsa_request_id
+  OR NEW.project_id<>OLD.project_id
+  OR NEW.source_revision_id<>OLD.source_revision_id
+  OR NEW.target_revision_id<>OLD.target_revision_id
+  OR NEW.input_frame_set_id<>OLD.input_frame_set_id
+  OR NEW.created_at<>OLD.created_at
+BEGIN
+  SELECT RAISE(ABORT,'DSA request identity is immutable');
+END;
+
+CREATE TRIGGER dsa_request_status_guard
+BEFORE UPDATE OF status ON dsa_request
+WHEN NEW.status<>OLD.status
+BEGIN
+  SELECT CASE WHEN NOT (
+    (OLD.status='pending' AND NEW.status IN ('running','failed','cancelled'))
+    OR (OLD.status='running' AND NEW.status IN ('completed','partial','failed','cancelled','interrupted'))
+    OR (OLD.status='interrupted' AND NEW.status IN ('running','partial','failed','cancelled'))
+  ) THEN RAISE(ABORT,'invalid DSA request status transition') END;
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM model_run m
+    WHERE m.dsa_request_id=OLD.dsa_request_id AND m.status<>NEW.status
+  ) THEN RAISE(ABORT,'DSA request status must match its model run') END;
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM model_run m WHERE m.dsa_request_id=OLD.dsa_request_id
+  ) AND NEW.status NOT IN ('failed','cancelled')
+    THEN RAISE(ABORT,'DSA request without a model run may only fail or cancel') END;
+END;
+
+CREATE TRIGGER dsa_request_delete_guard
+BEFORE DELETE ON dsa_request
+BEGIN
+  SELECT RAISE(ABORT,'DSA request history is append-only');
+END;
+
+CREATE TRIGGER pass1_scan_identity_guard
+BEFORE UPDATE ON pass1_scan
+WHEN NEW.scan_id<>OLD.scan_id
+  OR NEW.project_id<>OLD.project_id
+  OR NEW.profile_revision_id<>OLD.profile_revision_id
+  OR NEW.input_frame_set_id<>OLD.input_frame_set_id
+  OR NEW.created_at<>OLD.created_at
+BEGIN
+  SELECT RAISE(ABORT,'Pass 1 scan identity is immutable');
+END;
+
+CREATE TRIGGER pass1_scan_status_guard
+BEFORE UPDATE OF status ON pass1_scan
+WHEN NEW.status<>OLD.status
+BEGIN
+  SELECT CASE WHEN NOT (
+    (OLD.status='pending' AND NEW.status IN ('running','failed','cancelled'))
+    OR (OLD.status='running' AND NEW.status IN ('completed','partial','failed','cancelled','interrupted'))
+    OR (OLD.status='interrupted' AND NEW.status IN ('running','partial','failed','cancelled'))
+  ) THEN RAISE(ABORT,'invalid Pass 1 scan status transition') END;
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM model_run m
+    WHERE m.pass1_scan_id=OLD.scan_id AND m.status<>NEW.status
+  ) THEN RAISE(ABORT,'Pass 1 scan status must match its model run') END;
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM model_run m WHERE m.pass1_scan_id=OLD.scan_id
+  ) AND NEW.status NOT IN ('failed','cancelled')
+    THEN RAISE(ABORT,'Pass 1 scan without a model run may only fail or cancel') END;
+END;
+
+CREATE TRIGGER pass1_scan_delete_guard
+BEFORE DELETE ON pass1_scan
+BEGIN
+  SELECT RAISE(ABORT,'Pass 1 scan history is append-only');
+END;
+
+CREATE TRIGGER model_run_parent_status_sync
+AFTER UPDATE OF status ON model_run
+WHEN NEW.status<>OLD.status
+BEGIN
+  UPDATE dsa_request SET status=NEW.status
+  WHERE dsa_request_id=NEW.dsa_request_id AND status<>NEW.status;
+  UPDATE pass1_scan SET status=NEW.status
+  WHERE scan_id=NEW.pass1_scan_id AND status<>NEW.status;
+END;
+
 CREATE TRIGGER project_operation_insert_state_guard
 BEFORE INSERT ON project_operation
 WHEN NEW.status<>'queued' OR NEW.lease_owner IS NOT NULL
@@ -493,6 +582,8 @@ WHEN NEW.model_run_id<>OLD.model_run_id
   OR NEW.source_revision_id<>OLD.source_revision_id
   OR NEW.workflow_type<>OLD.workflow_type
   OR NEW.input_frame_set_id<>OLD.input_frame_set_id
+  OR NEW.dsa_request_id IS NOT OLD.dsa_request_id
+  OR NEW.pass1_scan_id IS NOT OLD.pass1_scan_id
   OR NEW.target_revision_id IS NOT OLD.target_revision_id
   OR NEW.profile_revision_id IS NOT OLD.profile_revision_id
   OR NEW.pass2_run_id IS NOT OLD.pass2_run_id
@@ -1046,12 +1137,15 @@ BEFORE INSERT ON model_run
 BEGIN
   SELECT CASE WHEN NEW.workflow_type='dsa' AND (
     NEW.target_revision_id IS NULL OR NEW.profile_revision_id IS NOT NULL
-  ) THEN RAISE(ABORT,'DSA model run requires only a DSA target revision') END;
+    OR NEW.dsa_request_id IS NULL OR NEW.pass1_scan_id IS NOT NULL OR NEW.pass2_run_id IS NOT NULL
+  ) THEN RAISE(ABORT,'DSA model run requires exactly one DSA request and target revision') END;
   SELECT CASE WHEN NEW.workflow_type='pass1' AND (
     NEW.profile_revision_id IS NULL OR NEW.target_revision_id IS NOT NULL
-  ) THEN RAISE(ABORT,'Pass 1 model run requires only a scan profile revision') END;
+    OR NEW.pass1_scan_id IS NULL OR NEW.dsa_request_id IS NOT NULL OR NEW.pass2_run_id IS NOT NULL
+  ) THEN RAISE(ABORT,'Pass 1 model run requires exactly one Pass 1 scan and profile revision') END;
   SELECT CASE WHEN NEW.workflow_type='pass2' AND (
     NEW.pass2_run_id IS NULL OR NEW.target_revision_id IS NOT NULL OR NEW.profile_revision_id IS NOT NULL
+    OR NEW.dsa_request_id IS NOT NULL OR NEW.pass1_scan_id IS NOT NULL
   ) THEN RAISE(ABORT,'Pass 2 model run requires parent Pass 2 run only') END;
 END;
 
@@ -1061,7 +1155,8 @@ BEGIN
   SELECT CASE WHEN NOT EXISTS (
     SELECT 1 FROM frame_set fs
     WHERE fs.frame_set_id=NEW.input_frame_set_id
-      AND fs.project_id=NEW.project_id AND fs.purpose='dsa_input' AND fs.status='sealed'
+      AND fs.project_id=NEW.project_id AND fs.source_revision_id=NEW.source_revision_id
+      AND fs.purpose='dsa_input' AND fs.status='sealed'
   ) THEN RAISE(ABORT,'DSA request requires a sealed dsa_input frame set in same project') END;
 END;
 CREATE TRIGGER model_run_input_frame_set_guard
@@ -1307,20 +1402,37 @@ BEGIN
     JOIN pass1_scan_profile p ON p.profile_id=pr.profile_id
     WHERE pr.profile_revision_id=NEW.profile_revision_id AND p.project_id=NEW.project_id
   ) THEN RAISE(ABORT,'Pass 1 profile revision must belong to scan project') END;
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM frame_set fs
+    WHERE fs.frame_set_id=NEW.input_frame_set_id
+      AND fs.project_id=NEW.project_id AND fs.source_revision_id=(
+          SELECT source_revision_id FROM project WHERE project_id=NEW.project_id
+      )
+      AND fs.purpose='pass1_window_input' AND fs.status='sealed'
+  ) THEN RAISE(ABORT,'Pass 1 scan requires a sealed pass1_window_input frame set') END;
 END;
 CREATE TRIGGER model_run_definition_project_guard
 BEFORE INSERT ON model_run
 BEGIN
   SELECT CASE WHEN NEW.workflow_type='dsa' AND NOT EXISTS (
-    SELECT 1 FROM dsa_target_revision tr
+    SELECT 1 FROM dsa_request d
+    JOIN dsa_target_revision tr ON tr.target_revision_id=d.target_revision_id
     JOIN dsa_target t ON t.target_id=tr.target_id
-    WHERE tr.target_revision_id=NEW.target_revision_id AND t.project_id=NEW.project_id
-  ) THEN RAISE(ABORT,'DSA target revision must belong to model run project') END;
+    WHERE d.dsa_request_id=NEW.dsa_request_id
+      AND d.project_id=NEW.project_id AND d.source_revision_id=NEW.source_revision_id
+      AND d.target_revision_id=NEW.target_revision_id
+      AND d.input_frame_set_id=NEW.input_frame_set_id
+      AND d.status='pending' AND t.project_id=NEW.project_id
+  ) THEN RAISE(ABORT,'DSA model run must match one pending DSA request exactly') END;
   SELECT CASE WHEN NEW.workflow_type='pass1' AND NOT EXISTS (
-    SELECT 1 FROM pass1_scan_profile_revision pr
-    JOIN pass1_scan_profile p ON p.profile_id=pr.profile_id
-    WHERE pr.profile_revision_id=NEW.profile_revision_id AND p.project_id=NEW.project_id
-  ) THEN RAISE(ABORT,'Pass 1 profile revision must belong to model run project') END;
+    SELECT 1 FROM pass1_scan p
+    JOIN pass1_scan_profile_revision pr ON pr.profile_revision_id=p.profile_revision_id
+    JOIN pass1_scan_profile sp ON sp.profile_id=pr.profile_id
+    WHERE p.scan_id=NEW.pass1_scan_id
+      AND p.project_id=NEW.project_id AND p.profile_revision_id=NEW.profile_revision_id
+      AND p.input_frame_set_id=NEW.input_frame_set_id
+      AND p.status='pending' AND sp.project_id=NEW.project_id
+  ) THEN RAISE(ABORT,'Pass 1 model run must match one pending Pass 1 scan exactly') END;
   SELECT CASE WHEN NEW.workflow_type='pass2' AND NOT EXISTS (
     SELECT 1 FROM pass2_run p
     WHERE p.pass2_run_id=NEW.pass2_run_id AND p.project_id=NEW.project_id
