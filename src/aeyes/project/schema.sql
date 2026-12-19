@@ -400,6 +400,217 @@ CREATE TABLE artifact_dependency (
     PRIMARY KEY(recipe_id, input_artifact_id)
 );
 
+
+-- Durable operation lifecycle and worker lease invariants.
+CREATE TRIGGER project_operation_insert_state_guard
+BEFORE INSERT ON project_operation
+WHEN NEW.status<>'queued' OR NEW.lease_owner IS NOT NULL
+  OR NEW.lease_expires_at IS NOT NULL OR NEW.heartbeat_at IS NOT NULL
+  OR NEW.started_at IS NOT NULL OR NEW.completed_at IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT,'new project operations must start queued without a lease');
+END;
+
+CREATE TRIGGER project_operation_identity_guard
+BEFORE UPDATE ON project_operation
+WHEN NEW.operation_id<>OLD.operation_id
+  OR NEW.project_id<>OLD.project_id
+  OR NEW.operation_type<>OLD.operation_type
+  OR NEW.created_at<>OLD.created_at
+  OR (NEW.attempt_number<>OLD.attempt_number AND NOT (
+      OLD.status='interrupted' AND NEW.status='running'
+      AND NEW.attempt_number=OLD.attempt_number+1
+  ))
+BEGIN
+  SELECT RAISE(ABORT,'project operation identity is immutable');
+END;
+
+CREATE TRIGGER project_operation_transition_guard
+BEFORE UPDATE OF status ON project_operation
+WHEN NEW.status<>OLD.status
+BEGIN
+  SELECT CASE WHEN NOT (
+      (OLD.status='queued' AND NEW.status IN ('running','cancelled'))
+      OR (OLD.status='running' AND NEW.status IN ('completed','failed','cancelled','interrupted'))
+      OR (OLD.status='interrupted' AND NEW.status IN ('running','failed','cancelled'))
+  ) THEN RAISE(ABORT,'invalid project operation status transition') END;
+END;
+
+CREATE TRIGGER project_operation_lease_guard
+BEFORE UPDATE ON project_operation
+BEGIN
+  SELECT CASE WHEN NEW.status='running' AND (
+      NEW.lease_owner IS NULL OR trim(NEW.lease_owner)=''
+      OR NEW.lease_expires_at IS NULL OR NEW.heartbeat_at IS NULL
+      OR NEW.started_at IS NULL OR NEW.completed_at IS NOT NULL
+      OR NEW.lease_expires_at<=NEW.heartbeat_at
+  ) THEN RAISE(ABORT,'running project operation requires a valid worker lease') END;
+  SELECT CASE WHEN NEW.status<>'running' AND (
+      NEW.lease_owner IS NOT NULL OR NEW.lease_expires_at IS NOT NULL
+      OR NEW.heartbeat_at IS NOT NULL
+  ) THEN RAISE(ABORT,'non-running project operation cannot retain a worker lease') END;
+  SELECT CASE WHEN NEW.status IN ('completed','failed','cancelled')
+      AND NEW.completed_at IS NULL
+    THEN RAISE(ABORT,'terminal project operation requires completed_at') END;
+  SELECT CASE WHEN NEW.status IN ('queued','running','interrupted')
+      AND NEW.completed_at IS NOT NULL
+    THEN RAISE(ABORT,'non-terminal project operation cannot have completed_at') END;
+END;
+
+CREATE TRIGGER project_operation_immutable_delete
+BEFORE DELETE ON project_operation
+BEGIN
+  SELECT RAISE(ABORT,'project operation history is append-only');
+END;
+
+-- Model-run completion is derived from exact input-frame coverage.
+CREATE TRIGGER model_run_insert_state_guard
+BEFORE INSERT ON model_run
+WHEN NEW.status<>'pending' OR NEW.completed_at IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT,'new model runs must start pending');
+END;
+
+CREATE TRIGGER model_run_identity_guard
+BEFORE UPDATE ON model_run
+WHEN NEW.model_run_id<>OLD.model_run_id
+  OR NEW.project_id<>OLD.project_id
+  OR NEW.source_revision_id<>OLD.source_revision_id
+  OR NEW.workflow_type<>OLD.workflow_type
+  OR NEW.input_frame_set_id<>OLD.input_frame_set_id
+  OR NEW.target_revision_id IS NOT OLD.target_revision_id
+  OR NEW.profile_revision_id IS NOT OLD.profile_revision_id
+  OR NEW.pass2_run_id IS NOT OLD.pass2_run_id
+  OR NEW.model_name<>OLD.model_name
+  OR NEW.configuration_json<>OLD.configuration_json
+  OR NEW.created_at<>OLD.created_at
+BEGIN
+  SELECT RAISE(ABORT,'model run identity and configuration are immutable');
+END;
+
+CREATE TRIGGER model_run_transition_guard
+BEFORE UPDATE OF status ON model_run
+WHEN NEW.status<>OLD.status
+BEGIN
+  SELECT CASE WHEN NOT (
+      (OLD.status='pending' AND NEW.status IN ('running','failed','cancelled'))
+      OR (OLD.status='running' AND NEW.status IN ('completed','partial','failed','cancelled','interrupted'))
+      OR (OLD.status='interrupted' AND NEW.status IN ('running','partial','failed','cancelled'))
+  ) THEN RAISE(ABORT,'invalid model run status transition') END;
+END;
+
+CREATE TRIGGER model_run_completion_guard
+BEFORE UPDATE OF status ON model_run
+WHEN NEW.status IN ('completed','partial')
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+      SELECT 1 FROM frame_set fs
+      WHERE fs.frame_set_id=NEW.input_frame_set_id AND fs.status='sealed'
+  ) THEN RAISE(ABORT,'model run requires a sealed input frame set') END;
+  SELECT CASE WHEN NEW.status='completed' AND (
+      (SELECT count(*) FROM frame_set_member m WHERE m.frame_set_id=NEW.input_frame_set_id)=0
+      OR EXISTS (
+        SELECT 1 FROM frame_set_member m
+        LEFT JOIN run_frame_coverage c
+          ON c.model_run_id=NEW.model_run_id AND c.frame_id=m.frame_id
+        WHERE m.frame_set_id=NEW.input_frame_set_id
+          AND (c.coverage_id IS NULL OR c.status<>'completed')
+      )
+  ) THEN RAISE(ABORT,'completed model run requires completed coverage for every input frame') END;
+  SELECT CASE WHEN NEW.status='partial' AND (
+      NOT EXISTS (
+        SELECT 1 FROM run_frame_coverage c
+        WHERE c.model_run_id=NEW.model_run_id AND c.status='completed'
+      )
+      OR NOT EXISTS (
+        SELECT 1 FROM frame_set_member m
+        LEFT JOIN run_frame_coverage c
+          ON c.model_run_id=NEW.model_run_id AND c.frame_id=m.frame_id
+        WHERE m.frame_set_id=NEW.input_frame_set_id
+          AND (c.coverage_id IS NULL OR c.status<>'completed')
+      )
+  ) THEN RAISE(ABORT,'partial model run requires both completed and unresolved input coverage') END;
+END;
+
+CREATE TRIGGER model_run_completed_at_guard
+BEFORE UPDATE ON model_run
+BEGIN
+  SELECT CASE WHEN NEW.status IN ('completed','partial','failed','cancelled')
+      AND NEW.completed_at IS NULL
+    THEN RAISE(ABORT,'terminal model run requires completed_at') END;
+  SELECT CASE WHEN NEW.status IN ('pending','running','interrupted')
+      AND NEW.completed_at IS NOT NULL
+    THEN RAISE(ABORT,'non-terminal model run cannot have completed_at') END;
+END;
+
+CREATE TRIGGER model_run_immutable_delete
+BEFORE DELETE ON model_run
+BEGIN
+  SELECT RAISE(ABORT,'model run history is append-only');
+END;
+
+-- An invocation is one immutable attempt; terminal attempts are never reopened.
+CREATE TRIGGER model_invocation_insert_state_guard
+BEFORE INSERT ON model_invocation
+WHEN NEW.status<>'submitted'
+BEGIN
+  SELECT RAISE(ABORT,'new model invocations must start submitted');
+END;
+
+CREATE TRIGGER model_invocation_transition_guard
+BEFORE UPDATE ON model_invocation
+WHEN NEW.invocation_id<>OLD.invocation_id
+  OR NEW.model_run_id<>OLD.model_run_id
+  OR NEW.attempt_number<>OLD.attempt_number
+  OR NEW.request_json<>OLD.request_json
+  OR NEW.created_at<>OLD.created_at
+  OR OLD.status<>'submitted'
+  OR NEW.status NOT IN ('completed','invalid','execution_failed')
+BEGIN
+  SELECT RAISE(ABORT,'model invocation is immutable after its single terminal transition');
+END;
+
+CREATE TRIGGER model_invocation_immutable_delete
+BEFORE DELETE ON model_invocation
+BEGIN
+  SELECT RAISE(ABORT,'model invocation history is append-only');
+END;
+
+-- Frame processing is terminal once assessed, intentionally excluded, or failed.
+CREATE TRIGGER invocation_frame_transition_guard
+BEFORE UPDATE ON invocation_frame
+WHEN NEW.invocation_frame_id<>OLD.invocation_frame_id
+  OR NEW.invocation_id<>OLD.invocation_id
+  OR NEW.frame_id<>OLD.frame_id
+  OR OLD.processing_status<>'pending'
+  OR NEW.processing_status NOT IN ('assessed','skipped','unsupported','failed')
+BEGIN
+  SELECT RAISE(ABORT,'invocation frame is immutable after terminal processing');
+END;
+
+CREATE TRIGGER invocation_frame_immutable_delete
+BEFORE DELETE ON invocation_frame
+BEGIN
+  SELECT RAISE(ABORT,'invocation frame history is append-only');
+END;
+
+CREATE TRIGGER run_coverage_transition_guard
+BEFORE UPDATE ON run_frame_coverage
+WHEN NEW.coverage_id<>OLD.coverage_id
+  OR NEW.model_run_id<>OLD.model_run_id
+  OR NEW.frame_id<>OLD.frame_id
+  OR OLD.status<>'pending'
+  OR NEW.status NOT IN ('completed','skipped','unsupported','failed')
+BEGIN
+  SELECT RAISE(ABORT,'run frame coverage is immutable after terminal outcome');
+END;
+
+CREATE TRIGGER run_coverage_immutable_delete
+BEFORE DELETE ON run_frame_coverage
+BEGIN
+  SELECT RAISE(ABORT,'run frame coverage history is append-only');
+END;
+
 -- Ownership and lifecycle invariants that are inexpensive to enforce in SQLite.
 CREATE TRIGGER project_active_source_verified_insert
 BEFORE UPDATE OF active_source_revision_id ON project
