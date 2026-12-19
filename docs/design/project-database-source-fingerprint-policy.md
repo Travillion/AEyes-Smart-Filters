@@ -20,11 +20,11 @@ For large UHD files, a quick deterministic fingerprint is useful during import a
 
 1. Read the file size (N). Reject empty/unreadable files.
 2. Use a fixed sample block size (B = 65,536) bytes.
-3. Select up to 10 unique sample offsets:
+3. If (N <= B), read the entire file once at offset 0. Otherwise select 10 unique offsets:
    - offset 0;
-   - offset (max(0, N-B));
-   - eight evenly distributed offsets across ([0, N-B]), using integer arithmetic and including endpoints.
-4. Deduplicate offsets, sort ascending, and read exactly (B) bytes at each offset (or the remaining file bytes when (N < B)).
+   - offset (N-B);
+   - eight interior offsets at floor(i(N-B)/9) for i=1,...,8, using integer arithmetic.
+4. Deduplicate offsets, sort ascending, and read exactly (B) bytes at each offset.
 5. Hash a domain/version marker, file size, each offset, each sample length, and each sample's bytes using SHA-256.
 6. Store algorithm identifier `sampled-sha256-v1`, file size, digest, and optional diagnostic mtime.
 
