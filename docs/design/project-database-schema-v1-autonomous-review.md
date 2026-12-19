@@ -17,16 +17,11 @@ The prototype now includes update-side validation for mutable draft records. Thi
 
 ## Focused prototype tests
 
-The isolated prototype now passes **21 tests**:
+The latest isolated prototype now passes **38 tests**:
 
-- The original 17 schema tests.
-- Completed coverage cannot be asserted for a frame whose invocation outcome is missing or invalid.
-- A Handoff acquisition cannot be swapped to an acquisition for a different frame during preparation.
-- A Pass 2 boundary task cannot be retargeted to another frame.
-- A Block Builder decision cannot be moved to a frame outside its Handoff.
-- A Pass 2 cut interval must reference a start result from a start task and an end result from an end task; zero-length intervals are rejected.
+Those tests cover schema initialization, ownership and foreign-key rules, DSA/Pass 1 semantics, exact invocation/acquisition provenance, completed coverage, human assessment cardinality and supersession, Handoff provenance/sealing, Block Builder finalization, Pass 2 boundary ownership and interval semantics, artifact dependency cycles, source revision/location integrity, and on-disk database integrity.
 
-All 21 tests ran against the isolated scratch package, not the repository test suite. SQLite schema parsing and foreign-key validation also pass in that scratch environment.
+All 38 tests ran against the isolated scratch package, not the repository test suite. SQLite schema parsing and foreign-key validation also pass in that scratch environment.
 
 ## Packaging finding
 
@@ -44,8 +39,8 @@ No production code, CLI commands, or existing workflow persistence has been modi
 
 ## Remaining autonomous work
 
-1. Continue reviewing all mutable tables for update/delete paths that could bypass insert-time ownership constraints.
-2. Add test coverage for taxonomy hierarchy, range-selection revision immutability, Handoff provenance cardinality, Pass 2 model invocation ownership, and artifact dependency cycles.
-3. Add project verification routines for stored membership hashes/counts and external artifact availability/integrity.
-4. Integrate the reviewed schema/package/tests into the feature branch only after the source and package-resource checks are complete.
-5. Run focused repository tests, then the full repository suite. Report clearly which tests ran in which environment.
+1. Map the current prototype's exact status CHECK constraints and transition guards to the new lifecycle/completion policy.
+2. Resolve accepted intentional-skip/unsupported-frame policy and parent workflow completion semantics.
+3. Implement project verification routines for stored membership hashes/counts and external artifact availability/integrity.
+4. Integrate the reviewed schema/package/tests into the feature branch after the source and package-resource checks are complete.
+5. Run focused repository tests, then the full repository suite; validate on Windows/Python 3.12.
