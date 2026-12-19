@@ -21,12 +21,15 @@ Initial source files are present:
 - `src/aeyes/project/schema.sql`: first-pass v1 DDL covering the project/source/frame foundation, workflow definitions and runs, model invocation/assessment/coverage, human review, range selection, Handoff, Block Builder, Pass 2, and artifact reconstruction entities.
 - `src/aeyes/project/database.py`: connection setup, foreign-key/busy-timeout configuration, and guarded atomic initialization without `executescript()`.
 - `src/aeyes/project/__init__.py`: public package exports.
+- `src/aeyes/project/fingerprint.py`: deterministic `sampled-sha256-v1` source fingerprinting over one open file handle, with optional full-file SHA-256 and before/after file-stability checks.
+- `src/aeyes/project/hashing.py`: canonical compact JSON and versioned domain-separated SHA-256 helpers.
 - `tests/test_project_database.py`: initial initialization, transaction-safety, packaging-path, and sealed-frame-set tests.
+- `tests/test_project_fingerprint.py`: sampling offsets, empty files, deterministic fingerprints, optional full digest, sampled-byte sensitivity, canonical serialization, and domain separation.
 - `pyproject.toml`: includes `schema.sql` as package data.
 
 The first-pass schema currently defines 42 tables and includes core guards for canonical-frame/source/stream ownership, sealed frame-set membership, workflow-specific input-set purposes, invocation/acquisition provenance, assessed-only model assessments, completed coverage, append-only human-assessment supersession, selected-range Handoff provenance, Handoff sealing, Block Builder finalization, Pass 2 Handoff/boundary ownership, source verification, and artifact dependency cycles.
 
-**Validation status:** files have been committed to the feature branch, but they have not yet been executed in a Python/SQLite runtime. Do not treat this as a passing test suite or production-ready schema. The next pass must execute the schema and tests, fix any SQL/API issues, and expand the adversarial cases. The current DDL is intentionally a starting reconstruction; remaining contract details (including broader composite ownership checks, update-path coverage for every guard, full immutability coverage, lifecycle transitions, canonical semantic hashes, and verifier behavior) still need implementation and tests.
+**Validation status:** files have been committed to the feature branch, but they have not yet been executed in a Python/SQLite runtime. Do not treat this as a passing test suite or production-ready schema. The next pass must execute the schema and tests, fix any SQL/API issues, and expand the adversarial cases. The sampled fingerprint implementation follows the proposed 10 × 64 KiB deterministic sampling policy; full-file SHA-256 remains opt-in. Semantic hash helpers are implemented, but the table-specific frame-set/range/Handoff/Block Builder/Pass 2 payload builders are not yet connected. The current DDL is intentionally a starting reconstruction; remaining contract details (including broader composite ownership checks, update-path coverage for every guard, full immutability coverage, lifecycle transitions, canonical semantic hashes, and verifier behavior) still need implementation and tests.
 
 ## Executive status
 
