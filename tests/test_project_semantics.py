@@ -116,3 +116,10 @@ def test_pass2_result_rejects_non_positive_cut_interval():
             "time_base_num": 1,
             "time_base_den": 1000,
         }])
+
+
+def test_semantic_integer_fields_reject_boolean_values_as_type_errors():
+    with pytest.raises(TypeError, match="must be an integer"):
+        frame_set_hash("p", "s", "dsa_input", [
+            {"ordinal": 0, "stream_id": "v", "pts": True}
+        ])
