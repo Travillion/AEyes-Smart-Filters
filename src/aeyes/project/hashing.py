@@ -25,5 +25,5 @@ def semantic_sha256(domain: str, value: Any) -> str:
     """Hash a semantic payload with a versioned domain separator."""
     if not domain or "\0" in domain or domain.strip() != domain:
         raise ValueError("domain must be a non-empty, trimmed string without NUL")
-    prefix = f"aeyes:{domain}\0".encode("utf-8")
+    prefix = f"aeyes:{domain}\0".encode()
     return hashlib.sha256(prefix + canonical_json_bytes(value)).hexdigest()
