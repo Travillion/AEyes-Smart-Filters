@@ -9,8 +9,8 @@ import pytest
 
 from aeyes.project import SourceChangedError, create_project_database, verify_database
 from aeyes.project.creation import ProjectCreationError
-from aeyes.project.paths import asset_root_for_project
 from aeyes.project.database import connect_database
+from aeyes.project.paths import asset_root_for_project
 from aeyes.video.probe import MediaInfo, VideoStreamInfo
 
 
