@@ -6,7 +6,7 @@
 
 ## Design intent
 
-The project database is the authoritative index for one movie. Large image/video assets remain in a managed external asset directory. The project database must preserve analysis history, human decisions, editorial revisions, provenance, and reconstruction metadata even when derived media assets are unavailable.
+The project database is the authoritative index for one movie. Large image/video assets remain in a managed external asset directory. The database preserves analysis history, human decisions, editorial revisions, provenance, and reconstruction metadata even when derived media assets are unavailable.
 
 DSA is the primary workflow. Pass 1 remains a secondary category-oriented workflow and must not dictate DSA semantics or review behavior.
 
@@ -18,7 +18,7 @@ DSA is the primary workflow. Pass 1 remains a secondary category-oriented workfl
 - `video_stream`: stream index and immutable stream properties, including rational time base and color metadata.
 - `canonical_frame`: project/source/stream frame identity using signed PTS. The stream owns the time base; requested timestamps and image hashes are provenance/integrity data, not identity.
 - `frame_acquisition`: each attempt to obtain a frame, including requested time, actual PTS, decoder/normalization configuration, status, and optional image artifact.
-- `frame_set` and `frame_set_member`: immutable ordered collections reused by model runs.
+- `frame_set` and `frame_set_member`: ordered collections reused by model runs. A frame set is assembled as a draft and sealed with a verified count/hash before it can be used as model input.
 
 ### Analysis definitions and workflows
 - Taxonomy, taxonomy revisions, categories, and subcategories are immutable versioned definitions.
@@ -26,7 +26,7 @@ DSA is the primary workflow. Pass 1 remains a secondary category-oriented workfl
 - Pass 1 scan profiles and profile revisions hold category-oriented scan configuration.
 - `dsa_request` and `pass1_scan` are durable workflow groupings. `project_operation` records resumable execution state and does not replace these domain records.
 - `model_run` represents an independent execution for DSA, Pass 1, or Pass 2 vision work.
-- `model_invocation` records each exact request/response attempt, including retries and validation failures.
+- `model_invocation` records each exact request/response attempt, including retries and validation failures. A submitted invocation may transition to a terminal outcome; completed invocations are immutable.
 - `invocation_frame` records each frame's outcome within one invocation.
 - `model_assessment` stores valid per-frame conclusions. DSA uses a Boolean tied to the exact target revision. Pass 1 stores positive category findings only.
 - `run_frame_coverage` independently records effective per-run coverage. For Pass 1, completed coverage plus no positive finding means clear for the applicable taxonomy. Failed, invalid, or unprocessed work is not clear.
@@ -35,7 +35,7 @@ DSA is the primary workflow. Pass 1 remains a secondary category-oriented workfl
 - `review_scope` pins a human assessment to an exact DSA target revision or taxonomy revision/category/subcategory.
 - `human_assessment` is append-only. A correction creates a successor linked to the current assessment; it does not overwrite the old decision.
 - `range_selection`, its immutable revisions, and range entries record inclusive selected frame endpoints and requested/actual padding.
-- `handoff` is an immutable prepared input for Block Builder. `handoff_frame` contains each canonical frame once; `handoff_frame_range` preserves associations to all contributing selected ranges.
+- `handoff` is a prepared input for Block Builder. It is assembled while preparing, then sealed as ready. `handoff_frame` contains each canonical frame once; `handoff_frame_range` preserves associations to all contributing selected ranges.
 - Newly acquired padding/gap frames remain explicitly unassessed. They still require editorial CUT/KEEP decisions.
 - `block_builder_revision` and `block_builder_decision` preserve a complete editorial snapshot. Finalization requires a ready Handoff and a decision for every Handoff frame.
 
@@ -52,11 +52,12 @@ DSA is the primary workflow. Pass 1 remains a secondary category-oriented workfl
 - SQLite foreign keys are enabled for every connection.
 - Composite foreign keys and triggers guard project/source/frame ownership.
 - Canonical frame uniqueness is `(stream_id, pts)`; stream time base is authoritative.
-- A DSA request's frame set must belong to its source revision.
+- DSA requests and model runs require sealed input frame sets.
 - Invocation frames and coverage records must belong to the model run's input frame set.
 - Assessment type must match workflow type; Pass 1 categories must belong to the run's taxonomy revision.
 - Human assessment supersession is linear and must match frame and review scope.
 - Handoff membership is unique per frame; its acquisition must identify that exact frame.
+- Ready Handoff membership and range provenance are immutable.
 - Block Builder decisions may only refer to frames in their Handoff.
 - Finalized Block Builder revisions and historical assessment/invocation/Pass 2 result records are immutable.
 - Pass 2 requires a ready Handoff and finalized Block Builder revision with matching hashes.
@@ -64,20 +65,22 @@ DSA is the primary workflow. Pass 1 remains a secondary category-oriented workfl
 
 ## Prototype validation
 
-A scratch SQLite implementation was exercised independently of the existing AEyes workflows. Eleven focused pytest cases passed, covering:
-1. schema initialization and foreign-key activation;
-2. duplicate canonical frame identity rejection;
-3. source/stream mismatch rejection;
-4. cross-project frame-set membership rejection;
-5. append-only human assessments and linear supersession;
-6. DSA request/model-run target consistency;
-7. valid DSA `visible=false` assessment with completed coverage;
-8. coverage invocation/run ownership;
-9. finalized Block Builder immutability and complete-decision requirement;
-10. Pass 2 parent run and optional vision model-run linkage;
-11. Pass 1 completed coverage with no positive finding, and valid positive category finding.
+A scratch SQLite implementation was exercised independently of the existing AEyes workflows. Thirteen focused pytest cases passed, covering:
+1. schema initialization, migration record creation, and foreign-key activation;
+2. rejection of repeated initialization and non-empty database initialization;
+3. duplicate canonical frame identity rejection;
+4. source/stream mismatch rejection;
+5. cross-project frame-set membership rejection;
+6. append-only human assessments and linear supersession;
+7. DSA request/model-run target consistency;
+8. valid DSA `visible=false` assessment with completed coverage;
+9. coverage invocation/run ownership;
+10. finalized Block Builder immutability and complete-decision requirement;
+11. Pass 2 parent run and optional vision model-run linkage;
+12. Pass 1 completed coverage with no positive finding;
+13. Pass 1 positive finding category association.
 
-These are prototype tests, not yet a run of the repository's full test suite. Repository integration and the complete SQL migration remain the next implementation tasks.
+These are prototype tests, not yet a run of the repository's full test suite. Repository integration and the complete readable SQL migration remain the next implementation tasks.
 
 ## Known implementation follow-ups
 
