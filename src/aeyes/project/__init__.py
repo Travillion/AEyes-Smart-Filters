@@ -11,6 +11,7 @@ from .operations import (
     heartbeat_operation,
     interrupt_expired_operation,
 )
+from .paths import asset_root_for_project
 from .report import report_database
 from .semantics import (
     block_builder_hash,
@@ -35,6 +36,7 @@ __all__ = [
     "block_builder_hash",
     "canonical_json_bytes",
     "claim_operation",
+    "asset_root_for_project",
     "connect_database",
     "create_project_database",
     "fingerprint_file",
