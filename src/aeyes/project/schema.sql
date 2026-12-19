@@ -36,7 +36,7 @@ CREATE TABLE source_media_revision (
     UNIQUE(project_id, revision_number),
     UNIQUE(project_id, source_revision_id),
     FOREIGN KEY(project_id, supersedes_revision_id) REFERENCES source_media_revision(project_id, source_revision_id),
-    CHECK((duration_num IS NULL AND duration_den IS NULL) OR (duration_num >= 0 AND duration_den > 0))
+    CHECK((duration_num IS NULL AND duration_den IS NULL) OR (duration_num IS NOT NULL AND duration_den IS NOT NULL AND duration_num >= 0 AND duration_den > 0))
 );
 
 CREATE TABLE source_media_location (
@@ -62,7 +62,7 @@ CREATE TABLE video_stream (
     avg_rate_den INTEGER,
     color_metadata_json TEXT NOT NULL DEFAULT '{}',
     UNIQUE(source_revision_id, stream_index),
-    CHECK((avg_rate_num IS NULL AND avg_rate_den IS NULL) OR (avg_rate_num > 0 AND avg_rate_den > 0))
+    CHECK((avg_rate_num IS NULL AND avg_rate_den IS NULL) OR (avg_rate_num IS NOT NULL AND avg_rate_den IS NOT NULL AND avg_rate_num > 0 AND avg_rate_den > 0))
 );
 
 CREATE TABLE canonical_frame (
@@ -549,6 +549,117 @@ BEGIN
       AND b.status='draft'
   ) THEN RAISE(ABORT,'decision must target a draft revision handoff frame') END;
 END;
+
+CREATE TRIGGER dsa_request_frame_set_guard
+BEFORE INSERT ON dsa_request
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM frame_set fs
+    WHERE fs.frame_set_id=NEW.input_frame_set_id
+      AND fs.project_id=NEW.project_id AND fs.purpose='dsa_input' AND fs.status='sealed'
+  ) THEN RAISE(ABORT,'DSA request requires a sealed dsa_input frame set in same project') END;
+END;
+CREATE TRIGGER model_run_input_frame_set_guard
+BEFORE INSERT ON model_run
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM frame_set fs
+    WHERE fs.frame_set_id=NEW.input_frame_set_id
+      AND fs.project_id=NEW.project_id AND fs.source_revision_id=NEW.source_revision_id
+      AND fs.status='sealed'
+      AND fs.purpose=CASE NEW.workflow_type
+        WHEN 'dsa' THEN 'dsa_input'
+        WHEN 'pass1' THEN 'pass1_window_input'
+        WHEN 'pass2' THEN 'handoff_input' END
+  ) THEN RAISE(ABORT,'model run requires a sealed frame set with matching workflow purpose') END;
+END;
+CREATE TRIGGER model_assessment_shape_guard
+BEFORE INSERT ON model_assessment
+BEGIN
+  SELECT CASE WHEN NEW.assessment_type='dsa'
+    AND (NEW.visible IS NULL OR NEW.category_id IS NOT NULL OR NEW.subcategory_id IS NOT NULL)
+    THEN RAISE(ABORT,'DSA assessment requires Boolean visibility and no Pass 1 taxonomy finding') END;
+  SELECT CASE WHEN NEW.assessment_type='pass1'
+    AND (NEW.category_id IS NULL OR NEW.visible IS NOT NULL)
+    THEN RAISE(ABORT,'Pass 1 assessment requires a category finding and no DSA visibility value') END;
+END;
+CREATE TRIGGER run_coverage_input_guard
+BEFORE INSERT ON run_frame_coverage
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM model_run r
+    JOIN frame_set_member m ON m.frame_set_id=r.input_frame_set_id
+    WHERE r.model_run_id=NEW.model_run_id AND m.frame_id=NEW.frame_id
+  ) THEN RAISE(ABORT,'coverage frame must belong to model run input set') END;
+END;
+CREATE TRIGGER run_coverage_input_update_guard
+BEFORE UPDATE ON run_frame_coverage
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM model_run r
+    JOIN frame_set_member m ON m.frame_set_id=r.input_frame_set_id
+    WHERE r.model_run_id=NEW.model_run_id AND m.frame_id=NEW.frame_id
+  ) THEN RAISE(ABORT,'coverage frame must belong to model run input set') END;
+END;
+CREATE TRIGGER source_location_current_verified_guard
+BEFORE INSERT ON source_media_location
+WHEN NEW.is_current=1
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM source_media_revision s
+    WHERE s.source_revision_id=NEW.source_revision_id AND s.verification_status='verified'
+  ) THEN RAISE(ABORT,'current source location requires verified source revision') END;
+END;
+CREATE TRIGGER source_location_current_verified_update_guard
+BEFORE UPDATE OF is_current, source_revision_id ON source_media_location
+WHEN NEW.is_current=1
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM source_media_revision s
+    WHERE s.source_revision_id=NEW.source_revision_id AND s.verification_status='verified'
+  ) THEN RAISE(ABORT,'current source location requires verified source revision') END;
+END;
+CREATE TRIGGER ready_handoff_immutable_update
+BEFORE UPDATE ON handoff
+WHEN OLD.status='ready'
+BEGIN SELECT RAISE(ABORT,'ready handoff is immutable'); END;
+CREATE TRIGGER ready_handoff_immutable_delete
+BEFORE DELETE ON handoff
+WHEN OLD.status='ready'
+BEGIN SELECT RAISE(ABORT,'ready handoff is immutable'); END;
+CREATE TRIGGER handoff_frame_ready_update
+BEFORE UPDATE ON handoff_frame
+WHEN (SELECT status FROM handoff WHERE handoff_id=OLD.handoff_id)='ready'
+BEGIN SELECT RAISE(ABORT,'ready handoff is immutable'); END;
+CREATE TRIGGER handoff_frame_ready_delete
+BEFORE DELETE ON handoff_frame
+WHEN (SELECT status FROM handoff WHERE handoff_id=OLD.handoff_id)='ready'
+BEGIN SELECT RAISE(ABORT,'ready handoff is immutable'); END;
+CREATE TRIGGER handoff_range_ready_update
+BEFORE UPDATE ON handoff_frame_range
+WHEN (SELECT status FROM handoff WHERE handoff_id=OLD.handoff_id)='ready'
+BEGIN SELECT RAISE(ABORT,'ready handoff provenance is immutable'); END;
+CREATE TRIGGER handoff_range_ready_delete
+BEFORE DELETE ON handoff_frame_range
+WHEN (SELECT status FROM handoff WHERE handoff_id=OLD.handoff_id)='ready'
+BEGIN SELECT RAISE(ABORT,'ready handoff provenance is immutable'); END;
+CREATE TRIGGER finalized_block_builder_immutable_update
+BEFORE UPDATE ON block_builder_revision
+WHEN OLD.status='finalized'
+BEGIN SELECT RAISE(ABORT,'finalized Block Builder revision is immutable'); END;
+CREATE TRIGGER finalized_block_builder_immutable_delete
+BEFORE DELETE ON block_builder_revision
+WHEN OLD.status='finalized'
+BEGIN SELECT RAISE(ABORT,'finalized Block Builder revision is immutable'); END;
+CREATE TRIGGER finalized_decision_immutable_update
+BEFORE UPDATE ON block_builder_decision
+WHEN (SELECT status FROM block_builder_revision WHERE block_builder_revision_id=OLD.block_builder_revision_id)='finalized'
+BEGIN SELECT RAISE(ABORT,'finalized Block Builder decisions are immutable'); END;
+CREATE TRIGGER finalized_decision_immutable_delete
+BEFORE DELETE ON block_builder_decision
+WHEN (SELECT status FROM block_builder_revision WHERE block_builder_revision_id=OLD.block_builder_revision_id)='finalized'
+BEGIN SELECT RAISE(ABORT,'finalized Block Builder decisions are immutable'); END;
+
 CREATE TRIGGER artifact_dependency_cycle_guard
 BEFORE INSERT ON artifact_dependency
 BEGIN
