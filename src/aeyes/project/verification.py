@@ -423,6 +423,90 @@ def verify_database(
 
 
 
+
+    if {"pass2_run", "pass2_boundary_task", "pass2_boundary_result", "pass2_cut_interval"} <= tables:
+        unresolved = _rows(
+            connection,
+            """SELECT p.pass2_run_id, t.boundary_task_id, t.status
+               FROM pass2_run p
+               JOIN pass2_boundary_task t ON t.pass2_run_id=p.pass2_run_id
+               WHERE p.status='completed'
+                 AND (t.status<>'resolved' OR NOT EXISTS (
+                   SELECT 1 FROM pass2_boundary_result r
+                   WHERE r.boundary_task_id=t.boundary_task_id
+                 ))""",
+        )
+        for row in unresolved:
+            _finding(findings, "PASS2_COMPLETED_WITH_UNRESOLVED_BOUNDARY", "error",
+                     "pass2_run", row["pass2_run_id"],
+                     "Completed Pass 2 run contains an unresolved boundary task",
+                     "resolved", row["status"])
+
+        pair_mismatches = _rows(
+            connection,
+            """SELECT p.pass2_run_id,
+                      (SELECT count(*) FROM pass2_boundary_task t WHERE t.pass2_run_id=p.pass2_run_id) AS tasks,
+                      (SELECT count(*) FROM pass2_cut_interval c WHERE c.pass2_run_id=p.pass2_run_id) AS intervals
+               FROM pass2_run p
+               WHERE p.status='completed'
+                 AND (SELECT count(*) FROM pass2_boundary_task t WHERE t.pass2_run_id=p.pass2_run_id)
+                     <> 2 * (SELECT count(*) FROM pass2_cut_interval c WHERE c.pass2_run_id=p.pass2_run_id)""",
+        )
+        for row in pair_mismatches:
+            _finding(findings, "PASS2_INTERVAL_PAIR_COUNT_MISMATCH", "error", "pass2_run",
+                     row["pass2_run_id"], "Completed Pass 2 run lacks one start/end task pair per cut interval",
+                     row["tasks"], row["intervals"])
+
+        invalid_task_streams = _rows(
+            connection,
+            """SELECT t.boundary_task_id
+               FROM pass2_boundary_task t
+               JOIN canonical_frame k ON k.frame_id=t.keep_frame_id
+               JOIN canonical_frame c ON c.frame_id=t.cut_frame_id
+               WHERE k.stream_id<>c.stream_id""",
+        )
+        for row in invalid_task_streams:
+            _finding(findings, "PASS2_TASK_STREAM_MISMATCH", "error", "boundary_task",
+                     row["boundary_task_id"], "Pass 2 boundary reference frames belong to different streams")
+
+        invalid_vision_invocations = _rows(
+            connection,
+            """SELECT r.boundary_result_id
+               FROM pass2_boundary_result r
+               JOIN pass2_boundary_task t ON t.boundary_task_id=r.boundary_task_id
+               LEFT JOIN model_invocation i ON i.invocation_id=r.invocation_id
+               LEFT JOIN model_run m ON m.model_run_id=i.model_run_id
+               WHERE (r.method='vision' AND (
+                   i.invocation_id IS NULL OR i.status<>'completed'
+                   OR m.status<>'completed' OR m.workflow_type<>'pass2'
+                   OR m.pass2_run_id<>t.pass2_run_id
+               )) OR (r.method<>'vision' AND r.invocation_id IS NOT NULL)""",
+        )
+        for row in invalid_vision_invocations:
+            _finding(findings, "PASS2_VISION_PROVENANCE_INVALID", "error", "boundary_result",
+                     row["boundary_result_id"], "Pass 2 vision result has invalid invocation provenance")
+
+        invalid_intervals = _rows(
+            connection,
+            """SELECT c.cut_interval_id
+               FROM pass2_cut_interval c
+               JOIN pass2_boundary_result sr ON sr.boundary_result_id=c.start_result_id
+               JOIN pass2_boundary_task st ON st.boundary_task_id=sr.boundary_task_id
+               JOIN canonical_frame sf ON sf.frame_id=sr.selected_frame_id
+               JOIN pass2_boundary_result er ON er.boundary_result_id=c.end_result_id
+               JOIN pass2_boundary_task et ON et.boundary_task_id=er.boundary_task_id
+               JOIN canonical_frame ef ON ef.frame_id=er.selected_frame_id
+               JOIN video_stream v ON v.stream_id=sf.stream_id
+               WHERE st.pass2_run_id<>c.pass2_run_id OR et.pass2_run_id<>c.pass2_run_id
+                  OR st.boundary_type<>'start' OR et.boundary_type<>'end'
+                  OR c.end_time_num<=c.start_time_num OR sf.stream_id<>ef.stream_id
+                  OR c.time_base_num<>v.time_base_num OR c.time_base_den<>v.time_base_den""",
+        )
+        for row in invalid_intervals:
+            _finding(findings, "PASS2_CUT_INTERVAL_INVALID", "error", "cut_interval",
+                     row["cut_interval_id"],
+                     "Cut interval does not use matching start/end results and stream time base")
+
     if {"review_scope", "dsa_target_revision", "taxonomy_revision", "taxonomy_category", "taxonomy_subcategory"} <= tables:
         invalid_scopes = _rows(
             connection,
