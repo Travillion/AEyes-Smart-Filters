@@ -635,6 +635,134 @@ def verify_database(
             _finding(findings, "PASS1_SCAN_RUN_LINK_INVALID", "error", "pass1_scan",
                      row["pass1_scan_id"], "Pass 1 scan and its model run do not have matching identity/status")
 
+    if {"invocation_frame", "model_invocation", "model_run", "canonical_frame"} <= tables:
+        invalid_invocation_frames = _rows(
+            connection,
+            """SELECT f.invocation_frame_id, f.frame_id, f.acquisition_id,
+                      r.model_run_id, r.source_revision_id,
+                      cf.project_id AS frame_project_id,
+                      cf.source_revision_id AS frame_source_revision_id,
+                      a.status AS acquisition_status,
+                      a.frame_id AS acquisition_frame_id,
+                      a.source_revision_id AS acquisition_source_revision_id
+               FROM invocation_frame f
+               JOIN model_invocation i ON i.invocation_id=f.invocation_id
+               JOIN model_run r ON r.model_run_id=i.model_run_id
+               JOIN canonical_frame cf ON cf.frame_id=f.frame_id
+               LEFT JOIN frame_acquisition a ON a.acquisition_id=f.acquisition_id
+               WHERE cf.project_id<>r.project_id
+                  OR cf.source_revision_id<>r.source_revision_id
+                  OR (f.processing_status='assessed' AND f.acquisition_id IS NULL)
+                  OR (f.acquisition_id IS NOT NULL AND (
+                      a.acquisition_id IS NULL OR a.frame_id<>f.frame_id
+                      OR a.source_revision_id<>r.source_revision_id OR a.status<>'acquired'
+                  ))""",
+        )
+        for row in invalid_invocation_frames:
+            _finding(findings, "INVOCATION_FRAME_PROVENANCE_INVALID", "error",
+                     "invocation_frame", row["invocation_frame_id"],
+                     "Invocation frame, model run, and acquired-frame provenance are inconsistent",
+                     {"project_source": [row["model_run_id"], row["source_revision_id"]],
+                      "acquisition": "matching acquired frame"},
+                     {"frame_project_id": row["frame_project_id"],
+                      "frame_source_revision_id": row["frame_source_revision_id"],
+                      "acquisition_id": row["acquisition_id"],
+                      "acquisition_frame_id": row["acquisition_frame_id"],
+                      "acquisition_source_revision_id": row["acquisition_source_revision_id"],
+                      "acquisition_status": row["acquisition_status"]})
+
+    if {"model_assessment", "invocation_frame", "model_invocation", "model_run"} <= tables:
+        invalid_assessments = _rows(
+            connection,
+            """SELECT a.assessment_id
+               FROM model_assessment a
+               JOIN invocation_frame f ON f.invocation_frame_id=a.invocation_frame_id
+               JOIN model_invocation i ON i.invocation_id=f.invocation_id
+               JOIN model_run r ON r.model_run_id=i.model_run_id
+               LEFT JOIN pass1_scan p ON p.pass1_scan_id=r.pass1_scan_id
+               LEFT JOIN pass1_scan_profile_revision pr
+                 ON pr.profile_revision_id=p.profile_revision_id
+               LEFT JOIN taxonomy_category c ON c.category_id=a.category_id
+               LEFT JOIN taxonomy_subcategory s ON s.subcategory_id=a.subcategory_id
+               WHERE f.processing_status<>'assessed'
+                  OR (a.assessment_type='dsa' AND (
+                      r.workflow_type<>'dsa' OR a.visible IS NULL
+                      OR a.category_id IS NOT NULL OR a.subcategory_id IS NOT NULL
+                  ))
+                  OR (a.assessment_type='pass1' AND (
+                      r.workflow_type<>'pass1' OR a.category_id IS NULL
+                      OR a.visible IS NOT NULL
+                      OR c.taxonomy_revision_id IS NOT pr.taxonomy_revision_id
+                      OR (a.subcategory_id IS NOT NULL AND (
+                          s.category_id IS NOT a.category_id
+                      ))
+                  ))""",
+        )
+        for row in invalid_assessments:
+            _finding(findings, "MODEL_ASSESSMENT_PROVENANCE_INVALID", "error",
+                     "model_assessment", row["assessment_id"],
+                     "Model assessment type, assessed frame, or pinned taxonomy provenance is inconsistent")
+
+        missing_dsa_assessments = _rows(
+            connection,
+            """SELECT f.invocation_frame_id
+               FROM invocation_frame f
+               JOIN model_invocation i ON i.invocation_id=f.invocation_id
+               JOIN model_run r ON r.model_run_id=i.model_run_id
+               WHERE r.workflow_type='dsa' AND f.processing_status='assessed'
+                 AND NOT EXISTS (
+                   SELECT 1 FROM model_assessment a
+                   WHERE a.invocation_frame_id=f.invocation_frame_id
+                     AND a.assessment_type='dsa'
+                 )""",
+        )
+        for row in missing_dsa_assessments:
+            _finding(findings, "DSA_ASSESSMENT_MISSING", "error", "invocation_frame",
+                     row["invocation_frame_id"],
+                     "Assessed DSA invocation frame has no Boolean visibility assessment")
+
+    if {"run_frame_coverage", "model_run", "canonical_frame", "frame_set_member"} <= tables:
+        invalid_coverage = _rows(
+            connection,
+            """SELECT c.coverage_id, c.model_run_id, c.frame_id, c.status,
+                      c.invocation_frame_id, i.frame_id AS invocation_frame_id_frame,
+                      i.processing_status, mi.model_run_id AS invocation_model_run_id
+               FROM run_frame_coverage c
+               JOIN model_run r ON r.model_run_id=c.model_run_id
+               JOIN canonical_frame f ON f.frame_id=c.frame_id
+               LEFT JOIN frame_set_member m
+                 ON m.frame_set_id=r.input_frame_set_id AND m.frame_id=c.frame_id
+               LEFT JOIN invocation_frame i ON i.invocation_frame_id=c.invocation_frame_id
+               LEFT JOIN model_invocation mi ON mi.invocation_id=i.invocation_id
+               WHERE m.frame_id IS NULL
+                  OR f.project_id<>r.project_id OR f.source_revision_id<>r.source_revision_id
+                  OR (c.status='completed' AND (
+                      i.invocation_frame_id IS NULL OR i.frame_id<>c.frame_id
+                      OR i.processing_status<>'assessed'
+                      OR mi.model_run_id<>c.model_run_id
+                  ))
+                  OR (c.invocation_frame_id IS NOT NULL AND (
+                      i.invocation_frame_id IS NULL OR i.frame_id<>c.frame_id
+                      OR mi.model_run_id<>c.model_run_id
+                      OR i.processing_status<>CASE c.status
+                          WHEN 'completed' THEN 'assessed'
+                          WHEN 'skipped' THEN 'skipped'
+                          WHEN 'unsupported' THEN 'unsupported'
+                          WHEN 'failed' THEN 'failed'
+                          ELSE 'pending' END
+                  ))""",
+        )
+        for row in invalid_coverage:
+            _finding(findings, "RUN_FRAME_COVERAGE_PROVENANCE_INVALID", "error",
+                     "coverage", row["coverage_id"],
+                     "Run coverage does not match the model run input frame and invocation outcome",
+                     {"model_run_id": row["model_run_id"], "frame_id": row["frame_id"],
+                      "status": row["status"]},
+                     {"invocation_frame_id": row["invocation_frame_id"],
+                      "invocation_frame": row["invocation_frame_id_frame"],
+                      "invocation_status": row["processing_status"],
+                      "invocation_model_run_id": row["invocation_model_run_id"]})
+
     if "project_operation" in tables:
         for operation in _rows(connection, "SELECT * FROM project_operation"):
             operation_id = operation["operation_id"]
@@ -718,6 +846,58 @@ def verify_database(
                      row["coverage_id"],
                      "Skipped/unsupported coverage is not accepted by the default completion policy",
                      "explicit versioned exclusion policy", row["status"])
+
+    if {"project", "source_media_revision"} <= tables:
+        invalid_active_sources = _rows(
+            connection,
+            """SELECT p.project_id, p.active_source_revision_id,
+                      s.project_id AS source_project_id,
+                      s.verification_status
+               FROM project p
+               LEFT JOIN source_media_revision s
+                 ON s.source_revision_id=p.active_source_revision_id
+               WHERE p.active_source_revision_id IS NOT NULL
+                 AND (s.source_revision_id IS NULL
+                      OR s.project_id<>p.project_id
+                      OR s.verification_status<>'verified')""",
+        )
+        for row in invalid_active_sources:
+            _finding(findings, "PROJECT_ACTIVE_SOURCE_INVALID", "error", "project",
+                     row["project_id"],
+                     "Active source revision must exist, belong to this project, and be verified",
+                     {"project_id": row["project_id"], "verification_status": "verified"},
+                     {"source_revision_id": row["active_source_revision_id"],
+                      "project_id": row["source_project_id"],
+                      "verification_status": row["verification_status"]})
+
+        missing_active_sources = _rows(
+            connection,
+            """SELECT p.project_id
+               FROM project p
+               WHERE p.active_source_revision_id IS NULL
+                 AND EXISTS (
+                   SELECT 1 FROM source_media_revision s WHERE s.project_id=p.project_id
+                 )""",
+        )
+        for row in missing_active_sources:
+            _finding(findings, "PROJECT_ACTIVE_SOURCE_MISSING", "warning", "project",
+                     row["project_id"],
+                     "Project has source revision history but no active source revision")
+
+    if {"frame_acquisition", "canonical_frame"} <= tables:
+        invalid_acquisitions = _rows(
+            connection,
+            """SELECT a.acquisition_id, a.source_revision_id,
+                      f.source_revision_id AS frame_source_revision_id
+               FROM frame_acquisition a
+               JOIN canonical_frame f ON f.frame_id=a.frame_id
+               WHERE a.source_revision_id<>f.source_revision_id""",
+        )
+        for row in invalid_acquisitions:
+            _finding(findings, "FRAME_ACQUISITION_SOURCE_MISMATCH", "error",
+                     "frame_acquisition", row["acquisition_id"],
+                     "Frame acquisition source revision differs from its canonical frame",
+                     row["frame_source_revision_id"], row["source_revision_id"])
 
     if "source_media_revision" in tables and "source_media_location" in tables:
         sources = _rows(
