@@ -3,7 +3,7 @@
 **Updated:** 2026-12-19  
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created  
-**Implementation status:** schema prototype validated in scratch; repository source integration is the next major step.
+**Implementation status:** schema prototype validated in scratch; repository source integration is the next major step. The branch is currently 28 commits ahead of `main`, with 18 documentation files changed and no runtime source/test files changed.
 
 ## Executive status
 
