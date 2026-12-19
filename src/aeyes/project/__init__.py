@@ -21,9 +21,9 @@ from .semantics import (
 from .verification import VerificationFinding, VerificationReport, verify_database
 
 __all__ = [
+    "SCHEMA_VERSION",
     "OperationConflictError",
     "OperationLease",
-    "SCHEMA_VERSION",
     "SourceChangedError",
     "SourceFingerprint",
     "VerificationFinding",
