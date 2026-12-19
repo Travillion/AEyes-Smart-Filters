@@ -1123,6 +1123,8 @@ END;
 CREATE TRIGGER pass2_cut_interval_guard
 BEFORE INSERT ON pass2_cut_interval
 BEGIN
+  SELECT CASE WHEN (SELECT status FROM pass2_run WHERE pass2_run_id=NEW.pass2_run_id)<>'running'
+    THEN RAISE(ABORT,'Pass 2 cut intervals may only be committed while the run is running') END;
   SELECT CASE WHEN NOT EXISTS (
     SELECT 1 FROM pass2_boundary_result sr
     JOIN pass2_boundary_task st ON st.boundary_task_id=sr.boundary_task_id
@@ -1270,6 +1272,13 @@ BEGIN
   SELECT RAISE(ABORT,'Pass 2 run history is append-only');
 END;
 
+CREATE TRIGGER pass2_boundary_task_insert_guard
+BEFORE INSERT ON pass2_boundary_task
+WHEN (SELECT status FROM pass2_run WHERE pass2_run_id=NEW.pass2_run_id)<>'pending'
+BEGIN
+  SELECT RAISE(ABORT,'Pass 2 boundary tasks must be defined before execution starts');
+END;
+
 CREATE TRIGGER pass2_boundary_task_identity_guard
 BEFORE UPDATE ON pass2_boundary_task
 WHEN NEW.boundary_task_id<>OLD.boundary_task_id
@@ -1290,9 +1299,32 @@ BEGIN
   SELECT RAISE(ABORT,'Pass 2 boundary task history is append-only');
 END;
 
+
+CREATE TRIGGER pass2_boundary_task_status_guard
+BEFORE UPDATE OF status ON pass2_boundary_task
+WHEN NEW.status<>OLD.status
+BEGIN
+  SELECT CASE WHEN OLD.status<>'pending' OR NEW.status NOT IN ('resolved','failed')
+    THEN RAISE(ABORT,'invalid Pass 2 boundary task transition') END;
+  SELECT CASE WHEN NEW.status='resolved' AND NOT EXISTS (
+    SELECT 1 FROM pass2_boundary_result r
+    WHERE r.boundary_task_id=NEW.boundary_task_id
+  ) THEN RAISE(ABORT,'resolved Pass 2 task requires a boundary result') END;
+  SELECT CASE WHEN NEW.status='failed' AND NOT EXISTS (
+    SELECT 1 FROM pass2_run p
+    WHERE p.pass2_run_id=NEW.pass2_run_id AND p.status='running'
+  ) THEN RAISE(ABORT,'Pass 2 task may fail only while its run is running') END;
+END;
+
 CREATE TRIGGER pass2_boundary_result_method_guard
 BEFORE INSERT ON pass2_boundary_result
 BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM pass2_boundary_task t
+    JOIN pass2_run p ON p.pass2_run_id=t.pass2_run_id
+    WHERE t.boundary_task_id=NEW.boundary_task_id
+      AND t.status='pending' AND p.status='running'
+  ) THEN RAISE(ABORT,'Pass 2 boundary result requires a pending task in a running run') END;
   SELECT CASE WHEN NEW.method='vision' AND NEW.invocation_id IS NULL
     THEN RAISE(ABORT,'vision boundary result requires its model invocation') END;
   SELECT CASE WHEN NEW.method<>'vision' AND NEW.invocation_id IS NOT NULL
