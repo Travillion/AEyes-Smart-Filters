@@ -8,7 +8,7 @@ from aeyes.project import initialize_path
 
 
 def test_project_verify_cli_emits_json_for_clean_database(tmp_path, capsys):
-    database = tmp_path / "clean.aeyes"
+    database = tmp_path / "Movie project.aeyes"
     initialize_path(database)
 
     exit_code = main(["project", "verify", str(database), "--json"])
