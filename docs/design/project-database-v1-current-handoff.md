@@ -21,7 +21,7 @@ The schema contains **42 tables, 143 triggers, and 6 explicit indexes**.
 |---|---|
 | `schema.sql` | Project, source, frames, DSA, Pass 1, model runs, review, Handoff, Block Builder, Pass 2, artifacts, reconstruction |
 | `database.py` | Foreign-key connections, busy timeout, atomic guarded initialization, packaged schema loading |
-| `creation.py` | Atomic `.aeyes` creation and initial source registration using FFprobe and sampled fingerprint |
+| `creation.py` | Atomic `.aeyes` creation, initial source registration, and subsequent same-source relocation / changed-encode revision registration using FFprobe and sampled fingerprints |
 | `fingerprint.py` | Deterministic `sampled-sha256-v1` (10 × 64 KiB samples), optional full SHA-256, file stability checks |
 | `source.py` | Verified source relocation while preserving source revision identity and location history |
 | `paths.py` | Default sibling asset-root path: `<project-stem>.assets` |
@@ -30,7 +30,7 @@ The schema contains **42 tables, 143 triggers, and 6 explicit indexes**.
 | `operations.py` | Transaction-safe worker claim, heartbeat, finish, interruption, and validated resume |
 | `verification.py` | Read-only integrity, semantic, provenance, lifecycle, source, artifact, Pass 2, and reconstruction checks |
 | `report.py` | Read-only inventory summary of sources, frames, workflows, reviews, editorial work, and artifacts |
-| `main.py` | Project create, verify, report, and relocate CLI commands |
+| `main.py` | Project create, verify, report, relocate, and add-source CLI commands |
 
 ### CLI surface
 
@@ -60,10 +60,18 @@ aeyes project relocate "Alien.aeyes" --source "E:\\Movies\\Alien.mkv"
 
 Relocation checks file size and sampled fingerprint, and also checks full SHA-256 if one was stored. It retains the previous locator as history. A mismatch is rejected without changing the database.
 
+Register a source candidate, relocating it when identical or creating a new immutable revision when it is a different encode:
+
+```powershell
+aeyes project add-source "Alien.aeyes" --source "<path-to-new-encode>"
+```
+
+The implementation is in `register_source_media()` and is covered by `tests/test_project_source.py`, including same-source relocation and changed-encode supersession. A new revision preserves the previous revision and its analysis history, registers the new video streams, and updates the active source revision.
+
 ## Important integrity behavior
 
 - One `.aeyes` database per movie; large media/image assets stay outside SQLite in a managed sibling directory.
-- Source revision identity is separate from path. Relocation preserves identity; a different encode requires a new source revision.
+- Source revision identity is separate from path. Relocation preserves identity; `add-source` creates a new superseding revision for a different encode while preserving old history.
 - DSA requests and Pass 1 scans pin exact source revisions, target/profile revisions, and sealed input frame sets. Each links one-to-one to its model run; lifecycle status is synchronized.
 - DSA remains prompt-directed Boolean analysis. Pass 1 remains positive taxonomy findings only.
 - Model runs require exact frame coverage to complete. Partial runs are explicit; skipped/unsupported/failed outcomes do not silently count as assessed.
@@ -90,19 +98,30 @@ Latest full repository run:
 
 Validation on the user's own Windows/Python 3.12.2 machine remains outstanding.
 
+## Artifact and reconstruction audit
+
+The observed DSA, Pass 1 legacy/v3, Block Builder, and Pass 2 output families have now been inventoried in `docs/design/project-database-v1-artifact-inventory-and-reconstruction-policy.md`. The document separates immutable analytical provenance, human-authored decisions, canonical reusable frames, rebuildable evidence caches, optional downstream outputs, and operational manifests/checkpoints. It also records the current schema/service gaps without changing existing workflow behavior.
+
+Important findings:
+- Source revision creation for a changed encode is implemented and tested; the earlier remaining-work item was stale.
+- The schema has an artifact registry and immutable recipe/dependency records, but no versioned required-role policy, recipe planner/dispatcher, or executor.
+- The verifier checks registered artifact paths, size, and deep digests, but does not yet independently verify reconstruction graph cycles/readiness or compare stored availability status with observed file state.
+- Recipe dependencies currently model artifact inputs only. Source revisions and immutable database-native inputs need explicit validated recipe provenance before an executor is designed.
+- Existing manifests remain necessary for current workflow resume behavior; they cannot be retired until database operations/checkpoints replace that behavior.
+
 ## Remaining work
 
-1. Implement explicit creation of a new source revision when a movie is re-encoded. It must supersede the previous revision, preserve old analysis history, and update the active source revision. A candidate that matches the existing identity should continue to use relocation instead.
-2. Define required artifact roles per workflow stage and finish reconstruction recipe execution/reporting.
-3. Complete remaining verifier edge cases, especially taxonomy/review supersession, lifecycle consistency, and required-artifact policy.
-4. Review minimum SQLite version and Windows path/URI behavior on the user's own Python 3.12.2 machine.
-5. Run the full repository suite on Windows if the local toolchain permits it.
-6. Review the complete branch diff and API/schema contract before planning any migration.
+1. Complete verifier checks for artifact availability-state consistency, reconstruction graph integrity, recipe configuration validity, and input readiness. Keep verification read-only.
+2. Finalize the versioned required-artifact-role policy and stable role vocabulary based on the artifact inventory; distinguish analytical completion from optional previews/exports.
+3. Implement a pure reconstruction planner that reports ready/blocked/unsupported/already-available plans without writing files or database rows.
+4. Decide the narrow representation for recipe inputs that are immutable database records (source revision, frame/acquisition, workflow/revision IDs) rather than artifacts. Avoid a generic workflow engine.
+5. Review remaining verifier edge cases, especially taxonomy/review supersession and lifecycle consistency.
+6. Review minimum SQLite version and Windows path/URI behavior on the user's own Python 3.12.2 machine; run the full repository suite on Windows if the local toolchain permits it.
+7. Review the complete branch diff and API/schema contract before planning any migration.
 
 ## Explicitly not done
 
 - No existing DSA, Pass 1, Block Builder, or Pass 2 workflow was migrated.
 - No existing JSON manifests or user movie files were modified.
-- No source revision creation for a changed encode is implemented yet.
 - No automatic artifact cleanup or reconstruction executor is enabled.
 - No PR has been created and nothing has been merged to `main`.
