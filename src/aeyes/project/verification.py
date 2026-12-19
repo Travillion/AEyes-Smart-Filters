@@ -2,15 +2,13 @@
 from __future__ import annotations
 
 import hashlib
-import json
-import os
 import sqlite3
 import stat
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
-from . import SCHEMA_VERSION
+from .database import SCHEMA_VERSION
 from .fingerprint import SourceChangedError, fingerprint_file
 from .semantics import (
     block_builder_hash,
@@ -83,7 +81,9 @@ def _finding(
 
 
 def _rows(connection: sqlite3.Connection, query: str, params: tuple[Any, ...] = ()) -> list[sqlite3.Row]:
-    return connection.execute(query, params).fetchall()
+    cursor = connection.cursor()
+    cursor.row_factory = sqlite3.Row
+    return cursor.execute(query, params).fetchall()
 
 
 def _verify_artifact_path(
@@ -150,6 +150,7 @@ def verify_database(
     except sqlite3.DatabaseError as exc:
         _finding(findings, "DB_FOREIGN_KEY_CHECK_FAILED", "error", "database", "main", str(exc))
 
+    tables: set[str] = set()
     try:
         table_rows = _rows(
             connection,
@@ -232,7 +233,7 @@ def verify_database(
                 _finding(findings, "SOURCE_UNSTABLE", "warning", "source_revision",
                          source["source_revision_id"], str(exc))
                 continue
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 _finding(findings, "SOURCE_UNREADABLE", "warning", "source_revision",
                          source["source_revision_id"], str(exc))
                 continue
@@ -257,7 +258,11 @@ def verify_database(
                      profile_dependent=True)
         else:
             root = Path(asset_root)
-            for artifact in _rows(connection, "SELECT * FROM artifact"):
+            if not root.is_dir():
+                _finding(findings, "ASSET_ROOT_UNAVAILABLE", "error", "asset_root",
+                         str(root), "Configured asset root is unavailable")
+                root = None
+            for artifact in (_rows(connection, "SELECT * FROM artifact") if root is not None else []):
                 resolved, problem = _verify_artifact_path(root, artifact["relative_path"])
                 if problem:
                     severity = "warning" if problem == "artifact file is missing" else "error"
