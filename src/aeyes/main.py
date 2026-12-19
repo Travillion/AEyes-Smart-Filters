@@ -11,7 +11,7 @@ from pathlib import Path
 
 from aeyes.config import AppConfig
 from aeyes.logging_config import configure_logging
-from aeyes.project.creation import create_project_database
+from aeyes.project.creation import create_project_database, register_source_media
 from aeyes.project.database import connect_database
 from aeyes.project.paths import asset_root_for_project
 from aeyes.project.report import report_database
@@ -48,6 +48,15 @@ def _build_parser() -> argparse.ArgumentParser:
     relocate.add_argument("database", type=Path, help="path to the .aeyes database")
     relocate.add_argument("--source", required=True, type=Path, help="new source media file location")
     relocate.add_argument("--source-revision", help="specific source revision (defaults to the active revision)")
+
+    add_source = project_commands.add_parser(
+        "add-source", help="register a new encode or relocate the unchanged active source"
+    )
+    add_source.add_argument("database", type=Path, help="path to the .aeyes database")
+    add_source.add_argument("--source", required=True, type=Path, help="source movie file")
+    add_source.add_argument("--project-id", help="project ID (defaults to the only project in the database)")
+    add_source.add_argument("--full-source-hash", action="store_true", help="store full SHA-256 for a new revision")
+    add_source.add_argument("--ffprobe", dest="ffprobe_path", help="path to the FFprobe executable")
     return parser
 
 
@@ -95,6 +104,44 @@ def _verify_project(args: argparse.Namespace) -> int:
         if not report.findings:
             print("No findings.")
     return 0 if report.ok else 1
+
+
+def _add_source(args: argparse.Namespace) -> int:
+    if not args.database.is_file():
+        print(f"Project database does not exist or is not a file: {args.database}", file=sys.stderr)
+        return 2
+    connection = None
+    try:
+        connection = connect_database(args.database)
+        result = register_source_media(
+            connection,
+            args.source,
+            project_id=args.project_id,
+            include_full_sha256=args.full_source_hash,
+            ffprobe_path=args.ffprobe_path,
+        )
+    except (OSError, sqlite3.DatabaseError, ValueError, RuntimeError) as exc:
+        print(f"Unable to register project source: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        if connection is not None:
+            connection.close()
+
+    if result.is_new_revision:
+        print(f"Created source revision {result.revision_number}: {result.source_revision_id}")
+        if result.supersedes_revision_id:
+            print(f"Supersedes source revision: {result.supersedes_revision_id}")
+    else:
+        print(f"Existing source revision preserved: {result.source_revision_id}")
+        if result.previous_current_path and result.previous_current_path != str(result.path):
+            print(f"Previous location retained in history: {result.previous_current_path}")
+    print(f"Current source location: {result.path}")
+    print(f"Video streams registered: {len(result.video_stream_ids)}")
+    print(f"Source fingerprint: {result.fingerprint.algorithm}")
+    if result.fingerprint.full_sha256:
+        print(f"Full SHA-256: {result.fingerprint.full_sha256}")
+    return 0
+
 
 
 def _relocate_project(args: argparse.Namespace) -> int:
@@ -235,6 +282,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _create_project(args)
     if args.command == "project" and args.project_command == "relocate":
         return _relocate_project(args)
+    if args.command == "project" and args.project_command == "add-source":
+        return _add_source(args)
     if args.command is not None:
         parser.error("unsupported command")
 
