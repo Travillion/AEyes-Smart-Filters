@@ -475,3 +475,24 @@ def test_pass2_run_requires_resolved_tasks_and_result_hash_to_complete():
             "UPDATE pass2_run SET configuration_json='{}' WHERE pass2_run_id='p2'"
         )
     connection.close()
+
+
+def test_pass2_vision_boundary_requires_completed_invocation_provenance():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    _insert_pass2_fixture(connection)
+    connection.execute(
+        """INSERT INTO pass2_boundary_task(
+               boundary_task_id,pass2_run_id,boundary_type,keep_frame_id,cut_frame_id,ordinal
+           ) VALUES ('task','p2','start','f','f',0)"""
+    )
+    connection.execute(
+        "UPDATE pass2_run SET status='running',started_at='2026-12-19T12:00:00Z' WHERE pass2_run_id='p2'"
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="requires its model invocation"):
+        connection.execute(
+            """INSERT INTO pass2_boundary_result(
+                   boundary_result_id,boundary_task_id,method,selected_frame_id
+               ) VALUES ('result','task','vision','f')"""
+        )
+    connection.close()
