@@ -29,9 +29,6 @@ jobs:
           cache: pip
       - name: Install test runner
         run: python -m pip install --upgrade pytest ruff build
-      - name: Show Ruff import correction
-        continue-on-error: true
-        run: ruff check --fix --diff src/aeyes/project/report.py
       - name: Lint project database package and tests
         run: ruff check src/aeyes/project tests/test_project_database.py tests/test_project_fingerprint.py tests/test_project_semantics.py tests/test_project_verification.py tests/test_project_operations.py tests/test_project_cli.py
       - name: Run project database tests
