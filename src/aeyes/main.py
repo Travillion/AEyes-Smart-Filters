@@ -12,6 +12,7 @@ from pathlib import Path
 from aeyes.config import AppConfig
 from aeyes.logging_config import configure_logging
 from aeyes.project.creation import create_project_database
+from aeyes.project.paths import asset_root_for_project
 from aeyes.project.report import report_database
 from aeyes.project.verification import verify_database
 
@@ -59,7 +60,7 @@ def _verify_project(args: argparse.Namespace) -> int:
             report = verify_database(
                 connection,
                 profile="deep" if args.deep else "standard",
-                asset_root=args.assets_root,
+                asset_root=args.assets_root or asset_root_for_project(database),
             )
         finally:
             connection.close()
