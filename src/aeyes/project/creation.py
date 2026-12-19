@@ -199,6 +199,8 @@ def create_project_database(
                    WHERE project_id=?""",
                 (source_revision_id, project_id),
             )
+            if not _same_file_snapshot(before, _file_snapshot(media)):
+                raise SourceChangedError("Source media changed before project creation committed")
             connection.commit()
         except BaseException:
             connection.rollback()
