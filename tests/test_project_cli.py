@@ -82,3 +82,49 @@ def test_project_report_cli_emits_human_summary(tmp_path, capsys):
     assert "Project: Alien (p)" in output
     assert "Frames: 0 canonical frame(s)" in output
     assert "Artifacts: 0 total" in output
+
+
+def test_project_create_cli_registers_source_and_reports_ids(tmp_path, monkeypatch, capsys):
+    from decimal import Decimal
+    from fractions import Fraction
+
+    from aeyes.video.probe import MediaInfo, VideoStreamInfo
+
+    media = tmp_path / "Alien.mkv"
+    media.write_bytes(b"synthetic movie source")
+    stream = VideoStreamInfo(
+        index=0,
+        codec="hevc",
+        width=3840,
+        height=2160,
+        frame_rate=Fraction(24000, 1001),
+        nominal_frame_rate=Fraction(24000, 1001),
+        pixel_format="yuv420p10le",
+        color_transfer="smpte2084",
+        color_primaries="bt2020",
+        color_space="bt2020nc",
+        bits_per_raw_sample=10,
+        time_base=Fraction(1, 90_000),
+    )
+    info = MediaInfo(
+        path=media,
+        duration=Decimal("120.5"),
+        format_name="matroska",
+        size_bytes=media.stat().st_size,
+        bit_rate=None,
+        video_streams=(stream,),
+        audio_streams=(),
+    )
+    monkeypatch.setattr("aeyes.project.creation.probe_media", lambda path, ffprobe_path=None: info)
+    database = tmp_path / "Alien.aeyes"
+
+    exit_code = main([
+        "project", "create", str(database), "--source", str(media), "--name", "Alien"
+    ])
+
+    output = capsys.readouterr().out
+    assert exit_code == 0
+    assert database.is_file()
+    assert "Created project database" in output
+    assert "Video streams registered: 1" in output
+    assert "Source fingerprint: sampled-sha256-v1" in output
