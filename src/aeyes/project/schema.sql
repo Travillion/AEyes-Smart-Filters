@@ -1112,7 +1112,7 @@ BEGIN
   ) THEN RAISE(ABORT,'current source location requires verified source revision') END;
 END;
 CREATE TRIGGER source_location_current_verified_update_guard
-BEFORE UPDATE OF is_current, source_revision_id ON source_media_location
+BEFORE UPDATE OF is_current, source_revision_id, verified_at ON source_media_location
 WHEN NEW.is_current=1
 BEGIN
   SELECT CASE WHEN NEW.verified_at IS NULL
