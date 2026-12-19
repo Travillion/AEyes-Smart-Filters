@@ -820,6 +820,64 @@ BEGIN
   ) THEN RAISE(ABORT,'cut interval must use start/end boundary results from same Pass 2 run') END;
 END;
 
+
+CREATE TRIGGER artifact_source_project_guard
+BEFORE INSERT ON artifact
+WHEN NEW.source_revision_id IS NOT NULL
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM source_media_revision s
+    WHERE s.source_revision_id=NEW.source_revision_id AND s.project_id=NEW.project_id
+  ) THEN RAISE(ABORT,'artifact source revision must belong to artifact project') END;
+END;
+CREATE TRIGGER frame_acquisition_artifact_project_guard
+BEFORE INSERT ON frame_acquisition
+WHEN NEW.artifact_id IS NOT NULL
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM artifact a
+    JOIN canonical_frame f ON f.frame_id=NEW.frame_id
+    WHERE a.artifact_id=NEW.artifact_id AND a.project_id=f.project_id
+  ) THEN RAISE(ABORT,'frame acquisition artifact must belong to same project') END;
+END;
+CREATE TRIGGER dsa_request_scope_project_guard
+BEFORE INSERT ON dsa_request
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM dsa_target_revision tr
+    JOIN dsa_target t ON t.target_id=tr.target_id
+    WHERE tr.target_revision_id=NEW.target_revision_id AND t.project_id=NEW.project_id
+  ) THEN RAISE(ABORT,'DSA target revision must belong to request project') END;
+END;
+CREATE TRIGGER pass1_scan_scope_project_guard
+BEFORE INSERT ON pass1_scan
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM pass1_scan_profile_revision pr
+    JOIN pass1_scan_profile p ON p.profile_id=pr.profile_id
+    WHERE pr.profile_revision_id=NEW.profile_revision_id AND p.project_id=NEW.project_id
+  ) THEN RAISE(ABORT,'Pass 1 profile revision must belong to scan project') END;
+END;
+CREATE TRIGGER model_run_definition_project_guard
+BEFORE INSERT ON model_run
+BEGIN
+  SELECT CASE WHEN NEW.workflow_type='dsa' AND NOT EXISTS (
+    SELECT 1 FROM dsa_target_revision tr
+    JOIN dsa_target t ON t.target_id=tr.target_id
+    WHERE tr.target_revision_id=NEW.target_revision_id AND t.project_id=NEW.project_id
+  ) THEN RAISE(ABORT,'DSA target revision must belong to model run project') END;
+  SELECT CASE WHEN NEW.workflow_type='pass1' AND NOT EXISTS (
+    SELECT 1 FROM pass1_scan_profile_revision pr
+    JOIN pass1_scan_profile p ON p.profile_id=pr.profile_id
+    WHERE pr.profile_revision_id=NEW.profile_revision_id AND p.project_id=NEW.project_id
+  ) THEN RAISE(ABORT,'Pass 1 profile revision must belong to model run project') END;
+  SELECT CASE WHEN NEW.workflow_type='pass2' AND NOT EXISTS (
+    SELECT 1 FROM pass2_run p
+    WHERE p.pass2_run_id=NEW.pass2_run_id AND p.project_id=NEW.project_id
+      AND p.source_revision_id=NEW.source_revision_id
+  ) THEN RAISE(ABORT,'Pass 2 parent must belong to model run project and source') END;
+END;
+
 CREATE TRIGGER artifact_dependency_cycle_guard
 BEFORE INSERT ON artifact_dependency
 BEGIN
