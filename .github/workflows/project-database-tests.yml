@@ -1,0 +1,36 @@
+name: Project database foundation
+
+on:
+  push:
+    branches:
+      - feature/project-database-foundation
+  pull_request:
+    branches:
+      - main
+      - feature/project-database-foundation
+
+jobs:
+  project-database-tests:
+    name: Python 3.12 / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install test runner
+        run: python -m pip install --upgrade pytest
+      - name: Run project database tests
+        env:
+          PYTHONPATH: src
+        run: >-
+          python -m pytest -q
+          tests/test_project_database.py
+          tests/test_project_fingerprint.py
+          tests/test_project_semantics.py
+          tests/test_project_verification.py
