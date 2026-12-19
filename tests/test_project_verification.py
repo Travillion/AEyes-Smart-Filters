@@ -103,13 +103,13 @@ def test_verifier_reports_invalid_operation_lease_timestamp():
         "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
     )
     connection.execute(
-        """INSERT INTO project_operation(
-               operation_id,project_id,operation_type,status,lease_owner,
-               lease_expires_at,heartbeat_at,started_at
-           ) VALUES (
-               'op','p','test','running','worker','not-a-date',
-               '2026-12-19T12:00:00Z','2026-12-19T11:00:00Z'
-           )"""
+        """INSERT INTO project_operation(operation_id,project_id,operation_type)
+           VALUES ('op','p','test')"""
+    )
+    connection.execute(
+        """UPDATE project_operation SET status='running',lease_owner='worker',
+               lease_expires_at='not-a-date',heartbeat_at='2026-12-19T12:00:00Z',
+               started_at='2026-12-19T11:00:00Z' WHERE operation_id='op'"""
     )
     report = verify_database(connection)
     assert any(item.code == "OPERATION_LEASE_TIMESTAMP_INVALID" for item in report.findings)
