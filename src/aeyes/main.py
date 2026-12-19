@@ -1,20 +1,98 @@
+"""Command-line entry point for AEyes Smart Filters."""
+from __future__ import annotations
+
+import argparse
+import json
 import logging
+import sqlite3
+import sys
+from pathlib import Path
+from typing import Sequence
 
 from aeyes.config import AppConfig
 from aeyes.logging_config import configure_logging
+from aeyes.project.verification import verify_database
 
 logger = logging.getLogger(__name__)
 
 
-def main() -> None:
-    """Start the AEyes Smart Filters application."""
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="aeyes")
+    commands = parser.add_subparsers(dest="command")
+    project = commands.add_parser("project", help="inspect and manage .aeyes project databases")
+    project_commands = project.add_subparsers(dest="project_command", required=True)
+
+    verify = project_commands.add_parser("verify", help="verify a project database without modifying it")
+    verify.add_argument("database", type=Path, help="path to the .aeyes SQLite database")
+    verify.add_argument("--assets-root", type=Path, help="root directory containing managed project assets")
+    verify.add_argument("--deep", action="store_true", help="verify full SHA-256 digests where available")
+    verify.add_argument("--json", action="store_true", help="emit machine-readable JSON findings")
+    return parser
+
+
+def _verify_project(args: argparse.Namespace) -> int:
+    database = args.database
+    if not database.is_file():
+        print(f"Project database does not exist or is not a file: {database}", file=sys.stderr)
+        return 2
+
+    try:
+        database_uri = database.resolve(strict=True).as_uri() + "?mode=ro"
+        connection = sqlite3.connect(database_uri, uri=True, timeout=30.0)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute("PRAGMA busy_timeout=30000")
+        try:
+            report = verify_database(
+                connection,
+                profile="deep" if args.deep else "standard",
+                asset_root=args.assets_root,
+            )
+        finally:
+            connection.close()
+    except (OSError, sqlite3.DatabaseError, ValueError) as exc:
+        print(f"Unable to verify project database: {exc}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        payload = {"database": str(database.resolve()), **report.to_dict()}
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        errors = sum(item.severity == "error" for item in report.findings)
+        warnings = sum(item.severity == "warning" for item in report.findings)
+        infos = sum(item.severity == "info" for item in report.findings)
+        status = "OK" if report.ok else "FAILED"
+        print(f"Project verification: {status}")
+        print(f"Database: {database.resolve()}")
+        print(f"Profile: {report.profile}")
+        print(f"Findings: {errors} error(s), {warnings} warning(s), {infos} info")
+        for finding in report.findings:
+            print(
+                f"[{finding.severity.upper()}] {finding.code} "
+                f"{finding.subject_type}:{finding.subject_id} — {finding.message}"
+            )
+        if not report.findings:
+            print("No findings.")
+    return 0 if report.ok else 1
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run a project command or initialize the default application shell."""
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "project" and args.project_command == "verify":
+        return _verify_project(args)
+    if args.command is not None:
+        parser.error("unsupported command")
+
     config = AppConfig()
     config.create_directories()
     configure_logging(config.logs_dir)
 
     logger.info("%s initialized.", config.app_name)
     print(f"{config.app_name} is ready.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
