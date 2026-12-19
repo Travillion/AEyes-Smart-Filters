@@ -677,3 +677,16 @@ def test_review_scope_rejects_mixed_dsa_and_taxonomy_dimensions():
                ) VALUES ('scope','dsa_target','target-r1','tr','scope-hash')"""
         )
     connection.close()
+
+
+def test_current_source_location_requires_verification_timestamp():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    _insert_minimal_source(connection)
+    with pytest.raises(sqlite3.IntegrityError, match="requires a verification timestamp"):
+        connection.execute(
+            """INSERT INTO source_media_location(
+                   location_id,source_revision_id,path,is_current
+               ) VALUES ('loc','s','D:/Movies/movie.mkv',1)"""
+        )
+    connection.close()
