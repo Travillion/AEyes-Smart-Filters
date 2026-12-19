@@ -161,3 +161,121 @@ def test_model_run_rejects_wrong_frame_set_purpose():
                ) VALUES ('run','p','s','pass1','fs','profile-r1','test-model')"""
         )
     connection.close()
+
+
+def test_project_operation_lease_and_transition_lifecycle():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
+    connection.execute(
+        """INSERT INTO project_operation(operation_id,project_id,operation_type)
+           VALUES ('op','p','frame_acquisition')"""
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="valid worker lease"):
+        connection.execute(
+            "UPDATE project_operation SET status='running' WHERE operation_id='op'"
+        )
+    connection.execute(
+        """UPDATE project_operation SET status='running',lease_owner='worker-a',
+               lease_expires_at='2026-12-19T13:00:00Z',
+               heartbeat_at='2026-12-19T12:00:00Z',
+               started_at='2026-12-19T12:00:00Z'
+           WHERE operation_id='op'"""
+    )
+    connection.execute(
+        """UPDATE project_operation SET status='interrupted',lease_owner=NULL,
+               lease_expires_at=NULL,heartbeat_at=NULL
+           WHERE operation_id='op'"""
+    )
+    connection.execute(
+        """UPDATE project_operation SET status='running',attempt_number=2,
+               lease_owner='worker-b',lease_expires_at='2026-12-19T14:00:00Z',
+               heartbeat_at='2026-12-19T13:00:00Z'
+           WHERE operation_id='op'"""
+    )
+    connection.execute(
+        """UPDATE project_operation SET status='completed',lease_owner=NULL,
+               lease_expires_at=NULL,heartbeat_at=NULL,
+               completed_at='2026-12-19T13:30:00Z'
+           WHERE operation_id='op'"""
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="invalid project operation"):
+        connection.execute(
+            "UPDATE project_operation SET status='running' WHERE operation_id='op'"
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        connection.execute("DELETE FROM project_operation WHERE operation_id='op'")
+    connection.close()
+
+
+def _insert_dsa_model_run_fixture(connection):
+    _insert_minimal_source(connection)
+    connection.execute(
+        """INSERT INTO canonical_frame(
+               frame_id,project_id,source_revision_id,stream_id,pts
+           ) VALUES ('f','p','s','v',0)"""
+    )
+    connection.execute(
+        """INSERT INTO frame_set(
+               frame_set_id,project_id,source_revision_id,purpose
+           ) VALUES ('fs','p','s','dsa_input')"""
+    )
+    connection.execute(
+        "INSERT INTO frame_set_member(frame_set_id,ordinal,frame_id) VALUES ('fs',0,'f')"
+    )
+    connection.execute(
+        """UPDATE frame_set SET member_count=1,semantic_hash='frame-set-hash',
+               status='sealed' WHERE frame_set_id='fs'"""
+    )
+    connection.execute(
+        "INSERT INTO dsa_target(target_id,project_id,name) VALUES ('target','p','Target')"
+    )
+    connection.execute(
+        """INSERT INTO dsa_target_revision(
+               target_revision_id,target_id,revision_number,prompt
+           ) VALUES ('target-r1','target',1,'Find the target')"""
+    )
+    connection.execute(
+        """INSERT INTO model_run(
+               model_run_id,project_id,source_revision_id,workflow_type,
+               input_frame_set_id,target_revision_id,model_name
+           ) VALUES ('run','p','s','dsa','fs','target-r1','test-model')"""
+    )
+
+
+def test_model_run_cannot_complete_without_every_input_frame_assessed():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    _insert_dsa_model_run_fixture(connection)
+    connection.execute("UPDATE model_run SET status='running' WHERE model_run_id='run'")
+    with pytest.raises(sqlite3.IntegrityError, match="completed coverage for every input"):
+        connection.execute(
+            """UPDATE model_run SET status='completed',
+                   completed_at='2026-12-19T12:00:00Z' WHERE model_run_id='run'"""
+        )
+    connection.execute(
+        """UPDATE model_run SET status='failed',
+               completed_at='2026-12-19T12:00:00Z' WHERE model_run_id='run'"""
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        connection.execute("DELETE FROM model_run WHERE model_run_id='run'")
+    connection.close()
+
+
+def test_model_run_identity_and_terminal_status_are_immutable():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    _insert_dsa_model_run_fixture(connection)
+    with pytest.raises(sqlite3.IntegrityError, match="identity and configuration"):
+        connection.execute(
+            "UPDATE model_run SET model_name='different' WHERE model_run_id='run'"
+        )
+    connection.execute(
+        """UPDATE model_run SET status='cancelled',
+               completed_at='2026-12-19T12:00:00Z' WHERE model_run_id='run'"""
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="invalid model run status"):
+        connection.execute("UPDATE model_run SET status='running' WHERE model_run_id='run'")
+    connection.close()
