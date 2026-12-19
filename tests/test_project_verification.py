@@ -173,3 +173,122 @@ def test_missing_asset_root_is_only_an_error_when_artifacts_exist(tmp_path):
     assert not report.ok
     assert any(item.code == "ASSET_ROOT_UNAVAILABLE" for item in report.findings)
     connection.close()
+
+
+
+def test_verifier_reports_stale_artifact_availability_status(tmp_path):
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
+    assets = tmp_path / "Movie.assets"
+    (assets / "frames").mkdir(parents=True)
+    payload = b"frame bytes"
+    (assets / "frames" / "frame.png").write_bytes(payload)
+    connection.execute(
+        """INSERT INTO artifact(
+               artifact_id,project_id,role,relative_path,byte_length,availability_status
+           ) VALUES ('a','p','frame_image','frames/frame.png',?,'unknown')""",
+        (len(payload),),
+    )
+    report = verify_database(connection, asset_root=assets)
+    finding = next(
+        item for item in report.findings
+        if item.code == "ARTIFACT_AVAILABILITY_STATUS_STALE"
+    )
+    assert finding.subject_id == "a"
+    assert finding.expected == "available"
+    assert finding.actual == "unknown"
+    connection.close()
+
+
+def test_verifier_reports_missing_artifact_status_mismatch(tmp_path):
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
+    assets = tmp_path / "Movie.assets"
+    assets.mkdir()
+    connection.execute(
+        """INSERT INTO artifact(
+               artifact_id,project_id,role,relative_path,byte_length,availability_status
+           ) VALUES ('a','p','frame_image','frames/missing.png',10,'available')"""
+    )
+    report = verify_database(connection, asset_root=assets)
+    codes = {item.code for item in report.findings}
+    assert "ARTIFACT_MISSING" in codes
+    assert "ARTIFACT_AVAILABILITY_STATUS_STALE" in codes
+    connection.close()
+
+
+def test_verifier_detects_reconstruction_dependency_cycle(tmp_path):
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
+    connection.execute("DROP TRIGGER artifact_dependency_cycle_guard")
+    connection.executemany(
+        """INSERT INTO artifact(artifact_id,project_id,role,relative_path)
+           VALUES (?, 'p', 'derived', ?)""",
+        (("a", "a.json"), ("b", "b.json")),
+    )
+    connection.executemany(
+        """INSERT INTO reconstruction_recipe(
+               recipe_id,output_artifact_id,recipe_type,configuration_json
+           ) VALUES (?, ?, 'json_export', '{}')""",
+        (("recipe-a", "a"), ("recipe-b", "b")),
+    )
+    connection.executemany(
+        """INSERT INTO artifact_dependency(recipe_id,input_artifact_id)
+           VALUES (?, ?)""",
+        (("recipe-a", "b"), ("recipe-b", "a")),
+    )
+    report = verify_database(connection, asset_root=tmp_path)
+    assert any(
+        item.code == "RECONSTRUCTION_DEPENDENCY_CYCLE"
+        for item in report.findings
+    )
+    connection.close()
+
+
+def test_verifier_checks_reconstruction_recipe_configuration_and_input_availability(tmp_path):
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
+    assets = tmp_path / "Movie.assets"
+    assets.mkdir()
+    (assets / "input.json").write_text("{}", encoding="utf-8")
+    connection.execute(
+        """INSERT INTO artifact(
+               artifact_id,project_id,role,relative_path,byte_length,availability_status
+           ) VALUES ('input','p','source_data','input.json',2,'available')"""
+    )
+    connection.execute(
+        """INSERT INTO artifact(
+               artifact_id,project_id,role,relative_path,availability_status
+           ) VALUES ('output','p','report','output.json','missing')"""
+    )
+    connection.execute(
+        """INSERT INTO reconstruction_recipe(
+               recipe_id,output_artifact_id,recipe_type,configuration_json
+           ) VALUES ('bad-recipe','output','json_export','{invalid')"""
+    )
+    connection.execute(
+        """INSERT INTO reconstruction_recipe(
+               recipe_id,output_artifact_id,recipe_type,configuration_json
+           ) VALUES ('good-recipe','output','json_export','{}')"""
+    )
+    connection.execute(
+        """INSERT INTO artifact_dependency(recipe_id,input_artifact_id)
+           VALUES ('good-recipe','input')"""
+    )
+    report = verify_database(connection, asset_root=assets)
+    codes = {item.code for item in report.findings}
+    assert "RECONSTRUCTION_RECIPE_CONFIG_INVALID" in codes
+    assert "RECONSTRUCTION_RECIPE_INPUTS_AVAILABLE" in codes
+    connection.close()
