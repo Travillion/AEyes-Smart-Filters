@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -30,7 +30,7 @@ def _database_with_operation():
 
 def test_claim_heartbeat_and_finish_operation():
     connection = _database_with_operation()
-    start = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+    start = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
     lease = claim_operation(connection, "op", "worker-a", lease_seconds=60, now=start)
     assert lease.attempt_number == 1
     assert lease.lease_expires_at == "2026-12-19T12:01:00.000000Z"
