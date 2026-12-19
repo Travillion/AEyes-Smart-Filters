@@ -199,6 +199,159 @@ def verify_database(
                              fs["frame_set_id"], "Sealed frame-set semantic hash differs",
                              fs["semantic_hash"], actual_hash)
 
+
+    range_hashes: dict[str, str] = {}
+    if {"range_selection", "range_selection_revision", "range_selection_entry", "canonical_frame"} <= tables:
+        for revision in _rows(
+            connection,
+            """SELECT rr.*, rs.project_id, rs.source_revision_id
+               FROM range_selection_revision rr
+               JOIN range_selection rs ON rs.range_selection_id=rr.range_selection_id""",
+        ):
+            entries = _rows(
+                connection,
+                """SELECT e.ordinal, e.stream_id, e.start_frame_id, e.end_frame_id,
+                          e.leading_padding, e.trailing_padding
+                   FROM range_selection_entry e
+                   WHERE e.range_revision_id=? ORDER BY e.ordinal""",
+                (revision["range_revision_id"],),
+            )
+            try:
+                actual_hash = range_selection_hash(
+                    revision["project_id"], revision["source_revision_id"],
+                    "inclusive-pts-v1", [dict(row) for row in entries],
+                )
+                range_hashes[revision["range_revision_id"]] = revision["semantic_hash"]
+            except (TypeError, ValueError) as exc:
+                _finding(findings, "RANGE_HASH_INPUT_INVALID", "error", "range_revision",
+                         revision["range_revision_id"], str(exc))
+            else:
+                if actual_hash != revision["semantic_hash"]:
+                    _finding(findings, "RANGE_HASH_MISMATCH", "error", "range_revision",
+                             revision["range_revision_id"], "Range-selection semantic hash differs",
+                             revision["semantic_hash"], actual_hash)
+
+    if {"handoff", "handoff_frame", "handoff_frame_range", "canonical_frame"} <= tables:
+        for handoff in _rows(connection, "SELECT * FROM handoff WHERE status='ready'"):
+            frames = _rows(
+                connection,
+                """SELECT hf.ordinal, hf.frame_id, f.stream_id, f.pts, hf.origin_type
+                   FROM handoff_frame hf JOIN canonical_frame f ON f.frame_id=hf.frame_id
+                   WHERE hf.handoff_id=? ORDER BY hf.ordinal""",
+                (handoff["handoff_id"],),
+            )
+            normalized_frames = []
+            for frame in frames:
+                associations = _rows(
+                    connection,
+                    """SELECT hfr.range_entry_id
+                       FROM handoff_frame_range hfr
+                       JOIN range_selection_entry e ON e.range_entry_id=hfr.range_entry_id
+                       WHERE hfr.handoff_id=? AND hfr.frame_id=?
+                       ORDER BY e.ordinal""",
+                    (handoff["handoff_id"], frame["frame_id"]),
+                )
+                normalized_frames.append({
+                    **dict(frame),
+                    "range_entry_ids": [row["range_entry_id"] for row in associations],
+                })
+            try:
+                actual_hash = handoff_hash(
+                    handoff["project_id"], handoff["source_revision_id"],
+                    range_hashes.get(handoff["range_revision_id"], ""),
+                    normalized_frames,
+                )
+            except (TypeError, ValueError) as exc:
+                _finding(findings, "HANDOFF_HASH_INPUT_INVALID", "error", "handoff",
+                         handoff["handoff_id"], str(exc))
+            else:
+                if actual_hash != handoff["semantic_hash"]:
+                    _finding(findings, "HANDOFF_HASH_MISMATCH", "error", "handoff",
+                             handoff["handoff_id"], "Handoff semantic hash differs",
+                             handoff["semantic_hash"], actual_hash)
+            missing_provenance = [
+                frame["frame_id"] for frame in normalized_frames
+                if frame["origin_type"] == "analysis" and not frame["range_entry_ids"]
+            ]
+            if missing_provenance:
+                _finding(findings, "HANDOFF_RANGE_PROVENANCE_MISSING", "error", "handoff",
+                         handoff["handoff_id"], "Analysis frames lack selected-range provenance",
+                         "all analysis frames associated", missing_provenance)
+
+    if {"block_builder_revision", "block_builder_decision", "handoff_frame"} <= tables:
+        for revision in _rows(
+            connection, "SELECT * FROM block_builder_revision WHERE status='finalized'"
+        ):
+            handoff_frames = _rows(
+                connection,
+                """SELECT frame_id, ordinal FROM handoff_frame
+                   WHERE handoff_id=? ORDER BY ordinal""",
+                (revision["handoff_id"],),
+            )
+            decisions = []
+            missing = []
+            for ordinal, frame in enumerate(handoff_frames):
+                decision = _rows(
+                    connection,
+                    """SELECT decision FROM block_builder_decision
+                       WHERE block_builder_revision_id=? AND frame_id=?""",
+                    (revision["block_builder_revision_id"], frame["frame_id"]),
+                )
+                if not decision:
+                    missing.append(frame["frame_id"])
+                else:
+                    decisions.append({
+                        "ordinal": ordinal,
+                        "frame_id": frame["frame_id"],
+                        "decision": decision[0]["decision"],
+                    })
+            if missing or len(decisions) != len(handoff_frames):
+                _finding(findings, "BLOCK_BUILDER_COVERAGE_INCOMPLETE", "error",
+                         "block_builder_revision", revision["block_builder_revision_id"],
+                         "Finalized Block Builder does not decide every Handoff frame",
+                         len(handoff_frames), len(decisions))
+                continue
+            parent = _rows(
+                connection, "SELECT semantic_hash FROM handoff WHERE handoff_id=?",
+                (revision["handoff_id"],),
+            )
+            try:
+                actual_hash = block_builder_hash(parent[0]["semantic_hash"], decisions)
+            except (TypeError, ValueError, IndexError) as exc:
+                _finding(findings, "BLOCK_BUILDER_HASH_INPUT_INVALID", "error",
+                         "block_builder_revision", revision["block_builder_revision_id"], str(exc))
+            else:
+                if actual_hash != revision["semantic_hash"]:
+                    _finding(findings, "BLOCK_BUILDER_HASH_MISMATCH", "error",
+                             "block_builder_revision", revision["block_builder_revision_id"],
+                             "Block Builder semantic hash differs",
+                             revision["semantic_hash"], actual_hash)
+
+    if {"pass2_run", "handoff", "block_builder_revision"} <= tables:
+        for run in _rows(
+            connection,
+            """SELECT p.pass2_run_id, p.handoff_id, p.block_builder_revision_id,
+                      p.handoff_hash, p.block_builder_hash, h.status AS handoff_status,
+                      h.semantic_hash AS actual_handoff_hash, b.status AS builder_status,
+                      b.semantic_hash AS actual_builder_hash, b.handoff_id AS builder_handoff_id
+               FROM pass2_run p
+               JOIN handoff h ON h.handoff_id=p.handoff_id
+               JOIN block_builder_revision b
+                 ON b.block_builder_revision_id=p.block_builder_revision_id""",
+        ):
+            if (
+                run["handoff_status"] != "ready"
+                or run["builder_status"] != "finalized"
+                or run["builder_handoff_id"] != run["handoff_id"]
+                or run["handoff_hash"] != run["actual_handoff_hash"]
+                or run["block_builder_hash"] != run["actual_builder_hash"]
+            ):
+                _finding(findings, "PASS2_INPUT_PIN_MISMATCH", "error", "pass2_run",
+                         run["pass2_run_id"], "Pass 2 inputs do not match finalized pinned revisions",
+                         {"handoff": run["handoff_hash"], "block_builder": run["block_builder_hash"]},
+                         {"handoff": run["actual_handoff_hash"],
+                          "block_builder": run["actual_builder_hash"]})
+
     if "source_media_revision" in tables and "source_media_location" in tables:
         sources = _rows(
             connection,
