@@ -178,3 +178,8 @@ aeyes project verify "Movie.aeyes" --deep --json
 The command opens the database through SQLite URI `mode=ro`, never initializes or repairs it, and returns exit code 0 when no errors are present, 1 when verification findings include errors, and 2 when the database cannot be opened or does not exist. JSON output includes the database path, profile, overall status, and structured findings. Human output summarizes errors/warnings/info and lists findings.
 
 The CLI adapter has focused tests authored; it remains subject to the current cross-platform lint/test/package run.
+
+
+## Default asset-root convention
+
+Unless explicitly overridden with `--assets-root`, the CLI derives the managed asset directory as a sibling named `<database-stem>.assets`. The directory is not created for an empty project. A missing asset root is an error only when the database actually references artifacts; projects with no artifacts do not require an empty asset directory. The verifier itself never creates the directory.
