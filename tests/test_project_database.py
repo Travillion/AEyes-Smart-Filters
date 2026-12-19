@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from aeyes.project import SCHEMA_VERSION, connect_database, initialize_database, initialize_path
+from aeyes.project import (\n    SCHEMA_VERSION, connect_database, initialize_database, initialize_path,\n    pass2_config_hash, pass2_result_hash,\n)
 
 
 def test_initializes_schema_and_enables_foreign_keys():
@@ -419,7 +419,9 @@ def _insert_pass2_fixture(connection):
                pass2_run_id,project_id,source_revision_id,handoff_id,
                block_builder_revision_id,handoff_hash,block_builder_hash,
                configuration_json,configuration_hash
-           ) VALUES ('p2','p','s','h','bb','handoff-hash','builder-hash','{}','config-hash')"""
+           ) VALUES ('p2','p','s','h','bb','handoff-hash','builder-hash','{}',?)""",
+        (pass2_config_hash('p','s','handoff-hash','builder-hash',{}),)
+
     )
 
 
@@ -441,8 +443,29 @@ def test_pass2_run_requires_resolved_tasks_and_result_hash_to_complete():
                    completed_at='2026-12-19T12:05:00Z' WHERE pass2_run_id='p2'"""
         )
     connection.execute(
-        """UPDATE pass2_run SET status='failed',
-               completed_at='2026-12-19T12:05:00Z' WHERE pass2_run_id='p2'"""
+        """INSERT INTO pass2_boundary_result(
+               boundary_result_id,boundary_task_id,method,selected_frame_id
+           ) VALUES ('result','task','scdet','f')"""
+    )
+    result_hash = pass2_result_hash(
+        'handoff-hash',
+        'builder-hash',
+        [{
+            'ordinal': 0,
+            'boundary_type': 'start',
+            'keep_frame_id': 'f',
+            'cut_frame_id': 'f',
+            'selected_frame_id': 'f',
+            'selected_pts': 0,
+            'method': 'scdet',
+            'invocation_id': None,
+        }],
+        [],
+    )
+    connection.execute(
+        """UPDATE pass2_run SET status='completed',result_hash=?,
+               completed_at='2026-12-19T12:05:00Z' WHERE pass2_run_id='p2'""",
+        (result_hash,),
     )
     with pytest.raises(sqlite3.IntegrityError, match="terminal Pass 2 run"):
         connection.execute(
