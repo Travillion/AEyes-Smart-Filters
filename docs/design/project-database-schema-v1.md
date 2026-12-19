@@ -57,7 +57,7 @@ DSA is the primary workflow. Pass 1 remains a secondary category-oriented workfl
 
 ## Implemented integrity and lifecycle rules
 
-The schema currently contains **42 tables, 143 triggers, and 5 explicit indexes**. The most important database-enforced rules include:
+The schema currently contains **42 tables, 143 triggers, and 6 explicit indexes**. The most important database-enforced rules include:
 
 - Foreign keys are enabled for every connection; initialization is atomic, rejects non-empty databases and active caller transactions, and packages `schema.sql` as a wheel resource.
 - Composite ownership checks keep project/source/frame/stream relationships consistent.
@@ -83,6 +83,7 @@ The reconstructed package is under `src/aeyes/project/`:
 - `operations.py`: savepoint-safe compare-and-swap claim, heartbeat, finish, interruption, and validated-resume APIs for worker leases.
 - `paths.py`: deterministic sibling asset-root resolution.
 - `report.py`: read-only inventory summary across sources, frames, workflows, review, editorial outputs, artifacts, and reconstruction records.
+- `source.py`: sampled/full-digest verified relocation of unchanged source media, preserving revision identity and location history.
 - `verification.py`: read-only structural, semantic, source, artifact, lifecycle, review, Pass 2, and reconstruction verification.
 
 The CLI includes read-only verification and inventory reporting, plus initial project creation/source registration:
@@ -93,13 +94,14 @@ aeyes project verify "Movie.aeyes" --assets-root "Movie.aeyes-assets"
 aeyes project verify "Movie.aeyes" --deep --json
 aeyes project report "Movie.aeyes" --json
 aeyes project create "Movie.aeyes" --source "D:\\Movies\\Movie.mkv"
+aeyes project relocate "Movie.aeyes" --source "E:\\Movies\\Movie.mkv"
 ```
 
 Verification opens the database read-only and never initializes, repairs, or changes persisted state. Exit codes are 0 for no errors, 1 for verification errors, and 2 when the database cannot be opened.
 
 ## Validation status
 
-The current focused suite contains **75 tests**. GitHub Actions passed all 75 on both Ubuntu and Windows with Python 3.12. Ruff lint, wheel build, installation of the wheel without dependencies, and packaged-schema initialization passed. A separate full repository run on Ubuntu/Python 3.12 with FFmpeg passed **784 tests with 84 warnings in 30.78 seconds**. The warnings are existing PyAV deprecations in `ffmpeg_normalization.py` (`VideoStream.width`, `.height`, and `.pix_fmt`; PyAV recommends `VideoStream.cctx`). Validation on the user's own Windows/Python 3.12.2 machine remains outstanding.
+The current focused suite contains **80 tests**. GitHub Actions passed all 80 on both Ubuntu and Windows with Python 3.12. Ruff lint, wheel build, installation of the wheel without dependencies, and packaged-schema initialization passed. A separate full repository run on Ubuntu/Python 3.12 with FFmpeg passed **784 tests with 84 warnings in 30.78 seconds**. The warnings are existing PyAV deprecations in `ffmpeg_normalization.py` (`VideoStream.width`, `.height`, and `.pix_fmt`; PyAV recommends `VideoStream.cctx`). Validation on the user's own Windows/Python 3.12.2 machine remains outstanding.
 
 ### Historical scratch prototype (not the current implementation)
 
@@ -109,7 +111,7 @@ An earlier isolated scratch prototype reported 42 tables, 121 triggers, 16 index
 
 - Complete the remaining verifier edge cases and expand project report details.
 - Define required artifact roles per workflow stage and implement reconstruction recipe execution/reporting.
-- Extend source registration for relocation/revision changes and define the managed asset-root lifecycle.
+- Add explicit creation of new source revisions when the movie is re-encoded, preserving supersession history and updating the active revision.
 - Review minimum SQLite version and Windows path/URI behavior, then validate on the user's Python 3.12.2 environment.
 - Run the full AEyes repository test suite with its normal development dependencies.
 - Review the entire schema/API diff before any workflow migration. Existing DSA and Pass 1 JSON/manifests remain untouched until a separate migration strategy is designed and approved.
