@@ -6,7 +6,6 @@ import pytest
 
 from aeyes.project.fingerprint import (
     SAMPLE_BLOCK_SIZE,
-    SourceChangedError,
     _sample_offsets,
     fingerprint_file,
 )
