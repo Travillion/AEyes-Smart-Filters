@@ -6,8 +6,8 @@ import json
 import logging
 import sqlite3
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
 
 from aeyes.config import AppConfig
 from aeyes.logging_config import configure_logging
@@ -50,7 +50,7 @@ def _verify_project(args: argparse.Namespace) -> int:
             )
         finally:
             connection.close()
-    except (OSError, sqlite3.DatabaseError, ValueError) as exc:
+    except (OSError, sqlite3.DatabaseError, ValueError, KeyError, TypeError) as exc:
         print(f"Unable to verify project database: {exc}", file=sys.stderr)
         return 2
 
