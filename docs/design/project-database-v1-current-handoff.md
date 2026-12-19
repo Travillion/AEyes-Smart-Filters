@@ -5,9 +5,17 @@
 **PR:** not created  
 **Implementation status:** schema prototype validated in scratch; repository source integration is the next major step. The branch is ahead of `main`, with design/review documentation changed and no runtime source/test files changed.
 
+## Scratch prototype recovery status
+
+A follow-up recovery check found no copy of the scratch SQL/Python package in the active container, temporary workspace, current conversation files, or the repository branches inspected. The feature branch contains the design and review documentation, but no `src/aeyes/project/` implementation. The original scratch kernel and `/tmp/aeyes-schema-check` directory are no longer available.
+
+Therefore the previously reported 38 passing scratch tests and wheel smoke test remain historical validation results; they cannot currently be rerun or used as evidence for the files now present. The exact 82,921-character SQL source and 1,453-line test file have not been recovered. Do not claim source integration or current reproducibility.
+
+The safe path is to reconstruct the DDL and Python package from the committed schema design and integrity contracts, then recreate adversarial tests from those contracts. Treat this as a new reproducible implementation pass: re-run all tests, packaging checks, and Windows/Python 3.12 validation before integration. Preserve the earlier scratch counts as historical notes only, not acceptance criteria.
+
 ## Executive status
 
-The project database schema has progressed from a logical design into a substantial executable SQLite prototype. Integrity review has covered source identity, frame identity, workflow-specific input sets, model input provenance, DSA/Pass 1 semantics, human review, Handoff, Block Builder, Pass 2 boundaries, artifacts, and reconstruction dependencies.
+The project database schema design has progressed into a detailed, previously validated but no-longer-recoverable executable SQLite scratch prototype. Integrity review has covered source identity, frame identity, workflow-specific input sets, model input provenance, DSA/Pass 1 semantics, human review, Handoff, Block Builder, Pass 2 boundaries, artifacts, and reconstruction dependencies.
 
 The latest scratch prototype contains:
 - 42 tables;
@@ -113,7 +121,7 @@ These are not repository test results and not a Windows/Python 3.12 validation.
 
 ## Next work
 
-1. Integrate the current scratch files into the repository branch:
+1. Reconstruct the SQL and Python package from the committed design/integrity contracts, then add the recreated files to the repository branch:
    - `src/aeyes/project/schema.sql`
    - `src/aeyes/project/database.py`
    - `src/aeyes/project/__init__.py`
