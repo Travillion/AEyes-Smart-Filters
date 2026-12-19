@@ -739,12 +739,18 @@ END;
 CREATE TRIGGER source_revision_active_status_guard
 BEFORE UPDATE OF verification_status ON source_media_revision
 WHEN NEW.verification_status<>'verified'
-  AND EXISTS (
-    SELECT 1 FROM project p
-    WHERE p.active_source_revision_id=OLD.source_revision_id
+  AND (
+    EXISTS (
+      SELECT 1 FROM project p
+      WHERE p.active_source_revision_id=OLD.source_revision_id
+    )
+    OR EXISTS (
+      SELECT 1 FROM source_media_location l
+      WHERE l.source_revision_id=OLD.source_revision_id AND l.is_current=1
+    )
   )
 BEGIN
-  SELECT RAISE(ABORT,'active source revision must remain verified');
+  SELECT RAISE(ABORT,'active or current source revision must remain verified');
 END;
 
 CREATE TRIGGER source_revision_delete_guard
