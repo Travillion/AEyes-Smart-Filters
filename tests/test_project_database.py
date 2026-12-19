@@ -217,7 +217,7 @@ def test_project_operation_lease_and_transition_lifecycle():
         connection.execute("DELETE FROM project_operation WHERE operation_id='op'")
     connection.close()
 
-def _insert_dsa_model_run_fixture(connection):
+def _insert_dsa_model_run_fixture(connection, *, include_model_run=True):
     _insert_minimal_source(connection)
     connection.execute(
         """INSERT INTO canonical_frame(
@@ -249,12 +249,13 @@ def _insert_dsa_model_run_fixture(connection):
                dsa_request_id,project_id,source_revision_id,target_revision_id,input_frame_set_id
            ) VALUES ('request','p','s','target-r1','fs')"""
     )
-    connection.execute(
-        """INSERT INTO model_run(
-               model_run_id,project_id,source_revision_id,workflow_type,
-               input_frame_set_id,dsa_request_id,target_revision_id,model_name
-           ) VALUES ('run','p','s','dsa','fs','request','target-r1','test-model')"""
-    )
+    if include_model_run:
+        connection.execute(
+            """INSERT INTO model_run(
+                   model_run_id,project_id,source_revision_id,workflow_type,
+                   input_frame_set_id,dsa_request_id,target_revision_id,model_name
+               ) VALUES ('run','p','s','dsa','fs','request','target-r1','test-model')"""
+        )
 
 
 def test_model_run_cannot_complete_without_every_input_frame_assessed():
@@ -730,8 +731,7 @@ def test_current_source_location_prevents_source_revision_becoming_unverified():
 def test_dsa_request_without_model_run_cannot_claim_execution_state():
     connection = sqlite3.connect(":memory:")
     initialize_database(connection)
-    _insert_dsa_model_run_fixture(connection)
-    connection.execute("DELETE FROM model_run WHERE model_run_id='run'")
+    _insert_dsa_model_run_fixture(connection, include_model_run=False)
     with pytest.raises(sqlite3.IntegrityError, match="without a model run may only fail or cancel"):
         connection.execute(
             "UPDATE dsa_request SET status='running' WHERE dsa_request_id='request'"
