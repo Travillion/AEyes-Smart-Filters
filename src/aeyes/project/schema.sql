@@ -184,7 +184,7 @@ CREATE TABLE project_operation (
     operation_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES project(project_id),
     operation_type TEXT NOT NULL,
-    status TEXT NOT NULL CHECK(status IN ('queued','running','completed','failed','cancelled','interrupted')),
+    status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','running','completed','failed','cancelled','interrupted')),
     lease_owner TEXT,
     lease_expires_at TEXT,
     heartbeat_at TEXT,
@@ -293,6 +293,7 @@ CREATE TABLE range_selection_revision (
     range_revision_id TEXT PRIMARY KEY,
     range_selection_id TEXT NOT NULL REFERENCES range_selection(range_selection_id),
     revision_number INTEGER NOT NULL CHECK(revision_number > 0),
+    selection_semantics_version TEXT NOT NULL DEFAULT 'inclusive-pts-v1',
     semantic_hash TEXT NOT NULL,
     UNIQUE(range_selection_id, revision_number)
 );
@@ -1100,12 +1101,13 @@ CREATE TRIGGER pass2_boundary_task_frame_guard
 BEFORE INSERT ON pass2_boundary_task
 BEGIN
   SELECT CASE WHEN NOT EXISTS (
-    SELECT 1 FROM pass2_run p JOIN handoff_frame h ON h.handoff_id=p.handoff_id
-    WHERE p.pass2_run_id=NEW.pass2_run_id AND h.frame_id=NEW.keep_frame_id
-  ) OR NOT EXISTS (
-    SELECT 1 FROM pass2_run p JOIN handoff_frame h ON h.handoff_id=p.handoff_id
-    WHERE p.pass2_run_id=NEW.pass2_run_id AND h.frame_id=NEW.cut_frame_id
-  ) THEN RAISE(ABORT,'Pass 2 boundary frames must belong to its exact Handoff') END;
+    SELECT 1 FROM pass2_run p
+    JOIN handoff_frame hk ON hk.handoff_id=p.handoff_id AND hk.frame_id=NEW.keep_frame_id
+    JOIN handoff_frame hc ON hc.handoff_id=p.handoff_id AND hc.frame_id=NEW.cut_frame_id
+    JOIN canonical_frame k ON k.frame_id=hk.frame_id
+    JOIN canonical_frame c ON c.frame_id=hc.frame_id
+    WHERE p.pass2_run_id=NEW.pass2_run_id AND k.stream_id=c.stream_id
+  ) THEN RAISE(ABORT,'Pass 2 boundary frames must belong to the same stream in its exact Handoff') END;
 END;
 CREATE TRIGGER pass2_boundary_result_invocation_guard
 BEFORE INSERT ON pass2_boundary_result
@@ -1118,7 +1120,9 @@ BEGIN
     WHERE t.boundary_task_id=NEW.boundary_task_id
       AND m.workflow_type='pass2'
       AND m.pass2_run_id=t.pass2_run_id
-  ) THEN RAISE(ABORT,'Pass 2 boundary invocation must belong to vision run for same Pass 2') END;
+      AND m.status='completed'
+      AND i.status='completed'
+  ) THEN RAISE(ABORT,'Pass 2 boundary invocation must belong to a completed vision run for same Pass 2') END;
 END;
 CREATE TRIGGER pass2_cut_interval_guard
 BEFORE INSERT ON pass2_cut_interval
