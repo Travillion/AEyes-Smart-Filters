@@ -8,8 +8,8 @@ from .hashing import semantic_sha256
 
 
 def _text(value: Any, field: str) -> str:
-    if not isinstance(value, str) or not value:
-        raise ValueError(f"{field} must be a non-empty string")
+    if not isinstance(value, str) or not value or value.strip() != value:
+        raise ValueError(f"{field} must be a non-empty trimmed string")
     return value
 
 
@@ -160,7 +160,6 @@ def pass2_config_payload(
     }
 
 
-
 def pass2_result_payload(
     handoff_hash: str,
     block_builder_hash: str,
@@ -176,6 +175,11 @@ def pass2_result_payload(
             raise ValueError("boundary_type must be start or end")
         if method not in {"scdet", "vision", "block_builder_fallback"}:
             raise ValueError("unsupported Pass 2 boundary method")
+        invocation_id = item.get("invocation_id")
+        if method == "vision":
+            invocation_id = _text(invocation_id, "invocation_id")
+        elif invocation_id is not None:
+            raise ValueError("non-vision Pass 2 boundaries cannot reference an invocation")
         normalized_boundaries.append({
             "ordinal": item["ordinal"],
             "boundary_type": boundary_type,
@@ -184,7 +188,7 @@ def pass2_result_payload(
             "selected_frame_id": _text(item.get("selected_frame_id"), "selected_frame_id"),
             "selected_pts": _integer(item.get("selected_pts"), "selected_pts"),
             "method": method,
-            "invocation_id": item.get("invocation_id"),
+            "invocation_id": invocation_id,
         })
 
     ordered_intervals = _ordered(cut_intervals, "pass2_cut_interval")
