@@ -436,6 +436,12 @@ def verify_database(
                          source["source_revision_id"], "Current source location is unavailable",
                          source["file_size"], None)
                 continue
+            actual_size = path.stat().st_size
+            if actual_size != source["file_size"]:
+                _finding(findings, "SOURCE_SIZE_MISMATCH", "error", "source_revision",
+                         source["source_revision_id"], "Current source file size differs",
+                         source["file_size"], actual_size)
+                continue
             if source["fingerprint_algorithm"] != "sampled-sha256-v1" or not source["sampled_fingerprint"]:
                 _finding(findings, "SOURCE_FINGERPRINT_UNSUPPORTED", "warning",
                          "source_revision", source["source_revision_id"],
@@ -463,6 +469,10 @@ def verify_database(
                 _finding(findings, "SOURCE_FULL_DIGEST_MISMATCH", "error", "source_revision",
                          source["source_revision_id"], "Full source SHA-256 differs",
                          source["full_sha256"], result.full_sha256)
+            elif profile == "standard" and source["full_sha256"]:
+                _finding(findings, "SOURCE_FULL_DIGEST_CHECK_SKIPPED", "info", "source_revision",
+                         source["source_revision_id"], "Full source SHA-256 was not checked in standard profile",
+                         profile_dependent=True)
             elif not source["full_sha256"]:
                 _finding(findings, "SOURCE_SAMPLED_ONLY", "info", "source_revision",
                          source["source_revision_id"], "Source identity was checked with sampled fingerprint only",
@@ -502,6 +512,10 @@ def verify_database(
                         _finding(findings, "ARTIFACT_DIGEST_MISMATCH", "error", "artifact",
                                  artifact["artifact_id"], "Artifact SHA-256 differs",
                                  artifact["sha256"], actual_digest)
+                elif profile == "standard" and artifact["sha256"]:
+                    _finding(findings, "ARTIFACT_DIGEST_CHECK_SKIPPED", "info", "artifact",
+                             artifact["artifact_id"], "Artifact SHA-256 was not checked in standard profile",
+                             profile_dependent=True)
 
     findings.sort(key=lambda item: (
         _SEVERITY_ORDER[item.severity], item.subject_type, item.subject_id, item.code
