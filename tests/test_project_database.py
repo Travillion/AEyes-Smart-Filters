@@ -201,7 +201,7 @@ def test_project_operation_lease_and_transition_lifecycle():
                completed_at='2026-12-19T13:30:00Z'
            WHERE operation_id='op'"""
     )
-    with pytest.raises(sqlite3.IntegrityError, match="invalid project operation"):
+    with pytest.raises(sqlite3.IntegrityError, match="terminal project operation is immutable"):
         connection.execute(
             """UPDATE project_operation SET status='running',lease_owner='worker-c',
                    lease_expires_at='2026-12-19T15:00:00Z',
@@ -278,7 +278,7 @@ def test_model_run_identity_and_terminal_status_are_immutable():
         """UPDATE model_run SET status='cancelled',
                completed_at='2026-12-19T12:00:00Z' WHERE model_run_id='run'"""
     )
-    with pytest.raises(sqlite3.IntegrityError, match="invalid model run status"):
+    with pytest.raises(sqlite3.IntegrityError, match="terminal model run is immutable"):
         connection.execute("UPDATE model_run SET status='running',completed_at=NULL WHERE model_run_id='run'")
     connection.close()
 
