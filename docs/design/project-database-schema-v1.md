@@ -85,17 +85,20 @@ The prototype additionally verifies that:
 
 **Validation boundary:** these are isolated scratch tests, not repository tests. The scratch environment is Python 3.13.5 and SQLite 3.46.1, not the user's Windows/Python 3.12.2 environment. The full repository test suite has not been run against the prototype. Ruff did not complete because the executable attempt failed with a permission error. Repository integration remains pending.
 
-## Known implementation follow-ups
+## Remaining implementation and validation work
 
-Before calling the schema production-ready:
-- Add tests for taxonomy revision/category/subcategory consistency beyond the current DSA-target check.
-- Add tests for Handoff range provenance, acquisition ownership, and one-frame/one-membership behavior.
-- Add tests for Pass 2 boundary invocation ownership, exact input hashes, boundary-task ownership, and half-open cut interval ordering.
-- Add an explicit project-level verifier for artifact hashes, missing/corrupt assets, frame-set counts/hashes, Handoff counts/hashes, and reconstruction dependency cycles.
-- Add migration/version upgrade tests and transaction rollback tests.
-- Validate SQLite minimum version and Windows path/URI handling.
-- Keep the existing DSA and Pass 1 JSON/manifests untouched until migration strategy is separately designed and approved.
+The latest 38-case prototype suite now covers taxonomy/review-scope consistency, Handoff acquisition and range provenance, Pass 2 boundary ownership and cut interval semantics, artifact dependency cycles, and source-location/revision integrity. These are no longer outstanding test gaps.
+
+Before calling the foundation production-ready:
+- Implement the read-only project verifier for stored semantic hashes, source verification, external artifact containment/size/digests, and reconstruction readiness.
+- Finalize and implement canonical hash payloads for frame sets, range selections, Handoffs, and Block Builder revisions.
+- Implement the source fingerprint/relocation policy, including sampled versus full-file verification.
+- Define lifecycle transition rules and the model-run completion/coverage policy, including intentional skips and unsupported frames.
+- Add schema migration/upgrade tests and explicit failure/rollback tests.
+- Validate SQLite minimum version, Windows path/URI behavior, and Python 3.12 compatibility.
+- Integrate the scratch SQL/Python/tests into the repository, then run targeted and full repository test suites.
+- Keep existing DSA and Pass 1 JSON/manifests untouched until migration strategy is separately designed and approved.
 
 ## Next step
 
-Integrate the validated SQL as a readable versioned migration under `src/aeyes/project/`, add the database connection/initialization module and repository tests, run the targeted tests and full suite, then review the resulting schema diff before any workflow migration.
+Complete the remaining data-contract decisions and verifier design, then integrate the validated SQL as a readable versioned migration under `src/aeyes/project/`, add the database connection/initialization module and repository tests, run the targeted tests and full suite, and review the resulting schema diff before any workflow migration.
