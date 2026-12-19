@@ -221,7 +221,7 @@ CREATE TABLE model_run (
     workflow_type TEXT NOT NULL CHECK(workflow_type IN ('dsa','pass1','pass2')),
     input_frame_set_id TEXT NOT NULL REFERENCES frame_set(frame_set_id),
     dsa_request_id TEXT REFERENCES dsa_request(dsa_request_id),
-    pass1_scan_id TEXT REFERENCES pass1_scan(scan_id),
+    pass1_scan_id TEXT REFERENCES pass1_scan(pass1_scan_id),
     target_revision_id TEXT REFERENCES dsa_target_revision(target_revision_id),
     profile_revision_id TEXT REFERENCES pass1_scan_profile_revision(profile_revision_id),
     pass2_run_id TEXT REFERENCES pass2_run(pass2_run_id),
@@ -1399,6 +1399,10 @@ BEGIN
     JOIN dsa_target t ON t.target_id=tr.target_id
     WHERE tr.target_revision_id=NEW.target_revision_id AND t.project_id=NEW.project_id
   ) THEN RAISE(ABORT,'DSA target revision must belong to request project') END;
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM source_media_revision sr
+    WHERE sr.source_revision_id=NEW.source_revision_id AND sr.project_id=NEW.project_id
+  ) THEN RAISE(ABORT,'DSA source revision must belong to request project') END;
 END;
 CREATE TRIGGER pass1_scan_scope_project_guard
 BEFORE INSERT ON pass1_scan
@@ -1410,14 +1414,12 @@ BEGIN
   ) THEN RAISE(ABORT,'Pass 1 profile revision must belong to scan project') END;
   SELECT CASE WHEN NOT EXISTS (
     SELECT 1 FROM frame_set fs
+    JOIN source_media_revision sr ON sr.source_revision_id=NEW.source_revision_id
     WHERE fs.frame_set_id=NEW.input_frame_set_id
       AND fs.project_id=NEW.project_id AND fs.source_revision_id=NEW.source_revision_id
+      AND sr.project_id=NEW.project_id
       AND fs.purpose='pass1_window_input' AND fs.status='sealed'
-      AND EXISTS (
-          SELECT 1 FROM source_media_revision sr
-          WHERE sr.source_revision_id=NEW.source_revision_id AND sr.project_id=NEW.project_id
-      )
-  ) THEN RAISE(ABORT,'Pass 1 scan requires a sealed pass1_window_input frame set') END;
+  ) THEN RAISE(ABORT,'Pass 1 scan requires a sealed pass1_window_input frame set from its source revision') END;
 END;
 CREATE TRIGGER model_run_definition_project_guard
 BEFORE INSERT ON model_run
