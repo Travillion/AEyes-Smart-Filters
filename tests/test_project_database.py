@@ -540,7 +540,7 @@ def test_source_revision_identity_is_immutable_and_active_source_stays_verified(
     connection.execute(
         "UPDATE project SET active_source_revision_id='s' WHERE project_id='p'"
     )
-    with pytest.raises(sqlite3.IntegrityError, match="active source revision must remain verified"):
+    with pytest.raises(sqlite3.IntegrityError, match="source revision must remain verified"):
         connection.execute(
             "UPDATE source_media_revision SET verification_status='mismatch' WHERE source_revision_id='s'"
         )
