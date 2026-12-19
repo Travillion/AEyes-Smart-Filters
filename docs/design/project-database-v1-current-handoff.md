@@ -3,11 +3,11 @@
 **Updated:** 2026-12-19  
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created  
-**Implementation status:** fresh repository reconstruction underway; the package, schema, semantic hash helpers, verifier, lifecycle guards, focused tests, and cross-platform CI are committed. The latest completed cross-platform run passed 41 tests on Python 3.12; two additional tests and further Pass 2 constraints are awaiting the newest CI run. No existing workflow or project data has been migrated.
+**Implementation status:** fresh repository reconstruction underway; schema, database package, semantic hashing, verifier, lifecycle guards, worker-lease services, focused tests, and cross-platform CI are committed. The latest completed cross-platform run passed 41 tests on Python 3.12. The current branch has 52 focused tests, including new operation-service, Pass 2, source/artifact identity, and review-scope cases; the latest CI run is queued. No existing workflow or project data has been migrated.
 
 ## Scratch prototype recovery status
 
-A follow-up recovery check found no copy of the scratch SQL/Python package in the active container, temporary workspace, current conversation files, or the repository branches inspected. The feature branch contains the design and review documentation, but no `src/aeyes/project/` implementation. The original scratch kernel and `/tmp/aeyes-schema-check` directory are no longer available.
+A follow-up recovery check found no copy of the original scratch SQL/Python package in the active container, temporary workspace, current conversation files, or repository branches inspected at that time. The original scratch kernel and `/tmp/aeyes-schema-check` directory are no longer available. The current `src/aeyes/project/` implementation is a fresh reconstruction committed after that recovery check, not recovered scratch source.
 
 Therefore the previously reported 38 passing scratch tests and wheel smoke test remain historical validation results; they cannot currently be rerun or used as evidence for the files now present. The exact 82,921-character SQL source and 1,453-line test file have not been recovered. Do not claim source integration or current reproducibility.
 
@@ -24,16 +24,18 @@ Initial source files are present:
 - `src/aeyes/project/fingerprint.py`: deterministic `sampled-sha256-v1` source fingerprinting over one open file handle, with optional full-file SHA-256 and before/after file-stability checks.
 - `src/aeyes/project/hashing.py`: canonical compact JSON and versioned domain-separated SHA-256 helpers.
 - `src/aeyes/project/semantics.py`: explicit semantic payload/hash builders for frame sets, range selections, Handoffs, Block Builder revisions, and Pass 2 configuration/results.
-- `src/aeyes/project/verification.py`: initial read-only verifier for SQLite integrity/FKs, schema version, semantic hashes, source fingerprints, artifact containment/size/digests, Pass 2 inputs/boundaries, and reconstruction cycles.
+- `src/aeyes/project/verification.py`: read-only verifier for SQLite integrity/FKs, schema version, semantic hashes, source fingerprints, artifact containment/size/digests, review scopes, human assessment provenance, operation leases, model-run coverage, Pass 2 inputs/results, and reconstruction cycles.
+- `src/aeyes/project/operations.py`: savepoint-safe compare-and-swap claim, heartbeat, finish, interruption, and validated-resume APIs for worker leases.
 - `tests/test_project_database.py`: initial initialization, transaction-safety, packaging-path, and sealed-frame-set tests.
 - `tests/test_project_fingerprint.py`: sampling offsets, empty files, deterministic fingerprints, optional full digest, sampled-byte sensitivity, canonical serialization, and domain separation.
 - `tests/test_project_semantics.py`: ordered semantic payloads, uniqueness/cardinality, CUT/KEEP vocabulary, and Pass 2 result hashing.
-- `tests/test_project_verification.py`: read-only behavior, migration mismatch, semantic hash mismatch, artifact path traversal, and profile validation.
+- `tests/test_project_verification.py`: read-only behavior, missing schema, semantic hash mismatch, artifact path traversal, review-scope validation, lease diagnostics, and profile validation.
+- `tests/test_project_operations.py`: worker claim/heartbeat/finish, expired lease interruption, validated resume, owner checks, and caller-transaction preservation.
 - `pyproject.toml`: includes `schema.sql` as package data.
 
-The current reconstructed schema defines 42 tables, 125 triggers, and 5 explicit indexes, and includes guards for canonical-frame/source/stream ownership, sealed frame-set membership, workflow-specific input-set purposes, invocation/acquisition provenance, assessed-only model assessments, completed coverage, append-only human-assessment supersession, selected-range Handoff provenance, Handoff sealing, Block Builder finalization, Pass 2 Handoff/boundary ownership, source verification, and artifact dependency cycles.
+The current reconstructed schema defines 42 tables, 134 triggers, and 5 explicit indexes, and includes guards for canonical-frame/source/stream ownership, sealed frame-set membership, workflow-specific input-set purposes, invocation/acquisition provenance, assessed-only model assessments, completed coverage, append-only human-assessment supersession, selected-range Handoff provenance, Handoff sealing, Block Builder finalization, Pass 2 Handoff/boundary ownership, source verification, and artifact dependency cycles.
 
-**Validation status:** 43 focused test cases are now authored across the new package. GitHub Actions has completed a cross-platform Python 3.12 run with 41 passing tests on both Ubuntu and Windows. The latest two tests and subsequent Pass 2 schema changes are awaiting the current CI run; the test count is not yet a verified 43-pass result. The full repository suite, packaging smoke test, and Ruff checks are also pending. The next pass must execute the schema and tests, fix any SQL/API issues, and expand the adversarial cases. The sampled fingerprint implementation follows the proposed 10 × 64 KiB deterministic sampling policy; full-file SHA-256 remains opt-in. Semantic hash helpers are implemented, but the table-specific frame-set/range/Handoff/Block Builder/Pass 2 payload builders are not yet connected. The current DDL is intentionally a starting reconstruction. The semantic hash helpers and read-only verifier are present and have passed the initial focused runtime tests, but they still need broader adversarial review. Remaining contract details include broader composite ownership checks, review-scope verifier coverage, required-artifact policy, parent DSA/Pass 1 workflow lifecycle, and CLI/report integration. Table-specific hash payloads must be treated as versioned contracts and reviewed against real persisted records before integration.
+**Validation status:** 52 focused test cases are authored. The latest completed cross-platform Python 3.12 run passed 41 tests on both Ubuntu and Windows, before the latest operation-service, source/artifact identity, and review-scope additions. The current 52-test run, Ruff lint, wheel build, and installed-wheel schema-resource smoke test are queued in GitHub Actions; do not claim these newer checks have passed yet. The full repository suite and validation on the user's own Windows/Python 3.12.2 environment remain outstanding. The sampled fingerprint implementation follows the proposed 10 × 64 KiB deterministic sampling policy; full-file SHA-256 remains opt-in. Semantic payload builders are now connected to verifier checks for frame sets, range selections, Handoffs, Block Builder revisions, and Pass 2 configuration/results. The current DDL is intentionally a starting reconstruction. The semantic hash helpers and read-only verifier are present and have passed the initial focused runtime tests, but they still need broader adversarial review. Remaining contract details include additional composite ownership checks, full lifecycle/report coverage, required-artifact policy, parent DSA/Pass 1 workflow lifecycle, and CLI/report integration. Table-specific hash payloads must be treated as versioned contracts and reviewed against real persisted records before integration.
 
 ## Executive status
 
@@ -144,15 +146,15 @@ These are not repository test results and not a Windows/Python 3.12 validation.
 ## Next work
 
 1. Complete the current cross-platform CI run, including Ruff and wheel/resource smoke checks.
-2. Reconstruct the SQL and Python package from the committed design/integrity contracts, then add the recreated files to the repository branch:
+2. Finish adversarial review of the new lifecycle and review-scope guards:
    - `src/aeyes/project/schema.sql`
    - `src/aeyes/project/database.py`
    - `src/aeyes/project/__init__.py`
    - `tests/test_project_schema.py`
-3. Run the full AEyes test suite after the focused foundation tests and package smoke checks are stable.
-4. Validate on the user's Python 3.12.2 / Windows environment before calling the foundation integrated.
-5. Review the resulting repository diff and schema contract before any workflow migration.
-6. Complete read-only verifier coverage using the [verifier implementation contract](project-database-verifier-implementation-contract.md), then build report/CLI adapters.
+3. Complete remaining verifier coverage and add report/CLI adapters.
+4. Run the full AEyes test suite after the focused foundation tests and package smoke checks are stable.
+5. Validate on the user's Python 3.12.2 / Windows environment before calling the foundation integrated.
+6. Review the resulting repository diff and schema contract before any workflow migration.
 7. Keep existing workflow JSON/manifests untouched until migration is separately designed and approved.
 
 ## Open decisions to revisit before production use
