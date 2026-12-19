@@ -550,6 +550,77 @@ BEGIN
   ) THEN RAISE(ABORT,'decision must target a draft revision handoff frame') END;
 END;
 
+
+CREATE TRIGGER canonical_frame_stream_ownership_guard
+BEFORE INSERT ON canonical_frame
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM video_stream v JOIN source_media_revision r ON r.source_revision_id=v.source_revision_id
+    WHERE v.stream_id=NEW.stream_id AND v.source_revision_id=NEW.source_revision_id
+      AND r.project_id=NEW.project_id
+  ) THEN RAISE(ABORT,'canonical frame stream/source/project ownership mismatch') END;
+END;
+CREATE TRIGGER canonical_frame_stream_ownership_update_guard
+BEFORE UPDATE ON canonical_frame
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM video_stream v JOIN source_media_revision r ON r.source_revision_id=v.source_revision_id
+    WHERE v.stream_id=NEW.stream_id AND v.source_revision_id=NEW.source_revision_id
+      AND r.project_id=NEW.project_id
+  ) THEN RAISE(ABORT,'canonical frame stream/source/project ownership mismatch') END;
+END;
+CREATE TRIGGER frame_acquisition_identity_guard
+BEFORE INSERT ON frame_acquisition
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM canonical_frame f
+    WHERE f.frame_id=NEW.frame_id AND f.source_revision_id=NEW.source_revision_id
+  ) THEN RAISE(ABORT,'frame acquisition source must match canonical frame') END;
+  SELECT CASE WHEN NEW.status='acquired' AND NEW.artifact_id IS NULL
+    THEN RAISE(ABORT,'acquired frame requires image artifact') END;
+END;
+CREATE TRIGGER frame_set_member_ownership_guard
+BEFORE INSERT ON frame_set_member
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM frame_set fs JOIN canonical_frame f
+      ON f.project_id=fs.project_id AND f.source_revision_id=fs.source_revision_id
+    WHERE fs.frame_set_id=NEW.frame_set_id AND f.frame_id=NEW.frame_id
+      AND fs.status='draft'
+  ) THEN RAISE(ABORT,'frame set member must belong to same project/source and draft set') END;
+END;
+CREATE TRIGGER dsa_target_revision_ownership_guard
+BEFORE INSERT ON dsa_target_revision
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM dsa_target t WHERE t.target_id=NEW.target_id
+  ) THEN RAISE(ABORT,'DSA target revision requires parent target') END;
+  SELECT CASE WHEN NEW.category_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM taxonomy_category c
+    WHERE c.category_id=NEW.category_id AND c.taxonomy_revision_id=NEW.taxonomy_revision_id
+  ) THEN RAISE(ABORT,'DSA target category must belong to pinned taxonomy revision') END;
+END;
+CREATE TRIGGER pass1_profile_taxonomy_guard
+BEFORE INSERT ON pass1_scan_profile_revision
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM taxonomy_revision t WHERE t.taxonomy_revision_id=NEW.taxonomy_revision_id
+  ) THEN RAISE(ABORT,'Pass 1 profile revision requires taxonomy revision') END;
+END;
+CREATE TRIGGER model_run_workflow_definition_guard
+BEFORE INSERT ON model_run
+BEGIN
+  SELECT CASE WHEN NEW.workflow_type='dsa' AND (
+    NEW.target_revision_id IS NULL OR NEW.profile_revision_id IS NOT NULL
+  ) THEN RAISE(ABORT,'DSA model run requires only a DSA target revision') END;
+  SELECT CASE WHEN NEW.workflow_type='pass1' AND (
+    NEW.profile_revision_id IS NULL OR NEW.target_revision_id IS NOT NULL
+  ) THEN RAISE(ABORT,'Pass 1 model run requires only a scan profile revision') END;
+  SELECT CASE WHEN NEW.workflow_type='pass2' AND (
+    NEW.pass2_run_id IS NULL OR NEW.target_revision_id IS NOT NULL OR NEW.profile_revision_id IS NOT NULL
+  ) THEN RAISE(ABORT,'Pass 2 model run requires parent Pass 2 run only') END;
+END;
+
 CREATE TRIGGER dsa_request_frame_set_guard
 BEFORE INSERT ON dsa_request
 BEGIN
