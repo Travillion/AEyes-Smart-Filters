@@ -69,39 +69,33 @@ def claim_operation(
     expires = _format_timestamp(current + timedelta(seconds=lease_seconds))
 
     with _savepoint(connection):
-        row = connection.execute(
-            "SELECT status, attempt_number FROM project_operation WHERE operation_id=?",
-            (operation_id,),
-        ).fetchone()
-        if row is None:
-            raise OperationConflictError(f"operation {operation_id!r} does not exist")
-
-        status, attempt_number = row[0], row[1]
-        if status == "queued":
-            next_attempt = attempt_number
-        elif status == "interrupted":
-            if not resume_validated:
-                raise OperationConflictError(
-                    "interrupted operation requires explicit checkpoint validation before resume"
-                )
-            next_attempt = attempt_number + 1
-        else:
-            raise OperationConflictError(
-                f"operation {operation_id!r} cannot be claimed from status {status!r}"
-            )
-
         cursor = connection.execute(
             """UPDATE project_operation
                SET status='running', lease_owner=?, lease_expires_at=?, heartbeat_at=?,
-                   started_at=COALESCE(started_at, ?), completed_at=NULL, attempt_number=?
-               WHERE operation_id=? AND status=? AND attempt_number=?""",
-            (
-                worker_id, expires, heartbeat, heartbeat, next_attempt,
-                operation_id, status, attempt_number,
-            ),
+                   started_at=COALESCE(started_at, ?), completed_at=NULL,
+                   attempt_number=attempt_number + CASE WHEN status='interrupted' THEN 1 ELSE 0 END
+               WHERE operation_id=?
+                 AND (status='queued' OR (status='interrupted' AND ?=1))""",
+            (worker_id, expires, heartbeat, heartbeat, operation_id, int(resume_validated)),
         )
         if cursor.rowcount != 1:
-            raise OperationConflictError("operation claim lost a concurrent state transition")
+            row = connection.execute(
+                "SELECT status FROM project_operation WHERE operation_id=?",
+                (operation_id,),
+            ).fetchone()
+            if row is None:
+                raise OperationConflictError(f"operation {operation_id!r} does not exist")
+            if row[0] == "interrupted" and not resume_validated:
+                raise OperationConflictError(
+                    "interrupted operation requires explicit checkpoint validation before resume"
+                )
+            raise OperationConflictError(
+                f"operation {operation_id!r} cannot be claimed from status {row[0]!r}"
+            )
+        attempt_number = connection.execute(
+            "SELECT attempt_number FROM project_operation WHERE operation_id=?",
+            (operation_id,),
+        ).fetchone()[0]
 
     return OperationLease(operation_id, worker_id, next_attempt, heartbeat, expires)
 
@@ -129,8 +123,9 @@ def heartbeat_operation(
             """UPDATE project_operation
                SET heartbeat_at=?, lease_expires_at=?
                WHERE operation_id=? AND status='running' AND lease_owner=?
-                 AND julianday(lease_expires_at)>julianday(?)""",
-            (heartbeat, expires, operation_id, worker_id, heartbeat),
+                 AND julianday(lease_expires_at)>julianday(?)
+                 AND julianday(heartbeat_at)<=julianday(?)""",
+            (heartbeat, expires, operation_id, worker_id, heartbeat, heartbeat),
         )
         if cursor.rowcount != 1:
             raise OperationConflictError(
@@ -167,8 +162,9 @@ def finish_operation(
                SET status=?, lease_owner=NULL, lease_expires_at=NULL, heartbeat_at=NULL,
                    completed_at=?
                WHERE operation_id=? AND status='running' AND lease_owner=?
-                 AND julianday(lease_expires_at)>julianday(?)""",
-            (outcome, completed_at, operation_id, worker_id, timestamp),
+                 AND julianday(lease_expires_at)>julianday(?)
+                 AND julianday(heartbeat_at)<=julianday(?)""",
+            (outcome, completed_at, operation_id, worker_id, timestamp, timestamp),
         )
         if cursor.rowcount != 1:
             raise OperationConflictError(
