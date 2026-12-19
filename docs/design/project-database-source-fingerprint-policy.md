@@ -1,66 +1,75 @@
 # AEyes Project Database v1 — Source Fingerprint and Location Policy
 
-**Status:** sampled fingerprint v1 implemented in the new project package; execution and Windows/Python 3.12 validation pending. No existing source workflow changes have been made.
+**Status:** `sampled-sha256-v1` and verified source relocation are implemented and covered by the current cross-platform test suite. New source-revision creation for a different encode remains to be implemented.
 
 ## 1. Path is a locator, not identity
 
-The source revision represents the exact movie encode. Its path is only one way to locate it.
+The source revision represents one exact movie encode. Its path is only one way to locate it.
 
-- `source_media_revision.initial_path` (or the existing `original_path`, if retained) is import-time provenance: where the source was first registered.
-- `source_media_location` stores current and alternate paths/URIs.
-- Moving a file updates location records only after the candidate file is verified against the existing source revision.
-- A file that does not match is not a relocation. It must be registered as a new source revision, optionally superseding the old one.
-- Modification time is a diagnostic hint and must never be used as identity proof.
+- `source_media_revision.original_path` preserves import-time path provenance.
+- `source_media_location` stores current and alternate paths.
+- A source revision may have multiple location rows, but at most one is current.
+- A move updates location records only after the candidate file is verified against the existing source revision.
+- A file that does not match is not a relocation. It must be registered as a new source revision; that operation is the next source-lifecycle feature.
+- Modification time is a stability diagnostic, never source identity proof.
 
-This supports external-drive letter changes, folder reorganizations, and restored backups without silently reusing analysis from a different encode.
+This supports drive-letter changes, folder reorganizations, and restored backups without silently reusing analysis from a different encode.
 
-## 2. Fast sampled fingerprint v1
+## 2. Implemented sampled fingerprint v1
 
-For large UHD files, a quick deterministic fingerprint is useful during import and relocation. Proposed algorithm:
+The implementation uses a fixed sample block size of 65,536 bytes.
 
 1. Read the file size (N). Reject empty/unreadable files.
-2. Use a fixed sample block size (B = 65,536) bytes.
-3. If (N <= B), read the entire file once at offset 0. Otherwise select 10 unique offsets:
-   - offset 0;
-   - offset (N-B);
-   - eight interior offsets at floor(i(N-B)/9) for i=1,...,8, using integer arithmetic.
-4. Deduplicate offsets, sort ascending, and read exactly (B) bytes at each offset.
-5. Hash a domain/version marker, file size, each offset, each sample length, and each sample's bytes using SHA-256.
-6. Store algorithm identifier `sampled-sha256-v1`, file size, digest, and optional diagnostic mtime.
+2. If N is at most one block, read the entire file once at offset 0.
+3. Otherwise select 10 offsets: 0, N-B, and eight interior offsets at floor(i(N-B)/9), i=1,...,8.
+4. Deduplicate offsets, sort ascending, and read exactly B bytes at each offset.
+5. Hash a domain/version marker, file size, each offset, each sample length, and sample bytes using SHA-256.
+6. Store algorithm `sampled-sha256-v1`, file size, and digest. Full SHA-256 is optional.
 
-The implementation must calculate offsets deterministically with integer arithmetic and explicitly test small files, files just over one block, duplicate offsets, sparse files, and files whose size changes during reading. If the size changes during fingerprinting, abort and retry rather than recording a mixed snapshot.
+The implementation is in `src/aeyes/project/fingerprint.py`. It uses one open file handle and checks file metadata before and after reading. Project creation and relocation also compare file snapshots across probing/fingerprinting and before commit. If the file changes during an operation, the attempt is rejected.
 
-This is a relocation/change detector, not proof that every byte is identical. A deliberately modified unsampled region can evade it.
+This is a fast relocation/change detector, not proof that every byte is identical. A deliberately modified unsampled region can evade it.
 
 ## 3. Full-file verification
 
-Support an optional full SHA-256 digest for stronger identity assurance.
+- Full SHA-256 is available during initial project creation with `--full-source-hash`.
+- Full-file hashing remains opt-in because it requires reading the entire movie.
+- If a source revision has a stored full digest, relocation automatically recomputes and checks it in addition to the sampled fingerprint.
+- If no full digest is stored, relocation reports/uses sampled verification only.
+- The verifier reports whether full digests were skipped in standard mode; deep verification checks stored full digests.
+- The source revision's identity digest is immutable. Verification does not silently rewrite it.
 
-- Full hashing should be available at import and on demand.
-- A source revision with a full digest can be matched cryptographically against a relocated candidate, subject to the usual assumptions of SHA-256.
-- If only the sampled fingerprint is available, label the result as sampled verification rather than implying full-file equality.
-- Do not silently upgrade a source revision's identity by changing its digest. Record the full digest as additional verification metadata or an immutable verification event.
+## 4. Implemented relocation behavior
 
-A practical default is sampled verification for routine discovery/relocation and explicit deep verification for high-assurance checks or before a user-selected archival/export workflow. The verifier should expose the verification level in its report.
+```powershell
+aeyes project relocate "Alien.aeyes" --source "E:\\Movies\\Alien.mkv"
+```
 
-## 4. Race and filesystem safety
+The relocation service:
+- resolves the candidate path and verifies that it is a regular file;
+- checks the source revision's status and supported fingerprint algorithm;
+- verifies size and sampled fingerprint, plus full SHA-256 if stored;
+- records a new or reactivated location and marks the previous current location non-current;
+- retains old location rows as history;
+- preserves the source revision ID and all analysis references;
+- uses a savepoint when called inside a caller-owned transaction, and does not commit that outer transaction.
 
-- Open the file once and fingerprint through the same file handle.
-- Capture size and high-resolution metadata before and after sampling; if size or stable file identity changes during the operation, fail the attempt.
-- Where supported, use file descriptor metadata to detect replacement while open.
-- Treat inaccessible/network/offline locations as unavailable, not mismatched.
-- Do not follow a path outside a configured asset root when resolving managed artifacts; source media paths are external user-selected locators and need their own explicit policy.
+A mismatch raises `SourceIdentityMismatchError` and leaves the database unchanged. The database enforces one current location per source revision and one row per source revision/path pair. Current locations require a verification timestamp and a verified source revision.
 
-## 5. Open implementation decisions
+## 5. Filesystem and artifact safety
 
-1. Whether the proposed 10 × 64 KiB sampling budget is sufficient, or whether a configurable number of blocks is desirable.
-2. Whether a full SHA-256 should be calculated automatically for new source imports despite the cost of reading an entire 4K movie.
-3. Whether verification events should be stored in a dedicated append-only table or represented through source-location verification metadata.
-4. Whether source relocation should require only sampled match or require full digest when one exists.
+- Source media paths are external user-selected locators; they are not constrained to the managed artifact directory.
+- Managed artifacts use relative paths under the default sibling `<project-stem>.assets` directory, or an explicit `--assets-root` override.
+- The verifier rejects absolute/UNC paths, traversal, symlink/reparse escapes, non-files, and byte-length mismatches.
+- Missing/unavailable external artifacts are reported; they do not erase historical analysis/review records.
 
-Until these choices are approved, retain both the sampled fingerprint and optional full digest fields in the schema design, and make verification reports state exactly which check was performed.
+## 6. Remaining decisions and implementation
 
+1. Whether the 10 × 64 KiB sample budget should become configurable. Keep the current deterministic policy until evidence supports changing it.
+2. Whether full SHA-256 should ever become the default for new imports. Current behavior is opt-in.
+3. Whether verification events need a dedicated append-only table. Current implementation records the latest verification timestamp on each location row; historical location rows remain preserved.
+4. Implement explicit new-source-revision registration for a changed encode, with supersession ordering and active-revision update. A candidate that matches the current identity should use relocation instead.
 
-## Initial implementation note
+## Validation
 
-The fresh reconstruction implements `sampled-sha256-v1` in `src/aeyes/project/fingerprint.py` using one open file handle, the proposed 65,536-byte block size and deterministic boundary/interior offsets, file metadata checks before and after reading, and optional full SHA-256. Full-file hashing is opt-in. The implementation is not yet runtime-tested; do not treat it as validated until the focused tests run on Python 3.12 and Windows.
+The source fingerprint, project creation, and relocation paths are covered by the 80-test focused suite, which passes on Windows and Ubuntu with Python 3.12. The full repository suite also passes on Ubuntu/Python 3.12 with FFmpeg.
