@@ -130,7 +130,7 @@ def test_video_stream_rational_metadata_must_be_complete():
     connection.close()
 
 
-def test_model_run_rejects_wrong_frame_set_purpose():
+def test_pass1_scan_rejects_wrong_frame_set_purpose():
     connection = sqlite3.connect(":memory:")
     initialize_database(connection)
     _insert_minimal_source(connection)
@@ -160,15 +160,13 @@ def test_model_run_rejects_wrong_frame_set_purpose():
                frame_set_id,project_id,source_revision_id,purpose,member_count,semantic_hash,status
            ) VALUES ('fs','p','s','dsa_input',1,'hash','sealed')"""
     )
-    with pytest.raises(sqlite3.IntegrityError, match="matching workflow purpose"):
+    with pytest.raises(sqlite3.IntegrityError, match="pass1_window_input frame set"):
         connection.execute(
-            """INSERT INTO model_run(
-                   model_run_id,project_id,source_revision_id,workflow_type,input_frame_set_id,
-                   profile_revision_id,model_name
-               ) VALUES ('run','p','s','pass1','fs','profile-r1','test-model')"""
+            """INSERT INTO pass1_scan(
+                   pass1_scan_id,project_id,source_revision_id,profile_revision_id,input_frame_set_id
+               ) VALUES ('scan','p','s','profile-r1','fs')"""
         )
     connection.close()
-
 
 def test_project_operation_lease_and_transition_lifecycle():
     connection = sqlite3.connect(":memory:")
@@ -247,10 +245,15 @@ def _insert_dsa_model_run_fixture(connection):
            ) VALUES ('target-r1','target',1,'Find the target')"""
     )
     connection.execute(
+        """INSERT INTO dsa_request(
+               dsa_request_id,project_id,source_revision_id,target_revision_id,input_frame_set_id
+           ) VALUES ('request','p','s','target-r1','fs')"""
+    )
+    connection.execute(
         """INSERT INTO model_run(
                model_run_id,project_id,source_revision_id,workflow_type,
-               input_frame_set_id,target_revision_id,model_name
-           ) VALUES ('run','p','s','dsa','fs','target-r1','test-model')"""
+               input_frame_set_id,dsa_request_id,target_revision_id,model_name
+           ) VALUES ('run','p','s','dsa','fs','request','target-r1','test-model')"""
     )
 
 
