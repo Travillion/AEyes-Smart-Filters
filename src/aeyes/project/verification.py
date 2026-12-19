@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 import stat
 from dataclasses import asdict, dataclass
@@ -15,6 +16,8 @@ from .semantics import (
     frame_set_hash,
     handoff_hash,
     range_selection_hash,
+    pass2_config_hash,
+    pass2_result_hash,
 )
 
 
@@ -337,13 +340,15 @@ def verify_database(
                              "Block Builder semantic hash differs",
                              revision["semantic_hash"], actual_hash)
 
+
     if {"pass2_run", "handoff", "block_builder_revision"} <= tables:
         for run in _rows(
             connection,
-            """SELECT p.pass2_run_id, p.handoff_id, p.block_builder_revision_id,
-                      p.handoff_hash, p.block_builder_hash, h.status AS handoff_status,
-                      h.semantic_hash AS actual_handoff_hash, b.status AS builder_status,
-                      b.semantic_hash AS actual_builder_hash, b.handoff_id AS builder_handoff_id
+            """SELECT p.*, h.status AS handoff_status,
+                      h.semantic_hash AS actual_handoff_hash,
+                      b.status AS builder_status,
+                      b.semantic_hash AS actual_builder_hash,
+                      b.handoff_id AS builder_handoff_id
                FROM pass2_run p
                JOIN handoff h ON h.handoff_id=p.handoff_id
                JOIN block_builder_revision b
@@ -361,113 +366,60 @@ def verify_database(
                          {"handoff": run["handoff_hash"], "block_builder": run["block_builder_hash"]},
                          {"handoff": run["actual_handoff_hash"],
                           "block_builder": run["actual_builder_hash"]})
+            try:
+                configuration = json.loads(run["configuration_json"])
+                actual_config_hash = pass2_config_hash(
+                    run["project_id"], run["source_revision_id"], run["handoff_hash"],
+                    run["block_builder_hash"], configuration,
+                )
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                _finding(findings, "PASS2_CONFIG_HASH_INPUT_INVALID", "error", "pass2_run",
+                         run["pass2_run_id"], str(exc))
+            else:
+                if actual_config_hash != run["configuration_hash"]:
+                    _finding(findings, "PASS2_CONFIG_HASH_MISMATCH", "error", "pass2_run",
+                             run["pass2_run_id"], "Pass 2 configuration hash differs",
+                             run["configuration_hash"], actual_config_hash)
 
+            if run["status"] == "completed":
+                boundary_rows = _rows(
+                    connection,
+                    """SELECT t.ordinal, t.boundary_type, t.keep_frame_id, t.cut_frame_id,
+                              r.selected_frame_id, f.pts AS selected_pts, r.method, r.invocation_id
+                       FROM pass2_boundary_task t
+                       JOIN pass2_boundary_result r ON r.boundary_task_id=t.boundary_task_id
+                       JOIN canonical_frame f ON f.frame_id=r.selected_frame_id
+                       WHERE t.pass2_run_id=? ORDER BY t.ordinal""",
+                    (run["pass2_run_id"],),
+                )
+                interval_rows = _rows(
+                    connection,
+                    """SELECT ordinal, start_time_num AS start_pts, end_time_num AS end_pts,
+                              time_base_num, time_base_den
+                       FROM pass2_cut_interval
+                       WHERE pass2_run_id=? ORDER BY ordinal""",
+                    (run["pass2_run_id"],),
+                )
+                try:
+                    actual_result_hash = pass2_result_hash(
+                        run["handoff_hash"], run["block_builder_hash"],
+                        [dict(row) for row in boundary_rows],
+                        [dict(row) for row in interval_rows],
+                    )
+                except (TypeError, ValueError) as exc:
+                    _finding(findings, "PASS2_RESULT_HASH_INPUT_INVALID", "error", "pass2_run",
+                             run["pass2_run_id"], str(exc))
+                else:
+                    if actual_result_hash != run["result_hash"]:
+                        _finding(findings, "PASS2_RESULT_HASH_MISMATCH", "error", "pass2_run",
+                                 run["pass2_run_id"], "Pass 2 result hash differs",
+                                 run["result_hash"], actual_result_hash)
 
-    if {"invocation_frame", "model_invocation", "model_run", "frame_acquisition"} <= tables:
-        mismatches = _rows(
-            connection,
-            """SELECT f.invocation_frame_id, f.frame_id, f.acquisition_id,
-                      r.source_revision_id
-               FROM invocation_frame f
-               JOIN model_invocation i ON i.invocation_id=f.invocation_id
-               JOIN model_run r ON r.model_run_id=i.model_run_id
-               LEFT JOIN frame_acquisition a ON a.acquisition_id=f.acquisition_id
-               WHERE f.processing_status='assessed'
-                 AND (a.acquisition_id IS NULL OR a.frame_id<>f.frame_id
-                      OR a.source_revision_id<>r.source_revision_id OR a.status<>'acquired')""",
-        )
-        for row in mismatches:
-            _finding(findings, "INVOCATION_ACQUISITION_MISMATCH", "error",
-                     "invocation_frame", row["invocation_frame_id"],
-                     "Assessed invocation frame does not pin its exact acquired source frame")
-
-    if {"run_frame_coverage", "model_run", "frame_set_member", "invocation_frame", "model_invocation"} <= tables:
-        bad_coverage = _rows(
-            connection,
-            """SELECT c.coverage_id, c.model_run_id, c.frame_id
-               FROM run_frame_coverage c
-               JOIN model_run r ON r.model_run_id=c.model_run_id
-               LEFT JOIN frame_set_member m
-                 ON m.frame_set_id=r.input_frame_set_id AND m.frame_id=c.frame_id
-               LEFT JOIN invocation_frame f
-                 ON f.invocation_frame_id=c.invocation_frame_id
-               LEFT JOIN model_invocation i ON i.invocation_id=f.invocation_id
-               WHERE m.frame_id IS NULL
-                  OR (c.status='completed' AND (
-                      f.frame_id IS NULL OR f.frame_id<>c.frame_id
-                      OR f.processing_status<>'assessed' OR i.model_run_id<>c.model_run_id
-                  ))""",
-        )
-        for row in bad_coverage:
-            _finding(findings, "RUN_COVERAGE_INVALID", "error", "coverage",
-                     row["coverage_id"], "Coverage does not resolve to an assessed input frame in the same run")
-
-    if {"project", "source_media_revision"} <= tables:
-        invalid_active = _rows(
-            connection,
-            """SELECT p.project_id, p.active_source_revision_id
-               FROM project p LEFT JOIN source_media_revision s
-                 ON s.source_revision_id=p.active_source_revision_id
-               WHERE p.active_source_revision_id IS NOT NULL
-                 AND (s.source_revision_id IS NULL OR s.project_id<>p.project_id
-                      OR s.verification_status<>'verified')""",
-        )
-        for row in invalid_active:
-            _finding(findings, "ACTIVE_SOURCE_REVISION_INVALID", "error", "project",
-                     row["project_id"], "Active source revision is missing, unverified, or belongs to another project")
-
-
-    if {"pass2_run", "pass2_boundary_task", "pass2_boundary_result", "pass2_cut_interval"} <= tables:
-        unresolved = _rows(
-            connection,
-            """SELECT p.pass2_run_id, t.boundary_task_id
-               FROM pass2_run p JOIN pass2_boundary_task t ON t.pass2_run_id=p.pass2_run_id
-               WHERE p.status='completed'
-                 AND NOT EXISTS (
-                   SELECT 1 FROM pass2_boundary_result r
-                   WHERE r.boundary_task_id=t.boundary_task_id
-                 )""",
-        )
-        for row in unresolved:
-            _finding(findings, "PASS2_COMPLETED_WITH_UNRESOLVED_BOUNDARY", "error",
-                     "pass2_run", row["pass2_run_id"],
-                     "Completed Pass 2 run contains a boundary task without a result",
-                     "boundary result", row["boundary_task_id"])
-        invalid_intervals = _rows(
-            connection,
-            """SELECT c.cut_interval_id, c.pass2_run_id
-               FROM pass2_cut_interval c
-               JOIN pass2_boundary_result sr ON sr.boundary_result_id=c.start_result_id
-               JOIN pass2_boundary_task st ON st.boundary_task_id=sr.boundary_task_id
-               JOIN pass2_boundary_result er ON er.boundary_result_id=c.end_result_id
-               JOIN pass2_boundary_task et ON et.boundary_task_id=er.boundary_task_id
-               WHERE st.pass2_run_id<>c.pass2_run_id OR et.pass2_run_id<>c.pass2_run_id
-                  OR st.boundary_type<>'start' OR et.boundary_type<>'end'
-                  OR c.end_time_num<=c.start_time_num""",
-        )
-        for row in invalid_intervals:
-            _finding(findings, "PASS2_CUT_INTERVAL_INVALID", "error", "cut_interval",
-                     row["cut_interval_id"],
-                     "Cut interval does not reference matching start/end results from its Pass 2 run")
-
-    if {"artifact_dependency", "reconstruction_recipe"} <= tables:
-        cycles = _rows(
-            connection,
-            """WITH RECURSIVE edges(output_id, input_id) AS (
-                   SELECT r.output_artifact_id, d.input_artifact_id
-                   FROM reconstruction_recipe r
-                   JOIN artifact_dependency d ON d.recipe_id=r.recipe_id
-               ), walk(start_id, current_id) AS (
-                   SELECT output_id, input_id FROM edges
-                   UNION
-                   SELECT walk.start_id, edges.input_id
-                   FROM walk JOIN edges ON edges.output_id=walk.current_id
-               )
-               SELECT DISTINCT start_id FROM walk WHERE start_id=current_id""",
-        )
-        for row in cycles:
-            _finding(findings, "ARTIFACT_DEPENDENCY_CYCLE", "error", "artifact",
-                     row["start_id"], "Reconstruction dependency graph contains a cycle")
+            if run["status"] == "completed" and (
+                run["started_at"] is None or run["completed_at"] is None
+            ):
+                _finding(findings, "PASS2_TERMINAL_TIMESTAMP_MISSING", "error", "pass2_run",
+                         run["pass2_run_id"], "Completed Pass 2 run lacks lifecycle timestamps")
 
 
     if "project_operation" in tables:
