@@ -1,0 +1,569 @@
+-- AEyes Project Database schema v1.
+-- Fresh reconstruction from the committed design contracts. Do not edit an initialized database in place.
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE schema_migration (
+    version INTEGER PRIMARY KEY,
+    applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    description TEXT NOT NULL
+);
+
+CREATE TABLE project (
+    project_id TEXT PRIMARY KEY,
+    format_version INTEGER NOT NULL CHECK(format_version > 0),
+    name TEXT NOT NULL,
+    settings_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','archived')),
+    active_source_revision_id TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    FOREIGN KEY(active_source_revision_id) REFERENCES source_media_revision(source_revision_id)
+);
+
+CREATE TABLE source_media_revision (
+    source_revision_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES project(project_id),
+    revision_number INTEGER NOT NULL CHECK(revision_number > 0),
+    original_path TEXT NOT NULL,
+    file_size INTEGER NOT NULL CHECK(file_size >= 0),
+    sampled_fingerprint TEXT,
+    fingerprint_algorithm TEXT,
+    full_sha256 TEXT,
+    duration_num INTEGER,
+    duration_den INTEGER,
+    verification_status TEXT NOT NULL CHECK(verification_status IN ('unverified','verified','mismatch','missing','unreadable','unstable')),
+    supersedes_revision_id TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    UNIQUE(project_id, revision_number),
+    UNIQUE(project_id, source_revision_id),
+    FOREIGN KEY(project_id, supersedes_revision_id) REFERENCES source_media_revision(project_id, source_revision_id),
+    CHECK((duration_num IS NULL AND duration_den IS NULL) OR (duration_num >= 0 AND duration_den > 0))
+);
+
+CREATE TABLE source_media_location (
+    location_id TEXT PRIMARY KEY,
+    source_revision_id TEXT NOT NULL REFERENCES source_media_revision(source_revision_id),
+    path TEXT NOT NULL,
+    is_current INTEGER NOT NULL DEFAULT 0 CHECK(is_current IN (0,1)),
+    verified_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE UNIQUE INDEX one_current_source_location ON source_media_location(source_revision_id) WHERE is_current=1;
+
+CREATE TABLE video_stream (
+    stream_id TEXT PRIMARY KEY,
+    source_revision_id TEXT NOT NULL REFERENCES source_media_revision(source_revision_id),
+    stream_index INTEGER NOT NULL CHECK(stream_index >= 0),
+    codec_name TEXT,
+    width INTEGER CHECK(width IS NULL OR width > 0),
+    height INTEGER CHECK(height IS NULL OR height > 0),
+    time_base_num INTEGER NOT NULL CHECK(time_base_num > 0),
+    time_base_den INTEGER NOT NULL CHECK(time_base_den > 0),
+    avg_rate_num INTEGER,
+    avg_rate_den INTEGER,
+    color_metadata_json TEXT NOT NULL DEFAULT '{}',
+    UNIQUE(source_revision_id, stream_index),
+    CHECK((avg_rate_num IS NULL AND avg_rate_den IS NULL) OR (avg_rate_num > 0 AND avg_rate_den > 0))
+);
+
+CREATE TABLE canonical_frame (
+    frame_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES project(project_id),
+    source_revision_id TEXT NOT NULL REFERENCES source_media_revision(source_revision_id),
+    stream_id TEXT NOT NULL REFERENCES video_stream(stream_id),
+    pts INTEGER NOT NULL,
+    UNIQUE(stream_id, pts),
+    UNIQUE(project_id, source_revision_id, frame_id)
+);
+
+CREATE TABLE artifact (
+    artifact_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES project(project_id),
+    source_revision_id TEXT REFERENCES source_media_revision(source_revision_id),
+    role TEXT NOT NULL,
+    relative_path TEXT NOT NULL,
+    media_type TEXT,
+    byte_length INTEGER CHECK(byte_length IS NULL OR byte_length >= 0),
+    sha256 TEXT,
+    availability_status TEXT NOT NULL DEFAULT 'unknown' CHECK(availability_status IN ('unknown','available','missing','corrupt')),
+    retention_class TEXT NOT NULL DEFAULT 'normal',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    UNIQUE(project_id, artifact_id)
+);
+
+CREATE TABLE frame_acquisition (
+    acquisition_id TEXT PRIMARY KEY,
+    frame_id TEXT NOT NULL REFERENCES canonical_frame(frame_id),
+    source_revision_id TEXT NOT NULL REFERENCES source_media_revision(source_revision_id),
+    requested_time_num INTEGER,
+    requested_time_den INTEGER,
+    actual_pts INTEGER,
+    decoder TEXT,
+    normalization_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL CHECK(status IN ('pending','acquired','failed')),
+    artifact_id TEXT REFERENCES artifact(artifact_id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    CHECK((requested_time_num IS NULL AND requested_time_den IS NULL) OR (requested_time_num IS NOT NULL AND requested_time_den > 0))
+);
+
+CREATE TABLE frame_set (
+    frame_set_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES project(project_id),
+    source_revision_id TEXT NOT NULL REFERENCES source_media_revision(source_revision_id),
+    purpose TEXT NOT NULL CHECK(purpose IN ('dsa_input','pass1_window_input','handoff_input','other')),
+    status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','sealed')),
+    member_count INTEGER,
+    semantic_hash TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    CHECK((status='draft' AND member_count IS NULL AND semantic_hash IS NULL) OR (status='sealed' AND member_count >= 0 AND semantic_hash IS NOT NULL))
+);
+CREATE TABLE frame_set_member (
+    frame_set_id TEXT NOT NULL REFERENCES frame_set(frame_set_id),
+    ordinal INTEGER NOT NULL CHECK(ordinal >= 0),
+    frame_id TEXT NOT NULL REFERENCES canonical_frame(frame_id),
+    PRIMARY KEY(frame_set_id, ordinal),
+    UNIQUE(frame_set_id, frame_id)
+);
+
+CREATE TABLE taxonomy (
+    taxonomy_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE TABLE taxonomy_revision (
+    taxonomy_revision_id TEXT PRIMARY KEY,
+    taxonomy_id TEXT NOT NULL REFERENCES taxonomy(taxonomy_id),
+    revision_number INTEGER NOT NULL CHECK(revision_number > 0),
+    definition_json TEXT NOT NULL,
+    UNIQUE(taxonomy_id, revision_number)
+);
+CREATE TABLE taxonomy_category (
+    category_id TEXT PRIMARY KEY,
+    taxonomy_revision_id TEXT NOT NULL REFERENCES taxonomy_revision(taxonomy_revision_id),
+    name TEXT NOT NULL,
+    UNIQUE(taxonomy_revision_id, category_id),
+    UNIQUE(taxonomy_revision_id, name)
+);
+CREATE TABLE taxonomy_subcategory (
+    subcategory_id TEXT PRIMARY KEY,
+    category_id TEXT NOT NULL REFERENCES taxonomy_category(category_id),
+    name TEXT NOT NULL,
+    UNIQUE(category_id, subcategory_id),
+    UNIQUE(category_id, name)
+);
+
+CREATE TABLE dsa_target (
+    target_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES project(project_id),
+    name TEXT NOT NULL
+);
+CREATE TABLE dsa_target_revision (
+    target_revision_id TEXT PRIMARY KEY,
+    target_id TEXT NOT NULL REFERENCES dsa_target(target_id),
+    revision_number INTEGER NOT NULL CHECK(revision_number > 0),
+    prompt TEXT NOT NULL,
+    exclusions_json TEXT NOT NULL DEFAULT '[]',
+    taxonomy_revision_id TEXT REFERENCES taxonomy_revision(taxonomy_revision_id),
+    category_id TEXT REFERENCES taxonomy_category(category_id),
+    UNIQUE(target_id, revision_number)
+);
+CREATE TABLE pass1_scan_profile (
+    profile_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES project(project_id),
+    name TEXT NOT NULL
+);
+CREATE TABLE pass1_scan_profile_revision (
+    profile_revision_id TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL REFERENCES pass1_scan_profile(profile_id),
+    revision_number INTEGER NOT NULL CHECK(revision_number > 0),
+    taxonomy_revision_id TEXT NOT NULL REFERENCES taxonomy_revision(taxonomy_revision_id),
+    configuration_json TEXT NOT NULL,
+    UNIQUE(profile_id, revision_number)
+);
+
+CREATE TABLE project_operation (
+    operation_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES project(project_id),
+    operation_type TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('queued','running','completed','failed','cancelled','interrupted')),
+    lease_owner TEXT,
+    lease_expires_at TEXT,
+    heartbeat_at TEXT,
+    attempt_number INTEGER NOT NULL DEFAULT 1 CHECK(attempt_number > 0),
+    state_json TEXT NOT NULL DEFAULT '{}',
+    started_at TEXT,
+    completed_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE TABLE dsa_request (
+    dsa_request_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES project(project_id),
+    target_revision_id TEXT NOT NULL REFERENCES dsa_target_revision(target_revision_id),
+    input_frame_set_id TEXT NOT NULL REFERENCES frame_set(frame_set_id),
+    status TEXT NOT NULL DEFAULT 'pending'
+);
+CREATE TABLE pass1_scan (
+    pass1_scan_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES project(project_id),
+    profile_revision_id TEXT NOT NULL REFERENCES pass1_scan_profile_revision(profile_revision_id),
+    status TEXT NOT NULL DEFAULT 'pending'
+);
+CREATE TABLE model_run (
+    model_run_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES project(project_id),
+    source_revision_id TEXT NOT NULL REFERENCES source_media_revision(source_revision_id),
+    workflow_type TEXT NOT NULL CHECK(workflow_type IN ('dsa','pass1','pass2')),
+    input_frame_set_id TEXT NOT NULL REFERENCES frame_set(frame_set_id),
+    target_revision_id TEXT REFERENCES dsa_target_revision(target_revision_id),
+    profile_revision_id TEXT REFERENCES pass1_scan_profile_revision(profile_revision_id),
+    pass2_run_id TEXT,
+    model_name TEXT NOT NULL,
+    configuration_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','running','completed','partial','failed','cancelled','interrupted')),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    completed_at TEXT
+);
+CREATE TABLE model_invocation (
+    invocation_id TEXT PRIMARY KEY,
+    model_run_id TEXT NOT NULL REFERENCES model_run(model_run_id),
+    attempt_number INTEGER NOT NULL CHECK(attempt_number > 0),
+    status TEXT NOT NULL CHECK(status IN ('submitted','completed','invalid','execution_failed')),
+    request_json TEXT NOT NULL DEFAULT '{}',
+    response_text TEXT,
+    error_text TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    UNIQUE(model_run_id, attempt_number)
+);
+CREATE TABLE invocation_frame (
+    invocation_frame_id TEXT PRIMARY KEY,
+    invocation_id TEXT NOT NULL REFERENCES model_invocation(invocation_id),
+    frame_id TEXT NOT NULL REFERENCES canonical_frame(frame_id),
+    acquisition_id TEXT REFERENCES frame_acquisition(acquisition_id),
+    processing_status TEXT NOT NULL CHECK(processing_status IN ('pending','assessed','skipped','unsupported','failed')),
+    UNIQUE(invocation_id, frame_id)
+);
+CREATE TABLE model_assessment (
+    assessment_id TEXT PRIMARY KEY,
+    invocation_frame_id TEXT NOT NULL REFERENCES invocation_frame(invocation_frame_id),
+    assessment_type TEXT NOT NULL CHECK(assessment_type IN ('dsa','pass1')),
+    visible INTEGER CHECK(visible IN (0,1)),
+    category_id TEXT REFERENCES taxonomy_category(category_id),
+    subcategory_id TEXT REFERENCES taxonomy_subcategory(subcategory_id),
+    description TEXT,
+    raw_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE UNIQUE INDEX one_dsa_assessment_per_invocation_frame ON model_assessment(invocation_frame_id) WHERE assessment_type='dsa';
+CREATE UNIQUE INDEX one_pass1_finding_per_tuple ON model_assessment(invocation_frame_id, category_id, ifnull(subcategory_id,'')) WHERE assessment_type='pass1';
+CREATE TABLE run_frame_coverage (
+    coverage_id TEXT PRIMARY KEY,
+    model_run_id TEXT NOT NULL REFERENCES model_run(model_run_id),
+    frame_id TEXT NOT NULL REFERENCES canonical_frame(frame_id),
+    invocation_frame_id TEXT REFERENCES invocation_frame(invocation_frame_id),
+    status TEXT NOT NULL CHECK(status IN ('pending','completed','skipped','unsupported','failed')),
+    UNIQUE(model_run_id, frame_id)
+);
+
+CREATE TABLE review_scope (
+    review_scope_id TEXT PRIMARY KEY,
+    scope_type TEXT NOT NULL CHECK(scope_type IN ('dsa_target','taxonomy')),
+    target_revision_id TEXT REFERENCES dsa_target_revision(target_revision_id),
+    taxonomy_revision_id TEXT REFERENCES taxonomy_revision(taxonomy_revision_id),
+    category_id TEXT REFERENCES taxonomy_category(category_id),
+    subcategory_id TEXT REFERENCES taxonomy_subcategory(subcategory_id),
+    definition_hash TEXT NOT NULL
+);
+CREATE TABLE human_assessment (
+    human_assessment_id TEXT PRIMARY KEY,
+    frame_id TEXT NOT NULL REFERENCES canonical_frame(frame_id),
+    review_scope_id TEXT NOT NULL REFERENCES review_scope(review_scope_id),
+    decision TEXT NOT NULL,
+    notes TEXT,
+    supersedes_assessment_id TEXT REFERENCES human_assessment(human_assessment_id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE UNIQUE INDEX one_root_human_assessment ON human_assessment(frame_id, review_scope_id) WHERE supersedes_assessment_id IS NULL;
+CREATE UNIQUE INDEX one_human_successor ON human_assessment(supersedes_assessment_id) WHERE supersedes_assessment_id IS NOT NULL;
+
+CREATE TABLE range_selection (
+    range_selection_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES project(project_id),
+    source_revision_id TEXT NOT NULL REFERENCES source_media_revision(source_revision_id),
+    status TEXT NOT NULL DEFAULT 'draft'
+);
+CREATE TABLE range_selection_revision (
+    range_revision_id TEXT PRIMARY KEY,
+    range_selection_id TEXT NOT NULL REFERENCES range_selection(range_selection_id),
+    revision_number INTEGER NOT NULL CHECK(revision_number > 0),
+    semantic_hash TEXT NOT NULL,
+    UNIQUE(range_selection_id, revision_number)
+);
+CREATE TABLE range_selection_entry (
+    range_entry_id TEXT PRIMARY KEY,
+    range_revision_id TEXT NOT NULL REFERENCES range_selection_revision(range_revision_id),
+    ordinal INTEGER NOT NULL CHECK(ordinal >= 0),
+    stream_id TEXT NOT NULL REFERENCES video_stream(stream_id),
+    start_frame_id TEXT NOT NULL REFERENCES canonical_frame(frame_id),
+    end_frame_id TEXT NOT NULL REFERENCES canonical_frame(frame_id),
+    leading_padding INTEGER NOT NULL DEFAULT 0 CHECK(leading_padding >= 0),
+    trailing_padding INTEGER NOT NULL DEFAULT 0 CHECK(trailing_padding >= 0),
+    UNIQUE(range_revision_id, ordinal)
+);
+
+CREATE TABLE handoff (
+    handoff_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES project(project_id),
+    source_revision_id TEXT NOT NULL REFERENCES source_media_revision(source_revision_id),
+    range_revision_id TEXT NOT NULL REFERENCES range_selection_revision(range_revision_id),
+    status TEXT NOT NULL DEFAULT 'preparing' CHECK(status IN ('preparing','ready')),
+    semantic_hash TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE TABLE handoff_frame (
+    handoff_id TEXT NOT NULL REFERENCES handoff(handoff_id),
+    frame_id TEXT NOT NULL REFERENCES canonical_frame(frame_id),
+    acquisition_id TEXT REFERENCES frame_acquisition(acquisition_id),
+    origin_type TEXT NOT NULL CHECK(origin_type IN ('analysis','padding','gap_fill')),
+    ordinal INTEGER NOT NULL CHECK(ordinal >= 0),
+    PRIMARY KEY(handoff_id, frame_id),
+    UNIQUE(handoff_id, ordinal)
+);
+CREATE TABLE handoff_frame_range (
+    handoff_id TEXT NOT NULL,
+    frame_id TEXT NOT NULL,
+    range_entry_id TEXT NOT NULL REFERENCES range_selection_entry(range_entry_id),
+    PRIMARY KEY(handoff_id, frame_id, range_entry_id),
+    FOREIGN KEY(handoff_id, frame_id) REFERENCES handoff_frame(handoff_id, frame_id)
+);
+
+CREATE TABLE block_builder_revision (
+    block_builder_revision_id TEXT PRIMARY KEY,
+    handoff_id TEXT NOT NULL REFERENCES handoff(handoff_id),
+    revision_number INTEGER NOT NULL CHECK(revision_number > 0),
+    status TEXT NOT NULL CHECK(status IN ('draft','finalized')),
+    semantic_hash TEXT,
+    UNIQUE(handoff_id, revision_number)
+);
+CREATE TABLE block_builder_decision (
+    decision_id TEXT PRIMARY KEY,
+    block_builder_revision_id TEXT NOT NULL REFERENCES block_builder_revision(block_builder_revision_id),
+    frame_id TEXT NOT NULL REFERENCES canonical_frame(frame_id),
+    decision TEXT NOT NULL CHECK(decision IN ('CUT','KEEP')),
+    UNIQUE(block_builder_revision_id, frame_id)
+);
+
+CREATE TABLE pass2_run (
+    pass2_run_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES project(project_id),
+    source_revision_id TEXT NOT NULL REFERENCES source_media_revision(source_revision_id),
+    handoff_id TEXT NOT NULL REFERENCES handoff(handoff_id),
+    block_builder_revision_id TEXT NOT NULL REFERENCES block_builder_revision(block_builder_revision_id),
+    handoff_hash TEXT NOT NULL,
+    block_builder_hash TEXT NOT NULL,
+    configuration_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+);
+CREATE TABLE pass2_boundary_task (
+    boundary_task_id TEXT PRIMARY KEY,
+    pass2_run_id TEXT NOT NULL REFERENCES pass2_run(pass2_run_id),
+    boundary_type TEXT NOT NULL CHECK(boundary_type IN ('start','end')),
+    keep_frame_id TEXT NOT NULL REFERENCES canonical_frame(frame_id),
+    cut_frame_id TEXT NOT NULL REFERENCES canonical_frame(frame_id),
+    status TEXT NOT NULL DEFAULT 'pending'
+);
+CREATE TABLE pass2_boundary_result (
+    boundary_result_id TEXT PRIMARY KEY,
+    boundary_task_id TEXT NOT NULL REFERENCES pass2_boundary_task(boundary_task_id),
+    method TEXT NOT NULL CHECK(method IN ('scdet','vision','block_builder_fallback')),
+    selected_frame_id TEXT NOT NULL REFERENCES canonical_frame(frame_id),
+    invocation_id TEXT REFERENCES model_invocation(invocation_id)
+);
+CREATE TABLE pass2_cut_interval (
+    cut_interval_id TEXT PRIMARY KEY,
+    pass2_run_id TEXT NOT NULL REFERENCES pass2_run(pass2_run_id),
+    start_result_id TEXT NOT NULL REFERENCES pass2_boundary_result(boundary_result_id),
+    end_result_id TEXT NOT NULL REFERENCES pass2_boundary_result(boundary_result_id),
+    start_time_num INTEGER NOT NULL,
+    end_time_num INTEGER NOT NULL,
+    time_base_den INTEGER NOT NULL CHECK(time_base_den > 0),
+    CHECK(end_time_num > start_time_num)
+);
+
+CREATE TABLE reconstruction_recipe (
+    recipe_id TEXT PRIMARY KEY,
+    output_artifact_id TEXT NOT NULL REFERENCES artifact(artifact_id),
+    recipe_type TEXT NOT NULL,
+    configuration_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE TABLE artifact_dependency (
+    recipe_id TEXT NOT NULL REFERENCES reconstruction_recipe(recipe_id),
+    input_artifact_id TEXT NOT NULL REFERENCES artifact(artifact_id),
+    PRIMARY KEY(recipe_id, input_artifact_id)
+);
+
+-- Ownership and lifecycle invariants that are inexpensive to enforce in SQLite.
+CREATE TRIGGER project_active_source_verified_insert
+BEFORE UPDATE OF active_source_revision_id ON project
+WHEN NEW.active_source_revision_id IS NOT NULL
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM source_media_revision s
+    WHERE s.source_revision_id=NEW.active_source_revision_id
+      AND s.project_id=NEW.project_id AND s.verification_status='verified'
+  ) THEN RAISE(ABORT,'active source revision must be verified and belong to project') END;
+END;
+CREATE TRIGGER source_revision_supersession_guard
+BEFORE INSERT ON source_media_revision
+WHEN NEW.supersedes_revision_id IS NOT NULL
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM source_media_revision old
+    WHERE old.source_revision_id=NEW.supersedes_revision_id
+      AND old.project_id=NEW.project_id AND old.revision_number < NEW.revision_number
+  ) THEN RAISE(ABORT,'superseded revision must be earlier and belong to same project') END;
+END;
+CREATE TRIGGER frame_set_member_draft_insert
+BEFORE INSERT ON frame_set_member
+WHEN (SELECT status FROM frame_set WHERE frame_set_id=NEW.frame_set_id) <> 'draft'
+BEGIN SELECT RAISE(ABORT,'sealed frame set membership is immutable'); END;
+CREATE TRIGGER frame_set_member_draft_update
+BEFORE UPDATE ON frame_set_member
+WHEN (SELECT status FROM frame_set WHERE frame_set_id=OLD.frame_set_id) <> 'draft'
+BEGIN SELECT RAISE(ABORT,'sealed frame set membership is immutable'); END;
+CREATE TRIGGER frame_set_member_draft_delete
+BEFORE DELETE ON frame_set_member
+WHEN (SELECT status FROM frame_set WHERE frame_set_id=OLD.frame_set_id) <> 'draft'
+BEGIN SELECT RAISE(ABORT,'sealed frame set membership is immutable'); END;
+CREATE TRIGGER frame_set_seal_validate
+BEFORE UPDATE OF status ON frame_set
+WHEN OLD.status='draft' AND NEW.status='sealed'
+BEGIN
+  SELECT CASE WHEN NEW.member_count <> (SELECT count(*) FROM frame_set_member WHERE frame_set_id=NEW.frame_set_id)
+    THEN RAISE(ABORT,'frame set member count mismatch') END;
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM frame_set_member m JOIN canonical_frame f ON f.frame_id=m.frame_id
+    WHERE m.frame_set_id=NEW.frame_set_id
+      AND (f.project_id<>NEW.project_id OR f.source_revision_id<>NEW.source_revision_id)
+  ) THEN RAISE(ABORT,'frame set contains foreign frame') END;
+END;
+CREATE TRIGGER invocation_frame_acquisition_guard
+BEFORE INSERT ON invocation_frame
+WHEN NEW.acquisition_id IS NOT NULL
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM frame_acquisition a
+    JOIN model_invocation i ON i.invocation_id=NEW.invocation_id
+    JOIN model_run r ON r.model_run_id=i.model_run_id
+    WHERE a.acquisition_id=NEW.acquisition_id AND a.frame_id=NEW.frame_id
+      AND a.source_revision_id=r.source_revision_id AND a.status='acquired'
+  ) THEN RAISE(ABORT,'invocation frame acquisition provenance mismatch') END;
+END;
+CREATE TRIGGER invocation_frame_assessed_requires_acquisition
+BEFORE INSERT ON invocation_frame
+WHEN NEW.processing_status='assessed' AND NEW.acquisition_id IS NULL
+BEGIN SELECT RAISE(ABORT,'assessed invocation frame requires acquisition'); END;
+CREATE TRIGGER model_assessment_requires_assessed_frame
+BEFORE INSERT ON model_assessment
+WHEN (SELECT processing_status FROM invocation_frame WHERE invocation_frame_id=NEW.invocation_frame_id) <> 'assessed'
+BEGIN SELECT RAISE(ABORT,'assessment requires assessed invocation frame'); END;
+CREATE TRIGGER completed_coverage_guard
+BEFORE INSERT ON run_frame_coverage
+WHEN NEW.status='completed'
+BEGIN
+  SELECT CASE WHEN NEW.invocation_frame_id IS NULL OR NOT EXISTS (
+    SELECT 1 FROM invocation_frame f
+    JOIN model_invocation i ON i.invocation_id=f.invocation_id
+    WHERE f.invocation_frame_id=NEW.invocation_frame_id
+      AND f.frame_id=NEW.frame_id AND f.processing_status='assessed'
+      AND i.model_run_id=NEW.model_run_id
+  ) THEN RAISE(ABORT,'completed coverage requires assessed frame from same run') END;
+END;
+CREATE TRIGGER completed_coverage_update_guard
+BEFORE UPDATE ON run_frame_coverage
+WHEN NEW.status='completed'
+BEGIN
+  SELECT CASE WHEN NEW.invocation_frame_id IS NULL OR NOT EXISTS (
+    SELECT 1 FROM invocation_frame f
+    JOIN model_invocation i ON i.invocation_id=f.invocation_id
+    WHERE f.invocation_frame_id=NEW.invocation_frame_id
+      AND f.frame_id=NEW.frame_id AND f.processing_status='assessed'
+      AND i.model_run_id=NEW.model_run_id
+  ) THEN RAISE(ABORT,'completed coverage requires assessed frame from same run') END;
+END;
+CREATE TRIGGER human_assessment_supersession_guard
+BEFORE INSERT ON human_assessment
+WHEN NEW.supersedes_assessment_id IS NOT NULL
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM human_assessment old
+    WHERE old.human_assessment_id=NEW.supersedes_assessment_id
+      AND old.frame_id=NEW.frame_id AND old.review_scope_id=NEW.review_scope_id
+      AND NOT EXISTS (SELECT 1 FROM human_assessment newer WHERE newer.supersedes_assessment_id=old.human_assessment_id)
+  ) THEN RAISE(ABORT,'superseded assessment must be current and match frame/scope') END;
+END;
+CREATE TRIGGER handoff_ready_validate
+BEFORE UPDATE OF status ON handoff
+WHEN OLD.status='preparing' AND NEW.status='ready'
+BEGIN
+  SELECT CASE WHEN NEW.semantic_hash IS NULL THEN RAISE(ABORT,'ready handoff requires semantic hash') END;
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM handoff_frame hf
+    WHERE hf.handoff_id=NEW.handoff_id AND hf.origin_type='analysis'
+      AND NOT EXISTS (SELECT 1 FROM handoff_frame_range hfr WHERE hfr.handoff_id=hf.handoff_id AND hfr.frame_id=hf.frame_id)
+  ) THEN RAISE(ABORT,'analysis handoff frame requires range provenance') END;
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM range_selection_entry e
+    WHERE e.range_revision_id=NEW.range_revision_id
+      AND NOT EXISTS (SELECT 1 FROM handoff_frame_range hfr WHERE hfr.handoff_id=NEW.handoff_id AND hfr.range_entry_id=e.range_entry_id)
+  ) THEN RAISE(ABORT,'each selected range must contribute frames') END;
+END;
+CREATE TRIGGER handoff_frame_ready_insert
+BEFORE INSERT ON handoff_frame
+WHEN (SELECT status FROM handoff WHERE handoff_id=NEW.handoff_id)='ready'
+BEGIN SELECT RAISE(ABORT,'ready handoff is immutable'); END;
+CREATE TRIGGER handoff_range_ready_insert
+BEFORE INSERT ON handoff_frame_range
+WHEN (SELECT status FROM handoff WHERE handoff_id=NEW.handoff_id)='ready'
+BEGIN SELECT RAISE(ABORT,'ready handoff provenance is immutable'); END;
+CREATE TRIGGER block_builder_finalize_validate
+BEFORE UPDATE OF status ON block_builder_revision
+WHEN OLD.status='draft' AND NEW.status='finalized'
+BEGIN
+  SELECT CASE WHEN NEW.semantic_hash IS NULL THEN RAISE(ABORT,'finalized revision requires hash') END;
+  SELECT CASE WHEN (SELECT status FROM handoff WHERE handoff_id=OLD.handoff_id)<>'ready'
+    THEN RAISE(ABORT,'block builder requires ready handoff') END;
+  SELECT CASE WHEN (SELECT count(*) FROM handoff_frame WHERE handoff_id=OLD.handoff_id)
+    <> (SELECT count(*) FROM block_builder_decision WHERE block_builder_revision_id=OLD.block_builder_revision_id)
+    THEN RAISE(ABORT,'every handoff frame requires an editorial decision') END;
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM block_builder_decision d
+    WHERE d.block_builder_revision_id=OLD.block_builder_revision_id
+      AND NOT EXISTS (SELECT 1 FROM handoff_frame h WHERE h.handoff_id=OLD.handoff_id AND h.frame_id=d.frame_id)
+  ) THEN RAISE(ABORT,'decision frame must belong to handoff') END;
+END;
+CREATE TRIGGER block_builder_decision_frame_guard
+BEFORE INSERT ON block_builder_decision
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM block_builder_revision b JOIN handoff_frame h ON h.handoff_id=b.handoff_id
+    WHERE b.block_builder_revision_id=NEW.block_builder_revision_id AND h.frame_id=NEW.frame_id
+      AND b.status='draft'
+  ) THEN RAISE(ABORT,'decision must target a draft revision handoff frame') END;
+END;
+CREATE TRIGGER artifact_dependency_cycle_guard
+BEFORE INSERT ON artifact_dependency
+BEGIN
+  SELECT CASE WHEN EXISTS (
+    WITH RECURSIVE reachable(artifact_id) AS (
+      SELECT input_artifact_id FROM artifact_dependency d
+      JOIN reconstruction_recipe r ON r.recipe_id=d.recipe_id
+      WHERE r.output_artifact_id=NEW.input_artifact_id
+      UNION
+      SELECT d.input_artifact_id FROM artifact_dependency d
+      JOIN reconstruction_recipe r ON r.recipe_id=d.recipe_id
+      JOIN reachable x ON r.output_artifact_id=x.artifact_id
+    )
+    SELECT 1 FROM reachable WHERE artifact_id=(
+      SELECT output_artifact_id FROM reconstruction_recipe WHERE recipe_id=NEW.recipe_id
+    )
+  ) THEN RAISE(ABORT,'artifact dependency cycle') END;
+END;
