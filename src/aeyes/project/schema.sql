@@ -197,13 +197,17 @@ CREATE TABLE project_operation (
 CREATE TABLE dsa_request (
     dsa_request_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES project(project_id),
+    source_revision_id TEXT NOT NULL REFERENCES source_media_revision(source_revision_id),
     target_revision_id TEXT NOT NULL REFERENCES dsa_target_revision(target_revision_id),
     input_frame_set_id TEXT NOT NULL REFERENCES frame_set(frame_set_id),
     status TEXT NOT NULL DEFAULT 'pending'
+        CHECK(status IN ('pending','running','completed','partial','failed','cancelled','interrupted')),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE TABLE pass1_scan (
     pass1_scan_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES project(project_id),
+    source_revision_id TEXT NOT NULL REFERENCES source_media_revision(source_revision_id),
     profile_revision_id TEXT NOT NULL REFERENCES pass1_scan_profile_revision(profile_revision_id),
     input_frame_set_id TEXT NOT NULL REFERENCES frame_set(frame_set_id),
     status TEXT NOT NULL DEFAULT 'pending'
@@ -225,7 +229,9 @@ CREATE TABLE model_run (
     configuration_json TEXT NOT NULL DEFAULT '{}',
     status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','running','completed','partial','failed','cancelled','interrupted')),
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-    completed_at TEXT
+    completed_at TEXT,
+    UNIQUE(dsa_request_id),
+    UNIQUE(pass1_scan_id)
 );
 CREATE TABLE model_invocation (
     invocation_id TEXT PRIMARY KEY,
@@ -462,7 +468,7 @@ END;
 
 CREATE TRIGGER pass1_scan_identity_guard
 BEFORE UPDATE ON pass1_scan
-WHEN NEW.scan_id<>OLD.scan_id
+WHEN NEW.pass1_scan_id<>OLD.pass1_scan_id
   OR NEW.project_id<>OLD.project_id
   OR NEW.profile_revision_id<>OLD.profile_revision_id
   OR NEW.input_frame_set_id<>OLD.input_frame_set_id
@@ -482,7 +488,7 @@ BEGIN
   ) THEN RAISE(ABORT,'invalid Pass 1 scan status transition') END;
   SELECT CASE WHEN EXISTS (
     SELECT 1 FROM model_run m
-    WHERE m.pass1_scan_id=OLD.scan_id AND m.status<>NEW.status
+    WHERE m.pass1_scan_id=OLD.pass1_scan_id AND m.status<>NEW.status
   ) THEN RAISE(ABORT,'Pass 1 scan status must match its model run') END;
   SELECT CASE WHEN NOT EXISTS (
     SELECT 1 FROM model_run m WHERE m.pass1_scan_id=OLD.scan_id
@@ -503,7 +509,7 @@ BEGIN
   UPDATE dsa_request SET status=NEW.status
   WHERE dsa_request_id=NEW.dsa_request_id AND status<>NEW.status;
   UPDATE pass1_scan SET status=NEW.status
-  WHERE scan_id=NEW.pass1_scan_id AND status<>NEW.status;
+  WHERE pass1_scan_id=NEW.pass1_scan_id AND status<>NEW.status;
 END;
 
 CREATE TRIGGER project_operation_insert_state_guard
@@ -1405,10 +1411,12 @@ BEGIN
   SELECT CASE WHEN NOT EXISTS (
     SELECT 1 FROM frame_set fs
     WHERE fs.frame_set_id=NEW.input_frame_set_id
-      AND fs.project_id=NEW.project_id AND fs.source_revision_id=(
-          SELECT source_revision_id FROM project WHERE project_id=NEW.project_id
-      )
+      AND fs.project_id=NEW.project_id AND fs.source_revision_id=NEW.source_revision_id
       AND fs.purpose='pass1_window_input' AND fs.status='sealed'
+      AND EXISTS (
+          SELECT 1 FROM source_media_revision sr
+          WHERE sr.source_revision_id=NEW.source_revision_id AND sr.project_id=NEW.project_id
+      )
   ) THEN RAISE(ABORT,'Pass 1 scan requires a sealed pass1_window_input frame set') END;
 END;
 CREATE TRIGGER model_run_definition_project_guard
@@ -1428,7 +1436,7 @@ BEGIN
     SELECT 1 FROM pass1_scan p
     JOIN pass1_scan_profile_revision pr ON pr.profile_revision_id=p.profile_revision_id
     JOIN pass1_scan_profile sp ON sp.profile_id=pr.profile_id
-    WHERE p.scan_id=NEW.pass1_scan_id
+    WHERE p.pass1_scan_id=NEW.pass1_scan_id
       AND p.project_id=NEW.project_id AND p.profile_revision_id=NEW.profile_revision_id
       AND p.input_frame_set_id=NEW.input_frame_set_id
       AND p.status='pending' AND sp.project_id=NEW.project_id
