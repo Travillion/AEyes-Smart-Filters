@@ -227,7 +227,7 @@ def verify_database(
             try:
                 actual_hash = range_selection_hash(
                     revision["project_id"], revision["source_revision_id"],
-                    "inclusive-pts-v1", [dict(row) for row in entries],
+                    revision["selection_semantics_version"], [dict(row) for row in entries],
                 )
                 range_hashes[revision["range_revision_id"]] = revision["semantic_hash"]
             except (TypeError, ValueError) as exc:
@@ -433,12 +433,16 @@ def verify_database(
                 ):
                     _finding(findings, "OPERATION_LEASE_INVALID", "error", "operation",
                              operation_id, "Running operation has an incomplete lease/timestamp state")
-                expired = _rows(
+                expiry_check = _rows(
                     connection,
-                    "SELECT julianday(?) <= julianday('now')",
-                    (operation["lease_expires_at"],),
-                )[0][0]
-                if expired:
+                    "SELECT julianday(?), julianday(?) <= julianday('now')",
+                    (operation["lease_expires_at"], operation["lease_expires_at"]),
+                )[0]
+                if expiry_check[0] is None:
+                    _finding(findings, "OPERATION_LEASE_TIMESTAMP_INVALID", "error", "operation",
+                             operation_id, "Operation lease expiry is not a valid SQLite timestamp",
+                             "parseable timestamp", operation["lease_expires_at"])
+                elif expiry_check[1]:
                     _finding(findings, "OPERATION_LEASE_EXPIRED", "warning", "operation",
                              operation_id, "Operation lease has expired; inspect before recovery",
                              "lease_expires_at in the future", operation["lease_expires_at"])
