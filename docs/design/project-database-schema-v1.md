@@ -65,26 +65,25 @@ DSA is the primary workflow. Pass 1 remains a secondary category-oriented workfl
 
 ## Prototype validation
 
-A scratch SQLite implementation was exercised independently of the existing AEyes workflows. Seventeen focused pytest cases passed, covering:
-1. schema initialization, migration record creation, and foreign-key activation;
-2. rejection of repeated initialization and non-empty database initialization;
-3. duplicate canonical frame identity rejection;
-4. source/stream mismatch rejection;
-5. cross-project frame-set membership rejection;
-6. active source revision ownership and deferred foreign-key enforcement;
-7. append-only human assessments and linear supersession;
-8. DSA request/model-run target consistency;
-9. valid DSA `visible=false` assessment with completed coverage;
-10. coverage invocation/run ownership;
-11. finalized Block Builder immutability and complete-decision requirement;
-12. Pass 2 parent run and optional vision model-run linkage;
-13. Pass 1 completed coverage with no positive finding;
-14. Pass 1 positive finding category association;
-15. sealed frame-set membership immutability;
-16. DSA target taxonomy/category revision consistency;
-17. clean `PRAGMA foreign_key_check` after valid project records.
+The latest isolated SQLite prototype has:
+- 42 tables;
+- 121 triggers;
+- 16 indexes;
+- 38 focused pytest tests, all passing;
+- a successful scratch setuptools wheel build/install smoke test for the packaged `schema.sql` resource.
 
-These are prototype tests, not yet a run of the repository's full test suite. Repository integration and the complete readable SQL migration remain the next implementation tasks.
+The 38 focused tests cover schema initialization and transaction safety; foreign keys; source, stream, and canonical-frame identity; sealed frame sets and workflow purpose; DSA/Pass 1 semantics; invocation-to-acquisition provenance; completed coverage; append-only human assessments; Handoff acquisition and selected-range provenance; Block Builder finalization; Pass 2 boundary ownership and half-open cut intervals; artifact dependency cycle rejection; source-location verification; and on-disk reopen/integrity checks.
+
+The prototype additionally verifies that:
+- every processed invocation frame pins the exact successful acquisition for the same canonical frame and source revision;
+- model assessments only attach to invocation frames marked assessed;
+- completed coverage points to an assessed invocation frame from the same model run and input set, on both INSERT and UPDATE;
+- every analysis-origin Handoff frame has selected-range provenance before sealing, and every selected range contributes frames;
+- Pass 2 boundary results originate from the vision run attached to the same Pass 2 run;
+- artifact dependency edges cannot create cycles;
+- initialization rejects active caller transactions and non-empty databases, enables foreign keys, and applies schema plus migration record atomically.
+
+**Validation boundary:** these are isolated scratch tests, not repository tests. The scratch environment is Python 3.13.5 and SQLite 3.46.1, not the user's Windows/Python 3.12.2 environment. The full repository test suite has not been run against the prototype. Ruff did not complete because the executable attempt failed with a permission error. Repository integration remains pending.
 
 ## Known implementation follow-ups
 
