@@ -138,7 +138,7 @@ def test_relocation_rechecks_stored_full_sha256(tmp_path, monkeypatch):
                 sampled_sha256=fingerprint.sampled_sha256,
                 algorithm=fingerprint.algorithm,
                 sample_offsets=fingerprint.sample_offsets,
-                block_size=fingerprint.block_size,
+                sample_block_size=fingerprint.sample_block_size,
                 full_sha256="0" * 64,
             )
         return fingerprint
