@@ -48,6 +48,7 @@ CREATE TABLE source_media_location (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE UNIQUE INDEX one_current_source_location ON source_media_location(source_revision_id) WHERE is_current=1;
+CREATE UNIQUE INDEX one_source_location_per_path ON source_media_location(source_revision_id,path);
 
 CREATE TABLE video_stream (
     stream_id TEXT PRIMARY KEY,
