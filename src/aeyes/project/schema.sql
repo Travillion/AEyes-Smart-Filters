@@ -397,6 +397,8 @@ CREATE TABLE pass2_cut_interval (
     time_base_den INTEGER NOT NULL CHECK(time_base_den > 0),
     ordinal INTEGER NOT NULL DEFAULT 0 CHECK(ordinal >= 0),
     UNIQUE(pass2_run_id, ordinal),
+    UNIQUE(start_result_id),
+    UNIQUE(end_result_id),
     CHECK(end_time_num > start_time_num)
 );
 
@@ -1132,12 +1134,17 @@ BEGIN
   SELECT CASE WHEN NOT EXISTS (
     SELECT 1 FROM pass2_boundary_result sr
     JOIN pass2_boundary_task st ON st.boundary_task_id=sr.boundary_task_id
+    JOIN canonical_frame sf ON sf.frame_id=sr.selected_frame_id
     JOIN pass2_boundary_result er ON er.boundary_result_id=NEW.end_result_id
     JOIN pass2_boundary_task et ON et.boundary_task_id=er.boundary_task_id
+    JOIN canonical_frame ef ON ef.frame_id=er.selected_frame_id
+    JOIN video_stream v ON v.stream_id=sf.stream_id
     WHERE sr.boundary_result_id=NEW.start_result_id
       AND st.pass2_run_id=NEW.pass2_run_id AND et.pass2_run_id=NEW.pass2_run_id
       AND st.boundary_type='start' AND et.boundary_type='end'
-  ) THEN RAISE(ABORT,'cut interval must use start/end boundary results from same Pass 2 run') END;
+      AND sf.stream_id=ef.stream_id
+      AND NEW.time_base_num=v.time_base_num AND NEW.time_base_den=v.time_base_den
+  ) THEN RAISE(ABORT,'cut interval must use matching start/end results and stream time base from same Pass 2 run') END;
 END;
 
 
@@ -1247,6 +1254,21 @@ BEGIN
     SELECT 1 FROM pass2_boundary_task t
     WHERE t.pass2_run_id=NEW.pass2_run_id AND t.status<>'resolved'
   ) THEN RAISE(ABORT,'completed Pass 2 run has unresolved boundary tasks') END;
+  SELECT CASE WHEN (
+      SELECT count(*) FROM pass2_boundary_task WHERE pass2_run_id=NEW.pass2_run_id
+    ) <> 2 * (
+      SELECT count(*) FROM pass2_cut_interval WHERE pass2_run_id=NEW.pass2_run_id
+    ) THEN RAISE(ABORT,'completed Pass 2 run requires one start/end task pair per cut interval') END;
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM pass2_boundary_task
+    WHERE pass2_run_id=NEW.pass2_run_id
+    HAVING min(ordinal)<>0 OR max(ordinal)<>count(*)-1
+  ) THEN RAISE(ABORT,'Pass 2 boundary task ordinals must be contiguous') END;
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM pass2_cut_interval
+    WHERE pass2_run_id=NEW.pass2_run_id
+    HAVING min(ordinal)<>0 OR max(ordinal)<>count(*)-1
+  ) THEN RAISE(ABORT,'Pass 2 cut interval ordinals must be contiguous') END;
   SELECT CASE WHEN NEW.completed_at IS NULL OR NEW.started_at IS NULL
     THEN RAISE(ABORT,'completed Pass 2 run requires start and completion timestamps') END;
 END;
