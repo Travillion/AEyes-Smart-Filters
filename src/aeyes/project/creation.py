@@ -105,6 +105,10 @@ def create_project_database(
     if not media_info.video_streams:
         raise ProjectCreationError("source media does not contain a video stream")
     for stream in media_info.video_streams:
+        if stream.index < 0 or stream.time_base is None:
+            raise ProjectCreationError(
+                f"video stream {stream.index} must have a non-negative index and valid time base"
+            )
         _fraction_pair(stream.time_base, f"video stream {stream.index} time base")
 
     fingerprint = fingerprint_file(media, include_full_sha256=include_full_sha256)
@@ -166,7 +170,12 @@ def create_project_database(
                 time_base_num, time_base_den = _fraction_pair(
                     stream.time_base, f"video stream {stream.index} time base"
                 )
-                rate_num, rate_den = _fraction_pair(stream.frame_rate, "average frame rate")
+                frame_rate = (
+                    stream.frame_rate
+                    if stream.frame_rate is not None and stream.frame_rate.numerator > 0
+                    else None
+                )
+                rate_num, rate_den = _fraction_pair(frame_rate, "average frame rate")
                 connection.execute(
                     """INSERT INTO video_stream(
                            stream_id,source_revision_id,stream_index,codec_name,width,height,
