@@ -95,6 +95,9 @@ aeyes project verify "Movie.aeyes" --deep --json
 aeyes project report "Movie.aeyes" --json
 aeyes project create "Movie.aeyes" --source "D:\\Movies\\Movie.mkv"
 aeyes project relocate "Movie.aeyes" --source "E:\\Movies\\Movie.mkv"
+aeyes project add-source "Movie.aeyes" --source "E:\\Movies\\Movie-new-encode.mkv"
+aeyes project create "Movie.aeyes" --source "D:\\Movies\\Movie.mkv"
+aeyes project relocate "Movie.aeyes" --source "E:\\Movies\\Movie.mkv"
 ```
 
 Verification opens the database read-only and never initializes, repairs, or changes persisted state. Exit codes are 0 for no errors, 1 for verification errors, and 2 when the database cannot be opened.
