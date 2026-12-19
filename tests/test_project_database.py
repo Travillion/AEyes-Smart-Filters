@@ -262,6 +262,13 @@ def test_model_run_cannot_complete_without_every_input_frame_assessed():
     initialize_database(connection)
     _insert_dsa_model_run_fixture(connection)
     connection.execute("UPDATE model_run SET status='running' WHERE model_run_id='run'")
+    assert connection.execute(
+        "SELECT status FROM dsa_request WHERE dsa_request_id='request'"
+    ).fetchone()[0] == "running"
+    with pytest.raises(sqlite3.IntegrityError, match="must match its model run"):
+        connection.execute(
+            "UPDATE dsa_request SET status='failed' WHERE dsa_request_id='request'"
+        )
     with pytest.raises(sqlite3.IntegrityError, match="completed coverage for every input"):
         connection.execute(
             """UPDATE model_run SET status='completed',
@@ -271,6 +278,9 @@ def test_model_run_cannot_complete_without_every_input_frame_assessed():
         """UPDATE model_run SET status='failed',
                completed_at='2026-12-19T12:00:00Z' WHERE model_run_id='run'"""
     )
+    assert connection.execute(
+        "SELECT status FROM dsa_request WHERE dsa_request_id='request'"
+    ).fetchone()[0] == "failed"
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):
         connection.execute("DELETE FROM model_run WHERE model_run_id='run'")
     connection.close()
@@ -714,4 +724,16 @@ def test_current_source_location_prevents_source_revision_becoming_unverified():
     connection.execute(
         "UPDATE source_media_revision SET verification_status='mismatch' WHERE source_revision_id='s'"
     )
+    connection.close()
+
+
+def test_dsa_request_without_model_run_cannot_claim_execution_state():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    _insert_dsa_model_run_fixture(connection)
+    connection.execute("DELETE FROM model_run WHERE model_run_id='run'")
+    with pytest.raises(sqlite3.IntegrityError, match="without a model run may only fail or cancel"):
+        connection.execute(
+            "UPDATE dsa_request SET status='running' WHERE dsa_request_id='request'"
+        )
     connection.close()
