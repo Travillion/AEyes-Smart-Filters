@@ -28,18 +28,18 @@ Proposed canonical encoding for semantic hashes:
 - Compute SHA-256 over the prefixed bytes.
 - Store the hash algorithm and canonicalization version, or make the version unambiguous in the domain prefix.
 
-Do not include display labels, UI state, filesystem paths, or mutable timestamps unless explicitly declared semantic.
+Do not include display labels, UI state, filesystem paths, or mutable timestamps unless explicitly declared semantic. The current project is a single-database reconstruction boundary, so stable database UUIDs/identifiers may participate; row insertion order and transient integer rowids must not.
 
 ## 3. Proposed semantic payloads
 
 ### Frame set
-Include source revision identity, purpose, and ordered members. Each member contains stream identity and signed PTS. Exclude image bytes and acquisition-attempt IDs: the frame set defines which canonical frames were selected, not which decoding attempt materialized them.
+Include project identity, source revision identity, purpose, and ordered members. Each member contains stream identity and signed PTS (and its explicit sequence position). Exclude image bytes and acquisition-attempt IDs: the frame set defines which canonical frames were selected, not which decoding attempt materialized them. Project/source identifiers are stable within the lifetime of the `.aeyes` database; restoring that database preserves them.
 
 ### Range-selection revision
-Include source revision identity, ordered range entries, stream identity, inclusive endpoint frame identities, requested padding configuration, resolved padding boundaries when known, and a selection-semantics version. Keep notes and display labels out unless they affect selection.
+Include project/source identity, ordered range entries, stream identity, inclusive endpoint frame identities, requested leading/trailing padding configuration, and a selection-semantics version. Do not include the actual acquired padding/gap frames here: those are an outcome of Handoff preparation and belong in the Handoff membership hash. Keep notes and display labels out unless they affect selection.
 
 ### Handoff
-Include source revision identity, exact range-selection revision hash, ordered unique frame identities, each frame's origin type, and ordered associations to selected range entries. Exclude acquisition IDs and image artifact digests; those are separate provenance/integrity facts.
+Include project/source identity, exact range-selection revision hash, ordered unique frame identities, each frame's origin type, and ordered associations to selected range entries. This is where actual padding and gap-fill membership becomes explicit. Exclude acquisition IDs and image artifact digests; those are separate provenance/integrity facts.
 
 ### Block Builder revision
 Include exact Handoff semantic hash and the ordered CUT/KEEP decisions in Handoff frame order, plus a decision-vocabulary version. A changed decision creates a new immutable revision and a new hash.
