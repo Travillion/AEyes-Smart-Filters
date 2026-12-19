@@ -90,6 +90,8 @@ def _verify_artifact_path(
     root: Path,
     relative_path: str,
 ) -> tuple[Path | None, str | None]:
+    if not relative_path or not relative_path.strip():
+        return None, "artifact path is empty"
     windows = PureWindowsPath(relative_path)
     posix = PurePosixPath(relative_path.replace("\\", "/"))
     if windows.is_absolute() or windows.drive or posix.is_absolute():
@@ -97,7 +99,10 @@ def _verify_artifact_path(
     if any(part in {"", ".", ".."} for part in posix.parts):
         return None, "artifact path contains an unsafe path component"
 
-    resolved_root = root.resolve(strict=True)
+    try:
+        resolved_root = root.resolve(strict=True)
+    except OSError:
+        return None, "configured asset root is unavailable"
     candidate = root.joinpath(*posix.parts)
     current = root
     for part in posix.parts:
@@ -290,6 +295,11 @@ def verify_database(
             )
             decisions = []
             missing = []
+            total_decisions = _rows(
+                connection,
+                "SELECT count(*) AS count FROM block_builder_decision WHERE block_builder_revision_id=?",
+                (revision["block_builder_revision_id"],),
+            )[0]["count"]
             for ordinal, frame in enumerate(handoff_frames):
                 decision = _rows(
                     connection,
@@ -305,7 +315,7 @@ def verify_database(
                         "frame_id": frame["frame_id"],
                         "decision": decision[0]["decision"],
                     })
-            if missing or len(decisions) != len(handoff_frames):
+            if missing or len(decisions) != len(handoff_frames) or total_decisions != len(handoff_frames):
                 _finding(findings, "BLOCK_BUILDER_COVERAGE_INCOMPLETE", "error",
                          "block_builder_revision", revision["block_builder_revision_id"],
                          "Finalized Block Builder does not decide every Handoff frame",
@@ -351,6 +361,60 @@ def verify_database(
                          {"handoff": run["handoff_hash"], "block_builder": run["block_builder_hash"]},
                          {"handoff": run["actual_handoff_hash"],
                           "block_builder": run["actual_builder_hash"]})
+
+
+    if {"invocation_frame", "model_invocation", "model_run", "frame_acquisition"} <= tables:
+        mismatches = _rows(
+            connection,
+            """SELECT f.invocation_frame_id, f.frame_id, f.acquisition_id,
+                      r.source_revision_id
+               FROM invocation_frame f
+               JOIN model_invocation i ON i.invocation_id=f.invocation_id
+               JOIN model_run r ON r.model_run_id=i.model_run_id
+               LEFT JOIN frame_acquisition a ON a.acquisition_id=f.acquisition_id
+               WHERE f.processing_status='assessed'
+                 AND (a.acquisition_id IS NULL OR a.frame_id<>f.frame_id
+                      OR a.source_revision_id<>r.source_revision_id OR a.status<>'acquired')""",
+        )
+        for row in mismatches:
+            _finding(findings, "INVOCATION_ACQUISITION_MISMATCH", "error",
+                     "invocation_frame", row["invocation_frame_id"],
+                     "Assessed invocation frame does not pin its exact acquired source frame")
+
+    if {"run_frame_coverage", "model_run", "frame_set_member", "invocation_frame", "model_invocation"} <= tables:
+        bad_coverage = _rows(
+            connection,
+            """SELECT c.coverage_id, c.model_run_id, c.frame_id
+               FROM run_frame_coverage c
+               JOIN model_run r ON r.model_run_id=c.model_run_id
+               LEFT JOIN frame_set_member m
+                 ON m.frame_set_id=r.input_frame_set_id AND m.frame_id=c.frame_id
+               LEFT JOIN invocation_frame f
+                 ON f.invocation_frame_id=c.invocation_frame_id
+               LEFT JOIN model_invocation i ON i.invocation_id=f.invocation_id
+               WHERE m.frame_id IS NULL
+                  OR (c.status='completed' AND (
+                      f.frame_id IS NULL OR f.frame_id<>c.frame_id
+                      OR f.processing_status<>'assessed' OR i.model_run_id<>c.model_run_id
+                  ))""",
+        )
+        for row in bad_coverage:
+            _finding(findings, "RUN_COVERAGE_INVALID", "error", "coverage",
+                     row["coverage_id"], "Coverage does not resolve to an assessed input frame in the same run")
+
+    if {"project", "source_media_revision"} <= tables:
+        invalid_active = _rows(
+            connection,
+            """SELECT p.project_id, p.active_source_revision_id
+               FROM project p LEFT JOIN source_media_revision s
+                 ON s.source_revision_id=p.active_source_revision_id
+               WHERE p.active_source_revision_id IS NOT NULL
+                 AND (s.source_revision_id IS NULL OR s.project_id<>p.project_id
+                      OR s.verification_status<>'verified')""",
+        )
+        for row in invalid_active:
+            _finding(findings, "ACTIVE_SOURCE_REVISION_INVALID", "error", "project",
+                     row["project_id"], "Active source revision is missing, unverified, or belongs to another project")
 
     if "source_media_revision" in tables and "source_media_location" in tables:
         sources = _rows(
