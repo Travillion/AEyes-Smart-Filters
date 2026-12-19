@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import importlib.resources
 import sqlite3
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Iterator
 
 SCHEMA_VERSION = 1
 _BUSY_TIMEOUT_MS = 30_000
