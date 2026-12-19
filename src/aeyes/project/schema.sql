@@ -1439,7 +1439,8 @@ BEGIN
     JOIN pass1_scan_profile_revision pr ON pr.profile_revision_id=p.profile_revision_id
     JOIN pass1_scan_profile sp ON sp.profile_id=pr.profile_id
     WHERE p.pass1_scan_id=NEW.pass1_scan_id
-      AND p.project_id=NEW.project_id AND p.profile_revision_id=NEW.profile_revision_id
+      AND p.project_id=NEW.project_id AND p.source_revision_id=NEW.source_revision_id
+      AND p.profile_revision_id=NEW.profile_revision_id
       AND p.input_frame_set_id=NEW.input_frame_set_id
       AND p.status='pending' AND sp.project_id=NEW.project_id
   ) THEN RAISE(ABORT,'Pass 1 model run must match one pending Pass 1 scan exactly') END;
