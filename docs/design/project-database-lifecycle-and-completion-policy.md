@@ -198,3 +198,10 @@ The first application-facing lease layer is implemented in `aeyes.project.operat
 - These helpers use SQLite savepoints so they preserve an outer caller transaction rather than committing it.
 
 The API intentionally does not auto-recover stale work. The caller must inspect checkpoint/provenance state before setting `resume_validated=True`. More granular checkpoint validators and process-level concurrency tests remain future work.
+
+
+### DSA and Pass 1 parent workflow linkage
+
+The v1 schema now requires each DSA model run to reference exactly one pending DSA request, and each Pass 1 model run to reference exactly one pending Pass 1 scan. Each parent pins the exact project, source revision, immutable target/profile revision, and sealed input frame set. A parent cannot be retargeted or deleted. Model-run state transitions automatically synchronize the parent status; direct status changes that disagree with the linked run are rejected. Requests/scans without a model run may only terminate as failed or cancelled.
+
+The model-run table enforces one-to-one linkage to DSA requests and Pass 1 scans. Pass 2 remains a distinct parent workflow and is linked through its own Pass 2 run identifier.
