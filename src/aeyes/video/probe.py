@@ -32,6 +32,15 @@ def _fraction(value: Any) -> Fraction | None:
         return None
 
 
+def _integer(value: Any) -> int | None:
+    if value in (None, "", "N/A"):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 @dataclass(frozen=True)
 class VideoStreamInfo:
     index: int
@@ -45,6 +54,9 @@ class VideoStreamInfo:
     color_primaries: str | None
     color_space: str | None
     bits_per_raw_sample: int | None
+    time_base: Fraction | None = None
+    duration_ts: int | None = None
+    start_pts: int | None = None
 
     @property
     def is_hdr(self) -> bool:
@@ -118,6 +130,9 @@ def parse_probe_data(path: Path, data: dict[str, Any]) -> MediaInfo:
                     color_primaries=stream.get("color_primaries"),
                     color_space=stream.get("color_space"),
                     bits_per_raw_sample=bits,
+                    time_base=_fraction(stream.get("time_base")),
+                    duration_ts=_integer(stream.get("duration_ts")),
+                    start_pts=_integer(stream.get("start_pts")),
                 )
             )
 
