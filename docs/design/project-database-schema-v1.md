@@ -6,7 +6,7 @@
 
 ## Design intent
 
-The project database is the authoritative index for one movie. Large image/video assets remain in a managed external asset directory. The database preserves analysis history, human decisions, editorial revisions, provenance, and reconstruction metadata even when derived media assets are unavailable.
+The project database is the authoritative index for one movie. Large image/video assets remain in a managed external asset directory. By default it is a sibling directory named `<project-stem>.assets`; the CLI derives it from the `.aeyes` path, and `--assets-root` can override it. The database preserves analysis history, human decisions, editorial revisions, provenance, and reconstruction metadata even when derived media assets are unavailable.
 
 DSA is the primary workflow. Pass 1 remains a secondary category-oriented workflow and must not dictate DSA semantics or review behavior. Pass 2 consumes a prepared Handoff and finalized Block Builder revision.
 
