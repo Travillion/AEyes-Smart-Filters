@@ -137,9 +137,6 @@ def test_model_run_rejects_wrong_frame_set_purpose():
                frame_set_id,project_id,source_revision_id,purpose,member_count,semantic_hash,status
            ) VALUES ('fs','p','s','dsa_input',1,'hash','sealed')"""
     )
-    connection.execute(
-        "INSERT INTO frame_set_member(frame_set_id,ordinal,frame_id) VALUES ('fs',0,'f')"
-    ) if False else None
     with pytest.raises(sqlite3.IntegrityError, match="matching workflow purpose"):
         connection.execute(
             """INSERT INTO model_run(
