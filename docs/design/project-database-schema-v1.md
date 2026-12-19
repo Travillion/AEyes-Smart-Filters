@@ -41,6 +41,7 @@ DSA is the primary workflow. Pass 1 remains a secondary category-oriented workfl
 
 ### Pass 2 and artifacts
 - `pass2_run` pins the exact source, Handoff, finalized Block Builder revision, and both hashes.
+- Pass 2 vision execution is represented as a `model_run` with workflow type `pass2`, linked back to its parent `pass2_run`. It is optional when scene detection resolves all boundaries.
 - Boundary tasks/results preserve independent start/end resolution, method, selected frame, and model invocation provenance where applicable.
 - Cut intervals are half-open time ranges and reference their exact boundary results.
 - `artifact`, `reconstruction_recipe`, and `artifact_dependency` track external assets, availability, retention class, and rebuild inputs.
@@ -63,7 +64,7 @@ DSA is the primary workflow. Pass 1 remains a secondary category-oriented workfl
 
 ## Prototype validation
 
-A scratch SQLite implementation was exercised independently of the existing AEyes workflows. Nine focused pytest cases passed, covering:
+A scratch SQLite implementation was exercised independently of the existing AEyes workflows. Eleven focused pytest cases passed, covering:
 1. schema initialization and foreign-key activation;
 2. duplicate canonical frame identity rejection;
 3. source/stream mismatch rejection;
@@ -72,17 +73,18 @@ A scratch SQLite implementation was exercised independently of the existing AEye
 6. DSA request/model-run target consistency;
 7. valid DSA `visible=false` assessment with completed coverage;
 8. coverage invocation/run ownership;
-9. finalized Block Builder immutability and complete-decision requirement.
+9. finalized Block Builder immutability and complete-decision requirement;
+10. Pass 2 parent run and optional vision model-run linkage;
+11. Pass 1 completed coverage with no positive finding, and valid positive category finding.
 
 These are prototype tests, not yet a run of the repository's full test suite. Repository integration and the complete SQL migration remain the next implementation tasks.
 
 ## Known implementation follow-ups
 
 Before calling the schema production-ready:
-- Add tests for Pass 1 positive-only findings and completed-null coverage semantics.
 - Add tests for taxonomy revision/category/subcategory consistency.
 - Add tests for Handoff range provenance, acquisition ownership, and one-frame/one-membership behavior.
-- Add tests for Pass 2 vision invocation ownership, exact input hashes, boundary-task ownership, and half-open cut interval ordering.
+- Add tests for Pass 2 boundary invocation ownership, exact input hashes, boundary-task ownership, and half-open cut interval ordering.
 - Add an explicit project-level verifier for artifact hashes, missing/corrupt assets, frame-set counts/hashes, Handoff counts/hashes, and reconstruction dependency cycles.
 - Add migration/version upgrade tests and transaction rollback tests.
 - Validate SQLite minimum version and Windows path/URI handling.
