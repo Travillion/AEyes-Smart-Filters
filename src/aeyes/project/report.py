@@ -29,6 +29,17 @@ _REPORT_TABLES = {
     "reconstruction_recipe",
     "artifact_dependency",
     "project_operation",
+    "taxonomy",
+    "taxonomy_revision",
+    "dsa_target",
+    "dsa_target_revision",
+    "pass1_scan_profile",
+    "pass1_scan_profile_revision",
+    "model_assessment",
+    "pass2_boundary_task",
+    "pass2_boundary_result",
+    "pass2_cut_interval",
+    "block_builder_decision",
 }
 
 
@@ -105,6 +116,8 @@ def report_database(connection: sqlite3.Connection) -> dict[str, Any]:
             )
         },
         "model_invocations": _grouped_counts(connection, "model_invocation", "status"),
+        "model_assessments": _count(connection, "model_assessment"),
+        "frame_coverage": _grouped_counts(connection, "run_frame_coverage", "status"),
         "pass2_runs": _grouped_counts(connection, "pass2_run", "status"),
         "operations": _grouped_counts(connection, "project_operation", "status"),
     }
@@ -115,6 +128,10 @@ def report_database(connection: sqlite3.Connection) -> dict[str, Any]:
     editorial = {
         "range_selections": _count(connection, "range_selection"),
         "range_revisions": _count(connection, "range_selection_revision"),
+        "block_builder_decisions": _count(connection, "block_builder_decision"),
+        "pass2_boundary_tasks": _grouped_counts(connection, "pass2_boundary_task", "status"),
+        "pass2_boundary_results": _count(connection, "pass2_boundary_result"),
+        "cut_intervals": _count(connection, "pass2_cut_interval"),
         "handoffs": _grouped_counts(connection, "handoff", "status"),
         "block_builder_revisions": _grouped_counts(
             connection, "block_builder_revision", "status"
