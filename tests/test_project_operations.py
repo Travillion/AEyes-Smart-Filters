@@ -42,7 +42,7 @@ def test_claim_heartbeat_and_finish_operation():
     assert renewed.lease_expires_at == "2026-12-19T12:02:00.000000Z"
     finish_operation(
         connection, "op", "worker-a", "completed",
-        now=datetime(2026, 12, 19, 12, 1, tzinfo=timezone.utc),
+        now=datetime(2026, 12, 19, 12, 1, tzinfo=UTC),
     )
     row = connection.execute(
         "SELECT status,lease_owner,completed_at FROM project_operation WHERE operation_id='op'"
