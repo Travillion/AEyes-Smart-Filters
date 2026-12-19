@@ -880,6 +880,45 @@ BEGIN
       AND i.model_run_id=NEW.model_run_id
   ) THEN RAISE(ABORT,'completed coverage requires assessed frame from same run') END;
 END;
+
+CREATE TRIGGER review_scope_insert_guard
+BEFORE INSERT ON review_scope
+BEGIN
+  SELECT CASE WHEN NEW.scope_type='dsa_target' AND (
+      NEW.target_revision_id IS NULL OR NEW.taxonomy_revision_id IS NOT NULL
+      OR NEW.category_id IS NOT NULL OR NEW.subcategory_id IS NOT NULL
+  ) THEN RAISE(ABORT,'DSA review scope must pin only an exact target revision') END;
+  SELECT CASE WHEN NEW.scope_type='taxonomy' AND (
+      NEW.target_revision_id IS NOT NULL OR NEW.taxonomy_revision_id IS NULL
+      OR (NEW.subcategory_id IS NOT NULL AND NEW.category_id IS NULL)
+  ) THEN RAISE(ABORT,'taxonomy review scope must pin a taxonomy revision and valid optional category scope') END;
+  SELECT CASE WHEN NEW.category_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM taxonomy_category c
+    WHERE c.category_id=NEW.category_id
+      AND c.taxonomy_revision_id=NEW.taxonomy_revision_id
+  ) THEN RAISE(ABORT,'review category must belong to exact taxonomy revision') END;
+  SELECT CASE WHEN NEW.subcategory_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM taxonomy_subcategory s
+    JOIN taxonomy_category c ON c.category_id=s.category_id
+    WHERE s.subcategory_id=NEW.subcategory_id
+      AND c.taxonomy_revision_id=NEW.taxonomy_revision_id
+      AND c.category_id=NEW.category_id
+  ) THEN RAISE(ABORT,'review subcategory must belong to exact category and taxonomy revision') END;
+END;
+
+CREATE TRIGGER human_assessment_scope_project_guard
+BEFORE INSERT ON human_assessment
+WHEN (SELECT scope_type FROM review_scope WHERE review_scope_id=NEW.review_scope_id)='dsa_target'
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM review_scope rs
+    JOIN dsa_target_revision tr ON tr.target_revision_id=rs.target_revision_id
+    JOIN dsa_target t ON t.target_id=tr.target_id
+    JOIN canonical_frame f ON f.frame_id=NEW.frame_id
+    WHERE rs.review_scope_id=NEW.review_scope_id AND t.project_id=f.project_id
+  ) THEN RAISE(ABORT,'DSA human review target must belong to frame project') END;
+END;
+
 CREATE TRIGGER human_assessment_supersession_guard
 BEFORE INSERT ON human_assessment
 WHEN NEW.supersedes_assessment_id IS NOT NULL
