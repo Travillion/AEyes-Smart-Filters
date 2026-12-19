@@ -19,6 +19,13 @@ def _integer(value: Any, field: str) -> int:
     return value
 
 
+def _nonnegative_integer(value: Any, field: str) -> int:
+    result = _integer(value, field)
+    if result < 0:
+        raise ValueError(f"{field} must be non-negative")
+    return result
+
+
 def _ordered(records: Sequence[Mapping[str, Any]], label: str) -> list[dict[str, Any]]:
     copied = [dict(record) for record in records]
     ordinals = [_integer(record.get("ordinal"), f"{label}.ordinal") for record in copied]
@@ -63,8 +70,8 @@ def range_selection_payload(
             "stream_id": _text(item.get("stream_id"), "stream_id"),
             "start_frame_id": _text(item.get("start_frame_id"), "start_frame_id"),
             "end_frame_id": _text(item.get("end_frame_id"), "end_frame_id"),
-            "leading_padding": _integer(item.get("leading_padding"), "leading_padding"),
-            "trailing_padding": _integer(item.get("trailing_padding"), "trailing_padding"),
+            "leading_padding": _nonnegative_integer(item.get("leading_padding"), "leading_padding"),
+            "trailing_padding": _nonnegative_integer(item.get("trailing_padding"), "trailing_padding"),
         })
     return {
         "project_id": _text(project_id, "project_id"),
@@ -88,6 +95,9 @@ def handoff_payload(
         if frame_id in seen_frames:
             raise ValueError("Handoff frame membership must be unique")
         seen_frames.add(frame_id)
+        origin_type = _text(item.get("origin_type"), "origin_type")
+        if origin_type not in {"analysis", "padding", "gap_fill"}:
+            raise ValueError("origin_type must be analysis, padding, or gap_fill")
         associations = item.get("range_entry_ids", [])
         if not isinstance(associations, list) or any(not isinstance(x, str) or not x for x in associations):
             raise ValueError("range_entry_ids must be an ordered list of non-empty strings")
@@ -98,7 +108,7 @@ def handoff_payload(
             "frame_id": frame_id,
             "stream_id": _text(item.get("stream_id"), "stream_id"),
             "pts": _integer(item.get("pts"), "pts"),
-            "origin_type": _text(item.get("origin_type"), "origin_type"),
+            "origin_type": origin_type,
             "range_entry_ids": associations,
         })
     return {
