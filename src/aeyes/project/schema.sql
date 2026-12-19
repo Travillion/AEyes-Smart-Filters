@@ -359,7 +359,13 @@ CREATE TABLE pass2_run (
     handoff_hash TEXT NOT NULL,
     block_builder_hash TEXT NOT NULL,
     configuration_json TEXT NOT NULL,
+    configuration_hash TEXT NOT NULL,
+    result_hash TEXT,
     status TEXT NOT NULL DEFAULT 'pending'
+        CHECK(status IN ('pending','running','completed','failed','cancelled','interrupted')),
+    started_at TEXT,
+    completed_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE TABLE pass2_boundary_task (
     boundary_task_id TEXT PRIMARY KEY,
@@ -367,14 +373,17 @@ CREATE TABLE pass2_boundary_task (
     boundary_type TEXT NOT NULL CHECK(boundary_type IN ('start','end')),
     keep_frame_id TEXT NOT NULL REFERENCES canonical_frame(frame_id),
     cut_frame_id TEXT NOT NULL REFERENCES canonical_frame(frame_id),
-    status TEXT NOT NULL DEFAULT 'pending'
+    ordinal INTEGER NOT NULL DEFAULT 0 CHECK(ordinal >= 0),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','resolved','failed')),
+    UNIQUE(pass2_run_id, ordinal)
 );
 CREATE TABLE pass2_boundary_result (
     boundary_result_id TEXT PRIMARY KEY,
     boundary_task_id TEXT NOT NULL REFERENCES pass2_boundary_task(boundary_task_id),
     method TEXT NOT NULL CHECK(method IN ('scdet','vision','block_builder_fallback')),
     selected_frame_id TEXT NOT NULL REFERENCES canonical_frame(frame_id),
-    invocation_id TEXT REFERENCES model_invocation(invocation_id)
+    invocation_id TEXT REFERENCES model_invocation(invocation_id),
+    UNIQUE(boundary_task_id)
 );
 CREATE TABLE pass2_cut_interval (
     cut_interval_id TEXT PRIMARY KEY,
@@ -383,7 +392,10 @@ CREATE TABLE pass2_cut_interval (
     end_result_id TEXT NOT NULL REFERENCES pass2_boundary_result(boundary_result_id),
     start_time_num INTEGER NOT NULL,
     end_time_num INTEGER NOT NULL,
+    time_base_num INTEGER NOT NULL CHECK(time_base_num > 0),
     time_base_den INTEGER NOT NULL CHECK(time_base_den > 0),
+    ordinal INTEGER NOT NULL DEFAULT 0 CHECK(ordinal >= 0),
+    UNIQUE(pass2_run_id, ordinal),
     CHECK(end_time_num > start_time_num)
 );
 
@@ -1179,6 +1191,129 @@ BEGIN
     WHERE p.pass2_run_id=NEW.pass2_run_id AND p.project_id=NEW.project_id
       AND p.source_revision_id=NEW.source_revision_id
   ) THEN RAISE(ABORT,'Pass 2 parent must belong to model run project and source') END;
+END;
+
+
+CREATE TRIGGER pass2_run_insert_state_guard
+BEFORE INSERT ON pass2_run
+WHEN NEW.status<>'pending' OR NEW.started_at IS NOT NULL
+  OR NEW.completed_at IS NOT NULL OR NEW.result_hash IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT,'new Pass 2 runs must start pending without results');
+END;
+
+CREATE TRIGGER pass2_run_identity_guard
+BEFORE UPDATE ON pass2_run
+WHEN NEW.pass2_run_id<>OLD.pass2_run_id
+  OR NEW.project_id<>OLD.project_id
+  OR NEW.source_revision_id<>OLD.source_revision_id
+  OR NEW.handoff_id<>OLD.handoff_id
+  OR NEW.block_builder_revision_id<>OLD.block_builder_revision_id
+  OR NEW.handoff_hash<>OLD.handoff_hash
+  OR NEW.block_builder_hash<>OLD.block_builder_hash
+  OR NEW.configuration_json<>OLD.configuration_json
+  OR NEW.configuration_hash<>OLD.configuration_hash
+  OR NEW.created_at<>OLD.created_at
+  OR (NEW.result_hash IS NOT OLD.result_hash AND NOT (
+      OLD.status='running' AND NEW.status='completed' AND NEW.result_hash IS NOT NULL
+  ))
+BEGIN
+  SELECT RAISE(ABORT,'Pass 2 run identity and configuration are immutable');
+END;
+
+CREATE TRIGGER pass2_run_transition_guard
+BEFORE UPDATE OF status ON pass2_run
+WHEN NEW.status<>OLD.status
+BEGIN
+  SELECT CASE WHEN NOT (
+      (OLD.status='pending' AND NEW.status IN ('running','failed','cancelled'))
+      OR (OLD.status='running' AND NEW.status IN ('completed','failed','cancelled','interrupted'))
+      OR (OLD.status='interrupted' AND NEW.status IN ('running','failed','cancelled'))
+  ) THEN RAISE(ABORT,'invalid Pass 2 run status transition') END;
+END;
+
+CREATE TRIGGER pass2_run_completion_guard
+BEFORE UPDATE OF status ON pass2_run
+WHEN NEW.status='completed'
+BEGIN
+  SELECT CASE WHEN NEW.result_hash IS NULL OR trim(NEW.result_hash)=''
+    THEN RAISE(ABORT,'completed Pass 2 run requires a result hash') END;
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM pass2_boundary_task t
+    WHERE t.pass2_run_id=NEW.pass2_run_id AND t.status<>'resolved'
+  ) THEN RAISE(ABORT,'completed Pass 2 run has unresolved boundary tasks') END;
+  SELECT CASE WHEN NEW.completed_at IS NULL OR NEW.started_at IS NULL
+    THEN RAISE(ABORT,'completed Pass 2 run requires start and completion timestamps') END;
+END;
+
+CREATE TRIGGER pass2_run_timestamp_guard
+BEFORE UPDATE ON pass2_run
+BEGIN
+  SELECT CASE WHEN NEW.status='running' AND (
+      NEW.started_at IS NULL OR NEW.completed_at IS NOT NULL
+  ) THEN RAISE(ABORT,'running Pass 2 run requires started_at and no completed_at') END;
+  SELECT CASE WHEN NEW.status IN ('failed','cancelled') AND NEW.completed_at IS NULL
+    THEN RAISE(ABORT,'terminal Pass 2 run requires completed_at') END;
+  SELECT CASE WHEN NEW.status IN ('pending','interrupted') AND NEW.completed_at IS NOT NULL
+    THEN RAISE(ABORT,'non-terminal Pass 2 run cannot have completed_at') END;
+END;
+
+CREATE TRIGGER pass2_run_terminal_update_guard
+BEFORE UPDATE ON pass2_run
+WHEN OLD.status IN ('completed','failed','cancelled')
+BEGIN
+  SELECT RAISE(ABORT,'terminal Pass 2 run is immutable');
+END;
+
+CREATE TRIGGER pass2_run_immutable_delete
+BEFORE DELETE ON pass2_run
+BEGIN
+  SELECT RAISE(ABORT,'Pass 2 run history is append-only');
+END;
+
+CREATE TRIGGER pass2_boundary_task_identity_guard
+BEFORE UPDATE ON pass2_boundary_task
+WHEN NEW.boundary_task_id<>OLD.boundary_task_id
+  OR NEW.pass2_run_id<>OLD.pass2_run_id
+  OR NEW.boundary_type<>OLD.boundary_type
+  OR NEW.keep_frame_id<>OLD.keep_frame_id
+  OR NEW.cut_frame_id<>OLD.cut_frame_id
+  OR NEW.ordinal<>OLD.ordinal
+  OR OLD.status<>'pending'
+  OR NEW.status NOT IN ('resolved','failed')
+BEGIN
+  SELECT RAISE(ABORT,'Pass 2 boundary task identity is immutable after resolution');
+END;
+
+CREATE TRIGGER pass2_boundary_task_delete_guard
+BEFORE DELETE ON pass2_boundary_task
+BEGIN
+  SELECT RAISE(ABORT,'Pass 2 boundary task history is append-only');
+END;
+
+CREATE TRIGGER pass2_boundary_result_method_guard
+BEFORE INSERT ON pass2_boundary_result
+BEGIN
+  SELECT CASE WHEN NEW.method='vision' AND NEW.invocation_id IS NULL
+    THEN RAISE(ABORT,'vision boundary result requires its model invocation') END;
+  SELECT CASE WHEN NEW.method<>'vision' AND NEW.invocation_id IS NOT NULL
+    THEN RAISE(ABORT,'non-vision boundary result cannot reference a model invocation') END;
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM pass2_boundary_task t
+    JOIN canonical_frame k ON k.frame_id=t.keep_frame_id
+    JOIN canonical_frame c ON c.frame_id=t.cut_frame_id
+    JOIN canonical_frame x ON x.frame_id=NEW.selected_frame_id
+    WHERE t.boundary_task_id=NEW.boundary_task_id
+      AND k.stream_id=c.stream_id AND k.stream_id=x.stream_id
+      AND x.pts BETWEEN min(k.pts,c.pts) AND max(k.pts,c.pts)
+  ) THEN RAISE(ABORT,'selected Pass 2 boundary frame must lie between task reference frames') END;
+END;
+
+CREATE TRIGGER pass2_boundary_result_resolves_task
+AFTER INSERT ON pass2_boundary_result
+BEGIN
+  UPDATE pass2_boundary_task SET status='resolved'
+  WHERE boundary_task_id=NEW.boundary_task_id AND status='pending';
 END;
 
 CREATE TRIGGER artifact_dependency_cycle_guard
