@@ -33,7 +33,7 @@ def _sample_offsets(file_size: int, block_size: int = SAMPLE_BLOCK_SIZE) -> tupl
         return (0,)
     span = file_size - block_size
     offsets = {0, span}
-    offsets.update((index * span) // 9 for index in range(1, 9))
+    offsets.update((index * span) // (SAMPLE_COUNT - 1) for index in range(1, SAMPLE_COUNT - 1))
     return tuple(sorted(offsets))
 
 
