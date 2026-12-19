@@ -24,9 +24,9 @@ Initial source files are present:
 - `tests/test_project_database.py`: initial initialization, transaction-safety, packaging-path, and sealed-frame-set tests.
 - `pyproject.toml`: includes `schema.sql` as package data.
 
-The first-pass schema includes core guards for sealed frame-set membership, workflow-specific input-set purposes, invocation/acquisition provenance, assessed-only model assessments, completed coverage, append-only human-assessment supersession, Handoff sealing, Block Builder finalization, source verification, and artifact dependency cycles.
+The first-pass schema currently defines 42 tables and includes core guards for canonical-frame/source/stream ownership, sealed frame-set membership, workflow-specific input-set purposes, invocation/acquisition provenance, assessed-only model assessments, completed coverage, append-only human-assessment supersession, selected-range Handoff provenance, Handoff sealing, Block Builder finalization, Pass 2 Handoff/boundary ownership, source verification, and artifact dependency cycles.
 
-**Validation status:** files have been committed to the feature branch, but they have not yet been executed in a Python/SQLite runtime. Do not treat this as a passing test suite or production-ready schema. The next pass must execute the schema and tests, fix any SQL/API issues, and expand the adversarial cases. The current DDL is intentionally a starting reconstruction; remaining contract details (including stronger composite ownership checks, range-endpoint provenance, Pass 2 boundary ownership, full immutability coverage, lifecycle transitions, canonical semantic hashes, and verifier behavior) still need implementation and tests.
+**Validation status:** files have been committed to the feature branch, but they have not yet been executed in a Python/SQLite runtime. Do not treat this as a passing test suite or production-ready schema. The next pass must execute the schema and tests, fix any SQL/API issues, and expand the adversarial cases. The current DDL is intentionally a starting reconstruction; remaining contract details (including broader composite ownership checks, update-path coverage for every guard, full immutability coverage, lifecycle transitions, canonical semantic hashes, and verifier behavior) still need implementation and tests.
 
 ## Executive status
 
