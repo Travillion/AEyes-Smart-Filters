@@ -40,3 +40,57 @@ def test_verifier_rejects_unknown_profile():
     else:
         raise AssertionError("unknown profile was accepted")
     connection.close()
+
+
+def test_verifier_detects_frame_set_hash_mismatch():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
+    connection.execute(
+        """INSERT INTO source_media_revision(
+               source_revision_id,project_id,revision_number,original_path,file_size,verification_status
+           ) VALUES ('s','p',1,'movie.mkv',1,'verified')"""
+    )
+    connection.execute(
+        """INSERT INTO video_stream(
+               stream_id,source_revision_id,stream_index,time_base_num,time_base_den
+           ) VALUES ('v','s',0,1,1000)"""
+    )
+    connection.execute(
+        """INSERT INTO canonical_frame(
+               frame_id,project_id,source_revision_id,stream_id,pts
+           ) VALUES ('f','p','s','v',10)"""
+    )
+    connection.execute(
+        """INSERT INTO frame_set(frame_set_id,project_id,source_revision_id,purpose)
+           VALUES ('fs','p','s','dsa_input')"""
+    )
+    connection.execute(
+        "INSERT INTO frame_set_member(frame_set_id,ordinal,frame_id) VALUES ('fs',0,'f')"
+    )
+    connection.execute(
+        "UPDATE frame_set SET member_count=1,semantic_hash='incorrect',status='sealed' WHERE frame_set_id='fs'"
+    )
+    connection.commit()
+    report = verify_database(connection)
+    assert any(item.code == "FRAME_SET_HASH_MISMATCH" for item in report.findings)
+    connection.close()
+
+
+def test_verifier_rejects_artifact_path_traversal(tmp_path):
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
+    connection.execute(
+        """INSERT INTO artifact(
+               artifact_id,project_id,role,relative_path,byte_length
+           ) VALUES ('a','p','frame_image','../outside.png',10)"""
+    )
+    connection.commit()
+    report = verify_database(connection, asset_root=tmp_path)
+    assert any(item.code == "ARTIFACT_PATH_INVALID" for item in report.findings)
+    connection.close()
