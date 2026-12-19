@@ -109,6 +109,7 @@ These are not repository test results and not a Windows/Python 3.12 validation.
 - [Verification and canonical hash contract](project-database-verification-and-hash-contract.md)
 - [Source fingerprint and relocation policy](project-database-source-fingerprint-policy.md)
 - [Lifecycle and completion policy](project-database-lifecycle-and-completion-policy.md)
+- [Verifier implementation contract](project-database-verifier-implementation-contract.md)
 
 ## Next work
 
@@ -121,7 +122,7 @@ These are not repository test results and not a Windows/Python 3.12 validation.
 3. Run targeted tests in the repository, then the full AEyes test suite.
 4. Validate on Python 3.12 and Windows before calling the foundation integrated.
 5. Review the resulting repository diff and schema contract before any workflow migration.
-6. Design the read-only `project verify/report` layer using the verification contract draft.
+6. Implement the read-only verifier using the [verifier implementation contract](project-database-verifier-implementation-contract.md), then build report/CLI adapters.
 7. Keep existing workflow JSON/manifests untouched until migration is separately designed and approved.
 
 ## Open decisions to revisit before production use
