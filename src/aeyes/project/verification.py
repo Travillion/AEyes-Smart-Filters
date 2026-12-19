@@ -698,6 +698,12 @@ def verify_database(
                 _finding(findings, "SOURCE_LOCATION_VERIFICATION_TIMESTAMP_MISSING", "error",
                          "source_revision", source["source_revision_id"],
                          "Current source location lacks its verification timestamp")
+            if source["verification_status"] != "verified":
+                _finding(findings, "SOURCE_REVISION_NOT_VERIFIED", "error",
+                         "source_revision", source["source_revision_id"],
+                         "Current source location belongs to a source revision not marked verified",
+                         "verified", source["verification_status"])
+                continue
             path = Path(source["current_path"])
             if not path.is_file():
                 _finding(findings, "SOURCE_UNAVAILABLE", "warning", "source_revision",
