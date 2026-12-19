@@ -15,6 +15,6 @@ The existing source-revision and sealed-set constraints remain in force. This pr
 
 ## Validation
 
-Two new negative tests verify that DSA cannot consume a Pass 1 window set and Pass 1 cannot consume a DSA input set. The isolated prototype suite now passes **28 tests**.
+Two new negative tests verify that DSA cannot consume a Pass 1 window set and Pass 1 cannot consume a DSA input set. The isolated prototype suite now passes **38 tests**. The broader test suite also covers subsequent provenance, Handoff, Pass 2, artifact, and source-integrity safeguards.
 
 This remains scratch-only validation. No repository runtime code or existing workflow persistence has been modified.
