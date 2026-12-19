@@ -11,6 +11,7 @@ from pathlib import Path
 
 from aeyes.config import AppConfig
 from aeyes.logging_config import configure_logging
+from aeyes.project.creation import create_project_database
 from aeyes.project.report import report_database
 from aeyes.project.verification import verify_database
 
@@ -32,6 +33,13 @@ def _build_parser() -> argparse.ArgumentParser:
     report = project_commands.add_parser("report", help="summarize project contents without modifying them")
     report.add_argument("database", type=Path, help="path to the .aeyes SQLite database")
     report.add_argument("--json", action="store_true", help="emit machine-readable JSON summary")
+
+    create = project_commands.add_parser("create", help="create a project and register its initial source")
+    create.add_argument("database", type=Path, help="destination .aeyes database path")
+    create.add_argument("--source", required=True, type=Path, help="source movie file")
+    create.add_argument("--name", help="project name (defaults to the source filename)")
+    create.add_argument("--full-source-hash", action="store_true", help="also compute full-file SHA-256")
+    create.add_argument("--ffprobe", dest="ffprobe_path", help="path to the FFprobe executable")
     return parser
 
 
@@ -79,6 +87,29 @@ def _verify_project(args: argparse.Namespace) -> int:
         if not report.findings:
             print("No findings.")
     return 0 if report.ok else 1
+
+
+def _create_project(args: argparse.Namespace) -> int:
+    try:
+        result = create_project_database(
+            args.database,
+            args.source,
+            name=args.name,
+            include_full_sha256=args.full_source_hash,
+            ffprobe_path=args.ffprobe_path,
+        )
+    except (OSError, sqlite3.DatabaseError, ValueError, RuntimeError) as exc:
+        print(f"Unable to create project database: {exc}", file=sys.stderr)
+        return 2
+
+    print(f"Created project database: {result.database_path}")
+    print(f"Project ID: {result.project_id}")
+    print(f"Source revision: {result.source_revision_id}")
+    print(f"Video streams registered: {len(result.video_stream_ids)}")
+    print(f"Source fingerprint: {result.fingerprint.algorithm}")
+    if result.fingerprint.full_sha256:
+        print(f"Full SHA-256: {result.fingerprint.full_sha256}")
+    return 0
 
 
 def _report_project(args: argparse.Namespace) -> int:
@@ -162,6 +193,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _verify_project(args)
     if args.command == "project" and args.project_command == "report":
         return _report_project(args)
+    if args.command == "project" and args.project_command == "create":
+        return _create_project(args)
     if args.command is not None:
         parser.error("unsupported command")
 
