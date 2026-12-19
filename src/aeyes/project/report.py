@@ -1,9 +1,8 @@
 """Read-only project database summary reporting."""
 from __future__ import annotations
 
-from typing import Any
-
 import sqlite3
+from typing import Any
 
 
 _REPORT_TABLES = {
