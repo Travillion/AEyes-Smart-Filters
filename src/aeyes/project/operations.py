@@ -5,7 +5,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 
 class OperationConflictError(RuntimeError):
@@ -22,7 +22,7 @@ class OperationLease:
 
 
 def _utc_timestamp(value: datetime | None) -> datetime:
-    timestamp = value or datetime.now(timezone.utc)
+    timestamp = value or datetime.now(UTC)
     if timestamp.tzinfo is None or timestamp.utcoffset() is None:
         raise ValueError("timestamps must be timezone-aware")
     return timestamp.astimezone(timezone.utc)
