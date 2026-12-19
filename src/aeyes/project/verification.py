@@ -818,6 +818,11 @@ def verify_database(
                         artifact_observations[artifact_id] = (
                             "missing" if severity == "warning" else "unsafe"
                         )
+                        if severity == "warning" and artifact["availability_status"] != "missing":
+                            _finding(findings, "ARTIFACT_AVAILABILITY_STATUS_STALE", "warning",
+                                     "artifact", artifact_id,
+                                     "Stored artifact availability differs from the read-only file observation",
+                                     "missing", artifact["availability_status"])
                         continue
                     actual_size = resolved.stat().st_size
                     if artifact["byte_length"] is not None and actual_size != artifact["byte_length"]:
@@ -825,6 +830,11 @@ def verify_database(
                                  artifact_id, "Artifact byte length differs",
                                  artifact["byte_length"], actual_size)
                         artifact_observations[artifact_id] = "corrupt"
+                        if artifact["availability_status"] != "corrupt":
+                            _finding(findings, "ARTIFACT_AVAILABILITY_STATUS_STALE", "warning",
+                                     "artifact", artifact_id,
+                                     "Stored artifact availability differs from the read-only file observation",
+                                     "corrupt", artifact["availability_status"])
                         continue
                     if artifact["byte_length"] is None:
                         _finding(findings, "ARTIFACT_SIZE_UNRECORDED", "warning", "artifact",
@@ -840,6 +850,11 @@ def verify_database(
                                      artifact_id, "Artifact SHA-256 differs",
                                      artifact["sha256"], actual_digest)
                             artifact_observations[artifact_id] = "corrupt"
+                            if artifact["availability_status"] != "corrupt":
+                                _finding(findings, "ARTIFACT_AVAILABILITY_STATUS_STALE", "warning",
+                                         "artifact", artifact_id,
+                                         "Stored artifact availability differs from the read-only file observation",
+                                         "corrupt", artifact["availability_status"])
                             continue
                     elif profile == "standard" and artifact["sha256"]:
                         _finding(findings, "ARTIFACT_DIGEST_CHECK_SKIPPED", "info", "artifact",
@@ -934,7 +949,7 @@ def verify_database(
             recipe_id = recipe["recipe_id"]
             output_id = recipe["output_artifact_id"]
             output_state = artifact_observations.get(output_id)
-            if output_state not in {"missing", "corrupt", "unsafe", "unavailable"}:
+            if output_state not in {"missing", "corrupt", "unavailable"}:
                 continue
             if asset_root is None or output_state == "unavailable":
                 _finding(findings, "RECONSTRUCTION_READINESS_CHECK_SKIPPED", "info",
