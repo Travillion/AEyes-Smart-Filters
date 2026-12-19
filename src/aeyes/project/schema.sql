@@ -215,7 +215,7 @@ CREATE TABLE model_run (
     input_frame_set_id TEXT NOT NULL REFERENCES frame_set(frame_set_id),
     target_revision_id TEXT REFERENCES dsa_target_revision(target_revision_id),
     profile_revision_id TEXT REFERENCES pass1_scan_profile_revision(profile_revision_id),
-    pass2_run_id TEXT,
+    pass2_run_id TEXT REFERENCES pass2_run(pass2_run_id),
     model_name TEXT NOT NULL,
     configuration_json TEXT NOT NULL DEFAULT '{}',
     status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','running','completed','partial','failed','cancelled','interrupted')),
