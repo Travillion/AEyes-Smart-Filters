@@ -671,7 +671,7 @@ def verify_database(
                       "acquisition_source_revision_id": row["acquisition_source_revision_id"],
                       "acquisition_status": row["acquisition_status"]})
 
-    if {"model_assessment", "invocation_frame", "model_invocation", "model_run"} <= tables:
+    if {"model_assessment", "invocation_frame", "model_invocation", "model_run", "pass1_scan", "pass1_scan_profile_revision", "taxonomy_category", "taxonomy_subcategory"} <= tables:
         invalid_assessments = _rows(
             connection,
             """SELECT a.assessment_id
