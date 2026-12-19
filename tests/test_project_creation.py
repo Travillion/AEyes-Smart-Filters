@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 from aeyes.project import SourceChangedError, create_project_database, verify_database
-from aeyes.project.database import connect_database
 from aeyes.project.creation import ProjectCreationError
+from aeyes.project.database import connect_database
 from aeyes.video.probe import MediaInfo, VideoStreamInfo
 
 
