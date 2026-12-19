@@ -7,6 +7,7 @@ from aeyes.project.semantics import (
     frame_set_hash,
     handoff_hash,
     range_selection_hash,
+    pass2_result_hash,
 )
 
 
@@ -84,3 +85,30 @@ def test_hash_payloads_require_contiguous_ordinals():
         frame_set_hash("p", "s", "dsa_input", [
             {"ordinal": 1, "stream_id": "v", "pts": 0}
         ])
+
+
+def test_pass2_result_hash_tracks_selected_boundary_and_method():
+    boundaries = [{
+        "ordinal": 0,
+        "boundary_type": "start",
+        "keep_frame_id": "keep",
+        "cut_frame_id": "cut",
+        "selected_frame_id": "keep",
+        "selected_pts": 100,
+        "method": "block_builder_fallback",
+        "invocation_id": None,
+    }]
+    first = pass2_result_hash("handoff", "blocks", boundaries, [])
+    boundaries[0]["selected_pts"] = 101
+    assert first != pass2_result_hash("handoff", "blocks", boundaries, [])
+
+
+def test_pass2_result_rejects_non_positive_cut_interval():
+    with pytest.raises(ValueError, match="positive"):
+        pass2_result_hash("handoff", "blocks", [], [{
+            "ordinal": 0,
+            "start_pts": 10,
+            "end_pts": 10,
+            "time_base_num": 1,
+            "time_base_den": 1000,
+        }])
