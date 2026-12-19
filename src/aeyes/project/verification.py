@@ -596,6 +596,45 @@ def verify_database(
             _finding(findings, "HUMAN_REVIEW_SUPERSESSION_CYCLE", "error", "human_assessment",
                      row["start_id"], "Human assessment supersession chain contains a cycle")
 
+
+    if {"dsa_request", "model_run"} <= tables:
+        dsa_mismatches = _rows(
+            connection,
+            """SELECT d.dsa_request_id
+               FROM dsa_request d
+               LEFT JOIN model_run m ON m.dsa_request_id=d.dsa_request_id
+               WHERE (m.model_run_id IS NULL AND d.status NOT IN ('pending','failed','cancelled'))
+                  OR (m.model_run_id IS NOT NULL AND (
+                      m.workflow_type<>'dsa' OR m.project_id<>d.project_id
+                      OR m.source_revision_id<>d.source_revision_id
+                      OR m.target_revision_id<>d.target_revision_id
+                      OR m.input_frame_set_id<>d.input_frame_set_id
+                      OR m.status<>d.status
+                  ))""",
+        )
+        for row in dsa_mismatches:
+            _finding(findings, "DSA_REQUEST_RUN_LINK_INVALID", "error", "dsa_request",
+                     row["dsa_request_id"], "DSA request and its model run do not have matching identity/status")
+
+    if {"pass1_scan", "model_run"} <= tables:
+        pass1_mismatches = _rows(
+            connection,
+            """SELECT p.pass1_scan_id
+               FROM pass1_scan p
+               LEFT JOIN model_run m ON m.pass1_scan_id=p.pass1_scan_id
+               WHERE (m.model_run_id IS NULL AND p.status NOT IN ('pending','failed','cancelled'))
+                  OR (m.model_run_id IS NOT NULL AND (
+                      m.workflow_type<>'pass1' OR m.project_id<>p.project_id
+                      OR m.source_revision_id<>p.source_revision_id
+                      OR m.profile_revision_id<>p.profile_revision_id
+                      OR m.input_frame_set_id<>p.input_frame_set_id
+                      OR m.status<>p.status
+                  ))""",
+        )
+        for row in pass1_mismatches:
+            _finding(findings, "PASS1_SCAN_RUN_LINK_INVALID", "error", "pass1_scan",
+                     row["pass1_scan_id"], "Pass 1 scan and its model run do not have matching identity/status")
+
     if "project_operation" in tables:
         for operation in _rows(connection, "SELECT * FROM project_operation"):
             operation_id = operation["operation_id"]
