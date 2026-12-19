@@ -67,7 +67,7 @@ def test_sealed_frame_set_membership_is_immutable():
     connection.execute("INSERT INTO frame_set(frame_set_id,project_id,source_revision_id,purpose) VALUES ('fs','p','s','dsa_input')")
     connection.execute("INSERT INTO frame_set_member(frame_set_id,ordinal,frame_id) VALUES ('fs',0,'f')")
     connection.execute("UPDATE frame_set SET member_count=1,semantic_hash='hash',status='sealed' WHERE frame_set_id='fs'")
-    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+    with pytest.raises(sqlite3.IntegrityError, match="draft set"):
         connection.execute("INSERT INTO frame_set_member(frame_set_id,ordinal,frame_id) VALUES ('fs',1,'f2')")
     connection.close()
 
@@ -170,8 +170,8 @@ def test_project_operation_lease_and_transition_lifecycle():
         "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
     )
     connection.execute(
-        """INSERT INTO project_operation(operation_id,project_id,operation_type)
-           VALUES ('op','p','frame_acquisition')"""
+        """INSERT INTO project_operation(operation_id,project_id,operation_type,status)
+           VALUES ('op','p','frame_acquisition','queued')"""
     )
     with pytest.raises(sqlite3.IntegrityError, match="valid worker lease"):
         connection.execute(
@@ -259,7 +259,7 @@ def test_model_run_cannot_complete_without_every_input_frame_assessed():
         """UPDATE model_run SET status='failed',
                completed_at='2026-12-19T12:00:00Z' WHERE model_run_id='run'"""
     )
-    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
         connection.execute("DELETE FROM model_run WHERE model_run_id='run'")
     connection.close()
 
@@ -277,5 +277,5 @@ def test_model_run_identity_and_terminal_status_are_immutable():
                completed_at='2026-12-19T12:00:00Z' WHERE model_run_id='run'"""
     )
     with pytest.raises(sqlite3.IntegrityError, match="invalid model run status"):
-        connection.execute("UPDATE model_run SET status='running' WHERE model_run_id='run'")
+        connection.execute("UPDATE model_run SET status='running',completed_at=NULL WHERE model_run_id='run'")
     connection.close()
