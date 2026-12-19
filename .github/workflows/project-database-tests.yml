@@ -9,6 +9,10 @@ on:
       - main
       - feature/project-database-foundation
 
+concurrency:
+  group: project-database-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   project-database-tests:
     name: Python 3.12 / ${{ matrix.os }}
