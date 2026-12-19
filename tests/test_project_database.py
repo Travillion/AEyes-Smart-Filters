@@ -795,7 +795,7 @@ def test_pass1_scan_is_pinned_to_model_run_and_status_stays_synchronized():
     assert connection.execute(
         "SELECT status FROM pass1_scan WHERE pass1_scan_id='scan'"
     ).fetchone()[0] == "failed"
-    with pytest.raises(sqlite3.IntegrityError, match="must match its model run"):
+    with pytest.raises(sqlite3.IntegrityError, match="invalid Pass 1 scan status transition"):
         connection.execute(
             "UPDATE pass1_scan SET status='cancelled' WHERE pass1_scan_id='scan'"
         )
