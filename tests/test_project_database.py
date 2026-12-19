@@ -737,3 +737,66 @@ def test_dsa_request_without_model_run_cannot_claim_execution_state():
             "UPDATE dsa_request SET status='running' WHERE dsa_request_id='request'"
         )
     connection.close()
+
+
+def test_pass1_scan_is_pinned_to_model_run_and_status_stays_synchronized():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    _insert_minimal_source(connection)
+    connection.execute(
+        """INSERT INTO canonical_frame(
+               frame_id,project_id,source_revision_id,stream_id,pts
+           ) VALUES ('f','p','s','v',0)"""
+    )
+    connection.execute(
+        """INSERT INTO frame_set(frame_set_id,project_id,source_revision_id,purpose)
+           VALUES ('fs','p','s','pass1_window_input')"""
+    )
+    connection.execute(
+        "INSERT INTO frame_set_member(frame_set_id,ordinal,frame_id) VALUES ('fs',0,'f')"
+    )
+    connection.execute(
+        """UPDATE frame_set SET member_count=1,semantic_hash='pass1-hash',
+               status='sealed' WHERE frame_set_id='fs'"""
+    )
+    connection.execute("INSERT INTO taxonomy(taxonomy_id,name) VALUES ('tax','Taxonomy')")
+    connection.execute(
+        """INSERT INTO taxonomy_revision(
+               taxonomy_revision_id,taxonomy_id,revision_number,definition_json
+           ) VALUES ('tax-r1','tax',1,'{}')"""
+    )
+    connection.execute(
+        "INSERT INTO pass1_scan_profile(profile_id,project_id,name) VALUES ('profile','p','Profile')"
+    )
+    connection.execute(
+        """INSERT INTO pass1_scan_profile_revision(
+               profile_revision_id,profile_id,revision_number,taxonomy_revision_id,configuration_json
+           ) VALUES ('profile-r1','profile',1,'tax-r1','{}')"""
+    )
+    connection.execute(
+        """INSERT INTO pass1_scan(
+               pass1_scan_id,project_id,source_revision_id,profile_revision_id,input_frame_set_id
+           ) VALUES ('scan','p','s','profile-r1','fs')"""
+    )
+    connection.execute(
+        """INSERT INTO model_run(
+               model_run_id,project_id,source_revision_id,workflow_type,input_frame_set_id,
+               pass1_scan_id,profile_revision_id,model_name
+           ) VALUES ('run','p','s','pass1','fs','scan','profile-r1','test-model')"""
+    )
+    connection.execute("UPDATE model_run SET status='running' WHERE model_run_id='run'")
+    assert connection.execute(
+        "SELECT status FROM pass1_scan WHERE pass1_scan_id='scan'"
+    ).fetchone()[0] == "running"
+    connection.execute(
+        """UPDATE model_run SET status='failed',completed_at='2026-12-19T12:00:00Z'
+           WHERE model_run_id='run'"""
+    )
+    assert connection.execute(
+        "SELECT status FROM pass1_scan WHERE pass1_scan_id='scan'"
+    ).fetchone()[0] == "failed"
+    with pytest.raises(sqlite3.IntegrityError, match="must match its model run"):
+        connection.execute(
+            "UPDATE pass1_scan SET status='cancelled' WHERE pass1_scan_id='scan'"
+        )
+    connection.close()
