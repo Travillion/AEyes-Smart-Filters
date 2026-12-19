@@ -65,27 +65,31 @@ DSA is the primary workflow. Pass 1 remains a secondary category-oriented workfl
 
 ## Prototype validation
 
-A scratch SQLite implementation was exercised independently of the existing AEyes workflows. Thirteen focused pytest cases passed, covering:
+A scratch SQLite implementation was exercised independently of the existing AEyes workflows. Seventeen focused pytest cases passed, covering:
 1. schema initialization, migration record creation, and foreign-key activation;
 2. rejection of repeated initialization and non-empty database initialization;
 3. duplicate canonical frame identity rejection;
 4. source/stream mismatch rejection;
 5. cross-project frame-set membership rejection;
-6. append-only human assessments and linear supersession;
-7. DSA request/model-run target consistency;
-8. valid DSA `visible=false` assessment with completed coverage;
-9. coverage invocation/run ownership;
-10. finalized Block Builder immutability and complete-decision requirement;
-11. Pass 2 parent run and optional vision model-run linkage;
-12. Pass 1 completed coverage with no positive finding;
-13. Pass 1 positive finding category association.
+6. active source revision ownership and deferred foreign-key enforcement;
+7. append-only human assessments and linear supersession;
+8. DSA request/model-run target consistency;
+9. valid DSA `visible=false` assessment with completed coverage;
+10. coverage invocation/run ownership;
+11. finalized Block Builder immutability and complete-decision requirement;
+12. Pass 2 parent run and optional vision model-run linkage;
+13. Pass 1 completed coverage with no positive finding;
+14. Pass 1 positive finding category association;
+15. sealed frame-set membership immutability;
+16. DSA target taxonomy/category revision consistency;
+17. clean `PRAGMA foreign_key_check` after valid project records.
 
 These are prototype tests, not yet a run of the repository's full test suite. Repository integration and the complete readable SQL migration remain the next implementation tasks.
 
 ## Known implementation follow-ups
 
 Before calling the schema production-ready:
-- Add tests for taxonomy revision/category/subcategory consistency.
+- Add tests for taxonomy revision/category/subcategory consistency beyond the current DSA-target check.
 - Add tests for Handoff range provenance, acquisition ownership, and one-frame/one-membership behavior.
 - Add tests for Pass 2 boundary invocation ownership, exact input hashes, boundary-task ownership, and half-open cut interval ordering.
 - Add an explicit project-level verifier for artifact hashes, missing/corrupt assets, frame-set counts/hashes, Handoff counts/hashes, and reconstruction dependency cycles.
