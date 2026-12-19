@@ -791,47 +791,171 @@ def verify_database(
                          source["source_revision_id"], "Source identity was checked with sampled fingerprint only",
                          profile_dependent=True)
 
+    artifact_observations: dict[str, str | None] = {}
     if "artifact" in tables:
         artifact_rows = _rows(connection, "SELECT * FROM artifact")
         if artifact_rows and asset_root is None:
             _finding(findings, "ARTIFACT_PATH_CHECK_SKIPPED", "info", "artifacts", "all",
                      "Asset root was not supplied; external artifact checks were skipped",
                      profile_dependent=True)
+            artifact_observations = {row["artifact_id"]: None for row in artifact_rows}
         elif artifact_rows:
             root = Path(asset_root)
             if not root.is_dir():
                 _finding(findings, "ASSET_ROOT_UNAVAILABLE", "error", "asset_root",
                          str(root), "Configured asset root is unavailable")
-                artifact_rows = []
-            for artifact in artifact_rows:
-                if not root.is_dir():
-                    break
-                resolved, problem = _verify_artifact_path(root, artifact["relative_path"])
-                if problem:
-                    severity = "warning" if problem == "artifact file is missing" else "error"
-                    _finding(findings, "ARTIFACT_PATH_INVALID" if severity == "error" else "ARTIFACT_MISSING",
-                             severity, "artifact", artifact["artifact_id"], problem)
-                    continue
-                actual_size = resolved.stat().st_size
-                if artifact["byte_length"] is not None and actual_size != artifact["byte_length"]:
-                    _finding(findings, "ARTIFACT_SIZE_MISMATCH", "error", "artifact",
-                             artifact["artifact_id"], "Artifact byte length differs",
-                             artifact["byte_length"], actual_size)
-                    continue
-                if profile == "deep" and artifact["sha256"]:
-                    digest = hashlib.sha256()
-                    with resolved.open("rb") as handle:
-                        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                            digest.update(chunk)
-                    actual_digest = digest.hexdigest()
-                    if actual_digest != artifact["sha256"]:
-                        _finding(findings, "ARTIFACT_DIGEST_MISMATCH", "error", "artifact",
-                                 artifact["artifact_id"], "Artifact SHA-256 differs",
-                                 artifact["sha256"], actual_digest)
-                elif profile == "standard" and artifact["sha256"]:
-                    _finding(findings, "ARTIFACT_DIGEST_CHECK_SKIPPED", "info", "artifact",
-                             artifact["artifact_id"], "Artifact SHA-256 was not checked in standard profile",
-                             profile_dependent=True)
+                artifact_observations = {
+                    row["artifact_id"]: "unavailable" for row in artifact_rows
+                }
+            else:
+                for artifact in artifact_rows:
+                    artifact_id = artifact["artifact_id"]
+                    resolved, problem = _verify_artifact_path(root, artifact["relative_path"])
+                    if problem:
+                        severity = "warning" if problem == "artifact file is missing" else "error"
+                        _finding(findings, "ARTIFACT_PATH_INVALID" if severity == "error" else "ARTIFACT_MISSING",
+                                 severity, "artifact", artifact_id, problem)
+                        artifact_observations[artifact_id] = (
+                            "missing" if severity == "warning" else "unsafe"
+                        )
+                        continue
+                    actual_size = resolved.stat().st_size
+                    if artifact["byte_length"] is not None and actual_size != artifact["byte_length"]:
+                        _finding(findings, "ARTIFACT_SIZE_MISMATCH", "error", "artifact",
+                                 artifact_id, "Artifact byte length differs",
+                                 artifact["byte_length"], actual_size)
+                        artifact_observations[artifact_id] = "corrupt"
+                        continue
+                    if artifact["byte_length"] is None:
+                        _finding(findings, "ARTIFACT_SIZE_UNRECORDED", "warning", "artifact",
+                                 artifact_id, "Artifact has no recorded byte length")
+                    if profile == "deep" and artifact["sha256"]:
+                        digest = hashlib.sha256()
+                        with resolved.open("rb") as handle:
+                            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                                digest.update(chunk)
+                        actual_digest = digest.hexdigest()
+                        if actual_digest != artifact["sha256"]:
+                            _finding(findings, "ARTIFACT_DIGEST_MISMATCH", "error", "artifact",
+                                     artifact_id, "Artifact SHA-256 differs",
+                                     artifact["sha256"], actual_digest)
+                            artifact_observations[artifact_id] = "corrupt"
+                            continue
+                    elif profile == "standard" and artifact["sha256"]:
+                        _finding(findings, "ARTIFACT_DIGEST_CHECK_SKIPPED", "info", "artifact",
+                                 artifact_id, "Artifact SHA-256 was not checked in standard profile",
+                                 profile_dependent=True)
+                    artifact_observations[artifact_id] = "available"
+
+                    observed = artifact_observations[artifact_id]
+                    stored = artifact["availability_status"]
+                    if observed != stored:
+                        _finding(findings, "ARTIFACT_AVAILABILITY_STATUS_STALE", "warning",
+                                 "artifact", artifact_id,
+                                 "Stored artifact availability differs from the read-only file observation",
+                                 observed, stored)
+
+    if {"reconstruction_recipe", "artifact_dependency", "artifact"} <= tables:
+        recipes = _rows(
+            connection,
+            """SELECT r.recipe_id, r.output_artifact_id, r.recipe_type,
+                      r.configuration_json, output.project_id AS output_project_id
+               FROM reconstruction_recipe r
+               JOIN artifact output ON output.artifact_id=r.output_artifact_id
+               ORDER BY r.recipe_id""",
+        )
+        recipe_inputs: dict[str, list[str]] = {}
+        for recipe in recipes:
+            recipe_id = recipe["recipe_id"]
+            if not isinstance(recipe["recipe_type"], str) or not recipe["recipe_type"].strip():
+                _finding(findings, "RECONSTRUCTION_RECIPE_TYPE_INVALID", "error",
+                         "reconstruction_recipe", recipe_id,
+                         "Reconstruction recipe type must be non-empty")
+            try:
+                configuration = json.loads(recipe["configuration_json"])
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                _finding(findings, "RECONSTRUCTION_RECIPE_CONFIG_INVALID", "error",
+                         "reconstruction_recipe", recipe_id,
+                         f"Reconstruction recipe configuration is not valid JSON: {exc}")
+            else:
+                if not isinstance(configuration, dict):
+                    _finding(findings, "RECONSTRUCTION_RECIPE_CONFIG_INVALID", "error",
+                             "reconstruction_recipe", recipe_id,
+                             "Reconstruction recipe configuration must be a JSON object")
+
+            inputs = _rows(
+                connection,
+                """SELECT d.input_artifact_id, input.project_id AS input_project_id
+                   FROM artifact_dependency d
+                   JOIN artifact input ON input.artifact_id=d.input_artifact_id
+                   WHERE d.recipe_id=? ORDER BY d.input_artifact_id""",
+                (recipe_id,),
+            )
+            recipe_inputs[recipe_id] = [row["input_artifact_id"] for row in inputs]
+            for item in inputs:
+                if item["input_project_id"] != recipe["output_project_id"]:
+                    _finding(findings, "RECONSTRUCTION_DEPENDENCY_PROJECT_MISMATCH", "error",
+                             "reconstruction_recipe", recipe_id,
+                             "Recipe input and output artifacts belong to different projects",
+                             recipe["output_project_id"], item["input_project_id"])
+
+        try:
+            cycles = _rows(
+                connection,
+                """WITH RECURSIVE edges(recipe_id, output_id, input_id) AS (
+                       SELECT r.recipe_id, r.output_artifact_id, d.input_artifact_id
+                       FROM reconstruction_recipe r
+                       JOIN artifact_dependency d ON d.recipe_id=r.recipe_id
+                   ),
+                   walk(start_id, current_id, path, cycle) AS (
+                       SELECT output_id, input_id,
+                              '|' || output_id || '|' || input_id || '|',
+                              output_id=input_id
+                       FROM edges
+                       UNION ALL
+                       SELECT walk.start_id, edges.input_id,
+                              walk.path || edges.input_id || '|',
+                              instr(walk.path, '|' || edges.input_id || '|')>0
+                       FROM walk
+                       JOIN edges ON edges.output_id=walk.current_id
+                       WHERE walk.cycle=0
+                   )
+                   SELECT DISTINCT start_id FROM walk WHERE cycle=1 ORDER BY start_id""",
+            )
+            for row in cycles:
+                _finding(findings, "RECONSTRUCTION_DEPENDENCY_CYCLE", "error",
+                         "artifact", row["start_id"],
+                         "Artifact reconstruction dependencies contain a cycle")
+        except sqlite3.DatabaseError as exc:
+            _finding(findings, "RECONSTRUCTION_GRAPH_CHECK_FAILED", "error",
+                     "reconstruction", "graph", str(exc))
+
+        for recipe in recipes:
+            recipe_id = recipe["recipe_id"]
+            output_id = recipe["output_artifact_id"]
+            output_state = artifact_observations.get(output_id)
+            if output_state not in {"missing", "corrupt", "unsafe", "unavailable"}:
+                continue
+            if asset_root is None or output_state == "unavailable":
+                _finding(findings, "RECONSTRUCTION_READINESS_CHECK_SKIPPED", "info",
+                         "reconstruction_recipe", recipe_id,
+                         "Recipe input availability cannot be assessed without an available asset root",
+                         profile_dependent=True)
+                continue
+            unavailable = [
+                artifact_id for artifact_id in recipe_inputs.get(recipe_id, [])
+                if artifact_observations.get(artifact_id) != "available"
+            ]
+            if unavailable:
+                _finding(findings, "RECONSTRUCTION_RECIPE_INPUTS_UNAVAILABLE", "warning",
+                         "reconstruction_recipe", recipe_id,
+                         "One or more declared artifact inputs are missing, corrupt, unsafe, or unavailable",
+                         "all declared artifact inputs available", unavailable)
+            else:
+                _finding(findings, "RECONSTRUCTION_RECIPE_INPUTS_AVAILABLE", "info",
+                         "reconstruction_recipe", recipe_id,
+                         "All declared artifact inputs are present and size-valid; database-native inputs and handler/tool availability are not evaluated",
+                         profile_dependent=True)
 
     findings.sort(key=lambda item: (
         _SEVERITY_ORDER[item.severity], item.subject_type, item.subject_id, item.code
