@@ -82,20 +82,21 @@ The reconstructed package is under `src/aeyes/project/`:
 - `operations.py`: savepoint-safe compare-and-swap claim, heartbeat, finish, interruption, and validated-resume APIs for worker leases.
 - `verification.py`: read-only structural, semantic, source, artifact, lifecycle, review, Pass 2, and reconstruction verification.
 
-The CLI includes read-only verification and inventory reporting:
+The CLI includes read-only verification and inventory reporting, plus initial project creation/source registration:
 
 ```text
 aeyes project verify "Movie.aeyes"
 aeyes project verify "Movie.aeyes" --assets-root "Movie.aeyes-assets"
 aeyes project verify "Movie.aeyes" --deep --json
 aeyes project report "Movie.aeyes" --json
+aeyes project create "Movie.aeyes" --source "D:\\Movies\\Movie.mkv"
 ```
 
 Verification opens the database read-only and never initializes, repairs, or changes persisted state. Exit codes are 0 for no errors, 1 for verification errors, and 2 when the database cannot be opened.
 
 ## Validation status
 
-The current focused suite contains **65 tests**. The latest GitHub Actions run passed all 65 on both Ubuntu and Windows with Python 3.12. The same run passed Ruff lint, wheel build, installation of the wheel without dependencies, and a smoke test proving the installed wheel can initialize its packaged SQLite schema.
+The current focused suite contains **73 tests**. The latest GitHub Actions run passed all 73 on both Ubuntu and Windows with Python 3.12. The same run passed Ruff lint, wheel build, installation of the wheel without dependencies, and a smoke test proving the installed wheel can initialize its packaged SQLite schema.
 
 This is focused foundation validation, not yet a full repository test-suite run. Validation on the user's own Windows/Python 3.12.2 machine remains outstanding.
 
@@ -107,7 +108,7 @@ An earlier isolated scratch prototype reported 42 tables, 121 triggers, 16 index
 
 - Complete the remaining verifier edge cases and expand project report details.
 - Define required artifact roles per workflow stage and implement reconstruction recipe execution/reporting.
-- Implement project creation/source registration and media-stream probing so a new `.aeyes` file can be populated from a movie file.
+- Extend source registration for relocation/revision changes and define the managed asset-root lifecycle.
 - Review minimum SQLite version and Windows path/URI behavior, then validate on the user's Python 3.12.2 environment.
 - Run the full AEyes repository test suite with its normal development dependencies.
 - Review the entire schema/API diff before any workflow migration. Existing DSA and Pass 1 JSON/manifests remain untouched until a separate migration strategy is designed and approved.
