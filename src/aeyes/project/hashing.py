@@ -18,7 +18,7 @@ def canonical_json_bytes(value: Any) -> bytes:
         )
     except (TypeError, ValueError) as exc:
         raise ValueError(f"Value is not valid canonical JSON data: {exc}") from exc
-    return text.encode("utf-8")
+    return text.encode()
 
 
 def semantic_sha256(domain: str, value: Any) -> str:
