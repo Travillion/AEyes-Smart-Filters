@@ -1,0 +1,130 @@
+# AEyes Project Database v1 — Current Handoff
+
+**Updated:** 2026-12-19  
+**Branch:** `feature/project-database-foundation`  
+**PR:** not created  
+**Implementation status:** schema prototype validated in scratch; repository source integration is the next major step.
+
+## Executive status
+
+The project database schema has progressed from a logical design into a substantial executable SQLite prototype. Integrity review has covered source identity, frame identity, workflow-specific input sets, model input provenance, DSA/Pass 1 semantics, human review, Handoff, Block Builder, Pass 2 boundaries, artifacts, and reconstruction dependencies.
+
+The latest scratch prototype contains:
+- 42 tables;
+- 121 triggers;
+- 16 indexes;
+- 38 focused pytest tests, all passing;
+- a successful setuptools wheel build and installed-package smoke test using the `schema.sql` package resource.
+
+**Important:** the SQL, Python database package, and tests are still only in the isolated scratch workspace. The feature branch currently contains design/review documentation, not those source files. No existing DSA, Pass 1, Block Builder, or Pass 2 workflow code has been changed.
+
+## Architecture decisions to preserve
+
+- One `.aeyes` SQLite project per movie, with a managed external asset directory.
+- SQLite is the authoritative index for source identity, workflow history, human review, editorial revisions, Pass 2 results, artifact registry, and reconstruction recipes.
+- DSA is the primary workflow. Pass 1 remains secondary/legacy and must not dictate DSA semantics or review behavior.
+- DSA conclusions are Boolean and tied to an exact target revision. Pass 1 stores positive taxonomy findings only; successful completed coverage with no positive finding means clear for that Pass 1 scope.
+- Human assessments are independent ground truth, append-only, and reused across runs only when review scope matches.
+- Handoff prepares ordered canonical frames, preserving selected-range provenance. Padding/gap-fill frames are explicit origins and require editorial decisions.
+- Block Builder revisions are immutable after finalization and contain one decision for every Handoff frame.
+- Pass 2 pins the exact Handoff and finalized Block Builder revision hashes. Scene detection is primary; vision boundary resolution is optional and tied to exact invocation provenance.
+- Missing external artifacts do not erase historical analysis or review records.
+
+## Integrity rules now exercised in the prototype
+
+### Source and frame identity
+- Canonical frame identity is source revision + stream + signed PTS; stream owns the time base.
+- Active source revision must be verified.
+- Source revisions may only supersede an earlier revision in the same project.
+- A source revision has at most one current location, and a current location requires a verified source revision.
+- Stream rational metadata is validated.
+
+### Frame sets and model input
+- Frame sets are draft then sealed; sealed membership is immutable.
+- DSA requests require sealed `dsa_input` frame sets.
+- Pass 1 model runs require sealed `pass1_window_input` frame sets.
+- Pass 2 vision model runs require sealed `handoff_input` frame sets.
+- Each `invocation_frame` records the exact `frame_acquisition` used, rather than only a canonical frame ID.
+- Processed invocation frames require a matching acquired image from the model run's source revision.
+- Model assessments require an invocation frame marked assessed.
+- Completed coverage requires same-run invocation ownership, membership in the run's input set, and an assessed invocation-frame outcome. Insert and update paths are guarded.
+
+### Review and Handoff
+- Human assessment corrections form one linear supersession chain per frame/review scope; duplicate root assessments are rejected.
+- DSA Boolean assessments and Pass 1 category/subcategory findings have separate cardinality constraints.
+- Handoff range associations must reference the exact selected range revision and the associated frame must fall within the inclusive endpoints on the same stream.
+- Every analysis-origin Handoff frame needs range provenance; every selected range must contribute Handoff frames before sealing.
+- Ready Handoffs are immutable.
+
+### Block Builder and Pass 2
+- Finalized Block Builder revisions and decisions are immutable.
+- Decision frames must belong to the revision's Handoff.
+- Pass 2 requires a finalized Block Builder revision for the same Handoff/source and exact stored hashes.
+- Boundary task frame identities are pinned to the Handoff.
+- Cut intervals must reference the correct start/end boundary task types from the same Pass 2 run and must have positive duration.
+- Pass 2 boundary results and cut intervals are immutable.
+
+### Artifacts and reconstruction
+- Artifact dependencies cannot introduce cycles.
+- Reconstruction recipes and dependency edges are immutable provenance.
+- External artifact availability/hash/path checks remain the responsibility of the project verifier.
+
+## Validation results
+
+Latest isolated test run:
+```
+38 passed in 0.36s
+```
+
+Environment:
+- Python 3.13.5 (not the user's Python 3.12.2);
+- SQLite 3.46.1;
+- isolated scratch package at `/tmp/aeyes-schema-check`.
+
+Packaging:
+- A scratch setuptools wheel was built with `[tool.setuptools.package-data]` including `aeyes.project = ["schema.sql"]`.
+- The wheel contained `aeyes/project/schema.sql`.
+- The wheel was installed into an isolated target and successfully initialized an in-memory project database from the packaged resource.
+- The actual repository `pyproject.toml` still needs the package-data declaration.
+
+These are not repository test results and not a Windows/Python 3.12 validation.
+
+## Documentation committed on this branch
+
+- [Schema v1 design and implementation handoff](project-database-schema-v1.md)
+- [Integrity review notes](project-database-schema-v1-integrity-review.md)
+- [Autonomous integrity review update](project-database-schema-v1-autonomous-review.md)
+- [Coverage and workflow identity review](project-database-schema-v1-coverage-review.md)
+- [Artifact graph review](project-database-schema-v1-artifact-graph.md)
+- [Assessment cardinality review](project-database-schema-v1-assessment-cardinality.md)
+- [Handoff range provenance review](project-database-schema-v1-handoff-provenance.md)
+- [Workflow input semantics](project-database-schema-v1-workflow-inputs.md)
+- [Packaging smoke test](project-database-schema-v1-packaging-smoke-test.md)
+- [Initialization safety review](project-database-schema-v1-initialization-safety.md)
+- [Taxonomy review scope verification](project-database-schema-v1-taxonomy-review.md)
+- [Exact model input provenance](project-database-schema-v1-model-input-provenance.md)
+- [Source location integrity](project-database-schema-v1-source-location.md)
+- [Source revision integrity](project-database-schema-v1-source-revision-integrity.md)
+- [Verification/reconstruction contract draft](project-database-verification-contract-draft.md)
+
+## Next work
+
+1. Integrate the current scratch files into the repository branch:
+   - `src/aeyes/project/schema.sql`
+   - `src/aeyes/project/database.py`
+   - `src/aeyes/project/__init__.py`
+   - `tests/test_project_schema.py`
+2. Add `[tool.setuptools.package-data]` to the actual `pyproject.toml`.
+3. Run targeted tests in the repository, then the full AEyes test suite.
+4. Validate on Python 3.12 and Windows before calling the foundation integrated.
+5. Review the resulting repository diff and schema contract before any workflow migration.
+6. Design the read-only `project verify/report` layer using the verification contract draft.
+7. Keep existing workflow JSON/manifests untouched until migration is separately designed and approved.
+
+## Open decisions to revisit before production use
+
+- Final canonical JSON/hash payload format for frame sets, range selections, Handoffs, and Block Builder revisions.
+- Whether editorial notes participate in Block Builder revision identity.
+- Exact source fingerprint modes (sampled fingerprint, full SHA-256, or selectable).
+- Shallow versus deep artifact verification defaults for large 4K movie projects.
+- Which lifecycle transitions should be enforced in SQL versus the application service layer.
