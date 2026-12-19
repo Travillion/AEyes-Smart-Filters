@@ -717,6 +717,80 @@ CREATE TRIGGER reconstruction_recipe_immutable_delete_guard BEFORE DELETE ON rec
 CREATE TRIGGER artifact_dependency_immutable_update_guard BEFORE UPDATE ON artifact_dependency BEGIN SELECT RAISE(ABORT,'artifact_dependency records are immutable'); END;
 CREATE TRIGGER artifact_dependency_immutable_delete_guard BEFORE DELETE ON artifact_dependency BEGIN SELECT RAISE(ABORT,'artifact_dependency history is append-only'); END;
 
+
+CREATE TRIGGER source_revision_identity_guard
+BEFORE UPDATE ON source_media_revision
+WHEN NEW.source_revision_id<>OLD.source_revision_id
+  OR NEW.project_id<>OLD.project_id
+  OR NEW.revision_number<>OLD.revision_number
+  OR NEW.original_path<>OLD.original_path
+  OR NEW.file_size<>OLD.file_size
+  OR NEW.sampled_fingerprint IS NOT OLD.sampled_fingerprint
+  OR NEW.fingerprint_algorithm IS NOT OLD.fingerprint_algorithm
+  OR NEW.full_sha256 IS NOT OLD.full_sha256
+  OR NEW.duration_num IS NOT OLD.duration_num
+  OR NEW.duration_den IS NOT OLD.duration_den
+  OR NEW.supersedes_revision_id IS NOT OLD.supersedes_revision_id
+  OR NEW.created_at<>OLD.created_at
+BEGIN
+  SELECT RAISE(ABORT,'source revision identity is immutable');
+END;
+
+CREATE TRIGGER source_revision_active_status_guard
+BEFORE UPDATE OF verification_status ON source_media_revision
+WHEN NEW.verification_status<>'verified'
+  AND EXISTS (
+    SELECT 1 FROM project p
+    WHERE p.active_source_revision_id=OLD.source_revision_id
+  )
+BEGIN
+  SELECT RAISE(ABORT,'active source revision must remain verified');
+END;
+
+CREATE TRIGGER source_revision_delete_guard
+BEFORE DELETE ON source_media_revision
+BEGIN
+  SELECT RAISE(ABORT,'source revision history is append-only');
+END;
+
+CREATE TRIGGER source_location_identity_guard
+BEFORE UPDATE ON source_media_location
+WHEN NEW.location_id<>OLD.location_id
+  OR NEW.source_revision_id<>OLD.source_revision_id
+  OR NEW.path<>OLD.path
+  OR NEW.created_at<>OLD.created_at
+BEGIN
+  SELECT RAISE(ABORT,'source location identity is immutable; add a new location record');
+END;
+
+CREATE TRIGGER source_location_delete_guard
+BEFORE DELETE ON source_media_location
+BEGIN
+  SELECT RAISE(ABORT,'source location history is append-only');
+END;
+
+CREATE TRIGGER artifact_identity_guard
+BEFORE UPDATE ON artifact
+WHEN NEW.artifact_id<>OLD.artifact_id
+  OR NEW.project_id<>OLD.project_id
+  OR NEW.source_revision_id IS NOT OLD.source_revision_id
+  OR NEW.role<>OLD.role
+  OR NEW.relative_path<>OLD.relative_path
+  OR NEW.media_type IS NOT OLD.media_type
+  OR NEW.byte_length IS NOT OLD.byte_length
+  OR NEW.sha256 IS NOT OLD.sha256
+  OR NEW.retention_class<>OLD.retention_class
+  OR NEW.created_at<>OLD.created_at
+BEGIN
+  SELECT RAISE(ABORT,'artifact identity and content metadata are immutable');
+END;
+
+CREATE TRIGGER artifact_delete_guard
+BEFORE DELETE ON artifact
+BEGIN
+  SELECT RAISE(ABORT,'artifact history is append-only');
+END;
+
 -- Ownership and lifecycle invariants that are inexpensive to enforce in SQLite.
 CREATE TRIGGER project_active_source_verified_insert
 BEFORE UPDATE OF active_source_revision_id ON project
