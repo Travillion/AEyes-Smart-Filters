@@ -75,11 +75,14 @@ The schema currently contains **42 tables, 143 triggers, and 5 explicit indexes*
 
 The reconstructed package is under `src/aeyes/project/`:
 
+- `creation.py`: atomic `.aeyes` creation and initial source registration from FFprobe stream metadata and a sampled fingerprint.
 - `database.py`: connection configuration, schema initialization, and path initialization.
 - `fingerprint.py`: deterministic `sampled-sha256-v1` (10 × 64 KiB samples) with optional full SHA-256.
 - `hashing.py`: canonical compact JSON and versioned domain-separated SHA-256.
 - `semantics.py`: canonical payload/hash builders for frame sets, range selections, Handoffs, Block Builder revisions, and Pass 2 configuration/results.
 - `operations.py`: savepoint-safe compare-and-swap claim, heartbeat, finish, interruption, and validated-resume APIs for worker leases.
+- `paths.py`: deterministic sibling asset-root resolution.
+- `report.py`: read-only inventory summary across sources, frames, workflows, review, editorial outputs, artifacts, and reconstruction records.
 - `verification.py`: read-only structural, semantic, source, artifact, lifecycle, review, Pass 2, and reconstruction verification.
 
 The CLI includes read-only verification and inventory reporting, plus initial project creation/source registration:
@@ -96,9 +99,7 @@ Verification opens the database read-only and never initializes, repairs, or cha
 
 ## Validation status
 
-The current focused suite contains **73 tests**. The latest GitHub Actions run passed all 73 on both Ubuntu and Windows with Python 3.12. The same run passed Ruff lint, wheel build, installation of the wheel without dependencies, and a smoke test proving the installed wheel can initialize its packaged SQLite schema.
-
-This is focused foundation validation, not yet a full repository test-suite run. Validation on the user's own Windows/Python 3.12.2 machine remains outstanding.
+The current focused suite contains **75 tests**. GitHub Actions passed all 75 on both Ubuntu and Windows with Python 3.12. Ruff lint, wheel build, installation of the wheel without dependencies, and packaged-schema initialization passed. A separate full repository run on Ubuntu/Python 3.12 with FFmpeg passed **784 tests with 84 warnings in 30.78 seconds**. The warnings are existing PyAV deprecations in `ffmpeg_normalization.py` (`VideoStream.width`, `.height`, and `.pix_fmt`; PyAV recommends `VideoStream.cctx`). Validation on the user's own Windows/Python 3.12.2 machine remains outstanding.
 
 ### Historical scratch prototype (not the current implementation)
 
