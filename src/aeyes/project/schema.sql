@@ -1486,6 +1486,21 @@ BEGIN
   WHERE boundary_task_id=NEW.boundary_task_id AND status='pending';
 END;
 
+
+CREATE TRIGGER project_operation_started_at_guard
+BEFORE UPDATE OF started_at ON project_operation
+WHEN OLD.started_at IS NOT NULL AND NEW.started_at IS NOT OLD.started_at
+BEGIN
+  SELECT RAISE(ABORT,'project operation started_at is immutable once set');
+END;
+
+CREATE TRIGGER pass2_run_started_at_guard
+BEFORE UPDATE OF started_at ON pass2_run
+WHEN OLD.started_at IS NOT NULL AND NEW.started_at IS NOT OLD.started_at
+BEGIN
+  SELECT RAISE(ABORT,'Pass 2 run started_at is immutable once set');
+END;
+
 CREATE TRIGGER artifact_dependency_cycle_guard
 BEFORE INSERT ON artifact_dependency
 BEGIN
