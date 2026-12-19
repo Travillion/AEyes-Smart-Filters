@@ -1104,6 +1104,8 @@ CREATE TRIGGER source_location_current_verified_guard
 BEFORE INSERT ON source_media_location
 WHEN NEW.is_current=1
 BEGIN
+  SELECT CASE WHEN NEW.verified_at IS NULL
+    THEN RAISE(ABORT,'current source location requires a verification timestamp') END;
   SELECT CASE WHEN NOT EXISTS (
     SELECT 1 FROM source_media_revision s
     WHERE s.source_revision_id=NEW.source_revision_id AND s.verification_status='verified'
@@ -1113,6 +1115,8 @@ CREATE TRIGGER source_location_current_verified_update_guard
 BEFORE UPDATE OF is_current, source_revision_id ON source_media_location
 WHEN NEW.is_current=1
 BEGIN
+  SELECT CASE WHEN NEW.verified_at IS NULL
+    THEN RAISE(ABORT,'current source location requires a verification timestamp') END;
   SELECT CASE WHEN NOT EXISTS (
     SELECT 1 FROM source_media_revision s
     WHERE s.source_revision_id=NEW.source_revision_id AND s.verification_status='verified'
