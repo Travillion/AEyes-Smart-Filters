@@ -422,6 +422,96 @@ def verify_database(
                          run["pass2_run_id"], "Completed Pass 2 run lacks lifecycle timestamps")
 
 
+
+    if {"review_scope", "dsa_target_revision", "taxonomy_revision", "taxonomy_category", "taxonomy_subcategory"} <= tables:
+        invalid_scopes = _rows(
+            connection,
+            """SELECT review_scope_id FROM review_scope
+               WHERE (scope_type='dsa_target' AND (
+                   target_revision_id IS NULL OR taxonomy_revision_id IS NOT NULL
+                   OR category_id IS NOT NULL OR subcategory_id IS NOT NULL
+               ))
+               OR (scope_type='taxonomy' AND (
+                   target_revision_id IS NOT NULL OR taxonomy_revision_id IS NULL
+                   OR (subcategory_id IS NOT NULL AND category_id IS NULL)
+               ))
+               OR (category_id IS NOT NULL AND NOT EXISTS (
+                   SELECT 1 FROM taxonomy_category c
+                   WHERE c.category_id=review_scope.category_id
+                     AND c.taxonomy_revision_id=review_scope.taxonomy_revision_id
+               ))
+               OR (subcategory_id IS NOT NULL AND NOT EXISTS (
+                   SELECT 1 FROM taxonomy_subcategory s
+                   JOIN taxonomy_category c ON c.category_id=s.category_id
+                   WHERE s.subcategory_id=review_scope.subcategory_id
+                     AND c.category_id=review_scope.category_id
+                     AND c.taxonomy_revision_id=review_scope.taxonomy_revision_id
+               ))""",
+        )
+        for row in invalid_scopes:
+            _finding(findings, "REVIEW_SCOPE_INVALID", "error", "review_scope",
+                     row["review_scope_id"], "Review scope does not pin a consistent immutable target/taxonomy revision")
+
+    if {"human_assessment", "review_scope", "dsa_target_revision", "dsa_target", "canonical_frame"} <= tables:
+        mismatched_reviews = _rows(
+            connection,
+            """SELECT h.human_assessment_id
+               FROM human_assessment h
+               JOIN review_scope rs ON rs.review_scope_id=h.review_scope_id
+               JOIN dsa_target_revision tr ON tr.target_revision_id=rs.target_revision_id
+               JOIN dsa_target t ON t.target_id=tr.target_id
+               JOIN canonical_frame f ON f.frame_id=h.frame_id
+               WHERE rs.scope_type='dsa_target' AND t.project_id<>f.project_id""",
+        )
+        for row in mismatched_reviews:
+            _finding(findings, "HUMAN_REVIEW_PROJECT_MISMATCH", "error", "human_assessment",
+                     row["human_assessment_id"], "DSA review target belongs to a different project than the frame")
+
+        invalid_predecessors = _rows(
+            connection,
+            """SELECT h.human_assessment_id
+               FROM human_assessment h
+               LEFT JOIN human_assessment old
+                 ON old.human_assessment_id=h.supersedes_assessment_id
+               WHERE h.supersedes_assessment_id IS NOT NULL
+                 AND (old.human_assessment_id IS NULL OR old.frame_id<>h.frame_id
+                      OR old.review_scope_id<>h.review_scope_id)""",
+        )
+        for row in invalid_predecessors:
+            _finding(findings, "HUMAN_REVIEW_SUPERSESSION_INVALID", "error", "human_assessment",
+                     row["human_assessment_id"], "Superseded review must share the exact frame and review scope")
+
+        duplicate_roots = _rows(
+            connection,
+            """SELECT frame_id, review_scope_id, count(*) AS count
+               FROM human_assessment WHERE supersedes_assessment_id IS NULL
+               GROUP BY frame_id, review_scope_id HAVING count(*)>1""",
+        )
+        for row in duplicate_roots:
+            _finding(findings, "HUMAN_REVIEW_MULTIPLE_ROOTS", "error", "review_scope",
+                     row["review_scope_id"], "Frame/review scope has multiple root human assessments",
+                     1, row["count"])
+
+        cycles = _rows(
+            connection,
+            """WITH RECURSIVE chain(start_id, current_id, path, cycle) AS (
+                   SELECT human_assessment_id, supersedes_assessment_id,
+                          '|' || human_assessment_id || '|', 0
+                   FROM human_assessment WHERE supersedes_assessment_id IS NOT NULL
+                   UNION ALL
+                   SELECT chain.start_id, h.supersedes_assessment_id,
+                          chain.path || h.human_assessment_id || '|',
+                          instr(chain.path, '|' || h.human_assessment_id || '|')>0
+                   FROM chain JOIN human_assessment h
+                     ON h.human_assessment_id=chain.current_id
+                   WHERE chain.current_id IS NOT NULL AND chain.cycle=0
+               )
+               SELECT DISTINCT start_id FROM chain WHERE cycle=1""",
+        )
+        for row in cycles:
+            _finding(findings, "HUMAN_REVIEW_SUPERSESSION_CYCLE", "error", "human_assessment",
+                     row["start_id"], "Human assessment supersession chain contains a cycle")
+
     if "project_operation" in tables:
         for operation in _rows(connection, "SELECT * FROM project_operation"):
             operation_id = operation["operation_id"]
