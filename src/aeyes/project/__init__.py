@@ -7,6 +7,7 @@ from .semantics import (
     frame_set_hash,
     handoff_hash,
     pass2_config_hash,
+    pass2_result_hash,
     range_selection_hash,
 )
 
@@ -25,4 +26,5 @@ __all__ = [
     "handoff_hash",
     "block_builder_hash",
     "pass2_config_hash",
+    "pass2_result_hash",
 ]
