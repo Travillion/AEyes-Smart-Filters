@@ -792,17 +792,20 @@ def verify_database(
                          profile_dependent=True)
 
     if "artifact" in tables:
-        if asset_root is None:
+        artifact_rows = _rows(connection, "SELECT * FROM artifact")
+        if artifact_rows and asset_root is None:
             _finding(findings, "ARTIFACT_PATH_CHECK_SKIPPED", "info", "artifacts", "all",
                      "Asset root was not supplied; external artifact checks were skipped",
                      profile_dependent=True)
-        else:
+        elif artifact_rows:
             root = Path(asset_root)
             if not root.is_dir():
                 _finding(findings, "ASSET_ROOT_UNAVAILABLE", "error", "asset_root",
                          str(root), "Configured asset root is unavailable")
-                root = None
-            for artifact in (_rows(connection, "SELECT * FROM artifact") if root is not None else []):
+                artifact_rows = []
+            for artifact in artifact_rows:
+                if not root.is_dir():
+                    break
                 resolved, problem = _verify_artifact_path(root, artifact["relative_path"])
                 if problem:
                     severity = "warning" if problem == "artifact file is missing" else "error"
