@@ -275,6 +275,8 @@ def register_source_media(
             raise ProjectCreationError("project active source revision is missing or belongs to another project")
         if active[6] != "verified":
             raise ProjectCreationError("active source revision must be verified before adding source media")
+        if active[4] != "sampled-sha256-v1" or not active[3]:
+            raise ProjectCreationError("active source revision has no supported sampled fingerprint")
     elif connection.execute(
         "SELECT 1 FROM source_media_revision WHERE project_id=? LIMIT 1",
         (project_id,),
@@ -294,7 +296,7 @@ def register_source_media(
 
     fingerprint = fingerprint_file(
         media,
-        include_full_sha256=bool(active and active[5]),
+        include_full_sha256=bool(active and active[5]) or (active is None and include_full_sha256),
     )
     if not _same_file_snapshot(before, _file_snapshot(media)):
         raise SourceChangedError("Source media changed while it was being probed and fingerprinted")
