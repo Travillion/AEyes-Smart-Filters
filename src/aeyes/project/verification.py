@@ -469,6 +469,86 @@ def verify_database(
             _finding(findings, "ARTIFACT_DEPENDENCY_CYCLE", "error", "artifact",
                      row["start_id"], "Reconstruction dependency graph contains a cycle")
 
+
+    if "project_operation" in tables:
+        for operation in _rows(connection, "SELECT * FROM project_operation"):
+            operation_id = operation["operation_id"]
+            if operation["status"] == "running":
+                if (
+                    not operation["lease_owner"] or not operation["lease_expires_at"]
+                    or not operation["heartbeat_at"] or not operation["started_at"]
+                    or operation["completed_at"] is not None
+                ):
+                    _finding(findings, "OPERATION_LEASE_INVALID", "error", "operation",
+                             operation_id, "Running operation has an incomplete lease/timestamp state")
+                expired = _rows(
+                    connection,
+                    "SELECT julianday(?) <= julianday('now')",
+                    (operation["lease_expires_at"],),
+                )[0][0]
+                if expired:
+                    _finding(findings, "OPERATION_LEASE_EXPIRED", "warning", "operation",
+                             operation_id, "Operation lease has expired; inspect before recovery",
+                             "lease_expires_at in the future", operation["lease_expires_at"])
+            elif operation["status"] == "interrupted":
+                _finding(findings, "OPERATION_INTERRUPTED", "warning", "operation",
+                         operation_id, "Operation requires explicit checkpoint inspection before resuming")
+            elif operation["status"] in {"completed", "failed", "cancelled"}:
+                if operation["completed_at"] is None or any(
+                    operation[field] is not None
+                    for field in ("lease_owner", "lease_expires_at", "heartbeat_at")
+                ):
+                    _finding(findings, "OPERATION_TERMINAL_STATE_INVALID", "error", "operation",
+                             operation_id, "Terminal operation retains an invalid lease or lacks completion time")
+
+    if {"model_run", "frame_set", "frame_set_member", "run_frame_coverage"} <= tables:
+        for run in _rows(connection, "SELECT * FROM model_run"):
+            members = _rows(
+                connection,
+                "SELECT frame_id FROM frame_set_member WHERE frame_set_id=?",
+                (run["input_frame_set_id"],),
+            )
+            coverage = {
+                row["frame_id"]: row["status"]
+                for row in _rows(
+                    connection,
+                    "SELECT frame_id,status FROM run_frame_coverage WHERE model_run_id=?",
+                    (run["model_run_id"],),
+                )
+            }
+            incomplete = [
+                row["frame_id"] for row in members
+                if coverage.get(row["frame_id"]) != "completed"
+            ]
+            if run["status"] == "completed" and incomplete:
+                _finding(findings, "MODEL_RUN_COVERAGE_INCOMPLETE", "error", "model_run",
+                         run["model_run_id"], "Completed model run has input frames without completed coverage",
+                         len(members), len(members) - len(incomplete))
+            if run["status"] == "partial" and (
+                not any(value == "completed" for value in coverage.values()) or not incomplete
+            ):
+                _finding(findings, "MODEL_RUN_PARTIAL_STATE_INVALID", "error", "model_run",
+                         run["model_run_id"], "Partial run must contain both completed and unresolved input frames")
+            if run["status"] in {"completed", "partial", "failed", "cancelled"}:
+                if run["completed_at"] is None:
+                    _finding(findings, "MODEL_RUN_TERMINAL_TIMESTAMP_MISSING", "error", "model_run",
+                             run["model_run_id"], "Terminal model run lacks completed_at")
+            elif run["completed_at"] is not None:
+                _finding(findings, "MODEL_RUN_NONTERMINAL_TIMESTAMP_SET", "error", "model_run",
+                         run["model_run_id"], "Non-terminal model run unexpectedly has completed_at")
+
+    if "run_frame_coverage" in tables:
+        excluded = _rows(
+            connection,
+            """SELECT coverage_id, model_run_id, frame_id, status
+               FROM run_frame_coverage WHERE status IN ('skipped','unsupported')""",
+        )
+        for row in excluded:
+            _finding(findings, "FRAME_EXCLUSION_UNAUTHORIZED", "warning", "coverage",
+                     row["coverage_id"],
+                     "Skipped/unsupported coverage is not accepted by the default completion policy",
+                     "explicit versioned exclusion policy", row["status"])
+
     if "source_media_revision" in tables and "source_media_location" in tables:
         sources = _rows(
             connection,
