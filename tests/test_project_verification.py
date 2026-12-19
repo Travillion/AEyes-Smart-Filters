@@ -94,3 +94,23 @@ def test_verifier_rejects_artifact_path_traversal(tmp_path):
     report = verify_database(connection, asset_root=tmp_path)
     assert any(item.code == "ARTIFACT_PATH_INVALID" for item in report.findings)
     connection.close()
+
+
+def test_verifier_reports_invalid_operation_lease_timestamp():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
+    connection.execute(
+        """INSERT INTO project_operation(
+               operation_id,project_id,operation_type,status,lease_owner,
+               lease_expires_at,heartbeat_at,started_at
+           ) VALUES (
+               'op','p','test','running','worker','not-a-date',
+               '2026-12-19T12:00:00Z','2026-12-19T11:00:00Z'
+           )"""
+    )
+    report = verify_database(connection)
+    assert any(item.code == "OPERATION_LEASE_TIMESTAMP_INVALID" for item in report.findings)
+    connection.close()
