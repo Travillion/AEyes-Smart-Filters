@@ -154,7 +154,7 @@ def test_project_relocate_cli_preserves_source_revision(tmp_path, monkeypatch, c
     )
     info = MediaInfo(
         path=original,
-        duration=Decimal("60"),
+        duration=Decimal(60),
         format_name="matroska",
         size_bytes=original.stat().st_size,
         bit_rate=None,
