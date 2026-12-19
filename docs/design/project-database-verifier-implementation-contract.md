@@ -162,7 +162,7 @@ At minimum, test:
 
 The first implementation of `verify_database()` checks SQLite integrity and foreign keys, required tables and migration version, sealed frame-set hashes/counts, range-selection/Handoff/Block Builder hashes, Pass 2 input pins and boundary results, assessed-frame acquisition provenance, completed coverage ownership, active source revision consistency, sampled source fingerprints, artifact containment/size (and digest in deep mode), and artifact dependency cycles.
 
-Not yet complete: full lifecycle/lease consistency, all review-scope and taxonomy cross-checks, every possible trigger invariant's read-side equivalent, required-artifact policy, richer Pass 2 result/configuration hash persistence, and CLI/report integration. The verifier remains read-only and should not be described as production-complete. Focused tests have been authored but not executed yet.
+Not yet complete: remaining edge-case lifecycle consistency, all taxonomy/review supersession invariants, every possible trigger invariant's read-side equivalent, required-artifact policy, and CLI report integration. The verifier remains read-only and should not be described as production-complete. The focused verifier and CLI tests are included in a cross-platform Python 3.12 suite; all 63 current focused tests pass on Ubuntu and Windows, with Ruff and wheel/resource smoke checks passing.
 
 
 ## CLI adapter status
