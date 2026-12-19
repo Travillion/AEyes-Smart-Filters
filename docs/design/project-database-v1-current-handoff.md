@@ -11,13 +11,13 @@ A follow-up recovery check found no copy of the original scratch SQL/Python pack
 
 Therefore the previously reported 38 passing scratch tests and wheel smoke test remain historical validation results; they cannot currently be rerun or used as evidence for the files now present. The exact 82,921-character SQL source and 1,453-line test file have not been recovered. Do not claim source integration or current reproducibility.
 
-The safe path is to reconstruct the DDL and Python package from the committed schema design and integrity contracts, then recreate adversarial tests from those contracts. Treat this as a new reproducible implementation pass: re-run all tests, packaging checks, and Windows/Python 3.12 validation before integration. Preserve the earlier scratch counts as historical notes only, not acceptance criteria.
+Because the scratch source was not recoverable, the DDL and Python package have been freshly reconstructed from the committed schema design and integrity contracts, with new adversarial tests. The earlier scratch counts remain historical notes only, not acceptance criteria.
 
 ## Fresh reconstruction progress
 
-The repository rebuild has now started. This is a new implementation derived from the committed contracts, not a recovery of the missing scratch files.
+The repository rebuild is now in its implementation and validation phase. This is a new implementation derived from the committed contracts, not a recovery of the missing scratch files.
 
-Initial source files are present:
+Current source files:
 - `src/aeyes/project/schema.sql`: first-pass v1 DDL covering the project/source/frame foundation, workflow definitions and runs, model invocation/assessment/coverage, human review, range selection, Handoff, Block Builder, Pass 2, and artifact reconstruction entities.
 - `src/aeyes/project/database.py`: connection setup, foreign-key/busy-timeout configuration, and guarded atomic initialization without `executescript()`.
 - `src/aeyes/project/__init__.py`: public package exports.
@@ -150,7 +150,8 @@ These are not repository test results and not a Windows/Python 3.12 validation.
    - `src/aeyes/project/schema.sql`
    - `src/aeyes/project/database.py`
    - `src/aeyes/project/__init__.py`
-   - `tests/test_project_schema.py`
+   - `tests/test_project_database.py`
+   - `tests/test_project_operations.py`
 3. Complete remaining verifier coverage and add report/CLI adapters.
 4. Run the full AEyes test suite after the focused foundation tests and package smoke checks are stable.
 5. Validate on the user's Python 3.12.2 / Windows environment before calling the foundation integrated.
@@ -163,4 +164,4 @@ These are not repository test results and not a Windows/Python 3.12 validation.
 - Whether editorial notes participate in Block Builder revision identity.
 - Exact source fingerprint modes (sampled fingerprint, full SHA-256, or selectable).
 - Shallow versus deep artifact verification defaults for large 4K movie projects.
-- Which lifecycle transitions should be enforced in SQL versus the application service layer.
+- Which remaining lifecycle transitions should be enforced in SQL versus the application service layer; core operation/model/Pass 2 transitions are now guarded.
