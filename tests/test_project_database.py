@@ -4,7 +4,10 @@ import sqlite3
 
 import pytest
 
-from aeyes.project import (\n    SCHEMA_VERSION, connect_database, initialize_database, initialize_path,\n    pass2_config_hash, pass2_result_hash,\n)
+from aeyes.project import (
+    SCHEMA_VERSION, connect_database, initialize_database, initialize_path,
+    pass2_config_hash, pass2_result_hash,
+)
 
 
 def test_initializes_schema_and_enables_foreign_keys():
