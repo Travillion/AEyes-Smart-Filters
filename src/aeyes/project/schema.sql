@@ -611,6 +611,99 @@ BEGIN
   SELECT RAISE(ABORT,'run frame coverage history is append-only');
 END;
 
+
+CREATE TRIGGER project_operation_terminal_update_guard
+BEFORE UPDATE ON project_operation
+WHEN OLD.status IN ('completed','failed','cancelled')
+BEGIN
+  SELECT RAISE(ABORT,'terminal project operation is immutable');
+END;
+
+CREATE TRIGGER model_run_terminal_update_guard
+BEFORE UPDATE ON model_run
+WHEN OLD.status IN ('completed','partial','failed','cancelled')
+  AND (NEW.status<>OLD.status OR NEW.completed_at IS NOT OLD.completed_at)
+BEGIN
+  SELECT RAISE(ABORT,'terminal model run is immutable');
+END;
+
+CREATE TRIGGER frame_set_sealed_update_guard
+BEFORE UPDATE ON frame_set
+WHEN OLD.status='sealed' AND (
+  NEW.frame_set_id<>OLD.frame_set_id OR NEW.project_id<>OLD.project_id
+  OR NEW.source_revision_id<>OLD.source_revision_id OR NEW.purpose<>OLD.purpose
+  OR NEW.status<>OLD.status OR NEW.member_count<>OLD.member_count
+  OR NEW.semantic_hash<>OLD.semantic_hash OR NEW.created_at<>OLD.created_at
+)
+BEGIN
+  SELECT RAISE(ABORT,'sealed frame set is immutable');
+END;
+
+CREATE TRIGGER frame_set_sealed_delete_guard
+BEFORE DELETE ON frame_set
+WHEN OLD.status='sealed'
+BEGIN
+  SELECT RAISE(ABORT,'sealed frame set is immutable');
+END;
+
+CREATE TRIGGER frame_acquisition_update_guard
+BEFORE UPDATE ON frame_acquisition
+WHEN NEW.acquisition_id<>OLD.acquisition_id
+  OR NEW.frame_id<>OLD.frame_id
+  OR NEW.source_revision_id<>OLD.source_revision_id
+  OR NEW.requested_time_num IS NOT OLD.requested_time_num
+  OR NEW.requested_time_den IS NOT OLD.requested_time_den
+  OR NEW.actual_pts IS NOT OLD.actual_pts
+  OR NEW.decoder IS NOT OLD.decoder
+  OR NEW.normalization_json<>OLD.normalization_json
+  OR NEW.created_at<>OLD.created_at
+  OR OLD.status<>'pending'
+  OR NEW.status NOT IN ('acquired','failed')
+BEGIN
+  SELECT RAISE(ABORT,'frame acquisition is immutable after its terminal outcome');
+END;
+
+CREATE TRIGGER frame_acquisition_delete_guard
+BEFORE DELETE ON frame_acquisition
+BEGIN
+  SELECT RAISE(ABORT,'frame acquisition history is append-only');
+END;
+
+CREATE TRIGGER schema_migration_immutable_update_guard BEFORE UPDATE ON schema_migration BEGIN SELECT RAISE(ABORT,'schema_migration records are immutable'); END;
+CREATE TRIGGER schema_migration_immutable_delete_guard BEFORE DELETE ON schema_migration BEGIN SELECT RAISE(ABORT,'schema_migration history is append-only'); END;
+CREATE TRIGGER video_stream_immutable_update_guard BEFORE UPDATE ON video_stream BEGIN SELECT RAISE(ABORT,'video_stream records are immutable'); END;
+CREATE TRIGGER video_stream_immutable_delete_guard BEFORE DELETE ON video_stream BEGIN SELECT RAISE(ABORT,'video_stream history is append-only'); END;
+CREATE TRIGGER canonical_frame_immutable_update_guard BEFORE UPDATE ON canonical_frame BEGIN SELECT RAISE(ABORT,'canonical_frame records are immutable'); END;
+CREATE TRIGGER canonical_frame_immutable_delete_guard BEFORE DELETE ON canonical_frame BEGIN SELECT RAISE(ABORT,'canonical_frame history is append-only'); END;
+CREATE TRIGGER taxonomy_revision_immutable_update_guard BEFORE UPDATE ON taxonomy_revision BEGIN SELECT RAISE(ABORT,'taxonomy_revision records are immutable'); END;
+CREATE TRIGGER taxonomy_revision_immutable_delete_guard BEFORE DELETE ON taxonomy_revision BEGIN SELECT RAISE(ABORT,'taxonomy_revision history is append-only'); END;
+CREATE TRIGGER taxonomy_category_immutable_update_guard BEFORE UPDATE ON taxonomy_category BEGIN SELECT RAISE(ABORT,'taxonomy_category records are immutable'); END;
+CREATE TRIGGER taxonomy_category_immutable_delete_guard BEFORE DELETE ON taxonomy_category BEGIN SELECT RAISE(ABORT,'taxonomy_category history is append-only'); END;
+CREATE TRIGGER taxonomy_subcategory_immutable_update_guard BEFORE UPDATE ON taxonomy_subcategory BEGIN SELECT RAISE(ABORT,'taxonomy_subcategory records are immutable'); END;
+CREATE TRIGGER taxonomy_subcategory_immutable_delete_guard BEFORE DELETE ON taxonomy_subcategory BEGIN SELECT RAISE(ABORT,'taxonomy_subcategory history is append-only'); END;
+CREATE TRIGGER dsa_target_revision_immutable_update_guard BEFORE UPDATE ON dsa_target_revision BEGIN SELECT RAISE(ABORT,'dsa_target_revision records are immutable'); END;
+CREATE TRIGGER dsa_target_revision_immutable_delete_guard BEFORE DELETE ON dsa_target_revision BEGIN SELECT RAISE(ABORT,'dsa_target_revision history is append-only'); END;
+CREATE TRIGGER pass1_scan_profile_revision_immutable_update_guard BEFORE UPDATE ON pass1_scan_profile_revision BEGIN SELECT RAISE(ABORT,'pass1_scan_profile_revision records are immutable'); END;
+CREATE TRIGGER pass1_scan_profile_revision_immutable_delete_guard BEFORE DELETE ON pass1_scan_profile_revision BEGIN SELECT RAISE(ABORT,'pass1_scan_profile_revision history is append-only'); END;
+CREATE TRIGGER review_scope_immutable_update_guard BEFORE UPDATE ON review_scope BEGIN SELECT RAISE(ABORT,'review_scope records are immutable'); END;
+CREATE TRIGGER review_scope_immutable_delete_guard BEFORE DELETE ON review_scope BEGIN SELECT RAISE(ABORT,'review_scope history is append-only'); END;
+CREATE TRIGGER model_assessment_immutable_update_guard BEFORE UPDATE ON model_assessment BEGIN SELECT RAISE(ABORT,'model_assessment records are immutable'); END;
+CREATE TRIGGER model_assessment_immutable_delete_guard BEFORE DELETE ON model_assessment BEGIN SELECT RAISE(ABORT,'model_assessment history is append-only'); END;
+CREATE TRIGGER human_assessment_immutable_update_guard BEFORE UPDATE ON human_assessment BEGIN SELECT RAISE(ABORT,'human_assessment records are immutable'); END;
+CREATE TRIGGER human_assessment_immutable_delete_guard BEFORE DELETE ON human_assessment BEGIN SELECT RAISE(ABORT,'human_assessment history is append-only'); END;
+CREATE TRIGGER range_selection_revision_immutable_update_guard BEFORE UPDATE ON range_selection_revision BEGIN SELECT RAISE(ABORT,'range_selection_revision records are immutable'); END;
+CREATE TRIGGER range_selection_revision_immutable_delete_guard BEFORE DELETE ON range_selection_revision BEGIN SELECT RAISE(ABORT,'range_selection_revision history is append-only'); END;
+CREATE TRIGGER range_selection_entry_immutable_update_guard BEFORE UPDATE ON range_selection_entry BEGIN SELECT RAISE(ABORT,'range_selection_entry records are immutable'); END;
+CREATE TRIGGER range_selection_entry_immutable_delete_guard BEFORE DELETE ON range_selection_entry BEGIN SELECT RAISE(ABORT,'range_selection_entry history is append-only'); END;
+CREATE TRIGGER pass2_boundary_result_immutable_update_guard BEFORE UPDATE ON pass2_boundary_result BEGIN SELECT RAISE(ABORT,'pass2_boundary_result records are immutable'); END;
+CREATE TRIGGER pass2_boundary_result_immutable_delete_guard BEFORE DELETE ON pass2_boundary_result BEGIN SELECT RAISE(ABORT,'pass2_boundary_result history is append-only'); END;
+CREATE TRIGGER pass2_cut_interval_immutable_update_guard BEFORE UPDATE ON pass2_cut_interval BEGIN SELECT RAISE(ABORT,'pass2_cut_interval records are immutable'); END;
+CREATE TRIGGER pass2_cut_interval_immutable_delete_guard BEFORE DELETE ON pass2_cut_interval BEGIN SELECT RAISE(ABORT,'pass2_cut_interval history is append-only'); END;
+CREATE TRIGGER reconstruction_recipe_immutable_update_guard BEFORE UPDATE ON reconstruction_recipe BEGIN SELECT RAISE(ABORT,'reconstruction_recipe records are immutable'); END;
+CREATE TRIGGER reconstruction_recipe_immutable_delete_guard BEFORE DELETE ON reconstruction_recipe BEGIN SELECT RAISE(ABORT,'reconstruction_recipe history is append-only'); END;
+CREATE TRIGGER artifact_dependency_immutable_update_guard BEFORE UPDATE ON artifact_dependency BEGIN SELECT RAISE(ABORT,'artifact_dependency records are immutable'); END;
+CREATE TRIGGER artifact_dependency_immutable_delete_guard BEFORE DELETE ON artifact_dependency BEGIN SELECT RAISE(ABORT,'artifact_dependency history is append-only'); END;
+
 -- Ownership and lifecycle invariants that are inexpensive to enforce in SQLite.
 CREATE TRIGGER project_active_source_verified_insert
 BEFORE UPDATE OF active_source_revision_id ON project
