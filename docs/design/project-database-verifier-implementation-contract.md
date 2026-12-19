@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Verifier Implementation Contract
 
-**Status:** implementation design; no verifier code is implemented.
+**Status:** implementation contract; an initial read-only verifier is implemented in the project package, but is not yet executed or complete against every item in this contract.
 **Scope:** define stable behavior for project verification and the services it will call. This supplements the canonical hash and lifecycle proposals; it does not change schema v1.
 
 ## 1. Contract
@@ -156,3 +156,10 @@ At minimum, test:
 - stale operation lease without state mutation;
 - deterministic JSON output and exit codes;
 - Windows and Python 3.12 behavior.
+
+
+## Initial reconstruction coverage
+
+The first implementation of `verify_database()` checks SQLite integrity and foreign keys, required tables and migration version, sealed frame-set hashes/counts, range-selection/Handoff/Block Builder hashes, Pass 2 input pins and boundary results, assessed-frame acquisition provenance, completed coverage ownership, active source revision consistency, sampled source fingerprints, artifact containment/size (and digest in deep mode), and artifact dependency cycles.
+
+Not yet complete: full lifecycle/lease consistency, all review-scope and taxonomy cross-checks, every possible trigger invariant's read-side equivalent, required-artifact policy, richer Pass 2 result/configuration hash persistence, and CLI/report integration. The verifier remains read-only and should not be described as production-complete. Focused tests have been authored but not executed yet.
