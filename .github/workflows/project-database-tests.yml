@@ -40,6 +40,7 @@ jobs:
           tests/test_project_fingerprint.py
           tests/test_project_semantics.py
           tests/test_project_verification.py
+          tests/test_project_operations.py
       - name: Build wheel
         run: python -m build --wheel
       - name: Install wheel without dependencies
