@@ -150,6 +150,57 @@ def pass2_config_payload(
     }
 
 
+
+def pass2_result_payload(
+    handoff_hash: str,
+    block_builder_hash: str,
+    boundaries: Sequence[Mapping[str, Any]],
+    cut_intervals: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    ordered_boundaries = _ordered(boundaries, "pass2_boundary")
+    normalized_boundaries = []
+    for item in ordered_boundaries:
+        boundary_type = _text(item.get("boundary_type"), "boundary_type")
+        method = _text(item.get("method"), "method")
+        if boundary_type not in {"start", "end"}:
+            raise ValueError("boundary_type must be start or end")
+        if method not in {"scdet", "vision", "block_builder_fallback"}:
+            raise ValueError("unsupported Pass 2 boundary method")
+        normalized_boundaries.append({
+            "ordinal": item["ordinal"],
+            "boundary_type": boundary_type,
+            "keep_frame_id": _text(item.get("keep_frame_id"), "keep_frame_id"),
+            "cut_frame_id": _text(item.get("cut_frame_id"), "cut_frame_id"),
+            "selected_frame_id": _text(item.get("selected_frame_id"), "selected_frame_id"),
+            "selected_pts": _integer(item.get("selected_pts"), "selected_pts"),
+            "method": method,
+            "invocation_id": item.get("invocation_id"),
+        })
+
+    ordered_intervals = _ordered(cut_intervals, "pass2_cut_interval")
+    normalized_intervals = []
+    for item in ordered_intervals:
+        start_pts = _integer(item.get("start_pts"), "start_pts")
+        end_pts = _integer(item.get("end_pts"), "end_pts")
+        time_base_num = _integer(item.get("time_base_num"), "time_base_num")
+        time_base_den = _integer(item.get("time_base_den"), "time_base_den")
+        if end_pts <= start_pts or time_base_num <= 0 or time_base_den <= 0:
+            raise ValueError("cut interval must be positive and use a positive rational time base")
+        normalized_intervals.append({
+            "ordinal": item["ordinal"],
+            "start_pts": start_pts,
+            "end_pts": end_pts,
+            "time_base_num": time_base_num,
+            "time_base_den": time_base_den,
+        })
+    return {
+        "handoff_hash": _text(handoff_hash, "handoff_hash"),
+        "block_builder_hash": _text(block_builder_hash, "block_builder_hash"),
+        "boundaries": normalized_boundaries,
+        "cut_intervals": normalized_intervals,
+    }
+
+
 def frame_set_hash(*args: Any, **kwargs: Any) -> str:
     return semantic_sha256("frame-set:v1", frame_set_payload(*args, **kwargs))
 
@@ -168,3 +219,7 @@ def block_builder_hash(*args: Any, **kwargs: Any) -> str:
 
 def pass2_config_hash(*args: Any, **kwargs: Any) -> str:
     return semantic_sha256("pass2-config:v1", pass2_config_payload(*args, **kwargs))
+
+
+def pass2_result_hash(*args: Any, **kwargs: Any) -> str:
+    return semantic_sha256("pass2-result:v1", pass2_result_payload(*args, **kwargs))
