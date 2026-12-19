@@ -6,8 +6,8 @@ from aeyes.project.semantics import (
     block_builder_hash,
     frame_set_hash,
     handoff_hash,
-    range_selection_hash,
     pass2_result_hash,
+    range_selection_hash,
 )
 
 
