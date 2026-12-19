@@ -576,8 +576,6 @@ BEGIN
     SELECT 1 FROM canonical_frame f
     WHERE f.frame_id=NEW.frame_id AND f.source_revision_id=NEW.source_revision_id
   ) THEN RAISE(ABORT,'frame acquisition source must match canonical frame') END;
-  SELECT CASE WHEN NEW.status='acquired' AND NEW.artifact_id IS NULL
-    THEN RAISE(ABORT,'acquired frame requires image artifact') END;
 END;
 CREATE TRIGGER frame_set_member_ownership_guard
 BEFORE INSERT ON frame_set_member
@@ -730,6 +728,97 @@ CREATE TRIGGER finalized_decision_immutable_delete
 BEFORE DELETE ON block_builder_decision
 WHEN (SELECT status FROM block_builder_revision WHERE block_builder_revision_id=OLD.block_builder_revision_id)='finalized'
 BEGIN SELECT RAISE(ABORT,'finalized Block Builder decisions are immutable'); END;
+
+
+CREATE TRIGGER handoff_frame_acquisition_guard
+BEFORE INSERT ON handoff_frame
+WHEN NEW.acquisition_id IS NOT NULL
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM frame_acquisition a
+    WHERE a.acquisition_id=NEW.acquisition_id AND a.frame_id=NEW.frame_id
+      AND a.status='acquired'
+  ) THEN RAISE(ABORT,'Handoff acquisition must be acquired for exact canonical frame') END;
+END;
+CREATE TRIGGER handoff_frame_range_guard
+BEFORE INSERT ON handoff_frame_range
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM handoff h
+    JOIN range_selection_entry e ON e.range_entry_id=NEW.range_entry_id
+    JOIN canonical_frame f ON f.frame_id=NEW.frame_id
+    JOIN canonical_frame sf ON sf.frame_id=e.start_frame_id
+    JOIN canonical_frame ef ON ef.frame_id=e.end_frame_id
+    WHERE h.handoff_id=NEW.handoff_id
+      AND e.range_revision_id=h.range_revision_id
+      AND f.stream_id=e.stream_id AND sf.stream_id=e.stream_id AND ef.stream_id=e.stream_id
+      AND f.pts BETWEEN sf.pts AND ef.pts
+  ) THEN RAISE(ABORT,'Handoff range provenance must match selected range and inclusive frame endpoints') END;
+END;
+CREATE TRIGGER handoff_frame_range_update_guard
+BEFORE UPDATE ON handoff_frame_range
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM handoff h
+    JOIN range_selection_entry e ON e.range_entry_id=NEW.range_entry_id
+    JOIN canonical_frame f ON f.frame_id=NEW.frame_id
+    JOIN canonical_frame sf ON sf.frame_id=e.start_frame_id
+    JOIN canonical_frame ef ON ef.frame_id=e.end_frame_id
+    WHERE h.handoff_id=NEW.handoff_id
+      AND e.range_revision_id=h.range_revision_id
+      AND f.stream_id=e.stream_id AND sf.stream_id=e.stream_id AND ef.stream_id=e.stream_id
+      AND f.pts BETWEEN sf.pts AND ef.pts
+  ) THEN RAISE(ABORT,'Handoff range provenance must match selected range and inclusive frame endpoints') END;
+END;
+CREATE TRIGGER pass2_run_input_guard
+BEFORE INSERT ON pass2_run
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM handoff h
+    JOIN block_builder_revision b ON b.block_builder_revision_id=NEW.block_builder_revision_id
+    WHERE h.handoff_id=NEW.handoff_id AND h.project_id=NEW.project_id
+      AND h.source_revision_id=NEW.source_revision_id AND h.status='ready'
+      AND b.handoff_id=h.handoff_id AND b.status='finalized'
+      AND b.semantic_hash=NEW.block_builder_hash AND h.semantic_hash=NEW.handoff_hash
+  ) THEN RAISE(ABORT,'Pass 2 requires matching ready Handoff and finalized Block Builder hashes') END;
+END;
+CREATE TRIGGER pass2_boundary_task_frame_guard
+BEFORE INSERT ON pass2_boundary_task
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM pass2_run p JOIN handoff_frame h ON h.handoff_id=p.handoff_id
+    WHERE p.pass2_run_id=NEW.pass2_run_id AND h.frame_id=NEW.keep_frame_id
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pass2_run p JOIN handoff_frame h ON h.handoff_id=p.handoff_id
+    WHERE p.pass2_run_id=NEW.pass2_run_id AND h.frame_id=NEW.cut_frame_id
+  ) THEN RAISE(ABORT,'Pass 2 boundary frames must belong to its exact Handoff') END;
+END;
+CREATE TRIGGER pass2_boundary_result_invocation_guard
+BEFORE INSERT ON pass2_boundary_result
+WHEN NEW.invocation_id IS NOT NULL
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM pass2_boundary_task t
+    JOIN model_invocation i ON i.invocation_id=NEW.invocation_id
+    JOIN model_run m ON m.model_run_id=i.model_run_id
+    WHERE t.boundary_task_id=NEW.boundary_task_id
+      AND m.workflow_type='pass2'
+      AND m.pass2_run_id=t.pass2_run_id
+  ) THEN RAISE(ABORT,'Pass 2 boundary invocation must belong to vision run for same Pass 2') END;
+END;
+CREATE TRIGGER pass2_cut_interval_guard
+BEFORE INSERT ON pass2_cut_interval
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM pass2_boundary_result sr
+    JOIN pass2_boundary_task st ON st.boundary_task_id=sr.boundary_task_id
+    JOIN pass2_boundary_result er ON er.boundary_result_id=NEW.end_result_id
+    JOIN pass2_boundary_task et ON et.boundary_task_id=er.boundary_task_id
+    WHERE sr.boundary_result_id=NEW.start_result_id
+      AND st.pass2_run_id=NEW.pass2_run_id AND et.pass2_run_id=NEW.pass2_run_id
+      AND st.boundary_type='start' AND et.boundary_type='end'
+  ) THEN RAISE(ABORT,'cut interval must use start/end boundary results from same Pass 2 run') END;
+END;
 
 CREATE TRIGGER artifact_dependency_cycle_guard
 BEFORE INSERT ON artifact_dependency
