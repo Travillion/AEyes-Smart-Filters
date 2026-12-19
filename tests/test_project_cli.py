@@ -128,3 +128,51 @@ def test_project_create_cli_registers_source_and_reports_ids(tmp_path, monkeypat
     assert "Created project database" in output
     assert "Video streams registered: 1" in output
     assert "Source fingerprint: sampled-sha256-v1" in output
+
+
+def test_project_relocate_cli_preserves_source_revision(tmp_path, monkeypatch, capsys):
+    from decimal import Decimal
+    from fractions import Fraction
+
+    from aeyes.video.probe import MediaInfo, VideoStreamInfo
+
+    original = tmp_path / "Original.mkv"
+    original.write_bytes(b"unchanged movie source" * 100)
+    stream = VideoStreamInfo(
+        index=0,
+        codec="h264",
+        width=1920,
+        height=1080,
+        frame_rate=Fraction(24, 1),
+        nominal_frame_rate=Fraction(24, 1),
+        pixel_format="yuv420p",
+        color_transfer="bt709",
+        color_primaries="bt709",
+        color_space="bt709",
+        bits_per_raw_sample=8,
+        time_base=Fraction(1, 1000),
+    )
+    info = MediaInfo(
+        path=original,
+        duration=Decimal("60"),
+        format_name="matroska",
+        size_bytes=original.stat().st_size,
+        bit_rate=None,
+        video_streams=(stream,),
+        audio_streams=(),
+    )
+    monkeypatch.setattr("aeyes.project.creation.probe_media", lambda path, ffprobe_path=None: info)
+    database = tmp_path / "Original.aeyes"
+    assert main(["project", "create", str(database), "--source", str(original)]) == 0
+    capsys.readouterr()
+
+    relocated = tmp_path / "new-drive" / "Original.mkv"
+    relocated.parent.mkdir()
+    original.rename(relocated)
+    exit_code = main(["project", "relocate", str(database), "--source", str(relocated)])
+
+    output = capsys.readouterr().out
+    assert exit_code == 0
+    assert "Source revision preserved" in output
+    assert str(relocated.resolve()) in output
+    assert "Previous location retained in history" in output
