@@ -101,7 +101,7 @@ Verification opens the database read-only and never initializes, repairs, or cha
 
 ## Validation status
 
-The current focused suite contains **80 tests**. GitHub Actions passed all 80 on both Ubuntu and Windows with Python 3.12. Ruff lint, wheel build, installation of the wheel without dependencies, and packaged-schema initialization passed. A separate full repository run on Ubuntu/Python 3.12 with FFmpeg passed **784 tests with 84 warnings in 30.78 seconds**. The warnings are existing PyAV deprecations in `ffmpeg_normalization.py` (`VideoStream.width`, `.height`, and `.pix_fmt`; PyAV recommends `VideoStream.cctx`). Validation on the user's own Windows/Python 3.12.2 machine remains outstanding.
+The current focused suite contains **80 tests**. GitHub Actions passed all 80 on both Ubuntu and Windows with Python 3.12. Ruff lint, wheel build, installation of the wheel without dependencies, and packaged-schema initialization passed. A separate full repository run on Ubuntu/Python 3.12 with FFmpeg passed **791 tests with 84 warnings in 27.27 seconds**. The warnings are existing PyAV deprecations in `ffmpeg_normalization.py` (`VideoStream.width`, `.height`, and `.pix_fmt`; PyAV recommends `VideoStream.cctx`). Validation on the user's own Windows/Python 3.12.2 machine remains outstanding.
 
 ### Historical scratch prototype (not the current implementation)
 
