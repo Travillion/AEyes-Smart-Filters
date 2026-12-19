@@ -591,3 +591,89 @@ def test_artifact_content_identity_is_immutable_but_availability_can_change():
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):
         connection.execute("DELETE FROM artifact WHERE artifact_id='a'")
     connection.close()
+
+
+def test_dsa_human_review_scope_must_match_frame_project():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    _insert_dsa_model_run_fixture(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p2',1,'Other Movie')"
+    )
+    connection.execute(
+        """INSERT INTO source_media_revision(
+               source_revision_id,project_id,revision_number,original_path,file_size,verification_status
+           ) VALUES ('s2','p2',1,'other.mkv',1,'verified')"""
+    )
+    connection.execute(
+        """INSERT INTO video_stream(
+               stream_id,source_revision_id,stream_index,time_base_num,time_base_den
+           ) VALUES ('v2','s2',0,1,1000)"""
+    )
+    connection.execute(
+        """INSERT INTO canonical_frame(
+               frame_id,project_id,source_revision_id,stream_id,pts
+           ) VALUES ('f2','p2','s2','v2',0)"""
+    )
+    connection.execute(
+        """INSERT INTO review_scope(
+               review_scope_id,scope_type,target_revision_id,definition_hash
+           ) VALUES ('scope','dsa_target','target-r1','scope-hash')"""
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="must belong to frame project"):
+        connection.execute(
+            """INSERT INTO human_assessment(
+                   human_assessment_id,frame_id,review_scope_id,decision
+               ) VALUES ('human','f2','scope','KEEP')"""
+        )
+    connection.close()
+
+
+def test_taxonomy_review_subcategory_must_belong_to_exact_category_revision():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO taxonomy(taxonomy_id,name) VALUES ('tax','Taxonomy')"
+    )
+    connection.execute(
+        """INSERT INTO taxonomy_revision(
+               taxonomy_revision_id,taxonomy_id,revision_number,definition_json
+           ) VALUES ('tr','tax',1,'{}')"""
+    )
+    connection.execute(
+        "INSERT INTO taxonomy_category(category_id,taxonomy_revision_id,name) VALUES ('c1','tr','Category 1')"
+    )
+    connection.execute(
+        "INSERT INTO taxonomy_category(category_id,taxonomy_revision_id,name) VALUES ('c2','tr','Category 2')"
+    )
+    connection.execute(
+        "INSERT INTO taxonomy_subcategory(subcategory_id,category_id,name) VALUES ('sub1','c1','Subcategory')"
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="exact category and taxonomy revision"):
+        connection.execute(
+            """INSERT INTO review_scope(
+                   review_scope_id,scope_type,taxonomy_revision_id,category_id,subcategory_id,definition_hash
+               ) VALUES ('scope','taxonomy','tr','c2','sub1','scope-hash')"""
+        )
+    connection.close()
+
+
+def test_review_scope_rejects_mixed_dsa_and_taxonomy_dimensions():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    _insert_dsa_model_run_fixture(connection)
+    connection.execute(
+        "INSERT INTO taxonomy(taxonomy_id,name) VALUES ('tax','Taxonomy')"
+    )
+    connection.execute(
+        """INSERT INTO taxonomy_revision(
+               taxonomy_revision_id,taxonomy_id,revision_number,definition_json
+           ) VALUES ('tr','tax',1,'{}')"""
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="only an exact target revision"):
+        connection.execute(
+            """INSERT INTO review_scope(
+                   review_scope_id,scope_type,target_revision_id,taxonomy_revision_id,definition_hash
+               ) VALUES ('scope','dsa_target','target-r1','tr','scope-hash')"""
+        )
+    connection.close()
