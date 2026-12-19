@@ -114,3 +114,41 @@ def test_verifier_reports_invalid_operation_lease_timestamp():
     report = verify_database(connection)
     assert any(item.code == "OPERATION_LEASE_TIMESTAMP_INVALID" for item in report.findings)
     connection.close()
+
+
+def test_verifier_reports_mixed_review_scope_dimensions():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
+    connection.execute(
+        """INSERT INTO source_media_revision(
+               source_revision_id,project_id,revision_number,original_path,file_size,verification_status
+           ) VALUES ('s','p',1,'movie.mkv',1,'verified')"""
+    )
+    connection.execute(
+        "INSERT INTO dsa_target(target_id,project_id,name) VALUES ('target','p','Target')"
+    )
+    connection.execute(
+        """INSERT INTO dsa_target_revision(
+               target_revision_id,target_id,revision_number,prompt
+           ) VALUES ('target-r1','target',1,'Find target')"""
+    )
+    connection.execute(
+        "INSERT INTO taxonomy(taxonomy_id,name) VALUES ('tax','Taxonomy')"
+    )
+    connection.execute(
+        """INSERT INTO taxonomy_revision(
+               taxonomy_revision_id,taxonomy_id,revision_number,definition_json
+           ) VALUES ('tax-r1','tax',1,'{}')"""
+    )
+    connection.execute("DROP TRIGGER review_scope_insert_guard")
+    connection.execute(
+        """INSERT INTO review_scope(
+               review_scope_id,scope_type,target_revision_id,taxonomy_revision_id,definition_hash
+           ) VALUES ('bad-scope','dsa_target','target-r1','tax-r1','hash')"""
+    )
+    report = verify_database(connection)
+    assert any(item.code == "REVIEW_SCOPE_INVALID" for item in report.findings)
+    connection.close()
