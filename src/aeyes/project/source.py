@@ -70,6 +70,8 @@ def relocate_source_location(
     new_path: str | Path,
     *,
     source_revision_id: str | None = None,
+    _fingerprint: SourceFingerprint | None = None,
+    _snapshot_before: os.stat_result | None = None,
 ) -> SourceRelocationResult:
     """Register a verified new locator for the same immutable source revision."""
     path = Path(new_path).expanduser().resolve(strict=True)
@@ -98,8 +100,10 @@ def relocate_source_location(
     if source[3] != "sampled-sha256-v1" or not source[2]:
         raise ValueError("source revision does not have a supported sampled fingerprint")
 
-    before = _snapshot(path)
-    fingerprint = fingerprint_file(path, include_full_sha256=bool(source[4]))
+    before = _snapshot_before or _snapshot(path)
+    fingerprint = _fingerprint or fingerprint_file(
+        path, include_full_sha256=bool(source[4])
+    )
     after = _snapshot(path)
     if not _same_snapshot(before, after):
         raise SourceChangedError("Candidate source changed while it was being fingerprinted")
