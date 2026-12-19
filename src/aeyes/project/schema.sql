@@ -1383,13 +1383,15 @@ BEGIN
       SELECT count(*) FROM pass2_cut_interval WHERE pass2_run_id=NEW.pass2_run_id
     ) THEN RAISE(ABORT,'completed Pass 2 run requires one start/end task pair per cut interval') END;
   SELECT CASE WHEN EXISTS (
-    SELECT 1 FROM pass2_boundary_task
+    SELECT pass2_run_id FROM pass2_boundary_task
     WHERE pass2_run_id=NEW.pass2_run_id
+    GROUP BY pass2_run_id
     HAVING min(ordinal)<>0 OR max(ordinal)<>count(*)-1
   ) THEN RAISE(ABORT,'Pass 2 boundary task ordinals must be contiguous') END;
   SELECT CASE WHEN EXISTS (
-    SELECT 1 FROM pass2_cut_interval
+    SELECT pass2_run_id FROM pass2_cut_interval
     WHERE pass2_run_id=NEW.pass2_run_id
+    GROUP BY pass2_run_id
     HAVING min(ordinal)<>0 OR max(ordinal)<>count(*)-1
   ) THEN RAISE(ABORT,'Pass 2 cut interval ordinals must be contiguous') END;
   SELECT CASE WHEN NEW.completed_at IS NULL OR NEW.started_at IS NULL
