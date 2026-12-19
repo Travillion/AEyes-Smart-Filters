@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Lifecycle and Completion Policy
 
-**Status:** proposed application/database contract; not implemented.  
+**Status:** initial database-level lifecycle rules implemented in the reconstructed v1 schema; parent DSA/Pass 1 workflow lifecycle and application orchestration remain incomplete.  
 **Scope:** clarify the difference between a durable workflow request, an execution operation, model attempts, and analytical completion. This document deliberately specifies transition principles before mapping them onto the exact status enums in the scratch DDL.
 
 ## 1. Keep four lifecycles separate
@@ -167,3 +167,21 @@ A separate recovery command may reconcile interrupted operations after inspectin
 5. Which exact transition guards belong in SQL triggers versus the Python service layer.
 
 Until these decisions are resolved, do not change status enums or add triggers based only on this proposal. First map the current prototype's exact CHECK constraints and update/delete triggers to this conceptual contract, then add tests for every allowed and rejected transition.
+
+
+## 11. Initial v1 mapping now implemented
+
+The reconstructed schema maps the core operation/model/Pass 2 rules as follows:
+
+- New `project_operation` rows start `queued`. A `running` operation must carry a non-empty worker owner, heartbeat, start time, and expiry later than its heartbeat. Lease fields are cleared on leaving `running`. Only an `interrupted` operation may resume in place, and its attempt number must increment by exactly one. Completed/failed/cancelled operations are immutable and cannot be deleted.
+- New `model_run` rows start `pending`; identity/configuration is immutable. A `completed` run requires a sealed input set and completed coverage for every input frame. Skipped/unsupported/failed coverage does not count as completed. `partial` requires both some completed frames and some unresolved frames. No skip/unsupported policy is accepted by default. Terminal runs are immutable.
+- A model invocation is one `submitted` attempt followed by exactly one terminal state (`completed`, `invalid`, or `execution_failed`). Invocation and frame-processing history cannot be deleted or reopened.
+- Frame acquisitions are immutable identity records with one allowed `pending` to `acquired`/`failed` outcome. Actual decoder/PTS/artifact outcome fields can be finalized during that transition.
+- Pass 2 has explicit run and boundary-task states. Tasks are defined before execution, resolve once from one immutable result, and cannot be retargeted. Vision results require invocation provenance from a completed Pass 2 vision model run. Completion requires all tasks resolved, one start/end task pair per cut interval, valid stream time bases, timestamps, and a result hash.
+- Immutable definitions, assessments, review decisions, range revisions, finalized Handoffs/Block Builder revisions, Pass 2 results, and reconstruction provenance have update/delete guards.
+
+The database verifier now reports expired/invalid operation leases, interrupted operations, incomplete model-run coverage, unauthorized skipped/unsupported coverage, and Pass 2 configuration/result hash mismatches.
+
+### Deliberate limitations
+
+This is not yet the full orchestration contract. DSA request and Pass 1 scan parent states remain unmodeled beyond their current pending fields. The database layer does not decide when to recover an expired worker; the verifier only reports it. Application services still need transactional claim/heartbeat/checkpoint APIs. Artifact-role requirements and policy-versioned exclusions are not yet defined. These gaps must be closed before workflow integration.
