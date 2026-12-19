@@ -354,3 +354,93 @@ def test_model_invocation_is_one_terminal_attempt():
             "UPDATE model_invocation SET response_text='changed' WHERE invocation_id='inv'"
         )
     connection.close()
+
+
+def _insert_pass2_fixture(connection):
+    _insert_minimal_source(connection)
+    connection.execute(
+        """INSERT INTO canonical_frame(
+               frame_id,project_id,source_revision_id,stream_id,pts
+           ) VALUES ('f','p','s','v',0)"""
+    )
+    connection.execute(
+        """INSERT INTO frame_acquisition(
+               acquisition_id,frame_id,source_revision_id,status
+           ) VALUES ('acq','f','s','pending')"""
+    )
+    connection.execute(
+        """UPDATE frame_acquisition SET status='acquired',actual_pts=0
+           WHERE acquisition_id='acq'"""
+    )
+    connection.execute(
+        "INSERT INTO range_selection(range_selection_id,project_id,source_revision_id) VALUES ('rs','p','s')"
+    )
+    connection.execute(
+        """INSERT INTO range_selection_revision(
+               range_revision_id,range_selection_id,revision_number,semantic_hash
+           ) VALUES ('rr','rs',1,'range-hash')"""
+    )
+    connection.execute(
+        """INSERT INTO range_selection_entry(
+               range_entry_id,range_revision_id,ordinal,stream_id,start_frame_id,end_frame_id
+           ) VALUES ('re','rr',0,'v','f','f')"""
+    )
+    connection.execute(
+        """INSERT INTO handoff(
+               handoff_id,project_id,source_revision_id,range_revision_id,status,semantic_hash
+           ) VALUES ('h','p','s','rr','preparing',NULL)"""
+    )
+    connection.execute(
+        """INSERT INTO handoff_frame(
+               handoff_id,frame_id,acquisition_id,origin_type,ordinal
+           ) VALUES ('h','f','acq','analysis',0)"""
+    )
+    connection.execute(
+        "INSERT INTO handoff_frame_range(handoff_id,frame_id,range_entry_id) VALUES ('h','f','re')"
+    )
+    connection.execute(
+        "UPDATE handoff SET semantic_hash='handoff-hash',status='ready' WHERE handoff_id='h'"
+    )
+    connection.execute(
+        """INSERT INTO block_builder_revision(
+               block_builder_revision_id,handoff_id,revision_number,status
+           ) VALUES ('bb','h',1,'draft')"""
+    )
+    connection.execute(
+        """INSERT INTO block_builder_decision(
+               decision_id,block_builder_revision_id,frame_id,decision
+           ) VALUES ('decision','bb','f','KEEP')"""
+    )
+    connection.execute(
+        "UPDATE block_builder_revision SET semantic_hash='builder-hash',status='finalized' WHERE block_builder_revision_id='bb'"
+    )
+    connection.execute(
+        """INSERT INTO pass2_run(
+               pass2_run_id,project_id,source_revision_id,handoff_id,
+               block_builder_revision_id,handoff_hash,block_builder_hash,
+               configuration_json,configuration_hash
+           ) VALUES ('p2','p','s','h','bb','handoff-hash','builder-hash','{}','config-hash')"""
+    )
+
+
+def test_pass2_run_requires_resolved_tasks_and_result_hash_to_complete():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    _insert_pass2_fixture(connection)
+    connection.execute(
+        "UPDATE pass2_run SET status='running',started_at='2026-12-19T12:00:00Z' WHERE pass2_run_id='p2'"
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="result hash"):
+        connection.execute(
+            """UPDATE pass2_run SET status='completed',result_hash='result-hash',
+                   completed_at='2026-12-19T12:05:00Z' WHERE pass2_run_id='p2'"""
+        )
+    connection.execute(
+        """UPDATE pass2_run SET status='failed',
+               completed_at='2026-12-19T12:05:00Z' WHERE pass2_run_id='p2'"""
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="terminal Pass 2 run"):
+        connection.execute(
+            "UPDATE pass2_run SET configuration_json='{}' WHERE pass2_run_id='p2'"
+        )
+    connection.close()
