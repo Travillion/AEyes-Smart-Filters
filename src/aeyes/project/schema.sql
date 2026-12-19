@@ -470,6 +470,7 @@ CREATE TRIGGER pass1_scan_identity_guard
 BEFORE UPDATE ON pass1_scan
 WHEN NEW.pass1_scan_id<>OLD.pass1_scan_id
   OR NEW.project_id<>OLD.project_id
+  OR NEW.source_revision_id<>OLD.source_revision_id
   OR NEW.profile_revision_id<>OLD.profile_revision_id
   OR NEW.input_frame_set_id<>OLD.input_frame_set_id
   OR NEW.created_at<>OLD.created_at
@@ -491,7 +492,7 @@ BEGIN
     WHERE m.pass1_scan_id=OLD.pass1_scan_id AND m.status<>NEW.status
   ) THEN RAISE(ABORT,'Pass 1 scan status must match its model run') END;
   SELECT CASE WHEN NOT EXISTS (
-    SELECT 1 FROM model_run m WHERE m.pass1_scan_id=OLD.scan_id
+    SELECT 1 FROM model_run m WHERE m.pass1_scan_id=OLD.pass1_scan_id
   ) AND NEW.status NOT IN ('failed','cancelled')
     THEN RAISE(ABORT,'Pass 1 scan without a model run may only fail or cancel') END;
 END;
