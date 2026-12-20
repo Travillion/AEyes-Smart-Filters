@@ -154,7 +154,7 @@ def _database_input_state(
     item: Mapping[str, Any],
 ) -> tuple[bool, str]:
     kind, record_id, expected_hash = item.get("kind"), item.get("id"), item.get("semantic_hash")
-    if kind not in _DATABASE_INPUT_QUERIES:
+    if not isinstance(kind, str) or kind not in _DATABASE_INPUT_QUERIES:
         return False, f"unsupported database input kind: {kind!r}"
     if not isinstance(record_id, str) or not record_id:
         return False, f"database input {kind!r} has no valid id"
@@ -195,7 +195,12 @@ def _artifact_states(
             continue
         resolved, problem = _verify_artifact_path(Path(asset_root), row["relative_path"])
         if problem:
-            state = "missing" if problem == "artifact file is missing" else "unsafe"
+            if problem == "artifact file is missing":
+                state = "missing"
+            elif problem == "configured asset root is unavailable":
+                state = "unavailable"
+            else:
+                state = "unsafe"
             states[artifact_id] = (state, problem)
             continue
         try:
@@ -323,6 +328,9 @@ def plan_reconstruction(
         if output_id in cycle_outputs:
             status = "unsupported"
             reasons.append("reconstruction dependency cycle detected")
+        elif len(by_output.get(output_id, ())) > 1:
+            status = "unsupported"
+            reasons.append("multiple reconstruction recipes target the same output artifact")
         elif output_state in {"unknown", "unavailable"}:
             status = "blocked"
             reasons.append(output_detail)
