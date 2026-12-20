@@ -5,11 +5,10 @@ import json
 import re
 import sqlite3
 from collections.abc import Iterator, Mapping
-from pathlib import PurePosixPath, PureWindowsPath
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-
+from pathlib import PurePosixPath, PureWindowsPath
 
 class OperationConflictError(RuntimeError):
     """Raised when an operation cannot make the requested compare-and-swap transition."""
