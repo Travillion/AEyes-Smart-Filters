@@ -1,17 +1,17 @@
 """Read-only structural and semantic verification for .aeyes project databases."""
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
-import stat
 from dataclasses import asdict, dataclass
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path
 from typing import Any
 
-from .database import SCHEMA_VERSION
+from .artifact_policy import OPTIONAL_EXPORT, conflicting_locators, locator_key, observe
+from .database import SCHEMA_VERSION, read_snapshot, reference_schema, supplemental_guards
 from .editorial import validate_editorial_chain
 from .fingerprint import SourceChangedError, fingerprint_file
+from .hashing import unique_object
 from .semantics import (
     block_builder_hash,
     frame_set_hash,
@@ -43,224 +43,20 @@ class VerificationReport:
     def ok(self) -> bool:
         return not any(item.severity == "error" for item in self.findings)
 
+    @property
+    def movie_ready(self) -> bool:
+        return self.ok and not any(f.code in {
+            "PROJECT_NOT_CREATED", "PROJECT_ACTIVE_SOURCE_MISSING", "PROJECT_NO_VIDEO_STREAM"
+        } for f in self.findings)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "profile": self.profile,
             "ok": self.ok,
+            "movie_ready": self.movie_ready,
             "findings": [asdict(item) for item in self.findings],
         }
 
-
-_REQUIRED_TABLES = {
-    "schema_migration", "project", "source_media_revision", "source_media_location",
-    "video_stream", "canonical_frame", "artifact", "frame_acquisition", "frame_set",
-    "frame_set_member", "taxonomy", "taxonomy_revision", "taxonomy_category",
-    "taxonomy_subcategory", "dsa_target", "dsa_target_revision", "pass1_scan_profile",
-    "pass1_scan_profile_revision", "project_operation", "dsa_request", "pass1_scan",
-    "model_run", "model_invocation", "invocation_frame", "model_assessment",
-    "run_frame_coverage", "review_scope", "human_assessment", "range_selection",
-    "range_selection_revision", "range_selection_entry", "handoff", "handoff_frame",
-    "handoff_frame_range", "block_builder_revision", "block_builder_decision",
-    "pass2_run", "pass2_boundary_task", "pass2_boundary_result", "pass2_cut_interval",
-    "reconstruction_recipe", "artifact_dependency",
-}
-_REQUIRED_TRIGGERS = {
-    "dsa_request_identity_guard",
-    "dsa_request_status_guard",
-    "dsa_request_delete_guard",
-    "pass1_scan_identity_guard",
-    "pass1_scan_status_guard",
-    "pass1_scan_delete_guard",
-    "model_run_parent_status_sync",
-    "project_operation_insert_state_guard",
-    "project_operation_identity_guard",
-    "project_operation_transition_guard",
-    "project_operation_lease_guard",
-    "project_operation_immutable_delete",
-    "model_run_insert_state_guard",
-    "model_run_identity_guard",
-    "model_run_transition_guard",
-    "model_run_completion_guard",
-    "model_run_completed_at_guard",
-    "model_run_immutable_delete",
-    "model_invocation_insert_state_guard",
-    "model_invocation_transition_guard",
-    "model_invocation_immutable_delete",
-    "invocation_frame_transition_guard",
-    "invocation_frame_immutable_delete",
-    "run_coverage_transition_guard",
-    "run_coverage_immutable_delete",
-    "project_operation_terminal_update_guard",
-    "model_run_terminal_update_guard",
-    "frame_set_sealed_update_guard",
-    "frame_set_sealed_delete_guard",
-    "frame_acquisition_update_guard",
-    "frame_acquisition_delete_guard",
-    "schema_migration_immutable_update_guard",
-    "schema_migration_immutable_delete_guard",
-    "video_stream_immutable_update_guard",
-    "video_stream_immutable_delete_guard",
-    "canonical_frame_immutable_update_guard",
-    "canonical_frame_immutable_delete_guard",
-    "taxonomy_revision_immutable_update_guard",
-    "taxonomy_revision_immutable_delete_guard",
-    "taxonomy_category_immutable_update_guard",
-    "taxonomy_category_immutable_delete_guard",
-    "taxonomy_subcategory_immutable_update_guard",
-    "taxonomy_subcategory_immutable_delete_guard",
-    "dsa_target_revision_immutable_update_guard",
-    "dsa_target_revision_immutable_delete_guard",
-    "pass1_scan_profile_revision_immutable_update_guard",
-    "pass1_scan_profile_revision_immutable_delete_guard",
-    "review_scope_immutable_update_guard",
-    "review_scope_immutable_delete_guard",
-    "model_assessment_immutable_update_guard",
-    "model_assessment_immutable_delete_guard",
-    "human_assessment_immutable_update_guard",
-    "human_assessment_immutable_delete_guard",
-    "range_selection_revision_immutable_update_guard",
-    "range_selection_revision_immutable_delete_guard",
-    "range_selection_entry_immutable_update_guard",
-    "range_selection_entry_immutable_delete_guard",
-    "pass2_boundary_result_immutable_update_guard",
-    "pass2_boundary_result_immutable_delete_guard",
-    "pass2_cut_interval_immutable_update_guard",
-    "pass2_cut_interval_immutable_delete_guard",
-    "reconstruction_recipe_immutable_update_guard",
-    "reconstruction_recipe_immutable_delete_guard",
-    "artifact_dependency_immutable_update_guard",
-    "artifact_dependency_immutable_delete_guard",
-    "source_revision_identity_guard",
-    "source_revision_active_status_guard",
-    "source_revision_delete_guard",
-    "source_location_identity_guard",
-    "source_location_delete_guard",
-    "artifact_identity_guard",
-    "artifact_delete_guard",
-    "project_active_source_verified_insert",
-    "source_revision_supersession_guard",
-    "frame_set_member_draft_insert",
-    "frame_set_member_draft_update",
-    "frame_set_member_draft_delete",
-    "frame_set_seal_validate",
-    "invocation_frame_acquisition_guard",
-    "invocation_frame_assessed_requires_acquisition",
-    "model_assessment_requires_assessed_frame",
-    "completed_coverage_guard",
-    "completed_coverage_update_guard",
-    "review_scope_insert_guard",
-    "human_assessment_scope_project_guard",
-    "human_assessment_supersession_guard",
-    "handoff_ready_validate",
-    "handoff_frame_ready_insert",
-    "handoff_range_ready_insert",
-    "block_builder_finalize_validate",
-    "block_builder_decision_frame_guard",
-    "canonical_frame_stream_ownership_guard",
-    "canonical_frame_stream_ownership_update_guard",
-    "frame_acquisition_identity_guard",
-    "frame_set_member_ownership_guard",
-    "dsa_target_revision_ownership_guard",
-    "pass1_profile_taxonomy_guard",
-    "model_run_workflow_definition_guard",
-    "dsa_request_frame_set_guard",
-    "model_run_input_frame_set_guard",
-    "model_assessment_shape_guard",
-    "run_coverage_input_guard",
-    "run_coverage_input_update_guard",
-    "source_location_current_verified_guard",
-    "source_location_current_verified_update_guard",
-    "ready_handoff_immutable_update",
-    "ready_handoff_immutable_delete",
-    "handoff_frame_ready_update",
-    "handoff_frame_ready_delete",
-    "handoff_range_ready_update",
-    "handoff_range_ready_delete",
-    "finalized_block_builder_immutable_update",
-    "finalized_block_builder_immutable_delete",
-    "finalized_decision_immutable_update",
-    "finalized_decision_immutable_delete",
-    "handoff_frame_acquisition_guard",
-    "handoff_frame_range_guard",
-    "handoff_frame_range_update_guard",
-    "pass2_run_input_guard",
-    "pass2_boundary_task_frame_guard",
-    "pass2_boundary_result_invocation_guard",
-    "pass2_cut_interval_guard",
-    "artifact_source_project_guard",
-    "frame_acquisition_artifact_project_guard",
-    "dsa_request_scope_project_guard",
-    "pass1_scan_scope_project_guard",
-    "model_run_definition_project_guard",
-    "pass2_run_insert_state_guard",
-    "pass2_run_identity_guard",
-    "pass2_run_transition_guard",
-    "pass2_run_completion_guard",
-    "pass2_run_timestamp_guard",
-    "pass2_run_terminal_update_guard",
-    "pass2_run_immutable_delete",
-    "pass2_boundary_task_insert_guard",
-    "pass2_boundary_task_identity_guard",
-    "pass2_boundary_task_delete_guard",
-    "pass2_boundary_task_status_guard",
-    "pass2_boundary_result_method_guard",
-    "pass2_boundary_result_resolves_task",
-    "project_operation_started_at_guard",
-    "pass2_run_started_at_guard",
-    "artifact_dependency_cycle_guard",
-}
-
-_REQUIRED_INDEXES = {
-    "one_current_source_location",
-    "one_source_location_per_path",
-    "one_dsa_assessment_per_invocation_frame",
-    "one_pass1_finding_per_tuple",
-    "one_root_human_assessment",
-    "one_human_successor",
-}
-
-_REQUIRED_COLUMNS = {
-    "project": {"project_id", "format_version", "name", "settings_json", "status", "active_source_revision_id"},
-    "source_media_revision": {
-        "source_revision_id", "project_id", "revision_number", "original_path",
-        "file_size", "sampled_fingerprint", "fingerprint_algorithm", "full_sha256",
-        "verification_status", "supersedes_revision_id",
-    },
-    "artifact": {
-        "artifact_id", "project_id", "source_revision_id", "role", "relative_path",
-        "media_type", "byte_length", "sha256", "availability_status", "retention_class",
-    },
-    "frame_acquisition": {
-        "acquisition_id", "frame_id", "source_revision_id", "status", "artifact_id",
-    },
-    "model_run": {
-        "model_run_id", "project_id", "source_revision_id", "workflow_type",
-        "input_frame_set_id", "status", "configuration_json",
-    },
-    "model_invocation": {
-        "invocation_id", "model_run_id", "attempt_number", "status", "request_json",
-        "response_text", "error_text",
-    },
-    "invocation_frame": {
-        "invocation_frame_id", "invocation_id", "frame_id", "processing_status",
-        "acquisition_id",
-    },
-    "model_assessment": {
-        "assessment_id", "invocation_frame_id", "assessment_type", "visible",
-        "category_id", "subcategory_id",
-    },
-    "run_frame_coverage": {
-        "coverage_id", "model_run_id", "frame_id", "status", "invocation_frame_id",
-    },
-    "project_operation": {
-        "operation_id", "project_id", "operation_type", "status", "state_json",
-        "attempt_number", "lease_owner", "lease_expires_at",
-    },
-    "reconstruction_recipe": {
-        "recipe_id", "output_artifact_id", "recipe_type", "configuration_json",
-    },
-    "artifact_dependency": {"recipe_id", "input_artifact_id"},
-}
 
 _SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
 
@@ -289,7 +85,7 @@ def _rows(connection: sqlite3.Connection, query: str, params: tuple[Any, ...] = 
 
 
 def _check_response(connection, attempt):
-    items = json.loads(attempt["response_text"])["frame_assessments"]
+    items = json.loads(attempt["response_text"], object_pairs_hook=unique_object)["frame_assessments"]
     frames = _rows(connection, """
         SELECT * FROM invocation_frame WHERE invocation_id=?
     """, (attempt["invocation_id"],))
@@ -319,48 +115,7 @@ def _check_response(connection, attempt):
                 raise ValueError("taxonomy findings")
 
 
-def _verify_artifact_path(
-    root: Path,
-    relative_path: str,
-) -> tuple[Path | None, str | None]:
-    if not relative_path or not relative_path.strip():
-        return None, "artifact path is empty"
-    windows = PureWindowsPath(relative_path)
-    posix = PurePosixPath(relative_path.replace("\\", "/"))
-    if windows.is_absolute() or windows.drive or posix.is_absolute():
-        return None, "absolute, drive-qualified, or UNC artifact paths are forbidden"
-    if any(part in {"", ".", ".."} for part in posix.parts):
-        return None, "artifact path contains an unsafe path component"
-
-    try:
-        resolved_root = root.resolve(strict=True)
-    except OSError:
-        return None, "configured asset root is unavailable"
-    candidate = root.joinpath(*posix.parts)
-    current = root
-    for part in posix.parts:
-        current = current / part
-        if current.is_symlink():
-            return None, "artifact path traverses a symbolic link"
-        try:
-            attributes = current.stat(follow_symlinks=False).st_file_attributes
-        except (AttributeError, OSError):
-            attributes = 0
-        reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-        if attributes & reparse_flag:
-            return None, "artifact path traverses a reparse point"
-    try:
-        resolved = candidate.resolve(strict=True)
-        resolved.relative_to(resolved_root)
-    except FileNotFoundError:
-        return None, "artifact file is missing"
-    except (OSError, ValueError):
-        return None, "artifact path escapes the configured asset root"
-    if not resolved.is_file():
-        return None, "artifact path is not a regular file"
-    return resolved, None
-
-
+@read_snapshot
 def verify_database(
     connection: sqlite3.Connection,
     *,
@@ -388,53 +143,62 @@ def verify_database(
     except sqlite3.DatabaseError as exc:
         _finding(findings, "DB_FOREIGN_KEY_CHECK_FAILED", "error", "database", "main", str(exc))
 
-    tables: set[str] = set()
+    definitions, columns, identities = reference_schema()
+    tables = set(columns)
     try:
-        table_rows = _rows(
-            connection,
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
-        )
-        tables = {row[0] for row in table_rows}
-        for missing in sorted(_REQUIRED_TABLES - tables):
-            _finding(findings, "SCHEMA_TABLE_MISSING", "error", "schema", missing,
-                     "Required schema table is missing")
-        if "schema_migration" in tables:
-            versions = [row[0] for row in _rows(
-                connection, "SELECT version FROM schema_migration ORDER BY version"
-            )]
-            if versions != [SCHEMA_VERSION]:
-                _finding(findings, "SCHEMA_VERSION_UNSUPPORTED", "error", "schema", "migration",
-                         "Migration history does not match this verifier",
-                         [SCHEMA_VERSION], versions)
-
-        trigger_rows = _rows(
-            connection, "SELECT name FROM sqlite_master WHERE type='trigger'"
-        )
-        present_triggers = {row["name"] for row in trigger_rows}
-        for missing in sorted(_REQUIRED_TRIGGERS - present_triggers):
-            _finding(findings, "SCHEMA_TRIGGER_MISSING", "error", "schema", missing,
-                     "Required integrity trigger is missing")
-
-        index_rows = _rows(
-            connection,
-            "SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL",
-        )
-        present_indexes = {row["name"] for row in index_rows}
-        for missing in sorted(_REQUIRED_INDEXES - present_indexes):
-            _finding(findings, "SCHEMA_INDEX_MISSING", "error", "schema", missing,
-                     "Required explicit index is missing")
-
-        for table, required_columns in sorted(_REQUIRED_COLUMNS.items()):
-            if table not in tables:
+        actual = {(r[0], r[1]): r[2] for r in _rows(
+            connection, "SELECT type,name,sql FROM sqlite_master WHERE sql IS NOT NULL"
+        )}
+        additions = {("trigger", statement.split()[2]) for statement in supplemental_guards()}
+        legacy = not additions.intersection(actual)
+        if legacy and ("table", "schema_migration") in actual:
+            _finding(findings, "SCHEMA_LEGACY_GUARDS", "warning", "schema", "v1",
+                     "Original v1 requires the supported writer for connection-local protections")
+        for key, sql in definitions.items():
+            kind, name = key
+            if legacy and key in additions:
                 continue
-            column_rows = _rows(connection, f"PRAGMA table_info({table})")
-            present_columns = {row["name"] for row in column_rows}
-            for missing in sorted(required_columns - present_columns):
-                _finding(findings, "SCHEMA_COLUMN_MISSING", "error", "schema",
-                         f"{table}.{missing}",
-                         "Required schema column is missing")
+            if key not in actual:
+                _finding(findings, f"SCHEMA_{kind.upper()}_MISSING", "error", "schema", name,
+                         "Required schema object is missing")
+            elif actual[key] != sql:
+                _finding(findings, f"SCHEMA_{kind.upper()}_CHANGED", "error", "schema", name,
+                         "SQL definition differs from the packaged schema")
+                if kind == "table":
+                    fields = {r[1] for r in _rows(connection, f"PRAGMA table_info({name})")}
+                    for field in sorted(columns[name] - fields):
+                        _finding(findings, "SCHEMA_COLUMN_MISSING", "error", "schema",
+                                 f"{name}.{field}", "Required schema column is missing")
+        if any(f.code.startswith("SCHEMA_TABLE") for f in findings):
+            return VerificationReport(profile, tuple(findings))
+        versions = [r[0] for r in _rows(connection, "SELECT version FROM schema_migration")]
+        if versions != [SCHEMA_VERSION]:
+            _finding(findings, "SCHEMA_VERSION_UNSUPPORTED", "error", "schema", "migration",
+                     "Migration history does not match this verifier", [SCHEMA_VERSION], versions)
+            return VerificationReport(profile, tuple(findings))
+        for table, keys in identities.items():
+            for key in keys:
+                if connection.execute(f"""SELECT 1 FROM {table} WHERE typeof({key})<>'text'
+                        OR trim({key})='' OR instr({key},char(0))>0 LIMIT 1""").fetchone():
+                    _finding(findings, "INVALID_IDENTITY", "error", "schema", f"{table}.{key}",
+                             "Missing, empty or invalid text identity")
+        projects = _rows(connection, "SELECT * FROM project")
+        if not projects:
+            _finding(findings, "PROJECT_NOT_CREATED", "warning", "project", "database",
+                     "Schema only. No movie project has been created")
+        elif len(projects) != 1 or projects[0]["format_version"] != SCHEMA_VERSION:
+            _finding(findings, "PROJECT_FORMAT_INVALID", "error", "project", "database",
+                     "Expected one movie project in format v1")
+        elif not connection.execute(
+            "SELECT 1 FROM project JOIN video_stream ON source_revision_id=active_source_revision_id"
+        ).fetchone():
+            _finding(findings, "PROJECT_NO_VIDEO_STREAM", "warning", "project", projects[0]["project_id"],
+                     "No active video stream is registered")
+        if any(f.code == "INVALID_IDENTITY" for f in findings):
+            return VerificationReport(profile, tuple(findings))
     except sqlite3.DatabaseError as exc:
         _finding(findings, "SCHEMA_INSPECTION_FAILED", "error", "schema", "main", str(exc))
+        return VerificationReport(profile, tuple(findings))
 
     if "frame_set" in tables and "frame_set_member" in tables and "canonical_frame" in tables:
         for fs in _rows(connection, "SELECT * FROM frame_set WHERE status='sealed'"):
@@ -779,6 +543,8 @@ def verify_database(
                ))
                OR (scope_type='taxonomy' AND (
                    target_revision_id IS NOT NULL OR taxonomy_revision_id IS NULL
+                   OR NOT EXISTS (SELECT 1 FROM taxonomy_revision t
+                                  WHERE t.taxonomy_revision_id=review_scope.taxonomy_revision_id)
                    OR (subcategory_id IS NOT NULL AND category_id IS NULL)
                ))
                OR (category_id IS NOT NULL AND NOT EXISTS (
@@ -974,35 +740,6 @@ def verify_database(
                      "invocation_frame", row["invocation_frame_id"],
                      "An assessed frame must belong to a completed model invocation",
                      "completed", row["invocation_status"])
-
-    if {"review_scope", "taxonomy_revision", "taxonomy_category", "taxonomy_subcategory",
-        "dsa_target_revision"} <= tables:
-        invalid_review_scopes = _rows(
-            connection,
-            """SELECT rs.review_scope_id
-               FROM review_scope rs
-               LEFT JOIN taxonomy_revision tr ON tr.taxonomy_revision_id=rs.taxonomy_revision_id
-               LEFT JOIN taxonomy_category c ON c.category_id=rs.category_id
-               LEFT JOIN taxonomy_subcategory s ON s.subcategory_id=rs.subcategory_id
-               WHERE (rs.scope_type='dsa_target' AND (
-                         rs.target_revision_id IS NULL OR rs.taxonomy_revision_id IS NOT NULL
-                         OR rs.category_id IS NOT NULL OR rs.subcategory_id IS NOT NULL
-                     ))
-                  OR (rs.scope_type='taxonomy' AND (
-                         rs.target_revision_id IS NOT NULL OR tr.taxonomy_revision_id IS NULL
-                         OR (rs.category_id IS NOT NULL AND (
-                             c.category_id IS NULL OR c.taxonomy_revision_id<>rs.taxonomy_revision_id
-                         ))
-                         OR (rs.subcategory_id IS NOT NULL AND (
-                             s.subcategory_id IS NULL OR s.category_id<>rs.category_id
-                             OR c.taxonomy_revision_id<>rs.taxonomy_revision_id
-                         ))
-                     ))""",
-        )
-        for row in invalid_review_scopes:
-            _finding(findings, "REVIEW_SCOPE_PROVENANCE_INVALID", "error",
-                     "review_scope", row["review_scope_id"],
-                     "Review scope references do not match its declared scope type and taxonomy revision")
 
     if {"human_assessment", "canonical_frame", "review_scope"} <= tables:
         invalid_supersession = _rows(
@@ -1370,6 +1107,14 @@ def verify_database(
     artifact_observations: dict[str, str | None] = {}
     if "artifact" in tables:
         artifact_rows = _rows(connection, "SELECT * FROM artifact")
+        conflicts = conflicting_locators(artifact_rows)
+        for row in artifact_rows:
+            try:
+                locator_key(row["relative_path"])
+                if row["artifact_id"] in conflicts:
+                    raise ValueError("ambiguous artifact locator")
+            except ValueError as exc:
+                _finding(findings, "ARTIFACT_PATH_INVALID", "error", "artifact", row["artifact_id"], str(exc))
         if artifact_rows and asset_root is None:
             _finding(findings, "ARTIFACT_PATH_CHECK_SKIPPED", "info", "artifacts", "all",
                      "Asset root was not supplied; external artifact checks were skipped",
@@ -1378,7 +1123,8 @@ def verify_database(
         elif artifact_rows:
             root = Path(asset_root)
             if not root.is_dir():
-                _finding(findings, "ASSET_ROOT_UNAVAILABLE", "error", "asset_root",
+                optional = all(a["role"] == OPTIONAL_EXPORT for a in artifact_rows)
+                _finding(findings, "ASSET_ROOT_UNAVAILABLE", "warning" if optional else "error", "asset_root",
                          str(root), "Configured asset root is unavailable")
                 artifact_observations = {
                     row["artifact_id"]: "unavailable" for row in artifact_rows
@@ -1386,7 +1132,9 @@ def verify_database(
             else:
                 for artifact in artifact_rows:
                     artifact_id = artifact["artifact_id"]
-                    resolved, problem = _verify_artifact_path(root, artifact["relative_path"])
+                    actual_size, actual_digest, problem = observe(
+                        root, artifact["relative_path"], digest=bool(profile == "deep" and artifact["sha256"])
+                    )
                     if problem:
                         severity = "warning" if problem == "artifact file is missing" else "error"
                         _finding(findings, "ARTIFACT_PATH_INVALID" if severity == "error" else "ARTIFACT_MISSING",
@@ -1400,7 +1148,6 @@ def verify_database(
                                      "Stored artifact availability differs from the read-only file observation",
                                      "missing", artifact["availability_status"])
                         continue
-                    actual_size = resolved.stat().st_size
                     if artifact["byte_length"] is not None and actual_size != artifact["byte_length"]:
                         _finding(findings, "ARTIFACT_SIZE_MISMATCH", "error", "artifact",
                                  artifact_id, "Artifact byte length differs",
@@ -1416,11 +1163,6 @@ def verify_database(
                         _finding(findings, "ARTIFACT_SIZE_UNRECORDED", "warning", "artifact",
                                  artifact_id, "Artifact has no recorded byte length")
                     if profile == "deep" and artifact["sha256"]:
-                        digest = hashlib.sha256()
-                        with resolved.open("rb") as handle:
-                            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                                digest.update(chunk)
-                        actual_digest = digest.hexdigest()
                         if actual_digest != artifact["sha256"]:
                             _finding(findings, "ARTIFACT_DIGEST_MISMATCH", "error", "artifact",
                                      artifact_id, "Artifact SHA-256 differs",
@@ -1455,6 +1197,11 @@ def verify_database(
                JOIN artifact output ON output.artifact_id=r.output_artifact_id
                ORDER BY r.recipe_id""",
         )
+        from .reconstruction import dependency_order
+        from .reconstruction_evidence import validate_builtin
+
+        invalid_recipes = set()
+        graph = {}
         recipe_inputs: dict[str, list[str]] = {}
         for recipe in recipes:
             recipe_id = recipe["recipe_id"]
@@ -1463,13 +1210,16 @@ def verify_database(
                          "reconstruction_recipe", recipe_id,
                          "Reconstruction recipe type must be non-empty")
             try:
-                configuration = json.loads(recipe["configuration_json"])
-            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                configuration = json.loads(recipe["configuration_json"], object_pairs_hook=unique_object)
+                validate_builtin(connection, recipe["output_project_id"], recipe_id, recipe["recipe_type"])
+            except (TypeError, ValueError, KeyError, RecursionError) as exc:
+                invalid_recipes.add(recipe_id)
                 _finding(findings, "RECONSTRUCTION_RECIPE_CONFIG_INVALID", "error",
                          "reconstruction_recipe", recipe_id,
-                         f"Reconstruction recipe configuration is not valid JSON: {exc}")
+                         f"Invalid reconstruction configuration or evidence: {exc}")
             else:
                 if not isinstance(configuration, dict):
+                    invalid_recipes.add(recipe_id)
                     _finding(findings, "RECONSTRUCTION_RECIPE_CONFIG_INVALID", "error",
                              "reconstruction_recipe", recipe_id,
                              "Reconstruction recipe configuration must be a JSON object")
@@ -1483,6 +1233,7 @@ def verify_database(
                 (recipe_id,),
             )
             recipe_inputs[recipe_id] = [row["input_artifact_id"] for row in inputs]
+            graph.setdefault(recipe["output_artifact_id"], set()).update(recipe_inputs[recipe_id])
             for item in inputs:
                 if item["input_project_id"] != recipe["output_project_id"]:
                     _finding(findings, "RECONSTRUCTION_DEPENDENCY_PROJECT_MISMATCH", "error",
@@ -1490,40 +1241,16 @@ def verify_database(
                              "Recipe input and output artifacts belong to different projects",
                              recipe["output_project_id"], item["input_project_id"])
 
-        try:
-            cycles = _rows(
-                connection,
-                """WITH RECURSIVE edges(recipe_id, output_id, input_id) AS (
-                       SELECT r.recipe_id, r.output_artifact_id, d.input_artifact_id
-                       FROM reconstruction_recipe r
-                       JOIN artifact_dependency d ON d.recipe_id=r.recipe_id
-                   ),
-                   walk(start_id, current_id, path, cycle) AS (
-                       SELECT output_id, input_id,
-                              '|' || output_id || '|' || input_id || '|',
-                              output_id=input_id
-                       FROM edges
-                       UNION ALL
-                       SELECT walk.start_id, edges.input_id,
-                              walk.path || edges.input_id || '|',
-                              instr(walk.path, '|' || edges.input_id || '|')>0
-                       FROM walk
-                       JOIN edges ON edges.output_id=walk.current_id
-                       WHERE walk.cycle=0
-                   )
-                   SELECT DISTINCT start_id FROM walk WHERE cycle=1 ORDER BY start_id""",
-            )
-            for row in cycles:
-                _finding(findings, "RECONSTRUCTION_DEPENDENCY_CYCLE", "error",
-                         "artifact", row["start_id"],
-                         "Artifact reconstruction dependencies contain a cycle")
-        except sqlite3.DatabaseError as exc:
-            _finding(findings, "RECONSTRUCTION_GRAPH_CHECK_FAILED", "error",
-                     "reconstruction", "graph", str(exc))
+        _, cycles = dependency_order(graph)
+        for output_id in sorted(cycles):
+            _finding(findings, "RECONSTRUCTION_DEPENDENCY_CYCLE", "error", "artifact", output_id,
+                     "Artifact reconstruction dependencies contain a cycle")
 
         for recipe in recipes:
             recipe_id = recipe["recipe_id"]
             output_id = recipe["output_artifact_id"]
+            if recipe_id in invalid_recipes or output_id in cycles:
+                continue
             output_state = artifact_observations.get(output_id)
             if output_state not in {"missing", "corrupt", "unavailable"}:
                 continue
@@ -1552,4 +1279,5 @@ def verify_database(
         _SEVERITY_ORDER[item.severity], item.subject_type, item.subject_id, item.code
     ))
     return VerificationReport(profile, tuple(findings))
+
 

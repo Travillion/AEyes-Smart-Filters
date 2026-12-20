@@ -27,6 +27,16 @@ class _Directory:
         )
         return os.fdopen(fd, "wb" if create else "rb")
 
+    def open_read(self, name: str) -> BinaryIO:
+        if not _safe_windows_path_component(name):
+            raise ValueError("unsafe filename")
+        if os.name == "nt":
+            from .windows_staging import open_payload
+
+            return open_payload(self.path / name, create=False)
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.fd)
+        return os.fdopen(fd, "rb")
+
     def check_file(self, original: os.stat_result, name: str = "payload.tmp") -> None:
         current = (self.path / name).lstat()
         if (
@@ -76,6 +86,11 @@ class StagingTree:
             raise ValueError("cannot establish staging directory identity")
         self._chain.append((path, info))
         return _Directory(path, fd)
+
+    def child_for_read(self, parent: _Directory, part: str) -> _Directory:
+        if not _safe_windows_path_component(part):
+            raise ValueError("unsafe directory component")
+        return self._open(parent.path / part, parent, create=False, shared=True)
 
     def check(self) -> None:
         for path, original in self._chain:

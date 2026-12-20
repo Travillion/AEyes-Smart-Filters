@@ -6,11 +6,21 @@ import os
 import sqlite3
 from pathlib import Path
 
+from .artifact_policy import EXPORT_MEDIA, OPTIONAL_EXPORT
 from .hashing import canonical_json_bytes, semantic_sha256, unique_object
 from .reconstruction import database_input_hash
 from .reconstruction_dispatch import ReconstructionContext
 from .reconstruction_handlers import PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE, _validated_pass2_result
 from .staging_files import StagingTree
+
+
+def validate_builtin(connection, project_id, recipe_id, recipe_type):
+    """Check trusted handler eligibility without generating output or taking a lease."""
+    if recipe_type == PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE:
+        return validated_inputs(connection, project_id, {
+            "recipe_id": recipe_id, "role": OPTIONAL_EXPORT, "media_type": EXPORT_MEDIA,
+        })
+    return None
 
 
 def validated_inputs(
@@ -27,12 +37,14 @@ def validated_inputs(
          state["role"], state["media_type"]),
     ).fetchone()
     if recipe is None:
-        raise ValueError("published Pass 2 provenance or dependencies changed")
+        raise ValueError("published Pass 2 provenance, role, media type or artifact dependencies changed")
     config = json.loads(recipe[2], object_pairs_hook=unique_object)
     inputs = config.get("database_inputs") if isinstance(config, dict) else None
     if not isinstance(inputs, list) or len(inputs) != 1 or not isinstance(inputs[0], dict):
-        raise ValueError("invalid registered recipe inputs")
+        raise ValueError("expected exactly one Pass 2 run")
     run_id = inputs[0].get("id")
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise ValueError("invalid Pass 2 run identity")
     pin = database_input_hash(connection, project_id, "pass2_run", run_id)
     expected = {
         "schema_version": 1,
@@ -56,7 +68,7 @@ def validated_inputs(
         (project_id, run_id),
     ).fetchone()
     if row is None or recipe[1] not in (None, row[0]):
-        raise ValueError("invalid Pass 2 source, Handoff or Block Builder provenance")
+        raise ValueError("invalid Pass 2 source revision, Handoff or Block Builder provenance")
     _validated_pass2_result(connection, run_id, pin)
     context = ReconstructionContext(
         project_id, state["recipe_id"], recipe[0], PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE,

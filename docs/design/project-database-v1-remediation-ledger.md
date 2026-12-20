@@ -20,3 +20,7 @@ The implementation record follows the dependency order above. No migration is pa
 - 634e3a5 · C1, C2, H1–H4. History, ownership and evidence guards, real
   KEEP–CUT–KEEP fixture and independent ancestor checks. Focused CI passed
   on both systems in run 50681534251. Historical v1 tables and hashes retained.
+- 3967aa8 · H5–H8 and M6. Attempt fencing, registration-only completion,
+  post-lock clock, source re-observation, single-commit creation and explicit
+  sampling strength. Runs 50681833232 and 50681833240 succeeded. Full Windows
+  run 50681534342 and full Ubuntu suite for 634e3a5 also succeeded.

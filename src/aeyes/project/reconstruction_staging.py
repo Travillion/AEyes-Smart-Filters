@@ -30,10 +30,8 @@ from .reconstruction_dispatch import (
     _dispatch,
 )
 from .reconstruction_evidence import file_pin, origin_pin, validated_inputs
-from .reconstruction_handlers import PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE
+from .reconstruction_handlers import MAX_EXPORT_BYTES, PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE
 from .staging_files import pinned_root
-
-MAX_EXPORT_BYTES = 16 * 1024 * 1024
 
 
 @contextmanager
@@ -94,7 +92,7 @@ def prepare_reconstruction(
     with pinned_root(asset_root) as tree, _transaction(connection):
         plan = plan_reconstruction(
             connection, project_id, asset_root=tree.root.path, handlers=TRUSTED_HANDLER_SPECS,
-            deep=True,
+            _target_recipe=recipe_id, deep=True,
         )
         if not any(
             item.recipe_id == recipe_id and item.status == "ready"
@@ -156,7 +154,7 @@ def _active(
            JOIN artifact a ON a.artifact_id=r.output_artifact_id
            WHERE r.recipe_id=? AND a.project_id=? AND r.recipe_type=?
              AND NOT EXISTS (SELECT 1 FROM artifact WHERE artifact_id=?
-                             OR (project_id=? AND relative_path=?))""",
+                             OR (project_id=? AND lower(relative_path)=lower(?)))""",
         (state["recipe_id"], row[0], PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE,
          output_id, row[0], state["relative_path"]),
     ).fetchone()

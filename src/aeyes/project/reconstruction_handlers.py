@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import fractions
+import json
 import sqlite3
 from typing import Any
 
+from .database import read_snapshot
 from .editorial import validate_editorial_chain
-from .hashing import canonical_json_bytes
 from .reconstruction import RecipeHandlerSpec
 from .semantics import pass2_result_hash
 
+MAX_EXPORT_BYTES = 16 * 1024 * 1024
 PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE = "pass2.cut_intervals.json.v1"
 PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC = RecipeHandlerSpec(
     database_input_kinds=("pass2_run",),
@@ -52,6 +54,14 @@ def _validated_pass2_result(
     if run["result_hash"] != expected_result_hash:
         raise ValueError("Pass 2 result hash does not match the recipe's pinned input hash")
 
+    # Each canonical interval needs well over 200 bytes even with empty IDs.
+    count, ids = connection.execute("""
+        SELECT count(*), coalesce(sum(length(CAST(cut_interval_id AS BLOB)) +
+          length(CAST(start_result_id AS BLOB)) + length(CAST(end_result_id AS BLOB))),0)
+        FROM pass2_cut_interval WHERE pass2_run_id=?
+    """, (pass2_run_id,)).fetchone()
+    if count * 200 + ids > MAX_EXPORT_BYTES:
+        raise ValueError("Pass 2 export exceeds the byte limit")
     validate_editorial_chain(connection, pass2_run_id)
     boundary_rows = _rows(
         connection,
@@ -152,6 +162,7 @@ def _validated_pass2_result(
     return run, interval_rows
 
 
+@read_snapshot
 def build_pass2_cut_interval_export(
     connection: sqlite3.Connection,
     pass2_run_id: str,
@@ -200,4 +211,12 @@ def build_pass2_cut_interval_export(
         "result_hash": run["result_hash"],
         "intervals": intervals,
     }
-    return canonical_json_bytes(payload) + b"\n"
+    encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"))
+    output = bytearray()
+    for part in encoder.iterencode(payload):
+        chunk = part.encode()
+        if len(output) + len(chunk) + 1 > MAX_EXPORT_BYTES:
+            raise ValueError("Pass 2 export exceeds the byte limit")
+        output.extend(chunk)
+    output.append(10)
+    return bytes(output)

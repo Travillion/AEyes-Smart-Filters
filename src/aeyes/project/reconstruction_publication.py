@@ -66,16 +66,11 @@ def _install(candidate: BinaryIO, target: _Directory, name: str) -> None:
 
 
 def _reopen(target: _Directory, name: str, *, publishing: bool = True) -> BinaryIO:
-    if os.name == "nt":
-        from .windows_staging import open_payload, reopen_published
-
-        if not publishing:
-            # Registration has no open writer. Deny new writes/deletes through COMMIT.
-            return open_payload(target.path / name, create=False)
+    if os.name == "nt" and publishing:
+        from .windows_staging import reopen_published
 
         return reopen_published(target.path / name)
-    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=target.fd)
-    return os.fdopen(fd, "rb")
+    return target.open_read(name)
 
 
 def _verify(

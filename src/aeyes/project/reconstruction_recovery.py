@@ -184,7 +184,7 @@ def recover_reconstruction(
         if phase != "published":
             plan = plan_reconstruction(
                 connection, project_id, asset_root=tree.root.path,
-                handlers=TRUSTED_HANDLER_SPECS, deep=True,
+                handlers=TRUSTED_HANDLER_SPECS, _target_recipe=state["recipe_id"], deep=True,
             )
             if not any(
                 item.recipe_id == context.recipe_id

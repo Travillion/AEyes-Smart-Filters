@@ -4,6 +4,8 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+from .database import read_snapshot
+
 _REPORT_TABLES = {
     "project",
     "source_media_revision",
@@ -64,6 +66,7 @@ def _grouped_counts(connection: sqlite3.Connection, table: str, column: str) -> 
     }
 
 
+@read_snapshot
 def report_database(connection: sqlite3.Connection) -> dict[str, Any]:
     """Return a compact read-only inventory of the project's persisted work."""
     missing = sorted(_REPORT_TABLES - _table_names(connection))
@@ -169,3 +172,4 @@ def _grouped_counts_for_workflow(
             (workflow_type,),
         )
     }
+

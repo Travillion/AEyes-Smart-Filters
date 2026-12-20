@@ -1,7 +1,6 @@
 """Read-only reconstruction planning for registered project artifacts."""
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 from collections.abc import Mapping
@@ -9,8 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .hashing import semantic_sha256
-from .verification import _verify_artifact_path
+from .artifact_policy import conflicting_locators, locator_key, observe
+from .database import read_snapshot
+from .hashing import semantic_sha256, unique_object
 
 
 def _query_one(
@@ -224,6 +224,7 @@ def _artifact_states(
     project_id: str,
     asset_root: str | Path | None,
     deep: bool,
+    target: str | None,
 ) -> dict[str, tuple[str, str]]:
     rows = _query_all(
         connection,
@@ -232,8 +233,18 @@ def _artifact_states(
         (project_id,),
     )
     states: dict[str, tuple[str, str]] = {}
+    conflicts = conflicting_locators(rows)
+    if target is not None:
+        rows = [r for r in rows if r["artifact_id"] == target]
     for row in rows:
         artifact_id = row["artifact_id"]
+        try:
+            locator_key(row["relative_path"])
+            if artifact_id in conflicts:
+                raise ValueError("ambiguous artifact locator")
+        except ValueError as exc:
+            states[artifact_id] = ("unsafe", str(exc))
+            continue
         if asset_root is None:
             state = row["availability_status"]
             if state == "unknown":
@@ -241,7 +252,7 @@ def _artifact_states(
             else:
                 states[artifact_id] = (state, f"using stored availability_status={state}")
             continue
-        resolved, problem = _verify_artifact_path(Path(asset_root), row["relative_path"])
+        size, digest, problem = observe(Path(asset_root), row["relative_path"], digest=bool(deep and row["sha256"]))
         if problem:
             if problem == "artifact file is missing":
                 state = "missing"
@@ -251,25 +262,16 @@ def _artifact_states(
                 state = "unsafe"
             states[artifact_id] = (state, problem)
             continue
-        try:
-            size = resolved.stat().st_size
-            if row["byte_length"] is not None and size != row["byte_length"]:
-                states[artifact_id] = ("corrupt", "artifact byte length differs from registry")
-                continue
-            if deep and row["sha256"]:
-                digest = hashlib.sha256()
-                with resolved.open("rb") as handle:
-                    for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                        digest.update(chunk)
-                if digest.hexdigest() != row["sha256"]:
-                    states[artifact_id] = ("corrupt", "artifact SHA-256 differs from registry")
-                    continue
+        if row["byte_length"] is not None and size != row["byte_length"]:
+            states[artifact_id] = ("corrupt", "artifact byte length differs from registry")
+        elif deep and row["sha256"] and digest != row["sha256"]:
+            states[artifact_id] = ("corrupt", "artifact SHA-256 differs from registry")
+        else:
             states[artifact_id] = ("available", "file exists and recorded size matches")
-        except OSError as exc:
-            states[artifact_id] = ("unavailable", f"artifact could not be inspected: {exc}")
     return states
 
 
+@read_snapshot
 def plan_reconstruction(
     connection: sqlite3.Connection,
     project_id: str,
@@ -278,6 +280,7 @@ def plan_reconstruction(
     handlers: Mapping[str, RecipeHandlerSpec] | None = None,
     available_tools: tuple[str, ...] | set[str] = (),
     deep: bool = False,
+    _target_recipe: str | None = None,
 ) -> ReconstructionPlan:
     """Build a deterministic plan without writing to the database or filesystem.
 
@@ -294,35 +297,36 @@ def plan_reconstruction(
     if project is None:
         raise ValueError(f"unknown project_id: {project_id}")
 
-    artifact_rows = _query_all(
-        connection,
-        "SELECT artifact_id FROM artifact WHERE project_id=? ORDER BY artifact_id",
-        (project_id,),
-    )
-    artifact_ids = {row["artifact_id"] for row in artifact_rows}
-    states = _artifact_states(connection, project_id, asset_root, deep)
-
+    # The trusted JSON handler has no artifact dependencies. Its fresh execution
+    # check must never open unrelated movie payloads while holding a writer lock.
+    target = None
+    if _target_recipe is not None:
+        target_row = _query_one(connection,
+            "SELECT output_artifact_id FROM reconstruction_recipe WHERE recipe_id=?", (_target_recipe,))
+        if target_row is None:
+            return ReconstructionPlan(project_id, ())
+        target = target_row[0]
+    states = _artifact_states(connection, project_id, asset_root, deep, target)
+    artifact_ids = set(states)
     recipes = _query_all(
         connection,
-        """SELECT r.recipe_id, r.output_artifact_id, r.recipe_type,
-                  r.configuration_json
-           FROM reconstruction_recipe r
-           JOIN artifact a ON a.artifact_id=r.output_artifact_id
-           WHERE a.project_id=? ORDER BY r.recipe_id""",
-        (project_id,),
+        """SELECT r.recipe_id, r.output_artifact_id, r.recipe_type, r.configuration_json
+           FROM reconstruction_recipe r JOIN artifact a ON a.artifact_id=r.output_artifact_id
+           WHERE a.project_id=? AND (? IS NULL OR a.artifact_id=?) ORDER BY r.recipe_id""",
+        (project_id, target, target),
     )
     by_output: dict[str, list[sqlite3.Row]] = {}
+    inputs = {}
     for recipe in recipes:
         by_output.setdefault(recipe["output_artifact_id"], []).append(recipe)
-    dependencies: dict[str, tuple[str, ...]] = {}
-    for recipe in recipes:
-        rows = _query_all(
-            connection,
-            """SELECT d.input_artifact_id FROM artifact_dependency d
-               WHERE d.recipe_id=? ORDER BY d.input_artifact_id""",
-            (recipe["recipe_id"],),
-        )
-        dependencies[recipe["recipe_id"]] = tuple(row["input_artifact_id"] for row in rows)
+        inputs[recipe["recipe_id"]] = []
+    for edge in _query_all(connection, """
+        SELECT d.* FROM artifact_dependency d JOIN reconstruction_recipe r USING(recipe_id)
+        JOIN artifact a ON r.output_artifact_id=a.artifact_id
+        WHERE a.project_id=? AND (? IS NULL OR a.artifact_id=?) ORDER BY d.input_artifact_id
+    """, (project_id, target, target)):
+        inputs[edge["recipe_id"]].append(edge["input_artifact_id"])
+    dependencies = {k: tuple(v) for k, v in inputs.items()}
 
     memo: dict[str, ReconstructionItem] = {}
     # Detect graph cycles up front so every recipe participating in one is
@@ -334,39 +338,13 @@ def plan_reconstruction(
         }
         for output_id, candidates in by_output.items()
     }
-    cycle_outputs: set[str] = set()
-    visiting_artifacts: set[str] = set()
-    visited_artifacts: set[str] = set()
-
-    def visit_artifact(artifact_id: str, trail: tuple[str, ...] = ()) -> None:
-        if artifact_id in visiting_artifacts:
-            cycle_outputs.update(trail[trail.index(artifact_id):])
-            cycle_outputs.add(artifact_id)
-            return
-        if artifact_id in visited_artifacts:
-            return
-        visiting_artifacts.add(artifact_id)
-        for dependency_id in graph.get(artifact_id, set()):
-            visit_artifact(dependency_id, (*trail, artifact_id))
-        visiting_artifacts.remove(artifact_id)
-        visited_artifacts.add(artifact_id)
-
-    for output_id in sorted(graph):
-        visit_artifact(output_id)
-
-    visiting: set[str] = set()
+    order, cycle_outputs = dependency_order(graph)
 
     def evaluate(recipe: sqlite3.Row) -> ReconstructionItem:
         recipe_id = recipe["recipe_id"]
         if recipe_id in memo:
             return memo[recipe_id]
         output_id, recipe_type = recipe["output_artifact_id"], recipe["recipe_type"]
-        if recipe_id in visiting:
-            return ReconstructionItem(
-                recipe_id, output_id, recipe_type, "unsupported",
-                ("reconstruction dependency cycle detected",), (), (), (),
-            )
-        visiting.add(recipe_id)
         reasons: list[str] = []
         artifact_inputs = dependencies[recipe_id]
         database_inputs: list[str] = []
@@ -399,8 +377,8 @@ def plan_reconstruction(
                 reasons.append(f"no allowlisted handler is registered for recipe type {recipe_type!r}")
             else:
                 try:
-                    config = json.loads(recipe["configuration_json"])
-                except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                    config = json.loads(recipe["configuration_json"], object_pairs_hook=unique_object)
+                except (TypeError, ValueError, RecursionError) as exc:
                     config = None
                     status = "unsupported"
                     reasons.append(f"recipe configuration is invalid JSON: {exc}")
@@ -457,14 +435,14 @@ def plan_reconstruction(
                             for input_id in artifact_inputs:
                                 if input_id not in artifact_ids:
                                     dependencies_ready = False
-                                    reasons.append(f"artifact dependency {input_id!r} is not registered in this project")
+                                    reasons.append(f"artifact dependencies unavailable or forbidden: {input_id!r}")
                                     continue
                                 input_state, input_detail = states.get(input_id, ("unavailable", "unknown artifact"))
                                 if input_state == "available":
                                     continue
                                 candidates = by_output.get(input_id, [])
                                 if len(candidates) == 1:
-                                    child = evaluate(candidates[0])
+                                    child = memo[candidates[0]["recipe_id"]]
                                     if child.status in {"ready", "already_available"}:
                                         continue
                                     dependencies_ready = False
@@ -483,7 +461,14 @@ def plan_reconstruction(
                             elif status != "unsupported":
                                 status = "blocked"
 
-        visiting.remove(recipe_id)
+        if status == "ready":
+            from .reconstruction_evidence import validate_builtin
+
+            try:
+                validate_builtin(connection, project_id, recipe_id, recipe_type)
+            except (ValueError, TypeError, KeyError, RecursionError) as exc:
+                status = "blocked"
+                reasons.append(str(exc))
         item = ReconstructionItem(
             recipe_id, output_id, recipe_type, status,
             tuple(dict.fromkeys(reasons)), artifact_inputs,
@@ -492,5 +477,45 @@ def plan_reconstruction(
         memo[recipe_id] = item
         return item
 
-    items = tuple(evaluate(recipe) for recipe in recipes)
+    for output in order:
+        for recipe in by_output.get(output, ()):
+            evaluate(recipe)
+    items = tuple(memo[recipe["recipe_id"]] for recipe in recipes)
     return ReconstructionPlan(project_id, items)
+
+
+
+def dependency_order(graph: dict[str, set[str]]) -> tuple[list[str], set[str]]:
+    """Iterative postorder and transpose traversal for exact cyclic components."""
+    seen = set()
+    order = []
+    reverse = {}
+    for key, edges in graph.items():
+        for child in edges:
+            reverse.setdefault(child, set()).add(key)
+    for key in graph:
+        stack = [(key, False)]
+        while stack:
+            node, done = stack.pop()
+            if done:
+                order.append(node)
+            elif node not in seen:
+                seen.add(node)
+                stack.append((node, True))
+                stack.extend((child, False) for child in graph.get(node, ()))
+    assigned = set()
+    cycles = set()
+    for key in reversed(order):
+        if key in assigned:
+            continue
+        group = set()
+        pending = [key]
+        while pending:
+            node = pending.pop()
+            if node not in assigned:
+                assigned.add(node)
+                group.add(node)
+                pending.extend(reverse.get(node, ()))
+        if len(group) > 1 or key in graph.get(key, ()):
+            cycles.update(group)
+    return order, cycles

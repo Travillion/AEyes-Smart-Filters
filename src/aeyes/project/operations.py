@@ -71,7 +71,7 @@ _RECONSTRUCTION_CHECKPOINT_KEYS = {
 
 def _safe_windows_path_component(value: str) -> bool:
     return (
-        bool(value)
+        bool(value) and "/" not in value
         and not any(ord(character) < 32 or character in '<>:"\\\\|?*' for character in value)
         and not value.endswith((".", " "))
         and not PureWindowsPath(value).is_reserved()

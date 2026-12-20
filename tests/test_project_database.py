@@ -485,7 +485,7 @@ def test_pass2_run_requires_resolved_tasks_and_result_hash_to_complete():
         """INSERT INTO pass2_cut_interval(
                cut_interval_id,pass2_run_id,start_result_id,end_result_id,
                start_time_num,end_time_num,time_base_num,time_base_den,ordinal
-           ) VALUES ('cut','p2','result-start','result-end',0,1,1,1000,0)"""
+           ) VALUES (?,'p2','result-start','result-end',0,1,1,1000,0)""", ("cut",)
     )
     result_hash = pass2_result_hash(
         *connection.execute("SELECT handoff_hash,block_builder_hash FROM pass2_run").fetchone(),
@@ -807,7 +807,7 @@ def test_pass1_scan_is_pinned_to_model_run_and_status_stays_synchronized():
     connection.close()
 
 
-def _completed_export_run():
+def _completed_export_run(interval_id="cut"):
     connection = sqlite3.connect(":memory:")
     initialize_database(connection)
     _insert_pass2_fixture(connection)
@@ -835,7 +835,7 @@ def _completed_export_run():
         """INSERT INTO pass2_cut_interval(
                cut_interval_id,pass2_run_id,start_result_id,end_result_id,
                start_time_num,end_time_num,time_base_num,time_base_den,ordinal
-           ) VALUES ('cut','p2','result-start','result-end',0,1,1,1000,0)"""
+           ) VALUES (?,'p2','result-start','result-end',0,1,1,1000,0)""", (interval_id,)
     )
     result_hash = pass2_result_hash(
         *connection.execute("SELECT handoff_hash,block_builder_hash FROM pass2_run").fetchone(),
@@ -2775,3 +2775,51 @@ insert into invocation_frame values('i1','i','f','a','assessed');
     with pytest.raises(sqlite3.IntegrityError):
         db.execute("""INSERT INTO model_assessment(assessment_id,invocation_frame_id,assessment_type,category_id)
                       VALUES ('pos','i1','pass1','cat')""")
+
+
+def test_result_semantics_are_distinct_from_export_bytes():
+    left, pin = _completed_export_run()
+    right, other = _completed_export_run("different-id")
+    assert pin == other
+    first = build_pass2_cut_interval_export(left, "p2", pin)
+    second = build_pass2_cut_interval_export(right, "p2", other)
+    assert hashlib.sha256(first).digest() != hashlib.sha256(second).digest()
+
+
+@pytest.mark.parametrize("options", [{"count": 0}, {"role": "other"}, {"media": "text/plain"},
+                                     {"extra": ',"parameters":{}'}, {"source": "other"}])
+def test_ineligible_builtin_never_prepares_or_verifies(tmp_path, options):
+    db, _ = _export_recipe(**options)
+    assert not plan_reconstruction(db, "p", handlers=TRUSTED_HANDLER_SPECS, asset_root=tmp_path).ready_count
+    report = verify_database(db, asset_root=tmp_path, profile="deep")
+    assert not report.ok
+    assert "RECONSTRUCTION_RECIPE_INPUTS_AVAILABLE" not in {f.code for f in report.findings}
+    with pytest.raises(ValueError):
+        prepare_reconstruction(db, "p", "r", "worker", asset_root=tmp_path)
+    assert not db.execute("SELECT * FROM project_operation").fetchall()
+    assert not list(tmp_path.iterdir())
+
+
+def test_optional_export_loss_and_conflicting_paths(tmp_path):
+    db, _ = _export_recipe()
+    report = verify_database(db, asset_root=tmp_path / "absent")
+    assert report.ok and any(f.code == "ASSET_ROOT_UNAVAILABLE" for f in report.findings)
+    db.execute("""INSERT INTO artifact(artifact_id,project_id,role,relative_path)
+                  VALUES('alias','p','cache','CUTS.JSON')""")
+    assert not verify_database(db, asset_root=tmp_path).ok
+    assert not plan_reconstruction(db, "p", handlers=TRUSTED_HANDLER_SPECS, asset_root=tmp_path).ready_count
+
+
+def test_artifact_observer_rejects_hardlinks_and_redirected_roots(tmp_path):
+    db, _ = _export_recipe()
+    root = tmp_path / "assets"
+    root.mkdir()
+    data = tmp_path / "outside"
+    data.write_bytes(b"test")
+    os.link(data, root / "cuts.json")
+    assert not verify_database(db, asset_root=root).ok
+    if os.name != "nt":
+        redirect = tmp_path / "redirect"
+        redirect.symlink_to(root, target_is_directory=True)
+        assert not verify_database(db, asset_root=redirect).ok
+        assert not plan_reconstruction(db, "p", handlers=TRUSTED_HANDLER_SPECS, asset_root=redirect).ready_count

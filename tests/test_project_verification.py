@@ -724,3 +724,85 @@ def test_verifier_detects_human_assessment_supersession_cycle():
         for item in report.findings
     )
     connection.close()
+
+
+def test_schema_definition_and_movie_readiness_are_distinct():
+    db = sqlite3.connect(":memory:")
+    initialize_database(db)
+    assert not verify_database(db).movie_ready
+    db.execute("DROP TRIGGER model_run_completion_guard")
+    db.execute("CREATE TRIGGER model_run_completion_guard BEFORE INSERT ON project BEGIN SELECT 1; END")
+    assert "SCHEMA_TRIGGER_CHANGED" in {f.code for f in verify_database(db).findings}
+    db.execute("ALTER TABLE model_run RENAME COLUMN completed_at TO broken")
+    assert "SCHEMA_COLUMN_MISSING" in {f.code for f in verify_database(db).findings}
+
+
+def test_legacy_open_protects_without_persistent_upgrade(tmp_path):
+    from aeyes.project.database import connect_database, schema_text
+
+    path = tmp_path / "original.aeyes"
+    db = sqlite3.connect(path)
+    db.executescript(schema_text().partition("-- Supplemental v1 write guards.")[0])
+    db.execute("INSERT INTO schema_migration(version,description) VALUES (1,'legacy')")
+    db.commit()
+    db.close()
+    before = path.read_bytes()
+    db = connect_database(path)
+    try:
+        assert db.execute("SELECT count(*) FROM sqlite_temp_master WHERE name='protect_review_replacement'").fetchone()[0]
+        report = verify_database(db)
+        assert report.ok and any(f.code == "SCHEMA_LEGACY_GUARDS" for f in report.findings)
+    finally:
+        db.close()
+    assert path.read_bytes() == before
+
+
+def test_wal_report_preserves_snapshot(tmp_path):
+    from aeyes.project import connect_database, report_database
+
+    path = tmp_path / "movie.aeyes"
+    db = connect_database(path)
+    initialize_database(db)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("INSERT INTO project(project_id,format_version,name) VALUES('p',1,'test')")
+    db.commit()
+    other = connect_database(path)
+
+    def interleave(statement):
+        if "FROM artifact GROUP BY role" in statement:
+            other.execute("""INSERT INTO artifact(artifact_id,project_id,role,relative_path)
+                             VALUES('a','p','frame','a.png')""")
+            other.commit()
+
+    db.set_trace_callback(interleave)
+    before = report_database(db)["artifacts"]
+    db.set_trace_callback(None)
+    assert before["total"] == 0 and not before["by_role"]
+    assert report_database(db)["artifacts"]["total"] == 1
+    assert not db.in_transaction
+    db.close()
+    other.close()
+
+
+def test_long_graph_is_iterative_and_batched():
+    from aeyes.project import RecipeHandlerSpec, plan_reconstruction
+
+    db = sqlite3.connect(":memory:")
+    initialize_database(db)
+    db.execute("INSERT INTO project(project_id,format_version,name) VALUES('p',1,'test')")
+    for i in range(1050):
+        db.execute("""INSERT INTO artifact(artifact_id,project_id,role,relative_path,availability_status)
+                      VALUES(?,'p','cache',?,'missing')""", (str(i), f"{i}.json"))
+        db.execute("""INSERT INTO reconstruction_recipe(recipe_id,output_artifact_id,recipe_type,configuration_json)
+                      VALUES(?,?,'example','{"schema_version":1}')""", (str(i), str(i)))
+        if i:
+            db.execute("INSERT INTO artifact_dependency VALUES(?,?)", (str(i - 1), str(i)))
+    queries = []
+    db.set_trace_callback(queries.append)
+    plan = plan_reconstruction(db, "p", handlers={"example": RecipeHandlerSpec()})
+    assert len(queries) < 10
+    assert db.in_transaction and plan.ready_count == 1050
+    db.set_trace_callback(None)
+    assert verify_database(db).ok
+    db.rollback()
+    db.close()
