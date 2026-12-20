@@ -89,7 +89,7 @@ def prepare_reconstruction(
     lease_seconds: int = 60,
     recoverable: bool = False,
 ) -> OperationLease:
-    """Queue and claim a new attempt. The old recipe's artifact is never reused."""
+    """Queue and claim a fresh output. Opt in to durable v2 evidence with recoverable=True."""
     operation_id = uuid4().hex
     prepared = _prepared(operation_id, recipe_id, uuid4().hex)
     with pinned_root(asset_root) as tree, _transaction(connection):
@@ -125,9 +125,9 @@ def _active(
     lease: OperationLease,
     expected: dict[str, object] | None = None,
 ) -> tuple[str, str, dict[str, object]]:
-    """Bind the live DB lease, initial attempt, recipe and fresh destination."""
+    """Bind the live DB lease, current attempt, recipe and fresh destination."""
     if not re.fullmatch("[0-9a-f]{32}", lease.operation_id):
-        raise OperationConflictError("staging requires an initial prepared operation")
+        raise OperationConflictError("invalid reconstruction operation identity")
     now = _format_timestamp(_utc_timestamp(None))
     row = connection.execute(
         """SELECT project_id,state_json,operation_type FROM project_operation
@@ -281,10 +281,13 @@ def stage_reconstruction(
             tree.check()
             directory.check_file(original)
             if prepared["schema_version"] == 2:
-                info = (directory.path / "payload.tmp").lstat()
-                if not os.path.samestat(original, info):
-                    raise ValueError("staging identity changed before checkpoint")
-                staged["stage_pin"] = file_pin(prepared, tree.identity(), info, digest)
+                # Compare native handle metadata throughout. On Windows, lstat
+                # and fstat can expose different timestamp fields for one file.
+                with directory.payload(create=False) as reopened:
+                    info = os.fstat(reopened.fileno())
+                    if not os.path.samestat(original, info):
+                        raise ValueError("staging identity changed before checkpoint")
+                    staged["stage_pin"] = file_pin(prepared, tree.identity(), info, digest)
             advance_reconstruction_checkpoint(
                 connection, lease.operation_id, lease.worker_id, prepared, staged,
             )

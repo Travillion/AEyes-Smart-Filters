@@ -22,7 +22,8 @@ from .operations import (
     claim_operation,
     interrupt_expired_operation,
 )
-from .reconstruction_dispatch import _unique_object
+from .reconstruction import plan_reconstruction
+from .reconstruction_dispatch import TRUSTED_HANDLER_SPECS, _unique_object
 from .reconstruction_evidence import file_pin, origin_pin, validated_inputs
 from .reconstruction_publication import PublishedCheckpoint, _reopen, _verify
 from .reconstruction_registration import _register_locked
@@ -150,7 +151,9 @@ def recover_reconstruction(
             operation_id=operation_id, attempt_number=row["attempt_number"],
         )
         version, phase = state["schema_version"], state["phase"]
-        if row["operation_type"] != f"artifact_reconstruction.v{version}":
+        if row["operation_type"] != f"artifact_reconstruction.v{version}" or (
+            version == 1 and row["attempt_number"] != 1
+        ):
             raise OperationConflictError("wrong reconstruction operation type")
         _check_policy(operation_id, state)
         if phase == "registered":
@@ -170,6 +173,17 @@ def recover_reconstruction(
             raise ValueError("reconstruction origin changed")
         name = f"{state['output_artifact_id']}.json"
         if phase != "published":
+            plan = plan_reconstruction(
+                connection, project_id, asset_root=tree.root.path,
+                handlers=TRUSTED_HANDLER_SPECS, deep=True,
+            )
+            if not any(
+                item.recipe_id == context.recipe_id
+                and item.output_artifact_id == context.output_artifact_id
+                and item.status == "ready" and not item.artifact_dependencies
+                for item in plan.items
+            ):
+                raise OperationConflictError("original recipe is no longer ready")
             # Keep absence probes separate from the exact staged directory identity.
             probe = handles.enter_context(pinned_root(asset_root))
             if probe.identity() != tree.identity():
@@ -178,7 +192,8 @@ def recover_reconstruction(
             if phase == "prepared":
                 probe.require_absent(".staging", operation_id)
                 lease, updated = _reclaim(connection, row, state, worker_id, lease_seconds, expired)
-                probe.check()
+                probe.require_absent("exports", "pass2", name)
+                probe.require_absent(".staging", operation_id)
                 return RecoveryResult("resume_staging", updated, lease)
 
         published = phase == "published"
@@ -227,7 +242,8 @@ def recover_reconstruction(
             )
             updated = verified
         _verify(handle, info, length, digest)
-        probe.check()
+        probe.require_absent("exports", "pass2", f"{state['output_artifact_id']}.json")
+        probe.require_absent(".staging", operation_id, str(attempt), "publish.tmp")
         tree.check()
         directory.check_file(info, name)
         _active(connection, lease, updated)
