@@ -3,7 +3,7 @@
 **Updated:** 2026-12-20 (current branch head is tracked separately from the last fully green validation checkpoint below)  
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
-**Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery is explicit. Cleanup remains open. Existing analysis workflows and project data remain untouched.
+**Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
 
 ## Scratch prototype recovery
 
@@ -37,6 +37,7 @@ The schema contains **42 tables, 143 triggers, and 6 explicit indexes**.
 | `reconstruction_registration.py` | Recheck the publication, append artifact and recipe provenance, and complete the operation atomically |
 | `reconstruction_evidence.py` | Database-native provenance validation and versioned filesystem evidence |
 | `reconstruction_recovery.py` | Explicit lease reclamation and reconciliation of one reconstruction |
+| `reconstruction_cleanup.py` | Read-only assessment of one registered operation and separate handle-only cleanup |
 | `verification.py` | Read-only integrity, semantic, provenance, lifecycle, source, artifact, Pass 2, and reconstruction checks |
 | `report.py` | Read-only inventory summary of sources, frames, workflows, reviews, editorial work, and artifacts |
 | `main.py` | Project create, verify, report, relocate, and add-source CLI commands |
@@ -94,12 +95,18 @@ The implementation is in `register_source_media()` and is covered by `tests/test
 
 ## Validation
 
-Last fully green baseline: [Project database foundation — run 50641566996](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50641566996), on commit `b0b35f960ad513846b39bf44c32e7cb2b8cdcaef`:
-- **249 focused project-database tests passed on Ubuntu and Windows**, Python 3.12.
-- **960 full-repository tests passed on each of Ubuntu and Windows**, with 84 warnings per platform.
-- Project database Ruff checks passed on both platforms.
-- Wheel build and installed-wheel schema-resource smoke test passed.
-- The separate [Windows full-suite run 50641567027](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50641567027) runs on pushes to this feature branch.
+Validated cleanup implementation at `27dddaf28048cca1d2dfcbdcf44ad55958610390`
+with [project database CI and the Ubuntu full suite](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50646420430)
+and the [Windows full suite](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50646420461).
+
+| Python 3.12 hosted runner | Focused project tests | Full repository suite |
+|---|---|---|
+| Ubuntu | 284 passed, 10 skipped | 995 passed, 10 skipped, 84 warnings |
+| Windows | 294 passed | 1,005 passed, 84 warnings |
+
+The ten Windows-specific tests exercise NTFS handles, interruption at disposition
+and Win32 aliases. Both runners passed the project Ruff checks, wheel build,
+installation and packaged schema smoke test.
 
 Validation on the user's own Windows/Python 3.12.2 machine remains outstanding.
 
@@ -261,9 +268,43 @@ completed operation is reconciled against the registry without requiring
 the files. No recovery is invoked by planning, verification or analysis.
 Ambiguous evidence leaves the original state and files for investigation.
 
+### Explicit staging cleanup
+
+Use an idle connection, a project and operation ID, and the same trusted asset
+root used for reconstruction. Assess one operation without creating any paths
+or changing SQLite.
+
+```python
+from aeyes.project import assess_reconstruction_cleanup
+
+report = assess_reconstruction_cleanup(connection, project_id, operation_id, asset_root=root)
+```
+
+Inspect `report.eligible_files`, `report.evidence` and `report.blocked`.
+A block identifies the path when known and explains why it was retained.
+The separate `cleanup_reconstruction(connection, project_id, operation_id, asset_root=root)`
+call accepts no cached report or caller-selected filename. It assesses again,
+then repeats validation under a SQLite writer lock with fresh pinned handles.
+Check `removed_files` for the result. No automatic invocation or schema change.
+
+Only `payload.tmp` in the original recorded staging attempt can qualify. A
+recovered worker may have a later attempt number. Both v2 file pins, provenance,
+the registered export and the exact operation directory contents must still
+match. The Windows implementation uses handle-based disposition on local NTFS.
+Ubuntu returns a platform block with evidence because a directory-relative
+unlink can remove a substituted name. Keep all directories, incomplete and v1
+attempts, unexpected entries and ambiguous remnants. An empty attempt reports
+`absent` and leaves the directory for investigation.
+
+See the [cleanup checks](project-database-v1-reconstruction-execution-contract.md#explicit-staging-cleanup)
+and the [interruption matrix](project-database-v1-reconstruction-recovery.md#cleanup-interruptions).
+Tests cover read-only assessment, sibling operations, conflicting history,
+replaced files and ancestors, links, junctions, alternate streams, competing
+connections, and process termination immediately before and after disposition.
+
 ## Remaining work
 
-1. Design and validate explicit, narrowly scoped cleanup of confirmed staging leftovers. Never adopt an occupied destination based on matching bytes alone.
+1. Keep Linux deletion blocked unless a primitive can remove the exact verified open file while excluding path substitution. Never use a final name check followed by unlink.
 2. Finalize the versioned required-artifact-role policy and stable role vocabulary based on the artifact inventory; distinguish analytical completion from optional previews/exports.
 3. Add a read-only CLI adapter for reconstruction plans; do not add implicit rebuild execution.
 4. Finish verifier edge cases: Pass 1 v3 clear semantics are now documented as an assessed invocation frame with no positive category rows (the parser-accepted original response is the evidence); review whether this is sufficiently auditable for v1. Check reconstruction checkpoints against both versioned envelopes and reserve staging scans for explicit requests. Probe remaining taxonomy/review lifecycle and filesystem TOCTOU edge cases. Required schema objects, invocation terminal consistency, review provenance, and human correction-chain checks are implemented.
