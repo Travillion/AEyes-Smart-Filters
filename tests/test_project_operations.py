@@ -168,11 +168,17 @@ def test_reconstruction_checkpoint_rejects_skipped_phase_and_path_traversal():
             connection, "op", "worker-a", prepared, verified, now=start
         )
 
-    unsafe = _reconstruction_checkpoint("prepared")
-    unsafe["relative_path"] = "../outside.json"
-    with pytest.raises(ValueError, match="safe asset-root-relative"):
+    for unsafe_path in ("../outside.json", ".staging/payload.tmp", "exports/CON/cuts.json", "exports/cuts.json:stream"):
+        unsafe = _reconstruction_checkpoint("prepared")
+        unsafe["relative_path"] = unsafe_path
+        with pytest.raises(ValueError, match="safe asset-root-relative"):
+            advance_reconstruction_checkpoint(
+                connection, "op", "worker-a", prepared, unsafe, now=start
+            )
+    with pytest.raises(ValueError, match="safe non-empty path component"):
         advance_reconstruction_checkpoint(
-            connection, "op", "worker-a", prepared, unsafe, now=start
+            connection, "../escape", "worker-a", prepared,
+            _reconstruction_checkpoint("staged"), now=start
         )
     connection.close()
 
