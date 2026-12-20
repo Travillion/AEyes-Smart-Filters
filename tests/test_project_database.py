@@ -387,16 +387,17 @@ def _insert_pass2_fixture(connection):
     connection.execute(
         """INSERT INTO canonical_frame(
                frame_id,project_id,source_revision_id,stream_id,pts
-           ) VALUES ('f','p','s','v',0)"""
+           ) VALUES ('f','p','s','v',0),('f-end','p','s','v',1)"""
     )
     connection.execute(
         """INSERT INTO frame_acquisition(
                acquisition_id,frame_id,source_revision_id,status
-           ) VALUES ('acq','f','s','pending')"""
+           ) VALUES ('acq','f','s','pending'),('acq-end','f-end','s','pending')"""
     )
     connection.execute(
-        """UPDATE frame_acquisition SET status='acquired',actual_pts=0
-           WHERE acquisition_id='acq'"""
+        """UPDATE frame_acquisition SET status='acquired',
+               actual_pts=(SELECT pts FROM canonical_frame WHERE frame_id=frame_acquisition.frame_id)
+           WHERE acquisition_id IN ('acq','acq-end')"""
     )
     connection.execute(
         "INSERT INTO range_selection(range_selection_id,project_id,source_revision_id) VALUES ('rs','p','s')"
@@ -409,7 +410,7 @@ def _insert_pass2_fixture(connection):
     connection.execute(
         """INSERT INTO range_selection_entry(
                range_entry_id,range_revision_id,ordinal,stream_id,start_frame_id,end_frame_id
-           ) VALUES ('re','rr',0,'v','f','f')"""
+           ) VALUES ('re','rr',0,'v','f','f-end')"""
     )
     connection.execute(
         """INSERT INTO handoff(
@@ -419,10 +420,13 @@ def _insert_pass2_fixture(connection):
     connection.execute(
         """INSERT INTO handoff_frame(
                handoff_id,frame_id,acquisition_id,origin_type,ordinal
-           ) VALUES ('h','f','acq','analysis',0)"""
+           ) VALUES
+               ('h','f','acq','analysis',0),
+               ('h','f-end','acq-end','analysis',1)"""
     )
     connection.execute(
-        "INSERT INTO handoff_frame_range(handoff_id,frame_id,range_entry_id) VALUES ('h','f','re')"
+        """INSERT INTO handoff_frame_range(handoff_id,frame_id,range_entry_id) VALUES
+               ('h','f','re'),('h','f-end','re')"""
     )
     connection.execute(
         "UPDATE handoff SET semantic_hash='handoff-hash',status='ready' WHERE handoff_id='h'"
@@ -435,7 +439,9 @@ def _insert_pass2_fixture(connection):
     connection.execute(
         """INSERT INTO block_builder_decision(
                decision_id,block_builder_revision_id,frame_id,decision
-           ) VALUES ('decision','bb','f','KEEP')"""
+           ) VALUES
+               ('decision','bb','f','KEEP'),
+               ('decision-end','bb','f-end','KEEP')"""
     )
     connection.execute(
         "UPDATE block_builder_revision SET semantic_hash='builder-hash',status='finalized' WHERE block_builder_revision_id='bb'"
@@ -460,7 +466,7 @@ def test_pass2_run_requires_resolved_tasks_and_result_hash_to_complete():
                boundary_task_id,pass2_run_id,boundary_type,keep_frame_id,cut_frame_id,ordinal
            ) VALUES
                ('task-start','p2','start','f','f',0),
-               ('task-end','p2','end','f','f-end',1)"""
+               ('task-end','p2','end','f','f',1)"""
     )
     connection.execute(
         "UPDATE pass2_run SET status='running',started_at='2026-12-19T12:00:00Z' WHERE pass2_run_id='p2'"
@@ -811,11 +817,6 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
     connection = sqlite3.connect(":memory:")
     initialize_database(connection)
     _insert_pass2_fixture(connection)
-    connection.execute(
-        """INSERT INTO canonical_frame(
-               frame_id,project_id,source_revision_id,stream_id,pts
-           ) VALUES ('f-end','p','s','v',1)"""
-    )
     connection.execute(
         """INSERT INTO pass2_boundary_task(
                boundary_task_id,pass2_run_id,boundary_type,keep_frame_id,cut_frame_id,ordinal
