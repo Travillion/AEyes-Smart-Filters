@@ -1656,3 +1656,313 @@ BEGIN
     )
   ) THEN RAISE(ABORT,'artifact dependency cycle') END;
 END;
+
+
+-- Supplemental v1 write guards. Keep existing v1 files intact on open.
+CREATE TRIGGER protect_review_replacement BEFORE INSERT ON human_assessment
+WHEN EXISTS (
+    SELECT 1 FROM human_assessment h WHERE h.human_assessment_id=NEW.human_assessment_id
+       OR (h.frame_id=NEW.frame_id AND h.review_scope_id=NEW.review_scope_id
+           AND h.supersedes_assessment_id IS NULL AND NEW.supersedes_assessment_id IS NULL)
+       OR h.supersedes_assessment_id=NEW.supersedes_assessment_id
+)
+BEGIN SELECT RAISE(ABORT,'human history is append-only, use a successor'); END;
+
+CREATE TRIGGER project_initial_owner BEFORE INSERT ON project
+WHEN NEW.project_id IS NULL OR trim(NEW.project_id)='' OR NEW.format_version<>1
+ OR NEW.active_source_revision_id IS NOT NULL
+BEGIN SELECT RAISE(ABORT,'invalid initial project identity or active source'); END;
+
+CREATE TRIGGER project_fixed_identity BEFORE UPDATE ON project
+WHEN NEW.project_id IS NOT OLD.project_id OR NEW.format_version<>OLD.format_version
+BEGIN SELECT RAISE(ABORT,'project identity is immutable'); END;
+
+CREATE TRIGGER target_fixed_owner BEFORE UPDATE OF project_id ON dsa_target
+WHEN NEW.project_id<>OLD.project_id
+BEGIN SELECT RAISE(ABORT,'target owner is immutable'); END;
+
+CREATE TRIGGER profile_fixed_owner BEFORE UPDATE OF project_id ON pass1_scan_profile
+WHEN NEW.project_id<>OLD.project_id
+BEGIN SELECT RAISE(ABORT,'profile owner is immutable'); END;
+
+CREATE TRIGGER frame_set_initial_state BEFORE INSERT ON frame_set WHEN NEW.status<>'draft'
+BEGIN SELECT RAISE(ABORT,'frame set must start draft'); END;
+
+CREATE TRIGGER frame_set_fixed_owner BEFORE UPDATE ON frame_set
+WHEN NEW.project_id<>OLD.project_id OR NEW.source_revision_id<>OLD.source_revision_id
+  OR (NEW.status='sealed' AND NEW.member_count IS NULL)
+BEGIN SELECT RAISE(ABORT,'invalid frame set identity or count'); END;
+
+CREATE TRIGGER frame_set_fixed_members BEFORE UPDATE ON frame_set_member
+WHEN NEW.frame_set_id<>OLD.frame_set_id OR NEW.frame_id<>OLD.frame_id
+BEGIN SELECT RAISE(ABORT,'frame set membership cannot be retargeted'); END;
+
+CREATE TRIGGER selection_fixed_owner BEFORE UPDATE ON range_selection
+WHEN NEW.project_id<>OLD.project_id OR NEW.source_revision_id<>OLD.source_revision_id
+BEGIN SELECT RAISE(ABORT,'selection owner is immutable'); END;
+
+CREATE TRIGGER range_entry_provenance BEFORE INSERT ON range_selection_entry
+BEGIN
+  SELECT CASE WHEN EXISTS (SELECT 1 FROM handoff WHERE range_revision_id=NEW.range_revision_id)
+    THEN RAISE(ABORT,'range revision already in use') END;
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM range_selection_revision rr JOIN range_selection s USING(range_selection_id)
+    JOIN canonical_frame a ON a.frame_id=NEW.start_frame_id
+    JOIN canonical_frame b ON b.frame_id=NEW.end_frame_id
+    WHERE rr.range_revision_id=NEW.range_revision_id AND a.stream_id=NEW.stream_id
+      AND b.stream_id=a.stream_id AND a.pts<=b.pts AND a.project_id=s.project_id
+      AND a.source_revision_id=s.source_revision_id
+  ) THEN RAISE(ABORT,'invalid selection endpoints') END;
+END;
+
+CREATE TRIGGER handoff_initial_scope BEFORE INSERT ON handoff
+WHEN NEW.status<>'preparing' OR NOT EXISTS (
+  SELECT 1 FROM range_selection_revision r JOIN range_selection s USING(range_selection_id)
+  JOIN source_media_revision m ON m.source_revision_id=s.source_revision_id
+  WHERE r.range_revision_id=NEW.range_revision_id AND s.project_id=NEW.project_id
+    AND m.project_id=s.project_id AND s.source_revision_id=NEW.source_revision_id
+)
+BEGIN SELECT RAISE(ABORT,'invalid initial handoff or selection owner'); END;
+
+CREATE TRIGGER handoff_fixed_scope BEFORE UPDATE ON handoff
+WHEN NEW.project_id<>OLD.project_id OR NEW.source_revision_id<>OLD.source_revision_id
+  OR NEW.range_revision_id<>OLD.range_revision_id
+BEGIN SELECT RAISE(ABORT,'handoff scope is immutable'); END;
+
+CREATE TRIGGER handoff_member_scope BEFORE INSERT ON handoff_frame
+WHEN NOT EXISTS (
+    SELECT 1 FROM handoff h JOIN canonical_frame f USING(project_id,source_revision_id)
+    WHERE h.handoff_id=NEW.handoff_id AND f.frame_id=NEW.frame_id
+)
+BEGIN SELECT RAISE(ABORT,'foreign handoff frame'); END;
+
+CREATE TRIGGER handoff_member_identity BEFORE UPDATE ON handoff_frame
+WHEN NEW.handoff_id<>OLD.handoff_id OR NEW.frame_id<>OLD.frame_id OR
+ (NEW.acquisition_id IS NOT NULL AND NOT EXISTS (
+   SELECT 1 FROM frame_acquisition WHERE acquisition_id=NEW.acquisition_id
+    AND frame_id=NEW.frame_id AND status='acquired'))
+BEGIN SELECT RAISE(ABORT,'invalid handoff member change'); END;
+
+CREATE TRIGGER handoff_range_identity BEFORE UPDATE ON handoff_frame_range
+WHEN NEW.handoff_id<>OLD.handoff_id
+BEGIN SELECT RAISE(ABORT,'cannot retarget handoff provenance'); END;
+
+CREATE TRIGGER builder_initial_state BEFORE INSERT ON block_builder_revision WHEN NEW.status<>'draft'
+BEGIN SELECT RAISE(ABORT,'builder must start draft'); END;
+
+CREATE TRIGGER builder_fixed_parent BEFORE UPDATE ON block_builder_revision
+WHEN NEW.handoff_id<>OLD.handoff_id OR NEW.revision_number<>OLD.revision_number
+BEGIN SELECT RAISE(ABORT,'builder parent is immutable'); END;
+
+CREATE TRIGGER decision_fixed_member BEFORE UPDATE ON block_builder_decision
+WHEN NEW.block_builder_revision_id<>OLD.block_builder_revision_id OR NEW.frame_id<>OLD.frame_id
+BEGIN SELECT RAISE(ABORT,'decision member is immutable'); END;
+
+CREATE TRIGGER dependency_scope BEFORE INSERT ON artifact_dependency
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM reconstruction_recipe r JOIN artifact a ON a.artifact_id=r.output_artifact_id
+    JOIN artifact i ON i.project_id=a.project_id WHERE i.artifact_id=NEW.input_artifact_id
+      AND r.recipe_id=NEW.recipe_id
+  ) THEN RAISE(ABORT,'foreign artifact dependency') END;
+  SELECT CASE WHEN EXISTS (SELECT 1 FROM reconstruction_recipe WHERE recipe_id=NEW.recipe_id
+    AND recipe_type='pass2.cut_intervals.json.v1')
+    THEN RAISE(ABORT,'Pass 2 JSON recipes cannot have artifact dependencies') END;
+END;
+
+CREATE TRIGGER acquisition_evidence_insert BEFORE INSERT ON frame_acquisition
+WHEN (NEW.status='acquired' AND NOT EXISTS (
+    SELECT 1 FROM canonical_frame f WHERE f.frame_id=NEW.frame_id AND f.pts=NEW.actual_pts
+      AND f.source_revision_id=NEW.source_revision_id))
+ OR (NEW.artifact_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM artifact a JOIN canonical_frame f USING(project_id)
+    WHERE f.frame_id=NEW.frame_id AND a.artifact_id=NEW.artifact_id
+      AND (a.source_revision_id IS NULL OR a.source_revision_id=NEW.source_revision_id)))
+BEGIN SELECT RAISE(ABORT,'invalid acquisition PTS or artifact provenance'); END;
+
+CREATE TRIGGER acquisition_evidence_update BEFORE UPDATE ON frame_acquisition
+WHEN OLD.status='pending' AND ((NEW.status='acquired' AND NOT EXISTS (
+    SELECT 1 FROM canonical_frame f WHERE f.frame_id=NEW.frame_id AND f.pts=NEW.actual_pts
+      AND f.source_revision_id=NEW.source_revision_id))
+ OR (NEW.artifact_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM artifact a JOIN canonical_frame f USING(project_id)
+    WHERE f.frame_id=NEW.frame_id AND a.artifact_id=NEW.artifact_id
+      AND (a.source_revision_id IS NULL OR a.source_revision_id=NEW.source_revision_id))))
+BEGIN SELECT RAISE(ABORT,'invalid acquisition PTS or artifact provenance'); END;
+
+CREATE TRIGGER pass2_task_editorial_scope BEFORE INSERT ON pass2_boundary_task
+WHEN NOT EXISTS (
+  SELECT 1 FROM pass2_run p
+  JOIN handoff_frame k ON k.handoff_id=p.handoff_id AND k.frame_id=NEW.keep_frame_id
+  JOIN handoff_frame c ON c.handoff_id=p.handoff_id AND c.frame_id=NEW.cut_frame_id
+  JOIN block_builder_decision dk ON dk.block_builder_revision_id=p.block_builder_revision_id
+    AND dk.frame_id=k.frame_id AND dk.decision='KEEP'
+  JOIN block_builder_decision dc ON dc.block_builder_revision_id=p.block_builder_revision_id
+    AND dc.frame_id=c.frame_id AND dc.decision='CUT'
+  JOIN canonical_frame a ON a.frame_id=k.frame_id
+  JOIN canonical_frame b ON b.frame_id=c.frame_id
+  WHERE p.pass2_run_id=NEW.pass2_run_id AND a.stream_id=b.stream_id AND (
+    (NEW.boundary_type='start' AND k.ordinal+1=c.ordinal AND a.pts<b.pts AND NEW.ordinal%2=0)
+    OR (NEW.boundary_type='end' AND c.ordinal+1=k.ordinal AND b.pts<a.pts AND NEW.ordinal%2=1)
+  ) AND NEW.ordinal=(
+    SELECT count(*) FROM handoff_frame x
+    JOIN handoff_frame y ON x.handoff_id=y.handoff_id AND y.ordinal=x.ordinal+1
+    JOIN block_builder_decision dx ON dx.frame_id=x.frame_id
+      AND dx.block_builder_revision_id=p.block_builder_revision_id
+    JOIN block_builder_decision dy ON dy.frame_id=y.frame_id
+      AND dy.block_builder_revision_id=p.block_builder_revision_id
+    WHERE x.handoff_id=p.handoff_id AND x.ordinal<min(k.ordinal,c.ordinal)
+      AND dx.decision<>dy.decision
+  )
+)
+BEGIN SELECT RAISE(ABORT,'task must follow the ordered KEEP/CUT transitions'); END;
+
+CREATE TRIGGER pass2_result_editorial_scope BEFORE INSERT ON pass2_boundary_result
+WHEN NOT EXISTS (
+  SELECT 1 FROM pass2_boundary_task t
+  JOIN canonical_frame k ON k.frame_id=t.keep_frame_id
+  JOIN canonical_frame c ON c.frame_id=t.cut_frame_id
+  JOIN canonical_frame x ON x.frame_id=NEW.selected_frame_id
+  WHERE t.boundary_task_id=NEW.boundary_task_id
+    AND x.pts>min(k.pts,c.pts) AND x.pts<=max(k.pts,c.pts)
+    AND (NEW.method<>'block_builder_fallback' OR x.frame_id=k.frame_id)
+)
+BEGIN SELECT RAISE(ABORT,'invalid half-open editorial boundary or fallback'); END;
+
+CREATE TRIGGER pass2_interval_editorial_scope BEFORE INSERT ON pass2_cut_interval
+WHEN NOT EXISTS (
+  SELECT 1 FROM pass2_boundary_result a JOIN pass2_boundary_task s USING(boundary_task_id)
+  JOIN canonical_frame x ON x.frame_id=a.selected_frame_id
+  JOIN pass2_boundary_result b ON b.boundary_result_id=NEW.end_result_id
+  JOIN pass2_boundary_task e ON e.boundary_task_id=b.boundary_task_id
+  JOIN canonical_frame y ON y.frame_id=b.selected_frame_id
+  WHERE a.boundary_result_id=NEW.start_result_id
+    AND s.ordinal=2*NEW.ordinal AND e.ordinal=s.ordinal+1
+    AND x.pts=NEW.start_time_num AND y.pts=NEW.end_time_num
+)
+BEGIN SELECT RAISE(ABORT,'interval timestamps must match ordered boundary pairs'); END;
+
+CREATE TRIGGER pass2_complete_editorial_scope BEFORE UPDATE OF status ON pass2_run
+WHEN NEW.status='completed' AND EXISTS (
+  SELECT 1 FROM handoff_frame f
+  JOIN block_builder_decision d ON d.block_builder_revision_id=NEW.block_builder_revision_id
+    AND d.frame_id=f.frame_id
+  JOIN canonical_frame c ON c.frame_id=f.frame_id
+  WHERE f.handoff_id=NEW.handoff_id AND
+    (d.decision='CUT') <> EXISTS (
+      SELECT 1 FROM pass2_cut_interval i WHERE i.pass2_run_id=NEW.pass2_run_id
+        AND c.pts>=i.start_time_num AND c.pts<i.end_time_num
+    )
+) AND NOT EXISTS (SELECT 1 FROM pass2_boundary_task WHERE pass2_run_id=NEW.pass2_run_id
+                  AND status<>'resolved')
+BEGIN SELECT RAISE(ABORT,'cut intervals conflict with editorial decisions'); END;
+
+CREATE TRIGGER invocation_open_run BEFORE INSERT ON model_invocation
+WHEN (SELECT status FROM model_run WHERE model_run_id=NEW.model_run_id)<>'running'
+BEGIN SELECT RAISE(ABORT,'invocation requires a running model run'); END;
+
+CREATE TRIGGER invocation_input_member BEFORE INSERT ON invocation_frame
+WHEN NOT EXISTS (
+  SELECT 1 FROM model_invocation i JOIN model_run r USING(model_run_id)
+  JOIN frame_set_member m ON m.frame_set_id=r.input_frame_set_id
+  WHERE i.invocation_id=NEW.invocation_id AND i.status='submitted'
+    AND r.status='running' AND m.frame_id=NEW.frame_id
+)
+BEGIN SELECT RAISE(ABORT,'invocation frame requires an open attempt and input member'); END;
+
+CREATE TRIGGER invocation_input_transition BEFORE UPDATE ON invocation_frame
+WHEN NOT EXISTS (
+  SELECT 1 FROM model_invocation i JOIN model_run r USING(model_run_id)
+  WHERE i.invocation_id=NEW.invocation_id AND i.status='submitted' AND r.status='running'
+    AND ((NEW.acquisition_id IS NULL AND NEW.processing_status<>'assessed') OR EXISTS (
+      SELECT 1 FROM frame_acquisition a WHERE a.acquisition_id=NEW.acquisition_id
+        AND a.frame_id=NEW.frame_id AND a.source_revision_id=r.source_revision_id
+        AND a.status='acquired'))
+)
+BEGIN SELECT RAISE(ABORT,'invalid invocation frame transition or acquisition'); END;
+
+CREATE TRIGGER assessment_open_scope BEFORE INSERT ON model_assessment
+WHEN NOT EXISTS (
+  SELECT 1 FROM invocation_frame f JOIN model_invocation i USING(invocation_id)
+  JOIN model_run r USING(model_run_id)
+  WHERE f.invocation_frame_id=NEW.invocation_frame_id AND i.status='submitted'
+    AND r.status='running' AND r.workflow_type=NEW.assessment_type
+    AND (r.workflow_type='dsa' OR EXISTS (
+      SELECT 1 FROM pass1_scan_profile_revision pr JOIN taxonomy_category c USING(taxonomy_revision_id)
+      WHERE pr.profile_revision_id=r.profile_revision_id AND c.category_id=NEW.category_id
+        AND (NEW.subcategory_id IS NULL OR EXISTS (
+          SELECT 1 FROM taxonomy_subcategory sub
+          WHERE sub.subcategory_id=NEW.subcategory_id AND sub.category_id=c.category_id))))
+)
+BEGIN SELECT RAISE(ABORT,'assessment outside open invocation or taxonomy'); END;
+
+CREATE TRIGGER invocation_close_evidence BEFORE UPDATE OF status ON model_invocation
+WHEN NEW.status='completed' AND OLD.status='submitted'
+  AND (SELECT workflow_type FROM model_run WHERE model_run_id=NEW.model_run_id) IN ('dsa','pass1')
+BEGIN
+  SELECT CASE WHEN NOT coalesce(json_valid(NEW.response_text),0)
+    THEN RAISE(ABORT,'completed invocation requires a JSON response') END;
+  SELECT CASE WHEN json_type(NEW.response_text,'$.frame_assessments') IS NOT 'array'
+    OR json_array_length(NEW.response_text,'$.frame_assessments')=0
+    OR json_array_length(NEW.response_text,'$.frame_assessments')<>(
+        SELECT count(*) FROM invocation_frame WHERE invocation_id=NEW.invocation_id)
+    OR EXISTS (
+      SELECT 1 FROM invocation_frame f JOIN model_run r ON r.model_run_id=NEW.model_run_id
+      WHERE f.invocation_id=NEW.invocation_id AND (
+        f.processing_status<>'assessed' OR 1<>(
+          SELECT count(*) FROM json_each(NEW.response_text,'$.frame_assessments') j
+          WHERE json_extract(j.value,'$.frame_id')=f.frame_id AND (
+            (r.workflow_type='dsa' AND json_type(j.value,'$.visible') IN ('true','false')
+              AND EXISTS (SELECT 1 FROM model_assessment a
+                WHERE a.invocation_frame_id=f.invocation_frame_id AND a.assessment_type='dsa'
+                AND a.visible=json_extract(j.value,'$.visible')))
+            OR (r.workflow_type='pass1' AND json_type(j.value,'$.category_assessments')='array'
+              AND json_array_length(j.value,'$.category_assessments')=(
+                SELECT count(*) FROM model_assessment a WHERE a.invocation_frame_id=f.invocation_frame_id)
+              AND NOT EXISTS (
+                SELECT 1 FROM json_each(j.value,'$.category_assessments') k
+                WHERE NOT EXISTS (
+                  SELECT 1 FROM model_assessment a JOIN taxonomy_category c USING(category_id)
+                  WHERE a.invocation_frame_id=f.invocation_frame_id AND a.assessment_type='pass1'
+                    AND c.name=json_extract(k.value,'$.category')
+                    AND json_extract(k.value,'$.assessment') IN ('qualifying','suspicious')
+                )))
+          )
+        )
+      )
+    ) THEN RAISE(ABORT,'invocation response does not match assessed inputs') END;
+END;
+
+CREATE TRIGGER model_evidence_complete BEFORE UPDATE OF status ON model_run
+WHEN NEW.status IN ('completed','partial') AND EXISTS (
+  SELECT 1 FROM model_invocation WHERE model_run_id=NEW.model_run_id AND status='submitted'
+)
+BEGIN SELECT RAISE(ABORT,'unresolved model invocation'); END;
+
+CREATE TRIGGER coverage_open_run_insert BEFORE INSERT ON run_frame_coverage
+WHEN NOT EXISTS (
+  SELECT 1 FROM model_run r WHERE r.model_run_id=NEW.model_run_id AND r.status='running'
+    AND (NEW.status<>'completed' OR EXISTS (
+      SELECT 1 FROM invocation_frame f JOIN model_invocation i USING(invocation_id)
+      WHERE f.invocation_frame_id=NEW.invocation_frame_id AND i.status='completed'
+        AND i.model_run_id=r.model_run_id AND f.frame_id=NEW.frame_id
+        AND f.processing_status='assessed' AND f.acquisition_id IS NOT NULL
+        AND (r.workflow_type<>'dsa' OR EXISTS (
+          SELECT 1 FROM model_assessment a WHERE a.invocation_frame_id=f.invocation_frame_id
+            AND a.assessment_type='dsa'))))
+)
+BEGIN SELECT RAISE(ABORT,'coverage requires open run and completed assessment evidence'); END;
+
+CREATE TRIGGER coverage_open_run_update BEFORE UPDATE ON run_frame_coverage
+WHEN NOT EXISTS (
+  SELECT 1 FROM model_run r WHERE r.model_run_id=NEW.model_run_id AND r.status='running'
+    AND (NEW.status<>'completed' OR EXISTS (
+      SELECT 1 FROM invocation_frame f JOIN model_invocation i USING(invocation_id)
+      WHERE f.invocation_frame_id=NEW.invocation_frame_id AND i.status='completed'
+        AND i.model_run_id=r.model_run_id AND f.frame_id=NEW.frame_id
+        AND f.processing_status='assessed' AND f.acquisition_id IS NOT NULL
+        AND (r.workflow_type<>'dsa' OR EXISTS (
+          SELECT 1 FROM model_assessment a WHERE a.invocation_frame_id=f.invocation_frame_id
+            AND a.assessment_type='dsa'))))
+)
+BEGIN SELECT RAISE(ABORT,'coverage requires open run and completed assessment evidence'); END;

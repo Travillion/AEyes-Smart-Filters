@@ -7,18 +7,51 @@ from collections.abc import Iterator
 from pathlib import Path
 
 SCHEMA_VERSION = 1
-_BUSY_TIMEOUT_MS = 30_000
+_GUARDS = "-- Supplemental v1 write guards."
+
+
+def schema_text() -> str:
+    return importlib.resources.files("aeyes.project").joinpath("schema.sql").read_text(
+        encoding="utf-8"
+    )
+
+
+def _configure(connection: sqlite3.Connection) -> None:
+    # REPLACE performs implicit deletes. SQLite runs their guards only when
+    # recursive triggers are enabled on this particular connection.
+    for pragma in ("foreign_keys", "recursive_triggers"):
+        connection.execute(f"PRAGMA {pragma}=ON")
+        if connection.execute(f"PRAGMA {pragma}").fetchone()[0] != 1:
+            raise sqlite3.DatabaseError(f"SQLite {pragma} enforcement is required")
+
+
+def _protect_existing(connection: sqlite3.Connection) -> None:
+    """Supply additive guards to original v1 writers without migrating a file."""
+    if not connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migration'"
+    ).fetchone():
+        return
+    version = connection.execute("SELECT version FROM schema_migration").fetchone()
+    if not version or version[0] != SCHEMA_VERSION:
+        raise sqlite3.DatabaseError("unsupported project schema")
+    names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
+    guards = schema_text().partition(_GUARDS)[2].split("\n", 1)[1]
+    for statement in _statements(guards):
+        if statement.split()[2] not in names:
+            connection.execute(statement.replace("CREATE TRIGGER", "CREATE TEMP TRIGGER", 1))
+
 
 
 def connect_database(path: str | Path, *, timeout: float = 30.0) -> sqlite3.Connection:
     """Open a project database with required SQLite connection safeguards."""
     connection = sqlite3.connect(str(path), timeout=timeout)
     connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    connection.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
-    if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
+    try:
+        _configure(connection)
+        _protect_existing(connection)
+    except BaseException:
         connection.close()
-        raise sqlite3.DatabaseError("SQLite foreign-key enforcement could not be enabled")
+        raise
     return connection
 
 
@@ -43,9 +76,7 @@ def initialize_database(connection: sqlite3.Connection) -> None:
             "initialize_database cannot run inside an active caller transaction"
         )
 
-    connection.execute("PRAGMA foreign_keys = ON")
-    if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
-        raise sqlite3.DatabaseError("SQLite foreign-key enforcement is required")
+    _configure(connection)
 
     existing = connection.execute(
         """SELECT name FROM sqlite_master
@@ -57,9 +88,7 @@ def initialize_database(connection: sqlite3.Connection) -> None:
             "Refusing to initialize a database that already contains schema objects"
         )
 
-    schema = importlib.resources.files("aeyes.project").joinpath("schema.sql").read_text(
-        encoding="utf-8"
-    )
+    schema = schema_text()
     connection.execute("BEGIN IMMEDIATE")
     try:
         for statement in _statements(schema):
@@ -83,3 +112,4 @@ def initialize_path(path: str | Path) -> None:
         initialize_database(connection)
     finally:
         connection.close()
+

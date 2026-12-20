@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from .database import SCHEMA_VERSION
+from .editorial import validate_editorial_chain
 from .fingerprint import SourceChangedError, fingerprint_file
 from .semantics import (
     block_builder_hash,
@@ -285,6 +286,37 @@ def _rows(connection: sqlite3.Connection, query: str, params: tuple[Any, ...] = 
     cursor = connection.cursor()
     cursor.row_factory = sqlite3.Row
     return cursor.execute(query, params).fetchall()
+
+
+def _check_response(connection, attempt):
+    items = json.loads(attempt["response_text"])["frame_assessments"]
+    frames = _rows(connection, """
+        SELECT * FROM invocation_frame WHERE invocation_id=?
+    """, (attempt["invocation_id"],))
+    if not isinstance(items, list) or not frames or len(items) != len(frames):
+        raise ValueError("frame count")
+    targets = {item["frame_id"]: item for item in items}
+    if len(targets) != len(frames):
+        raise ValueError("duplicate target")
+    for frame in frames:
+        item = targets[frame["frame_id"]]
+        rows = _rows(connection, """
+            SELECT a.*, c.name FROM model_assessment a LEFT JOIN taxonomy_category c USING(category_id)
+            WHERE a.invocation_frame_id=?
+        """, (frame["invocation_frame_id"],))
+        if frame["processing_status"] != "assessed" or any(
+            r["assessment_type"] != attempt["workflow_type"] for r in rows
+        ):
+            raise ValueError("workflow or assessment state")
+        if attempt["workflow_type"] == "dsa":
+            if len(rows) != 1 or item["visible"] is not bool(rows[0]["visible"]):
+                raise ValueError("visibility")
+        else:
+            categories = item["category_assessments"]
+            if (not isinstance(categories, list)
+                    or any(c["assessment"] not in ("qualifying", "suspicious") for c in categories)
+                    or sorted(c["category"] for c in categories) != sorted(r["name"] for r in rows)):
+                raise ValueError("taxonomy findings")
 
 
 def _verify_artifact_path(
@@ -607,6 +639,11 @@ def verify_database(
                              run["configuration_hash"], actual_config_hash)
 
             if run["status"] == "completed":
+                try:
+                    validate_editorial_chain(connection, run["pass2_run_id"])
+                except (ValueError, TypeError, KeyError, RecursionError) as exc:
+                    _finding(findings, "PASS2_EDITORIAL_CONFLICT", "error", "pass2_run",
+                             run["pass2_run_id"], str(exc))
                 boundary_rows = _rows(
                     connection,
                     """SELECT t.ordinal, t.boundary_type, t.keep_frame_id, t.cut_frame_id,
@@ -914,6 +951,16 @@ def verify_database(
                      "execution_failed: error",
                      {"status": row["status"], "has_response": row["response_text"] is not None,
                       "has_error": row["error_text"] is not None})
+
+        for attempt in _rows(connection, """
+            SELECT i.*, r.workflow_type FROM model_invocation i JOIN model_run r USING(model_run_id)
+            WHERE i.status='completed' AND r.workflow_type IN ('dsa','pass1')
+        """):
+            try:
+                _check_response(connection, attempt)
+            except (KeyError, TypeError, ValueError, RecursionError) as exc:
+                _finding(findings, "MODEL_RESPONSE_INVALID", "error", "model_invocation",
+                         attempt["invocation_id"], f"Invalid or inconsistent frame response: {exc}")
 
         assessed_without_completed_invocation = _rows(
             connection,
@@ -1225,12 +1272,15 @@ def verify_database(
                       f.source_revision_id AS frame_source_revision_id
                FROM frame_acquisition a
                JOIN canonical_frame f ON f.frame_id=a.frame_id
-               WHERE a.source_revision_id<>f.source_revision_id""",
+               LEFT JOIN artifact x ON x.artifact_id=a.artifact_id
+               WHERE a.source_revision_id<>f.source_revision_id
+                  OR (a.status='acquired' AND a.actual_pts IS NOT f.pts)
+                  OR x.project_id<>f.project_id OR x.source_revision_id<>f.source_revision_id""",
         )
         for row in invalid_acquisitions:
             _finding(findings, "FRAME_ACQUISITION_SOURCE_MISMATCH", "error",
                      "frame_acquisition", row["acquisition_id"],
-                     "Frame acquisition source revision differs from its canonical frame",
+                     "Frame acquisition source, PTS or artifact differs from its canonical frame",
                      row["frame_source_revision_id"], row["source_revision_id"])
 
     if "source_media_revision" in tables and "source_media_location" in tables:
@@ -1490,3 +1540,4 @@ def verify_database(
         _SEVERITY_ORDER[item.severity], item.subject_type, item.subject_id, item.code
     ))
     return VerificationReport(profile, tuple(findings))
+

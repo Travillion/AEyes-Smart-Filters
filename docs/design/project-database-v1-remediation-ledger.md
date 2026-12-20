@@ -1,0 +1,16 @@
+# Project database remediation ledger
+
+Baseline — [foundation audit](project-database-v1-foundation-audit.md) at d8c53ba.
+All findings were checked against the branch before changes, using the audit's
+disposable fixtures and code review. No user database or media was used.
+
+| Order | Findings | Baseline observation | Scope |
+|---|---|---|---|
+| 1 | C1, H1, H3 | Replacement erased a human root. Draft children entered sealed collections. Cross-project acquisitions and owners were accepted. | Protect history and ownership |
+| 2 | C2, H2, H4 | KEEP-only export registered, changed ranges kept a stale pin, invalid or late evidence counted. | Close evidence and validate editorial intent |
+| 3 | H5, H6 | Prepared work completed without registration. Reused names and lock waits bypassed leases. | Fence mutations |
+| 4 | H7, H8 | Unbound fingerprints were accepted. Failed creation left a clean-looking database. | Bind observations and create atomically |
+| 5 | M1–M7 | Schema and plan false positives, path inconsistencies, mixed snapshots and recursion failure reproduced. Role, metadata and digest limits confirmed. | Align readers and bound work |
+| 6 | L1, L2 | Duplicated projections and stale contract status confirmed. | Simplify, reconcile, audit again |
+
+The implementation record follows the dependency order above. No migration is part of this work.

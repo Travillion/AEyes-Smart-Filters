@@ -17,12 +17,15 @@ from aeyes.project import (
     TRUSTED_HANDLER_SPECS,
     OperationConflictError,
     assess_reconstruction_cleanup,
+    block_builder_hash,
     build_pass2_cut_interval_export,
     build_reconstruction_output,
     claim_operation,
     cleanup_reconstruction,
     connect_database,
     finish_operation,
+    frame_set_hash,
+    handoff_hash,
     initialize_database,
     initialize_path,
     pass2_config_hash,
@@ -30,9 +33,11 @@ from aeyes.project import (
     plan_reconstruction,
     prepare_reconstruction,
     publish_reconstruction,
+    range_selection_hash,
     recover_reconstruction,
     register_reconstruction,
     stage_reconstruction,
+    verify_database,
 )
 
 
@@ -179,9 +184,10 @@ def test_pass1_scan_rejects_wrong_frame_set_purpose():
     )
     connection.execute(
         """INSERT INTO frame_set(
-               frame_set_id,project_id,source_revision_id,purpose,member_count,semantic_hash,status
-           ) VALUES ('fs','p','s','dsa_input',1,'hash','sealed')"""
+               frame_set_id,project_id,source_revision_id,purpose
+           ) VALUES ('fs','p','s','dsa_input')"""
     )
+    connection.execute("UPDATE frame_set SET member_count=0,semantic_hash='hash',status='sealed'")
     with pytest.raises(sqlite3.IntegrityError, match="pass1_window_input frame set"):
         connection.execute(
             """INSERT INTO pass1_scan(
@@ -384,12 +390,13 @@ def test_model_invocation_is_one_terminal_attempt():
     connection = sqlite3.connect(":memory:")
     initialize_database(connection)
     _insert_dsa_model_run_fixture(connection)
+    connection.execute("UPDATE model_run SET status='running'")
     connection.execute(
         """INSERT INTO model_invocation(invocation_id,model_run_id,attempt_number,status)
            VALUES ('inv','run',1,'submitted')"""
     )
     connection.execute(
-        """UPDATE model_invocation SET status='completed',response_text='{}'
+        """UPDATE model_invocation SET status='invalid',response_text='{}'
            WHERE invocation_id='inv'"""
     )
     with pytest.raises(sqlite3.IntegrityError, match="single terminal transition"):
@@ -399,78 +406,49 @@ def test_model_invocation_is_one_terminal_attempt():
     connection.close()
 
 
-def _insert_pass2_fixture(connection):
+def _insert_pass2_fixture(connection, *, middle="CUT"):
     _insert_minimal_source(connection)
-    connection.execute(
-        """INSERT INTO canonical_frame(
-               frame_id,project_id,source_revision_id,stream_id,pts
-           ) VALUES ('f','p','s','v',0),('f-end','p','s','v',1)"""
-    )
-    connection.execute(
-        """INSERT INTO frame_acquisition(
-               acquisition_id,frame_id,source_revision_id,status
-           ) VALUES ('acq','f','s','pending'),('acq-end','f-end','s','pending')"""
-    )
-    connection.execute(
-        """UPDATE frame_acquisition SET status='acquired',
-               actual_pts=(SELECT pts FROM canonical_frame WHERE frame_id=frame_acquisition.frame_id)
-           WHERE acquisition_id IN ('acq','acq-end')"""
-    )
+    frames = [("before", -1, "KEEP"), ("f", 0, middle), ("f-end", 1, "KEEP")]
     connection.execute(
         "INSERT INTO range_selection(range_selection_id,project_id,source_revision_id) VALUES ('rs','p','s')"
     )
+    rh = range_selection_hash("p", "s", "inclusive-pts-v1", [
+        {"ordinal": 0, "stream_id": "v", "start_frame_id": "before", "end_frame_id": "f-end",
+             "leading_padding": 0, "trailing_padding": 0},
+    ])
+    connection.execute("INSERT INTO range_selection_revision VALUES ('rr','rs',1,'inclusive-pts-v1',?)", (rh,))
+    for key, pts, _ in frames:
+        connection.execute("INSERT INTO canonical_frame VALUES (?,'p','s','v',?)", (key, pts))
+        connection.execute(
+            """INSERT INTO frame_acquisition(acquisition_id,frame_id,source_revision_id,status,actual_pts)
+               VALUES (?,?,'s','acquired',?)""", ("acq-" + key, key, pts),
+        )
+    connection.execute("INSERT INTO range_selection_entry VALUES ('re','rr',0,'v','before','f-end',0,0)")
     connection.execute(
-        """INSERT INTO range_selection_revision(
-               range_revision_id,range_selection_id,revision_number,semantic_hash
-           ) VALUES ('rr','rs',1,'range-hash')"""
+        "INSERT INTO handoff(handoff_id,project_id,source_revision_id,range_revision_id) VALUES ('h','p','s','rr')"
     )
-    connection.execute(
-        """INSERT INTO range_selection_entry(
-               range_entry_id,range_revision_id,ordinal,stream_id,start_frame_id,end_frame_id
-           ) VALUES ('re','rr',0,'v','f','f-end')"""
-    )
-    connection.execute(
-        """INSERT INTO handoff(
-               handoff_id,project_id,source_revision_id,range_revision_id,status,semantic_hash
-           ) VALUES ('h','p','s','rr','preparing',NULL)"""
-    )
-    connection.execute(
-        """INSERT INTO handoff_frame(
-               handoff_id,frame_id,acquisition_id,origin_type,ordinal
-           ) VALUES
-               ('h','f','acq','analysis',0),
-               ('h','f-end','acq-end','analysis',1)"""
-    )
-    connection.execute(
-        """INSERT INTO handoff_frame_range(handoff_id,frame_id,range_entry_id) VALUES
-               ('h','f','re'),('h','f-end','re')"""
-    )
-    connection.execute(
-        "UPDATE handoff SET semantic_hash='handoff-hash',status='ready' WHERE handoff_id='h'"
-    )
-    connection.execute(
-        """INSERT INTO block_builder_revision(
-               block_builder_revision_id,handoff_id,revision_number,status
-           ) VALUES ('bb','h',1,'draft')"""
-    )
-    connection.execute(
-        """INSERT INTO block_builder_decision(
-               decision_id,block_builder_revision_id,frame_id,decision
-           ) VALUES
-               ('decision','bb','f','KEEP'),
-               ('decision-end','bb','f-end','KEEP')"""
-    )
-    connection.execute(
-        "UPDATE block_builder_revision SET semantic_hash='builder-hash',status='finalized' WHERE block_builder_revision_id='bb'"
-    )
+    members = []
+    decisions = []
+    for i, (key, pts, decision) in enumerate(frames):
+        connection.execute("INSERT INTO handoff_frame VALUES ('h',?,?,'analysis',?)", (key, "acq-"+key, i))
+        connection.execute("INSERT INTO handoff_frame_range VALUES ('h',?,'re')", (key,))
+        members.append({"ordinal": i, "frame_id": key, "stream_id": "v", "pts": pts,
+                            "origin_type": "analysis", "range_entry_ids": ["re"]})
+        decisions.append({"ordinal": i, "frame_id": key, "decision": decision})
+    hh = handoff_hash("p", "s", rh, members)
+    bh = block_builder_hash(hh, decisions)
+    connection.execute("UPDATE handoff SET semantic_hash=?,status='ready'", (hh,))
+    connection.execute("INSERT INTO block_builder_revision VALUES ('bb','h',1,'draft',NULL)")
+    for key, _, decision in frames:
+        connection.execute("INSERT INTO block_builder_decision VALUES (?,'bb',?,?)", ("d-"+key,key,decision))
+    connection.execute("UPDATE block_builder_revision SET semantic_hash=?,status='finalized'", (bh,))
     connection.execute(
         """INSERT INTO pass2_run(
                pass2_run_id,project_id,source_revision_id,handoff_id,
                block_builder_revision_id,handoff_hash,block_builder_hash,
                configuration_json,configuration_hash
-           ) VALUES ('p2','p','s','h','bb','handoff-hash','builder-hash','{}',?)""",
-        (pass2_config_hash('p','s','handoff-hash','builder-hash',{}),)
-
+           ) VALUES ('p2','p','s','h','bb',?,?,'{}',?)""",
+        (hh, bh, pass2_config_hash("p", "s", hh, bh, {})),
     )
 
 
@@ -482,8 +460,8 @@ def test_pass2_run_requires_resolved_tasks_and_result_hash_to_complete():
         """INSERT INTO pass2_boundary_task(
                boundary_task_id,pass2_run_id,boundary_type,keep_frame_id,cut_frame_id,ordinal
            ) VALUES
-               ('task-start','p2','start','f','f',0),
-               ('task-end','p2','end','f','f',1)"""
+               ('task-start','p2','start','before','f',0),
+               ('task-end','p2','end','f-end','f',1)"""
     )
     connection.execute(
         "UPDATE pass2_run SET status='running',started_at='2026-12-19T12:00:00Z' WHERE pass2_run_id='p2'"
@@ -501,7 +479,7 @@ def test_pass2_run_requires_resolved_tasks_and_result_hash_to_complete():
     connection.execute(
         """INSERT INTO pass2_boundary_result(
                boundary_result_id,boundary_task_id,method,selected_frame_id
-           ) VALUES ('result-end','task-end','scdet','f')"""
+           ) VALUES ('result-end','task-end','scdet','f-end')"""
     )
     connection.execute(
         """INSERT INTO pass2_cut_interval(
@@ -510,13 +488,12 @@ def test_pass2_run_requires_resolved_tasks_and_result_hash_to_complete():
            ) VALUES ('cut','p2','result-start','result-end',0,1,1,1000,0)"""
     )
     result_hash = pass2_result_hash(
-        'handoff-hash',
-        'builder-hash',
+        *connection.execute("SELECT handoff_hash,block_builder_hash FROM pass2_run").fetchone(),
         [
             {
                 'ordinal': 0,
                 'boundary_type': 'start',
-                'keep_frame_id': 'f',
+                'keep_frame_id': 'before',
                 'cut_frame_id': 'f',
                 'selected_frame_id': 'f',
                 'selected_pts': 0,
@@ -526,10 +503,10 @@ def test_pass2_run_requires_resolved_tasks_and_result_hash_to_complete():
             {
                 'ordinal': 1,
                 'boundary_type': 'end',
-                'keep_frame_id': 'f',
+                'keep_frame_id': 'f-end',
                 'cut_frame_id': 'f',
-                'selected_frame_id': 'f',
-                'selected_pts': 0,
+                'selected_frame_id': 'f-end',
+                'selected_pts': 1,
                 'method': 'scdet',
                 'invocation_id': None,
             },
@@ -561,7 +538,7 @@ def test_pass2_vision_boundary_requires_completed_invocation_provenance():
     connection.execute(
         """INSERT INTO pass2_boundary_task(
                boundary_task_id,pass2_run_id,boundary_type,keep_frame_id,cut_frame_id,ordinal
-           ) VALUES ('task','p2','start','f','f',0)"""
+           ) VALUES ('task','p2','start','before','f',0)"""
     )
     connection.execute(
         "UPDATE pass2_run SET status='running',started_at='2026-12-19T12:00:00Z' WHERE pass2_run_id='p2'"
@@ -838,8 +815,8 @@ def _completed_export_run():
         """INSERT INTO pass2_boundary_task(
                boundary_task_id,pass2_run_id,boundary_type,keep_frame_id,cut_frame_id,ordinal
            ) VALUES
-               ('task-start','p2','start','f','f',0),
-               ('task-end','p2','end','f','f-end',1)"""
+               ('task-start','p2','start','before','f',0),
+               ('task-end','p2','end','f-end','f',1)"""
     )
     connection.execute(
         "UPDATE pass2_run SET status='running',started_at='2026-12-19T12:00:00Z' WHERE pass2_run_id='p2'"
@@ -861,18 +838,17 @@ def _completed_export_run():
            ) VALUES ('cut','p2','result-start','result-end',0,1,1,1000,0)"""
     )
     result_hash = pass2_result_hash(
-        "handoff-hash",
-        "builder-hash",
+        *connection.execute("SELECT handoff_hash,block_builder_hash FROM pass2_run").fetchone(),
         [
             {
                 "ordinal": 0, "boundary_type": "start",
-                "keep_frame_id": "f", "cut_frame_id": "f",
+                "keep_frame_id": "before", "cut_frame_id": "f",
                 "selected_frame_id": "f", "selected_pts": 0,
                 "method": "scdet", "invocation_id": None,
             },
             {
                 "ordinal": 1, "boundary_type": "end",
-                "keep_frame_id": "f", "cut_frame_id": "f-end",
+                "keep_frame_id": "f-end", "cut_frame_id": "f",
                 "selected_frame_id": "f-end", "selected_pts": 1,
                 "method": "scdet", "invocation_id": None,
             },
@@ -951,8 +927,7 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
         "SELECT status,result_hash FROM pass2_run WHERE pass2_run_id='p2'"
     ).fetchone() == before
 
-    # The schema checks stream and time-base consistency but does not pin
-    # interval PTS values to the selected boundary-frame PTS values.
+    # Simulate a damaged historical interval after checking the SQL guard.
     connection.execute(
         """INSERT INTO pass2_run(
                pass2_run_id,project_id,source_revision_id,handoff_id,
@@ -967,8 +942,8 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
         """INSERT INTO pass2_boundary_task(
                boundary_task_id,pass2_run_id,boundary_type,keep_frame_id,cut_frame_id,ordinal
            ) VALUES
-               ('task-time-start','p2-bad-timestamp','start','f','f',0),
-               ('task-time-end','p2-bad-timestamp','end','f','f-end',1)"""
+               ('task-time-start','p2-bad-timestamp','start','before','f',0),
+               ('task-time-end','p2-bad-timestamp','end','f-end','f',1)"""
     )
     connection.execute(
         """UPDATE pass2_run SET status='running',started_at='2026-12-19T13:00:00Z'
@@ -981,6 +956,11 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
                ('result-time-start','task-time-start','scdet','f'),
                ('result-time-end','task-time-end','scdet','f-end')"""
     )
+    with pytest.raises(sqlite3.IntegrityError, match="timestamps must match"):
+        connection.execute("INSERT INTO pass2_cut_interval VALUES ('bad','p2-bad-timestamp',"
+                           "'result-time-start','result-time-end',0,2,1,1000,0)")
+    connection.execute("DROP TRIGGER pass2_interval_editorial_scope")
+    connection.execute("DROP TRIGGER pass2_complete_editorial_scope")
     connection.execute(
         """INSERT INTO pass2_cut_interval(
                cut_interval_id,pass2_run_id,start_result_id,end_result_id,
@@ -991,18 +971,17 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
            )"""
     )
     bad_timestamp_hash = pass2_result_hash(
-        "handoff-hash",
-        "builder-hash",
+        *connection.execute("SELECT handoff_hash,block_builder_hash FROM pass2_run").fetchone(),
         [
             {
                 "ordinal": 0, "boundary_type": "start",
-                "keep_frame_id": "f", "cut_frame_id": "f",
+                "keep_frame_id": "before", "cut_frame_id": "f",
                 "selected_frame_id": "f", "selected_pts": 0,
                 "method": "scdet", "invocation_id": None,
             },
             {
                 "ordinal": 1, "boundary_type": "end",
-                "keep_frame_id": "f", "cut_frame_id": "f-end",
+                "keep_frame_id": "f-end", "cut_frame_id": "f",
                 "selected_frame_id": "f-end", "selected_pts": 1,
                 "method": "scdet", "invocation_id": None,
             },
@@ -1114,6 +1093,9 @@ def test_dispatch_rejects_new_dependency_and_preserves_transaction(tmp_path):
         """INSERT INTO artifact(artifact_id,project_id,role,relative_path)
            VALUES ('dep','p','cache','dep.bin')"""
     )
+    with pytest.raises(sqlite3.IntegrityError, match="dependencies"):
+        connection.execute("INSERT INTO artifact_dependency VALUES ('r','dep')")
+    connection.execute("DROP TRIGGER dependency_scope")
     connection.execute("INSERT INTO artifact_dependency VALUES ('r','dep')")
     with pytest.raises(ValueError, match="fresh transaction"):
         build_reconstruction_output(connection, "p", "r", "out", asset_root=tmp_path)
@@ -1480,6 +1462,7 @@ def test_publication_rechecks_lease_checkpoint_and_recipe(tmp_path, monkeypatch,
             """INSERT INTO artifact(artifact_id,project_id,role,relative_path)
                VALUES ('dep','p','cache','dep.bin')"""
         )
+        db.execute("DROP TRIGGER dependency_scope")
         db.execute("INSERT INTO artifact_dependency VALUES ('r','dep')")
     db.commit()
     before = _phase(db)
@@ -1831,6 +1814,7 @@ def test_registration_rechecks_provenance_and_identity(tmp_path, case):
             """INSERT INTO artifact(artifact_id,project_id,role,relative_path)
                VALUES ('dep','p','cache','dep.bin')"""
         )
+        db.execute("DROP TRIGGER dependency_scope")
         db.execute("INSERT INTO artifact_dependency VALUES ('r','dep')")
     elif case == "pin":
         db.execute("DROP TRIGGER pass2_run_terminal_update_guard")
@@ -2673,3 +2657,118 @@ def test_cleanup_blocks_alias_of_historical_locator(tmp_path):
     assert result.status == "blocked" and "reserved" in result.blocked[0].reason
     assert stage.read_bytes() == target.read_bytes()
     db.close()
+
+def test_history_survives_replace_and_reopen(tmp_path):
+    path = tmp_path / "project.aeyes"
+    db = connect_database(path)
+    initialize_database(db)
+    _insert_dsa_model_run_fixture(db)
+    db.executescript("""
+        INSERT INTO review_scope(review_scope_id,scope_type,target_revision_id,definition_hash)
+        VALUES ('scope','dsa_target','target-r1','d');
+        INSERT INTO human_assessment(human_assessment_id,frame_id,review_scope_id,decision)
+        VALUES ('old','f','scope','FLAG');
+    """)
+    db.close()
+    db = connect_database(path)
+    try:
+        assert db.execute("PRAGMA recursive_triggers").fetchone()[0] == 1
+        sql = """INSERT OR REPLACE INTO human_assessment
+            (human_assessment_id,frame_id,review_scope_id,decision,supersedes_assessment_id)
+            VALUES (?,'f','scope','CLEAR',?)"""
+        for key in ("old", "new"):
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute(sql, (key, None))
+        db.execute(sql, ("new", "old"))
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(sql, ("third", "old"))
+        assert [r[0] for r in db.execute("SELECT decision FROM human_assessment ORDER BY rowid")] == [
+            "FLAG", "CLEAR"
+        ]
+    finally:
+        db.close()
+
+
+def test_closed_members_and_exact_acquisition():
+    db = sqlite3.connect(":memory:")
+    initialize_database(db)
+    _insert_dsa_model_run_fixture(db)
+    db.executescript("""
+        INSERT INTO project(project_id,format_version,name) VALUES('q',1,'Other');
+        INSERT INTO artifact(artifact_id,project_id,relative_path,role) VALUES('foreign','q','q.png','x');
+        INSERT INTO canonical_frame VALUES('extra','p','s','v',5);
+        INSERT INTO frame_set(frame_set_id,project_id,source_revision_id,purpose) VALUES('d','p','s','other');
+        INSERT INTO frame_set_member VALUES ('d',1,'extra');
+        INSERT INTO frame_acquisition(acquisition_id,frame_id,source_revision_id,status)
+        VALUES('test','extra','s','pending');
+    """)
+    db.execute("BEGIN")
+    for sql in (
+        "UPDATE frame_set_member SET frame_set_id='fs' WHERE frame_set_id='d'",
+        "UPDATE dsa_target SET project_id='q'",
+        "UPDATE frame_acquisition SET actual_pts=0,status='acquired' WHERE acquisition_id='test'",
+        "UPDATE frame_acquisition SET artifact_id='foreign' WHERE acquisition_id='test'",
+    ):
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(sql)
+    assert db.in_transaction
+    db.rollback()
+
+
+def test_all_keep_cannot_authorize_cut():
+    db = sqlite3.connect(":memory:")
+    initialize_database(db)
+    _insert_pass2_fixture(db, middle="KEEP")
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute("""INSERT INTO pass2_boundary_task(
+            boundary_task_id,pass2_run_id,boundary_type,keep_frame_id,cut_frame_id,ordinal
+        ) VALUES ('bad','p2','start','before','f',0)""")
+
+
+def test_range_membership_locked_and_recomputed_for_legacy_rows():
+    db, pin = _completed_export_run()
+    sql = """INSERT INTO range_selection_entry
+        SELECT 'extra',range_revision_id,1,stream_id,start_frame_id,end_frame_id,leading_padding,trailing_padding
+        FROM range_selection_entry WHERE range_entry_id='re'"""
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute(sql)
+    db.execute("DROP TRIGGER range_entry_provenance")
+    db.execute(sql)
+    with pytest.raises(ValueError, match="range"):
+        build_pass2_cut_interval_export(db, "p2", pin)
+    assert "PASS2_EDITORIAL_CONFLICT" in {f.code for f in verify_database(db).findings}
+
+
+def test_pass1_clear_requires_exact_response_and_closes_findings():
+    db = sqlite3.connect(":memory:")
+    initialize_database(db)
+    _insert_minimal_source(db)
+    h = frame_set_hash("p", "s", "pass1_window_input", [{"ordinal": 0, "stream_id": "v", "pts": 0}])
+    db.executescript(f"""
+insert into canonical_frame values ('f','p','s','v',0);
+insert into frame_acquisition(acquisition_id,frame_id,source_revision_id,status,actual_pts) values('a','f','s','acquired',0);
+insert into frame_set(frame_set_id,project_id,source_revision_id,purpose) values('fs','p','s','pass1_window_input');
+insert into frame_set_member values('fs',0,'f');
+update frame_set set status='sealed',member_count=1,semantic_hash='{h}';
+insert into taxonomy(taxonomy_id,name) values ('tx','example');
+insert into taxonomy_revision values('tr','tx',1,'{{}}');
+insert into taxonomy_category values ('cat','tr','violence');
+insert into pass1_scan_profile values('profile','p','demo');
+insert into pass1_scan_profile_revision values('pr','profile',1,'tr','{{}}');
+insert into pass1_scan(pass1_scan_id,project_id,source_revision_id,profile_revision_id,input_frame_set_id) values ('scan','p','s','pr','fs');
+insert into model_run(model_run_id,project_id,source_revision_id,workflow_type,input_frame_set_id,pass1_scan_id,profile_revision_id,model_name) values('run','p','s','pass1','fs','scan','pr','demo');
+update model_run set status='running';
+insert into model_invocation(invocation_id,model_run_id,attempt_number,status) values('i','run',1,'submitted');
+insert into invocation_frame values('i1','i','f','a','assessed');
+""")
+    sql = "UPDATE model_invocation SET status='completed', response_text=?"
+    for invalid in ("not JSON", "{}", '{"frame_assessments":[{"frame_id":"x","category_assessments":[]}]}'):
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(sql, (invalid,))
+    db.execute(sql, ('{"frame_assessments":[{"frame_id":"f","category_assessments":[]}]}',))
+    db.execute("INSERT INTO run_frame_coverage VALUES('cv','run','f','i1','completed')")
+    db.execute("UPDATE model_run SET status='completed',completed_at='2026-12-01T00:00:00Z'")
+    assert verify_database(db, profile="deep").ok
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute("""INSERT INTO model_assessment(assessment_id,invocation_frame_id,assessment_type,category_id)
+                      VALUES ('pos','i1','pass1','cat')""")

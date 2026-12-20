@@ -5,6 +5,7 @@ import fractions
 import sqlite3
 from typing import Any
 
+from .editorial import validate_editorial_chain
 from .hashing import canonical_json_bytes
 from .reconstruction import RecipeHandlerSpec
 from .semantics import pass2_result_hash
@@ -51,6 +52,7 @@ def _validated_pass2_result(
     if run["result_hash"] != expected_result_hash:
         raise ValueError("Pass 2 result hash does not match the recipe's pinned input hash")
 
+    validate_editorial_chain(connection, pass2_run_id)
     boundary_rows = _rows(
         connection,
         """SELECT t.ordinal, t.boundary_type, t.keep_frame_id, t.cut_frame_id,
