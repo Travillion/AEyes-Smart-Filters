@@ -7,12 +7,12 @@ import pytest
 
 from aeyes.project import (
     SCHEMA_VERSION,
+    build_pass2_cut_interval_export,
     connect_database,
     initialize_database,
     initialize_path,
     pass2_config_hash,
     pass2_result_hash,
-    build_pass2_cut_interval_export,
 )
 
 
