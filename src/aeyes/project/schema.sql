@@ -1986,3 +1986,86 @@ BEGIN
         AND r.configuration_json=original.configuration_json
     ) THEN RAISE(ABORT,'reconstruction completion requires registration') END;
 END;
+
+CREATE TRIGGER project_no_replace BEFORE INSERT ON project
+WHEN EXISTS (SELECT 1 FROM project WHERE project_id=NEW.project_id)
+BEGIN SELECT RAISE(ABORT,'cannot replace project'); END;
+
+CREATE TRIGGER target_no_replace BEFORE INSERT ON dsa_target
+WHEN EXISTS (SELECT 1 FROM dsa_target WHERE target_id=NEW.target_id)
+BEGIN SELECT RAISE(ABORT,'cannot replace DSA target'); END;
+
+CREATE TRIGGER profile_no_replace BEFORE INSERT ON pass1_scan_profile
+WHEN EXISTS (SELECT 1 FROM pass1_scan_profile WHERE profile_id=NEW.profile_id)
+BEGIN SELECT RAISE(ABORT,'cannot replace scan profile'); END;
+
+CREATE TRIGGER selection_initial_owner BEFORE INSERT ON range_selection
+WHEN EXISTS (SELECT 1 FROM range_selection WHERE range_selection_id=NEW.range_selection_id)
+  OR NOT EXISTS (SELECT 1 FROM source_media_revision WHERE project_id=NEW.project_id
+                  AND source_revision_id=NEW.source_revision_id)
+BEGIN SELECT RAISE(ABORT,'invalid or replaced range selection'); END;
+
+CREATE TRIGGER frame_set_initial_owner BEFORE INSERT ON frame_set
+WHEN EXISTS (SELECT 1 FROM frame_set WHERE frame_set_id=NEW.frame_set_id)
+  OR NOT EXISTS (SELECT 1 FROM source_media_revision WHERE project_id=NEW.project_id
+                  AND source_revision_id=NEW.source_revision_id)
+BEGIN SELECT RAISE(ABORT,'invalid or replaced frame set'); END;
+
+CREATE TRIGGER handoff_no_replace BEFORE INSERT ON handoff
+WHEN EXISTS (SELECT 1 FROM handoff WHERE handoff_id=NEW.handoff_id)
+BEGIN SELECT RAISE(ABORT,'cannot replace Handoff'); END;
+
+CREATE TRIGGER builder_no_replace BEFORE INSERT ON block_builder_revision
+WHEN EXISTS (SELECT 1 FROM block_builder_revision WHERE block_builder_revision_id=NEW.block_builder_revision_id)
+BEGIN SELECT RAISE(ABORT,'cannot replace Block Builder revision'); END;
+
+CREATE TRIGGER handoff_order BEFORE UPDATE OF status ON handoff
+WHEN NEW.status='ready' AND (
+  NOT EXISTS (SELECT 1 FROM handoff_frame WHERE handoff_id=NEW.handoff_id)
+  OR EXISTS (
+    SELECT 1 FROM handoff_frame h JOIN canonical_frame f USING(frame_id)
+    WHERE h.handoff_id=NEW.handoff_id AND (f.project_id<>NEW.project_id
+      OR f.source_revision_id<>NEW.source_revision_id OR (h.ordinal>0 AND NOT EXISTS (
+        SELECT 1 FROM handoff_frame prev JOIN canonical_frame pf USING(frame_id)
+        WHERE prev.handoff_id=h.handoff_id AND prev.ordinal=h.ordinal-1
+          AND (pf.stream_id<>f.stream_id OR pf.pts<f.pts)))))
+)
+BEGIN SELECT RAISE(ABORT,'invalid Handoff membership or order'); END;
+
+CREATE TRIGGER invocation_exact_response BEFORE UPDATE OF status ON model_invocation
+WHEN NEW.status='completed' AND OLD.status='submitted'
+  AND (SELECT workflow_type FROM model_run WHERE model_run_id=NEW.model_run_id) IN ('dsa','pass1')
+BEGIN
+  SELECT CASE WHEN NOT coalesce(json_valid(NEW.response_text),0)
+    THEN RAISE(ABORT,'completed invocation requires a JSON response') END;
+  SELECT CASE WHEN (SELECT count(*) FROM json_each(NEW.response_text))<>1
+    OR EXISTS (SELECT 1 FROM json_tree(NEW.response_text) WHERE typeof(key)='text'
+               GROUP BY parent,key HAVING count(*)>1)
+    OR EXISTS (
+      SELECT 1 FROM json_each(NEW.response_text,'$.frame_assessments') j
+      JOIN model_run r ON r.model_run_id=NEW.model_run_id
+      WHERE CASE WHEN j.type<>'object' THEN 1 ELSE
+        json_type(j.value,'$.frame_id') IS NOT 'text'
+        OR json_extract(j.value,'$.frame_id') IS NOT (
+          SELECT frame_id FROM (
+            SELECT f.frame_id,row_number() OVER (ORDER BY m.ordinal)-1 AS position
+            FROM invocation_frame f JOIN frame_set_member m USING(frame_id)
+            WHERE f.invocation_id=NEW.invocation_id AND m.frame_set_id=r.input_frame_set_id
+          ) WHERE position=j.key
+        )
+        OR (r.workflow_type='dsa' AND (
+            (SELECT count(*) FROM json_each(j.value))<>3 OR json_type(j.value,'$.reason') IS NOT 'text'
+            OR length(trim(json_extract(j.value,'$.reason'))) NOT BETWEEN 1 AND 300))
+        OR (r.workflow_type='pass1' AND (
+            (SELECT count(*) FROM json_each(j.value))<>2
+            OR EXISTS (SELECT 1 FROM json_each(j.value,'$.category_assessments') k
+              WHERE CASE WHEN k.type<>'object' THEN 1 ELSE
+                (SELECT count(*) FROM json_each(k.value))<>3
+                OR json_type(k.value,'$.reason') IS NOT 'text'
+                OR length(trim(json_extract(k.value,'$.reason'))) NOT BETWEEN 1 AND 300
+              END)
+            OR EXISTS (SELECT 1 FROM json_each(j.value,'$.category_assessments') k
+              GROUP BY json_extract(k.value,'$.category') HAVING count(*)>1)))
+      END
+    ) THEN RAISE(ABORT,'invalid or ambiguous model response mapping') END;
+END;

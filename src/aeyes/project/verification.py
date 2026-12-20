@@ -84,16 +84,26 @@ def _rows(connection: sqlite3.Connection, query: str, params: tuple[Any, ...] = 
     return cursor.execute(query, params).fetchall()
 
 
+def _valid_reason(reason):
+    return isinstance(reason, str) and bool(reason.strip()) and len(reason) <= 300
+
+
 def _check_response(connection, attempt):
-    items = json.loads(attempt["response_text"], object_pairs_hook=unique_object)["frame_assessments"]
+    payload = json.loads(attempt["response_text"], object_pairs_hook=unique_object)
+    if not isinstance(payload, dict) or set(payload) != {"frame_assessments"}:
+        raise ValueError("response must contain only frame_assessments")
+    items = payload["frame_assessments"]
     frames = _rows(connection, """
-        SELECT * FROM invocation_frame WHERE invocation_id=?
+        SELECT f.* FROM invocation_frame f JOIN model_invocation i USING(invocation_id)
+        JOIN model_run r USING(model_run_id)
+        JOIN frame_set_member m ON m.frame_set_id=r.input_frame_set_id AND m.frame_id=f.frame_id
+        WHERE f.invocation_id=? ORDER BY m.ordinal
     """, (attempt["invocation_id"],))
     if not isinstance(items, list) or not frames or len(items) != len(frames):
         raise ValueError("frame count")
     targets = {item["frame_id"]: item for item in items}
-    if len(targets) != len(frames):
-        raise ValueError("duplicate target")
+    if list(targets) != [f["frame_id"] for f in frames]:
+        raise ValueError("missing, duplicate or out-of-order target")
     for frame in frames:
         item = targets[frame["frame_id"]]
         rows = _rows(connection, """
@@ -105,11 +115,15 @@ def _check_response(connection, attempt):
         ):
             raise ValueError("workflow or assessment state")
         if attempt["workflow_type"] == "dsa":
-            if len(rows) != 1 or item["visible"] is not bool(rows[0]["visible"]):
+            if (set(item) != {"frame_id", "visible", "reason"} or not _valid_reason(item["reason"])
+                    or len(rows) != 1 or item["visible"] is not bool(rows[0]["visible"])):
                 raise ValueError("visibility")
         else:
             categories = item["category_assessments"]
-            if (not isinstance(categories, list)
+            if (set(item) != {"frame_id", "category_assessments"} or not isinstance(categories, list)
+                    or any(set(c) != {"category", "assessment", "reason"} or not _valid_reason(c["reason"])
+                           for c in categories)
+                    or len({c["category"] for c in categories}) != len(categories)
                     or any(c["assessment"] not in ("qualifying", "suspicious") for c in categories)
                     or sorted(c["category"] for c in categories) != sorted(r["name"] for r in rows)):
                 raise ValueError("taxonomy findings")
@@ -199,6 +213,14 @@ def verify_database(
     except sqlite3.DatabaseError as exc:
         _finding(findings, "SCHEMA_INSPECTION_FAILED", "error", "schema", "main", str(exc))
         return VerificationReport(profile, tuple(findings))
+
+    for table, key in (("frame_set", "frame_set_id"), ("range_selection", "range_selection_id"),
+                       ("canonical_frame", "frame_id"), ("artifact", "artifact_id"), ("handoff", "handoff_id")):
+        for row in _rows(connection, f"""
+            SELECT t.{key} FROM {table} t JOIN source_media_revision s USING(source_revision_id)
+            WHERE s.project_id<>t.project_id
+        """):
+            _finding(findings, "SOURCE_OWNER_MISMATCH", "error", table, row[0], "Foreign source revision")
 
     if "frame_set" in tables and "frame_set_member" in tables and "canonical_frame" in tables:
         for fs in _rows(connection, "SELECT * FROM frame_set WHERE status='sealed'"):
@@ -631,7 +653,9 @@ def verify_database(
             """SELECT d.dsa_request_id
                FROM dsa_request d
                LEFT JOIN model_run m ON m.dsa_request_id=d.dsa_request_id
-               WHERE (m.model_run_id IS NULL AND d.status NOT IN ('pending','failed','cancelled'))
+               JOIN dsa_target_revision tr ON tr.target_revision_id=d.target_revision_id
+               JOIN dsa_target t USING(target_id)
+               WHERE t.project_id<>d.project_id OR (m.model_run_id IS NULL AND d.status NOT IN ('pending','failed','cancelled'))
                   OR (m.model_run_id IS NOT NULL AND (
                       m.workflow_type<>'dsa' OR m.project_id<>d.project_id
                       OR m.source_revision_id<>d.source_revision_id
@@ -650,7 +674,9 @@ def verify_database(
             """SELECT p.pass1_scan_id
                FROM pass1_scan p
                LEFT JOIN model_run m ON m.pass1_scan_id=p.pass1_scan_id
-               WHERE (m.model_run_id IS NULL AND p.status NOT IN ('pending','failed','cancelled'))
+               JOIN pass1_scan_profile_revision pr ON pr.profile_revision_id=p.profile_revision_id
+               JOIN pass1_scan_profile t USING(profile_id)
+               WHERE t.project_id<>p.project_id OR (m.model_run_id IS NULL AND p.status NOT IN ('pending','failed','cancelled'))
                   OR (m.model_run_id IS NOT NULL AND (
                       m.workflow_type<>'pass1' OR m.project_id<>p.project_id
                       OR m.source_revision_id<>p.source_revision_id

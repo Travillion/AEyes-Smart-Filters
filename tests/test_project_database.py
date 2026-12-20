@@ -1494,7 +1494,7 @@ def test_publication_rejects_changed_staging(tmp_path, change):
         source.parent.rename(old)
         source.parent.mkdir(mode=0o700)
         (old / source.name).rename(source)
-    with pytest.raises(ValueError):
+    with pytest.raises(PermissionError if os.name == "nt" and change == "move" else ValueError):
         publish_reconstruction(db, lease, verified, asset_root=tmp_path)
     assert not destination.exists()
     assert _phase(db) == verified
@@ -2840,3 +2840,67 @@ def test_unmanaged_windows_parent_and_redirected_reader_are_blocked(tmp_path):
     assert not verify_database(db, asset_root=alias).ok
     assert not plan_reconstruction(db, "p", handlers=TRUSTED_HANDLER_SPECS, asset_root=alias).ready_count
     db.close()
+
+
+def test_replacement_cannot_reparent_owners_or_inject_foreign_drafts():
+    db = sqlite3.connect(":memory:")
+    initialize_database(db)
+    _insert_dsa_model_run_fixture(db)
+    db.execute("INSERT INTO project(project_id,format_version,name) VALUES('q',1,'Other')")
+    db.execute("INSERT INTO pass1_scan_profile VALUES ('pr','p','Example')")
+    for statement in (
+        "INSERT OR REPLACE INTO dsa_target VALUES('target','q','moved')",
+        "INSERT OR REPLACE INTO pass1_scan_profile VALUES('pr','q','moved')",
+        "INSERT INTO frame_set(frame_set_id,project_id,source_revision_id,purpose) VALUES('x','q','s','other')",
+        "INSERT INTO range_selection(range_selection_id,project_id,source_revision_id) VALUES('r','q','s')",
+        "INSERT INTO project(project_id,format_version,name,active_source_revision_id) VALUES('k',1,'x','s')",
+        "INSERT INTO project(project_id,format_version,name) VALUES(NULL,1,'x')",
+    ):
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(statement)
+    assert db.execute("SELECT project_id FROM dsa_target").fetchone()[0] == "p"
+
+
+def test_dsa_terminal_coverage_requires_exact_evidence():
+    db = sqlite3.connect(":memory:")
+    initialize_database(db)
+    _insert_dsa_model_run_fixture(db)
+    db.executescript("""
+        UPDATE model_run SET status='running';
+        INSERT INTO model_invocation(invocation_id,model_run_id,attempt_number,status)
+            VALUES('i','run',1,'submitted');
+        INSERT INTO invocation_frame VALUES('if','i','f',NULL,'pending');
+    """)
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute("UPDATE invocation_frame SET processing_status='assessed'")
+    db.execute("""INSERT INTO frame_acquisition(acquisition_id,frame_id,source_revision_id,status,actual_pts)
+                  VALUES('a','f','s','acquired',0)""")
+    db.execute("UPDATE invocation_frame SET processing_status='assessed',acquisition_id='a'")
+    finish = "UPDATE model_invocation SET status='completed',response_text=?"
+    response = '{"frame_assessments":[{"frame_id":"f","visible":true,"reason":"observed"}]}'
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute(finish, (response,))
+    db.execute("""INSERT INTO model_assessment(assessment_id,invocation_frame_id,assessment_type,visible)
+                  VALUES('a','if','dsa',1)""")
+    for invalid in (response.replace("true", "1"), response.replace("true", "false"),
+                    response.replace("observed", ""), response.replace("true", 'true,"visible":true')):
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(finish, (invalid,))
+    coverage = "INSERT INTO run_frame_coverage VALUES('cv','run','f','if','completed')"
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute(coverage)
+    db.execute(finish, (response,))
+    db.execute(coverage)
+    db.execute("UPDATE model_run SET status='completed',completed_at='2026-12-20T00:00:00Z'")
+    assert "MODEL_RESPONSE_INVALID" not in {f.code for f in verify_database(db).findings}
+
+
+def test_completed_checkpoint_must_reconcile_after_cache_loss(tmp_path):
+    db, _, _, target = _cleanup_fixture(tmp_path)
+    target.rename(tmp_path / "retained")
+    assert verify_database(db, asset_root=tmp_path, profile="deep").ok
+    before = _registration_rows(db)
+    for table in ("artifact", "reconstruction_recipe", "pass2_run", "range_selection_revision"):
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(f"INSERT OR REPLACE INTO {table} SELECT * FROM {table}")
+    assert _registration_rows(db) == before

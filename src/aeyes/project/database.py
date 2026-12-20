@@ -32,13 +32,21 @@ def _protect_existing(connection: sqlite3.Connection) -> None:
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migration'"
     ).fetchone():
         return
-    version = connection.execute("SELECT version FROM schema_migration").fetchone()
-    if not version or version[0] != SCHEMA_VERSION:
+    versions = [r[0] for r in connection.execute("SELECT version FROM schema_migration")]
+    if versions != [SCHEMA_VERSION]:
         raise sqlite3.DatabaseError("unsupported project schema")
-    names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
+    objects = {(r[0], r[1]): r[2] for r in connection.execute(
+        "SELECT type,name,sql FROM sqlite_master WHERE sql IS NOT NULL"
+    )}
+    additions = {("trigger", s.split()[2]) for s in supplemental_guards()}
+    for key, sql in reference_schema()[0].items():
+        if key in additions and key not in objects:
+            continue
+        if objects.get(key) != sql:
+            raise sqlite3.DatabaseError(f"missing or changed project schema object: {key[1]}")
     _guard_identities(connection)
     for statement in supplemental_guards():
-        if statement.split()[2] not in names:
+        if ("trigger", statement.split()[2]) not in objects:
             connection.execute(statement.replace("CREATE TRIGGER", "CREATE TEMP TRIGGER", 1))
 
 

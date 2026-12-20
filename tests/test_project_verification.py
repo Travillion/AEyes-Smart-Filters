@@ -184,7 +184,11 @@ def test_verifier_reports_stale_artifact_availability_status(tmp_path):
         "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
     )
     assets = tmp_path / "Movie.assets"
-    (assets / "frames").mkdir(parents=True)
+    from aeyes.project.staging_files import pinned_root
+
+    assets.mkdir()
+    with pinned_root(assets) as tree:
+        tree._open(assets / "frames", tree.root, create=True, shared=True)
     payload = b"frame bytes"
     (assets / "frames" / "frame.png").write_bytes(payload)
     connection.execute(

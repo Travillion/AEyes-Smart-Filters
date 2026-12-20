@@ -24,3 +24,11 @@ The implementation record follows the dependency order above. No migration is pa
   post-lock clock, source re-observation, single-commit creation and explicit
   sampling strength. Runs 50681833232 and 50681833240 succeeded. Full Windows
   run 50681534342 and full Ubuntu suite for 634e3a5 also succeeded.
+- 13eac69 · M1–M5, M7, L1. Derived schema checks, movie readiness, pinned
+  observations, strict built-in eligibility, bounded generation, snapshots,
+  batched graph traversal and identifier-only digest control. Local 307 passed.
+  CI was superseded by the Windows hardening change.
+- d7d95a2 · M4. Pinned Windows owner and protected DACL checks. Ubuntu passed.
+  Windows jobs 156391238266 and 156391151037 caught two stale test assumptions.
+  The substituted staging directory now fails at DACL verification. The positive
+  frame fixture must use a managed directory. Both controls retain the ACL check.
