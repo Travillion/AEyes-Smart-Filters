@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Verifier Implementation Contract
 
-**Status:** read-only verifier and CLI adapter are implemented and runtime-tested with source, workflow, artifact, and reconstruction-integrity checks; remaining contract gaps are listed below. Verification does not mutate project state.
+**Status:** read-only verifier, CLI adapter, and pure reconstruction planner are implemented and runtime-tested. The planner is API-only; no production handlers or executor exist. Verification and planning do not mutate project state.
 **Scope:** define stable behavior for project verification and the services it will call. This supplements the canonical hash and lifecycle proposals; it does not change schema v1.
 
 ## 1. Contract
@@ -26,7 +26,7 @@ Use two explicit profiles rather than making a default command unexpectedly hash
 - All database-resident semantic counts, ownership relationships, and canonical hashes.
 - Source existence, readability, size, and sampled fingerprint when the source is available.
 - Artifact path containment, existence, regular-file type, and recorded byte length.
-- Reconstruction dependency graph cycles, recipe JSON/type validity, and availability of declared artifact inputs. Database-native recipe references and handler/tool availability are not yet validated.
+- Reconstruction dependency graph cycles, recipe JSON/type validity, and availability of declared artifact inputs. The separate planner validates database-native recipe references, semantic pins, allowlisted handler capabilities, and toolchain requirements.
 - Lifecycle and coverage consistency.
 
 ### Deep
