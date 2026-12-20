@@ -5,6 +5,27 @@
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
 
+## Audit checkpoint — hold workflow integration
+
+Read the [foundation audit and remediation gates](project-database-v1-foundation-audit.md)
+before planning any writer integration. It reviews `b3aa06c577b79921e70501ce5345f186ad9a81ad`.
+The audit changes documentation only. All findings remain open. The integrity
+statements below describe intended contracts and ordinary service paths.
+The audit records counterexamples to those guarantees.
+
+Two critical cases were reproduced on disposable Linux fixtures. A SQLite
+replacement insert discarded an earlier human decision. A Pass 2 export
+registered a cut when both editorial decisions were KEEP, even with valid
+semantic hashes. Generic operation completion, stale worker fencing, source
+binding and creation atomicity also require remediation.
+
+The audited revision passed [project CI and the Ubuntu suite](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50646710540)
+and the [Windows suite](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50646710489).
+Those suites do not exercise all audit counterexamples. Start by evaluating
+the report's history and editorial gates. Keep legacy workflows, historical
+manifests and user media unchanged. No migration or implementation was approved
+by this audit.
+
 ## Scratch prototype recovery
 
 The original isolated SQL/Python scratch prototype could not be recovered from the active container, temporary workspace, conversation files, or inspected repository branches. The scratch kernel and `/tmp/aeyes-schema-check` are gone. The exact 82,921-character SQL source and 1,453-line test file were not recovered.
@@ -304,12 +325,14 @@ connections, and process termination immediately before and after disposition.
 
 ## Remaining work
 
+The audit remediation sequence takes priority over this existing backlog.
+
 1. Keep Linux deletion blocked unless a primitive can remove the exact verified open file while excluding path substitution. Never use a final name check followed by unlink.
 2. Finalize the versioned required-artifact-role policy and stable role vocabulary based on the artifact inventory; distinguish analytical completion from optional previews/exports.
 3. Add a read-only CLI adapter for reconstruction plans; do not add implicit rebuild execution.
 4. Finish verifier edge cases: Pass 1 v3 clear semantics are now documented as an assessed invocation frame with no positive category rows (the parser-accepted original response is the evidence); review whether this is sufficiently auditable for v1. Check reconstruction checkpoints against both versioned envelopes and reserve staging scans for explicit requests. Probe remaining taxonomy/review lifecycle and filesystem TOCTOU edge cases. Required schema objects, invocation terminal consistency, review provenance, and human correction-chain checks are implemented.
 5. Review minimum SQLite version and Windows path/URI behavior on the user's own Python 3.12.2 machine; hosted CI does not establish behavior on that machine.
-6. Complete a branch-wide API/schema contract review before planning any workflow migration.
+6. The first branch-wide audit is complete. Evaluate the findings and pass its remediation gates before proposing a read-only workflow comparison. Any migration remains a separate decision.
 
 ## Explicitly not done
 
