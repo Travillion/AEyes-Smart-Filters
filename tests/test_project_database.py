@@ -6,6 +6,8 @@ import sqlite3
 import pytest
 
 from aeyes.project import (
+    PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC,
+    PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE,
     SCHEMA_VERSION,
     build_pass2_cut_interval_export,
     connect_database,
@@ -869,6 +871,9 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only():
     decoded = json.loads(payload)
     interval = decoded["intervals"][0]
     assert payload.endswith(b"\\n")
+    assert build_pass2_cut_interval_export(connection, "p2") == payload
+    assert PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE == "pass2.cut_intervals.json.v1"
+    assert PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC.database_input_kinds == ("pass2_run",)
     assert decoded["schema"] == "aeyes.pass2-cut-intervals"
     assert decoded["schema_version"] == 1
     assert decoded["result_hash"] == result_hash
