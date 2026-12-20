@@ -45,7 +45,7 @@ class _SecurityAttributes(ct.Structure):
     _fields_ = [("length", wt.DWORD), ("descriptor", wt.LPVOID), ("inherit", wt.BOOL)]
 
 
-def _mkdir(path: Path) -> None:
+def _mkdir(path: Path, *, shared: bool) -> None:
     # Protected DACL, owner rights only, inherited by child directories and files.
     descriptor = wt.LPVOID()
     if not _convert("D:P(A;OICI;FA;;;OW)", 1, ct.byref(descriptor), None):
@@ -54,15 +54,15 @@ def _mkdir(path: Path) -> None:
         attrs = _SecurityAttributes(ct.sizeof(_SecurityAttributes), descriptor, False)
         if not _create_directory(str(path), ct.byref(attrs)):
             error = ct.get_last_error()
-            if error != 183 or path.name != ".staging":
+            if error != 183 or not shared:
                 raise ct.WinError(error)
     finally:
         _free(descriptor)
 
 
-def _open(path: Path, access: int, disposition: int, *, directory: bool) -> int:
+def _open(path: Path, access: int, disposition: int, *, directory: bool, share: int = _SHARE_READ) -> int:
     flags = _OPEN_REPARSE_POINT | (_BACKUP_SEMANTICS if directory else 0)
-    handle = _create_file(str(path), access, _SHARE_READ, None, disposition, flags, None)
+    handle = _create_file(str(path), access, share, None, disposition, flags, None)
     if handle == wt.HANDLE(-1).value:
         raise ct.WinError(ct.get_last_error())
     try:
@@ -82,7 +82,7 @@ def _open(path: Path, access: int, disposition: int, *, directory: bool) -> int:
 
 
 @contextmanager
-def pin_directory(path: Path, *, create: bool) -> Iterator[None]:
+def pin_directory(path: Path, *, create: bool, shared: bool) -> Iterator[None]:
     if not path.name:
         flags = wt.DWORD()
         if not _volume(str(path), None, 0, None, None, ct.byref(flags), None, 0):
@@ -90,7 +90,7 @@ def pin_directory(path: Path, *, create: bool) -> Iterator[None]:
         if not flags.value & 8:  # FILE_PERSISTENT_ACLS
             raise ValueError("staging requires persistent access control")
     if create:
-        _mkdir(path)
+        _mkdir(path, shared=shared)
     # FILE_READ_ATTRIBUTES, with neither delete nor write sharing.
     handle = _open(path, 0x80, _OPEN_EXISTING, directory=True)
     try:
@@ -104,9 +104,53 @@ def open_payload(path: Path, *, create: bool) -> BinaryIO:
         path, 0x40000000 if create else 0x80000000,  # GENERIC_WRITE / GENERIC_READ
         _CREATE_NEW if create else _OPEN_EXISTING, directory=False,
     )
+    return _stream(handle, os.O_WRONLY if create else os.O_RDONLY, "wb" if create else "rb")
+
+
+def _stream(handle: int, flags: int, mode: str) -> BinaryIO:
     try:
-        fd = msvcrt.open_osfhandle(handle, os.O_BINARY | (os.O_WRONLY if create else os.O_RDONLY))
+        fd = msvcrt.open_osfhandle(handle, os.O_BINARY | flags)
     except BaseException:
         _close(handle)
         raise
-    return os.fdopen(fd, "wb" if create else "rb")
+    return os.fdopen(fd, mode)
+
+
+def publication_candidate(attempt: Path) -> BinaryIO:
+    """Hold a new private file against writes and deletion through the final reopen."""
+    drive_type = _kernel.GetDriveTypeW
+    drive_type.argtypes = [wt.LPCWSTR]
+    filesystem = ct.create_unicode_buffer(64)
+    if not _volume(attempt.anchor, None, 0, None, None, None, filesystem, len(filesystem)):
+        raise ct.WinError(ct.get_last_error())
+    if drive_type(attempt.anchor) != 3 or filesystem.value != "NTFS":
+        raise OSError("publication requires a local fixed NTFS drive")
+    # GENERIC_READ | GENERIC_WRITE | DELETE (required for FileRenameInfo).
+    handle = _open(attempt / "publish.tmp", 0xC0010000, _CREATE_NEW, directory=False)
+    return _stream(handle, os.O_RDWR, "w+b")
+
+
+def rename_exclusive(candidate: BinaryIO, destination: Path) -> None:
+    """Rename the open file by handle. ReplaceIfExists is FALSE even under contention."""
+    class RenameInfo(ct.Structure):
+        _fields_ = [
+            ("flags", wt.DWORD), ("root", wt.HANDLE),
+            ("length", wt.DWORD), ("name", wt.WCHAR * 1),
+        ]
+
+    name = str(destination).encode("utf-16-le")
+    buffer = ct.create_string_buffer(ct.sizeof(RenameInfo) + len(name))
+    info = RenameInfo.from_buffer(buffer)  # Zero flags and NULL root for an absolute name.
+    info.length = len(name)
+    ct.memmove(ct.addressof(buffer) + RenameInfo.name.offset, name, len(name))
+    set_info = _kernel.SetFileInformationByHandle
+    set_info.argtypes = [wt.HANDLE, ct.c_int, wt.LPVOID, wt.DWORD]
+    if not set_info(msvcrt.get_osfhandle(candidate.fileno()), 3, buffer, ct.sizeof(buffer)):
+        raise ct.WinError(ct.get_last_error())
+
+
+def reopen_published(path: Path) -> BinaryIO:
+    # Share the publishing handle's existing write/delete access. That handle
+    # continues to deny any new writer or deletion until the checkpoint commits.
+    handle = _open(path, 0x80000000, _OPEN_EXISTING, directory=False, share=7)
+    return _stream(handle, os.O_RDONLY, "rb")

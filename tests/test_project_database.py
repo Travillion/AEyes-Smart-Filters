@@ -26,6 +26,7 @@ from aeyes.project import (
     pass2_result_hash,
     plan_reconstruction,
     prepare_reconstruction,
+    publish_reconstruction,
     stage_reconstruction,
 )
 
@@ -1412,3 +1413,175 @@ def test_stage_checkpoint_fails_if_lease_expires_during_flush(tmp_path, monkeypa
     assert (tmp_path / _phase(connection)["staging_path"]).is_file()
     assert not connection.in_transaction
     connection.close()
+
+
+def _verified_export(root):
+    db, lease = _prepare_stage(root)
+    verified = stage_reconstruction(db, lease, asset_root=root)
+    return db, lease, verified, root / verified["staging_path"], root / verified["relative_path"]
+
+
+def test_publication_reopens_independent_file_and_stops_at_published(tmp_path):
+    db, lease, verified, source, destination = _verified_export(tmp_path)
+    data = source.read_bytes()
+    published = publish_reconstruction(db, lease, verified, asset_root=tmp_path)
+    assert published == _phase(db) == dict(verified, phase="published")
+    assert destination == tmp_path / "exports" / "pass2" / (verified["output_artifact_id"] + ".json")
+    assert destination.read_bytes() == data
+    assert not destination.samefile(source)
+    assert hashlib.sha256(data).hexdigest() == published["sha256"]
+    assert len(data) == published["byte_length"]
+    assert not db.in_transaction
+    assert db.execute("SELECT status FROM project_operation").fetchone()[0] == "running"
+    assert db.execute("SELECT artifact_id FROM artifact").fetchall() == [("out",)]
+    assert db.execute("SELECT count(*) FROM reconstruction_recipe").fetchone()[0] == 1
+    assert not (tmp_path / "cuts.json").exists()
+    with pytest.raises(OperationConflictError):
+        publish_reconstruction(db, lease, verified, asset_root=tmp_path)
+    source.write_bytes(b"later change")
+    assert destination.read_bytes() == data
+    db.close()
+
+
+@pytest.mark.parametrize("case", ["owner", "expired", "interrupted", "phase", "path", "pin", "dependency"])
+def test_publication_rechecks_lease_checkpoint_and_recipe(tmp_path, monkeypatch, case):
+    from aeyes.project import reconstruction_staging as staging
+
+    db, lease, verified, source, destination = _verified_export(tmp_path)
+    if case == "owner":
+        lease = replace(lease, worker_id="wrong")
+    elif case == "expired":
+        future = datetime.now(UTC) + timedelta(hours=1)
+        monkeypatch.setattr(staging, "_utc_timestamp", lambda _: future)
+    elif case == "interrupted":
+        finish_operation(db, lease.operation_id, lease.worker_id, "interrupted")
+    elif case in {"phase", "path"}:
+        changed = dict(verified, relative_path="other.json")
+        if case == "phase":
+            changed = dict(verified, phase="staged", byte_length=None, sha256=None)
+        db.execute("UPDATE project_operation SET state_json=?", (json.dumps(changed),))
+    elif case == "pin":
+        db.execute("DROP TRIGGER pass2_run_terminal_update_guard")
+        db.execute("DROP TRIGGER pass2_run_identity_guard")
+        db.execute("UPDATE pass2_run SET result_hash='stale'")
+    else:
+        db.execute(
+            """INSERT INTO artifact(artifact_id,project_id,role,relative_path)
+               VALUES ('dep','p','cache','dep.bin')"""
+        )
+        db.execute("INSERT INTO artifact_dependency VALUES ('r','dep')")
+    db.commit()
+    before = _phase(db)
+    error = ValueError if case in {"pin", "dependency"} else OperationConflictError
+    with pytest.raises(error):
+        publish_reconstruction(db, lease, verified, asset_root=tmp_path)
+    assert source.is_file() and not destination.exists()
+    assert not (tmp_path / "other.json").exists()
+    assert _phase(db) == before
+    db.close()
+
+
+@pytest.mark.parametrize("change", ["replace", "truncate", "digest", "link", "move"])
+def test_publication_rejects_changed_staging(tmp_path, change):
+    db, lease, verified, source, destination = _verified_export(tmp_path)
+    data = source.read_bytes()
+    if change == "replace":
+        source.rename(source.with_suffix(".old"))
+        source.write_bytes(data)
+    elif change == "truncate":
+        source.write_bytes(data[:-1])
+    elif change == "digest":
+        source.write_bytes(b"x" + data[1:])
+    elif change == "link":
+        os.link(source, tmp_path / "alias")
+    else:
+        old = source.parent.with_name("moved")
+        source.parent.rename(old)
+        source.parent.mkdir(mode=0o700)
+        (old / source.name).rename(source)
+    with pytest.raises(ValueError):
+        publish_reconstruction(db, lease, verified, asset_root=tmp_path)
+    assert not destination.exists()
+    assert _phase(db) == verified
+    db.close()
+
+
+@pytest.mark.parametrize("part", ["exports", "pass2", "attempt"])
+def test_publication_rejects_directory_links(tmp_path, part):
+    db, lease, verified, source, destination = _verified_export(tmp_path)
+    outside = tmp_path / "outside"
+    if part == "attempt":
+        link = source.parent
+        link.rename(outside)
+    else:
+        outside.mkdir()
+        link = destination.parent if part == "pass2" else tmp_path / "exports"
+        link.parent.mkdir(exist_ok=True)
+    before = list(outside.iterdir())
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(outside), str(link))
+    else:
+        link.symlink_to(outside, target_is_directory=True)
+    with pytest.raises((ValueError, OSError)):
+        publish_reconstruction(db, lease, verified, asset_root=tmp_path)
+    assert list(outside.iterdir()) == before
+    assert _phase(db) == verified
+    db.close()
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_publication_never_clobbers_a_competing_creator(tmp_path, monkeypatch, late):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from aeyes.project import reconstruction_publication as publication
+
+    db, lease, verified, source, destination = _verified_export(tmp_path)
+    install = publication._install
+
+    def race(candidate, target, name):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(destination.write_bytes, b"competitor").result()
+        install(candidate, target, name)
+
+    if late:
+        monkeypatch.setattr(publication, "_install", race)
+    else:
+        destination.parent.mkdir(parents=True)
+        destination.write_bytes(b"competitor")
+    with pytest.raises(OSError):
+        publish_reconstruction(db, lease, verified, asset_root=tmp_path)
+    assert destination.read_bytes() == b"competitor"
+    assert source.is_file() and _phase(db) == verified
+    db.close()
+
+
+@pytest.mark.parametrize("failure", ["unsupported", "reopen", "checkpoint"])
+def test_publication_failure_preserves_recovery_evidence(tmp_path, monkeypatch, failure):
+    from aeyes.project import reconstruction_publication as publication
+
+    db, lease, verified, source, destination = _verified_export(tmp_path)
+
+    def fail(*args, **kwargs):
+        raise OSError("injected publication failure")
+
+    hook = {
+        "unsupported": "_install", "reopen": "_reopen",
+        "checkpoint": "advance_reconstruction_checkpoint",
+    }[failure]
+    with monkeypatch.context() as patch:
+        patch.setattr(publication, hook, fail)
+        with pytest.raises(OSError, match="injected publication failure"):
+            publish_reconstruction(db, lease, verified, asset_root=tmp_path)
+    assert not db.in_transaction
+    assert _phase(db) == verified and source.is_file()
+    if failure == "unsupported":
+        assert not destination.exists()
+    else:
+        assert destination.read_bytes() == source.read_bytes()
+        # Even identical bytes do not authorize adoption after a crash.
+        with pytest.raises(OSError):
+            publish_reconstruction(db, lease, verified, asset_root=tmp_path)
+        assert _phase(db) == verified
+    db.close()

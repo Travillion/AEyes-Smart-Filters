@@ -95,59 +95,77 @@ def _dispatch(
 
     connection.execute("BEGIN IMMEDIATE" if before_generation else "BEGIN")
     try:
-        plan = plan_reconstruction(
-            connection, project_id, asset_root=asset_root, handlers=TRUSTED_HANDLER_SPECS, deep=True
-        )
-        item = next((item for item in plan.items if item.recipe_id == recipe_id), None)
-        if item is None or item.output_artifact_id != output_artifact_id:
-            raise ValueError("recipe and output do not match this project")
-        handler = _HANDLERS.get(item.recipe_type)
-        if handler is None:
-            raise ValueError("unregistered reconstruction handler")
-        if item.status != "ready":
-            raise ValueError("recipe is not ready: " + ", ".join(item.reasons))
-        if item.artifact_dependencies:
-            raise ValueError("Pass 2 export does not accept artifact dependencies")
-
-        cursor = connection.cursor()
-        cursor.row_factory = sqlite3.Row
-        row = cursor.execute(
-            """SELECT r.configuration_json, a.role, a.media_type, a.source_revision_id
-               FROM reconstruction_recipe r JOIN artifact a ON a.artifact_id=r.output_artifact_id
-               WHERE r.recipe_id=? AND a.artifact_id=? AND a.project_id=?""",
-            (recipe_id, output_artifact_id, project_id),
-        ).fetchone()
-        if (row["role"], row["media_type"]) != (handler.role, handler.media_type):
-            raise ValueError("output role or media type does not match handler")
-
-        # The planner checked v1 keys, types and parameters in this same snapshot.
-        config = json.loads(row["configuration_json"], object_pairs_hook=_unique_object)
-        inputs = config.get("database_inputs", [])
-        if len(inputs) != 1 or inputs[0]["kind"] != "pass2_run":
-            raise ValueError("expected exactly one Pass 2 run")
-        run_id = inputs[0]["id"]
-        pin = database_input_hash(connection, project_id, "pass2_run", run_id)
-        if pin != inputs[0]["semantic_hash"]:
-            raise ValueError("Pass 2 pin changed")
-        run = cursor.execute(
-            """SELECT p.source_revision_id FROM pass2_run p
-               JOIN source_media_revision s ON s.source_revision_id=p.source_revision_id
-                    AND s.project_id=p.project_id
-               JOIN handoff h ON h.handoff_id=p.handoff_id AND h.project_id=p.project_id
-                    AND h.source_revision_id=p.source_revision_id AND h.semantic_hash=p.handoff_hash
-               WHERE p.pass2_run_id=? AND p.project_id=?""",
-            (run_id, project_id),
-        ).fetchone()
-        if run is None or row["source_revision_id"] not in (None, run["source_revision_id"]):
-            raise ValueError("Pass 2 source revision or Handoff mismatch")
-        context = ReconstructionContext(
-            project_id, recipe_id, output_artifact_id, item.recipe_type,
-            run["source_revision_id"], run_id, pin,
-        )
-        if before_generation is not None:
-            before_generation()
-        return ReconstructionOutput(
-            context, handler.role, handler.media_type, handler.build(connection, context)
+        return _dispatch_in_transaction(
+            connection, project_id, recipe_id, output_artifact_id,
+            asset_root=asset_root, before_generation=before_generation,
         )
     finally:
         connection.execute("ROLLBACK")
+
+
+def _dispatch_in_transaction(
+    connection: sqlite3.Connection,
+    project_id: str,
+    recipe_id: str,
+    output_artifact_id: str,
+    *,
+    asset_root: str | Path,
+    before_generation: Callable[[], None] | None,
+) -> ReconstructionOutput:
+    """Share the publisher's locked snapshot through validation and publication."""
+    if not connection.in_transaction:
+        raise ValueError("dispatch requires an active transaction")
+    plan = plan_reconstruction(
+        connection, project_id, asset_root=asset_root, handlers=TRUSTED_HANDLER_SPECS, deep=True
+    )
+    item = next((item for item in plan.items if item.recipe_id == recipe_id), None)
+    if item is None or item.output_artifact_id != output_artifact_id:
+        raise ValueError("recipe and output do not match this project")
+    handler = _HANDLERS.get(item.recipe_type)
+    if handler is None:
+        raise ValueError("unregistered reconstruction handler")
+    if item.status != "ready":
+        raise ValueError("recipe is not ready: " + ", ".join(item.reasons))
+    if item.artifact_dependencies:
+        raise ValueError("Pass 2 export does not accept artifact dependencies")
+
+    cursor = connection.cursor()
+    cursor.row_factory = sqlite3.Row
+    row = cursor.execute(
+        """SELECT r.configuration_json, a.role, a.media_type, a.source_revision_id
+           FROM reconstruction_recipe r JOIN artifact a ON a.artifact_id=r.output_artifact_id
+           WHERE r.recipe_id=? AND a.artifact_id=? AND a.project_id=?""",
+        (recipe_id, output_artifact_id, project_id),
+    ).fetchone()
+    if (row["role"], row["media_type"]) != (handler.role, handler.media_type):
+        raise ValueError("output role or media type does not match handler")
+
+    # The planner checked v1 keys, types and parameters in this same snapshot.
+    config = json.loads(row["configuration_json"], object_pairs_hook=_unique_object)
+    inputs = config.get("database_inputs", [])
+    if len(inputs) != 1 or inputs[0]["kind"] != "pass2_run":
+        raise ValueError("expected exactly one Pass 2 run")
+    run_id = inputs[0]["id"]
+    pin = database_input_hash(connection, project_id, "pass2_run", run_id)
+    if pin != inputs[0]["semantic_hash"]:
+        raise ValueError("Pass 2 pin changed")
+    run = cursor.execute(
+        """SELECT p.source_revision_id FROM pass2_run p
+           JOIN source_media_revision s ON s.source_revision_id=p.source_revision_id
+                AND s.project_id=p.project_id
+           JOIN handoff h ON h.handoff_id=p.handoff_id AND h.project_id=p.project_id
+                AND h.source_revision_id=p.source_revision_id AND h.semantic_hash=p.handoff_hash
+           WHERE p.pass2_run_id=? AND p.project_id=?""",
+        (run_id, project_id),
+    ).fetchone()
+    if run is None or row["source_revision_id"] not in (None, run["source_revision_id"]):
+        raise ValueError("Pass 2 source revision or Handoff mismatch")
+    context = ReconstructionContext(
+        project_id, recipe_id, output_artifact_id, item.recipe_type,
+        run["source_revision_id"], run_id, pin,
+    )
+    if before_generation is not None:
+        before_generation()
+    return ReconstructionOutput(
+        context, handler.role, handler.media_type, handler.build(connection, context)
+    )

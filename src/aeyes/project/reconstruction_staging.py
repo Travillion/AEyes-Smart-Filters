@@ -190,9 +190,23 @@ def _verify_export(
         raise ValueError("noncanonical Pass 2 export")
 
 
+class VerifiedCheckpoint(dict[str, object]):
+    """A v1 checkpoint plus process-local evidence. JSON alone cannot authorize publication."""
+
+    def __init__(
+        self, state: dict[str, object], context: ReconstructionContext,
+        directories: tuple[tuple[Path, int, int], ...], file: os.stat_result,
+    ):
+        super().__init__(state)
+        self.snapshot = canonical_json_bytes(state)
+        self.context = context
+        self.directories = directories
+        self.file = file
+
+
 def stage_reconstruction(
     connection: sqlite3.Connection, lease: OperationLease, *, asset_root: str | Path,
-) -> dict[str, object]:
+) -> VerifiedCheckpoint:
     """Generate and verify a fresh attempt. Leave the operation running and unpublished."""
     if connection.in_transaction:
         raise ValueError("staging requires an idle connection")
@@ -215,12 +229,15 @@ def stage_reconstruction(
         staged = dict(prepared, phase="staged")
         with _transaction(connection):
             guard()
-            directory = tree.create_attempt(lease.operation_id, lease.attempt_number)
+            directory = tree.attempt(lease.operation_id, lease.attempt_number, create=True)
             guard()
             with directory.payload(create=True) as handle:
                 original = os.fstat(handle.fileno())
                 if not stat.S_ISREG(original.st_mode) or original.st_nlink != 1:
                     raise ValueError("invalid staging file")
+                tree.check()
+                directory.check_file(original)
+                _active(connection, lease, prepared)
                 if handle.write(data) != len(data):
                     raise OSError("short staging write")
                 handle.flush()
@@ -251,8 +268,11 @@ def stage_reconstruction(
                     raise ValueError("staged content changed during verification")
                 tree.check()
                 directory.check_file(original)
+                final = os.fstat(handle.fileno())
+                if (final.st_size, final.st_mtime_ns) != (info.st_size, info.st_mtime_ns):
+                    raise ValueError("staged file changed during verification")
                 verified = dict(staged, phase="verified", byte_length=len(actual), sha256=actual_digest)
                 advance_reconstruction_checkpoint(
                     connection, lease.operation_id, lease.worker_id, staged, verified,
                 )
-        return verified
+        return VerifiedCheckpoint(verified, output.context, tree.identity(), info)

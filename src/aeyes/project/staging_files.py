@@ -27,14 +27,14 @@ class _Directory:
         )
         return os.fdopen(fd, "wb" if create else "rb")
 
-    def check_file(self, original: os.stat_result) -> None:
-        current = (self.path / "payload.tmp").lstat()
+    def check_file(self, original: os.stat_result, name: str = "payload.tmp") -> None:
+        current = (self.path / name).lstat()
         if (
             not stat.S_ISREG(current.st_mode) or current.st_nlink != 1
             or getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
             or not os.path.samestat(original, current)
         ):
-            raise ValueError("staging payload identity changed")
+            raise ValueError("payload identity changed")
 
 
 class StagingTree:
@@ -42,13 +42,15 @@ class StagingTree:
 
     def __init__(self, stack: ExitStack):
         self._stack = stack
+        self._inside_root = False
         self._chain: list[tuple[Path, os.stat_result]] = []
 
-    def _open(self, path: Path, parent: _Directory | None, *, create: bool) -> _Directory:
+    def _open(self, path: Path, parent: _Directory | None, *, create: bool,
+              shared: bool = False) -> _Directory:
         if os.name == "nt":
             from .windows_staging import pin_directory
 
-            self._stack.enter_context(pin_directory(path, create=create))
+            self._stack.enter_context(pin_directory(path, create=create, shared=shared))
             fd = None
             info = path.lstat()
         else:
@@ -58,12 +60,12 @@ class StagingTree:
                 try:
                     os.mkdir(name, 0o700, dir_fd=parent_fd)
                 except FileExistsError:
-                    if name != ".staging":
+                    if not shared:
                         raise
             fd = os.open(name, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
             self._stack.callback(os.close, fd)
             info = os.fstat(fd)
-            if create and (info.st_uid != os.geteuid() or info.st_mode & 0o077):
+            if (create or self._inside_root) and (info.st_uid != os.geteuid() or info.st_mode & (0o022 if shared and name != ".staging" else 0o077)):
                 raise ValueError("staging directory must be private to the current user")
         if not info.st_ino or not stat.S_ISDIR(info.st_mode):
             raise ValueError("cannot establish staging directory identity")
@@ -79,13 +81,27 @@ class StagingTree:
             ):
                 raise ValueError("staging directory identity changed")
 
-    def create_attempt(self, operation_id: str, attempt: int) -> _Directory:
+    def identity(self) -> tuple[tuple[Path, int, int], ...]:
+        return tuple((path, info.st_dev, info.st_ino) for path, info in self._chain)
+
+    def exports(self) -> _Directory:
+        directory = self.root
+        for name in ("exports", "pass2"):
+            self.check()
+            directory = self._open(directory.path / name, directory, create=True, shared=True)
+        self.check()
+        return directory
+
+    def attempt(self, operation_id: str, attempt: int, *, create: bool) -> _Directory:
         self.check()
         directory = self.root
         for name in (".staging", operation_id, str(attempt)):
             if not _safe_windows_path_component(name) or "/" in name:
                 raise ValueError("unsafe staging component")
-            directory = self._open(directory.path / name, directory, create=True)
+            self.check()
+            directory = self._open(
+                directory.path / name, directory, create=create, shared=name == ".staging"
+            )
         self.check()
         return directory
 
@@ -110,5 +126,6 @@ def pinned_root(asset_root: str | Path) -> Iterator[StagingTree]:
         for component in (*reversed(path.parents), path):
             parent = tree._open(component, parent, create=False)
         tree.root = parent
+        tree._inside_root = True
         tree.check()
         yield tree
