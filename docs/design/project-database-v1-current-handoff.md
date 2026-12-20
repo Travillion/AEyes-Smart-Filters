@@ -3,7 +3,7 @@
 **Updated:** 2026-12-20 (current branch head is tracked separately from the last fully green validation checkpoint below)  
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
-**Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and lease-protected staging through verification are implemented. Publication and registration remain out of scope. Existing analysis workflows and project data remain untouched.
+**Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and lease-protected publication through the `published` checkpoint are implemented. Registration and recovery remain open. Existing analysis workflows and project data remain untouched.
 
 ## Scratch prototype recovery
 
@@ -32,7 +32,8 @@ The schema contains **42 tables, 143 triggers, and 6 explicit indexes**.
 | `reconstruction_handlers.py` | Pure, hash-verifying Pass 2 cut-interval JSON builder; no filesystem or database writes |
 | `reconstruction_dispatch.py` | Read-only handler registry, validated context, and in-memory output |
 | `reconstruction_staging.py` | Prepare and claim a fresh operation, stage, and verify Pass 2 JSON |
-| `staging_files.py`, `windows_staging.py` | Private directories, exclusive creation, pinned ancestors, and file identity checks |
+| `staging_files.py`, `windows_staging.py` | Directory and file identity checks, private staging and Win32 handle operations |
+| `reconstruction_publication.py` | Explicit atomic no-replace install and verification before committing `published` |
 | `verification.py` | Read-only integrity, semantic, provenance, lifecycle, source, artifact, Pass 2, and reconstruction checks |
 | `report.py` | Read-only inventory summary of sources, frames, workflows, reviews, editorial work, and artifacts |
 | `main.py` | Project create, verify, report, relocate, and add-source CLI commands |
@@ -90,9 +91,9 @@ The implementation is in `register_source_media()` and is covered by `tests/test
 
 ## Validation
 
-Last fully green baseline: [Project database foundation — run 50591118239](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50591118239), on commit `4476e574a803ec69ae3558128d2ce9580f27c10e`:
-- **153 focused project-database tests passed on Ubuntu and Windows**, Python 3.12.
-- **864 full-repository tests passed on Ubuntu**, with 84 warnings.
+Last fully green baseline: [Project database foundation — run 50594913904](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50594913904), on commit `1fd8d8ac45debf65773538b886740adbdc7b48d3`:
+- **178 focused project-database tests passed on Ubuntu and Windows**, Python 3.12.
+- **889 full-repository tests passed on Ubuntu**, with 84 warnings.
 - Ruff passed on both platforms.
 - Wheel build and installed-wheel schema-resource smoke test passed.
 - The full repository suite has not been run on Windows.
@@ -105,7 +106,7 @@ The observed DSA, Pass 1 legacy/v3, Block Builder, and Pass 2 output families ha
 
 Important findings:
 - Source revision creation for a changed encode is implemented and tested; the earlier remaining-work item was stale.
-- The schema has an artifact registry and immutable recipe/dependency records. The planner, pure Pass 2 export builder, and trusted in-memory dispatch are implemented. Staging now stops at a verified temporary file. Publication and versioned required-role policy remain open.
+- The schema has an artifact registry and immutable recipe/dependency records. The planner, pure Pass 2 export builder, and trusted in-memory dispatch are implemented. Publication is explicit. Registration and versioned required-role policy remain open.
 - The verifier now checks required schema tables, triggers, indexes, and critical columns; invocation terminal-state and invocation-frame consistency; review-scope taxonomy provenance; human-assessment supersession integrity/cycles; active-source ownership; frame-acquisition and invocation-frame provenance; DSA assessment presence; run-coverage ownership/outcomes; artifact paths/sizes/deep digests; and reconstruction recipe/dependency integrity.
 - Recipe dependency edges model artifact inputs; immutable database-native inputs are separately pinned in recipe configuration and validated by the planner. The execution contract covers trusted dispatch and the remaining publication lifecycle.
 - Existing manifests remain necessary for current workflow resume behavior; they cannot be retired until database operations/checkpoints replace that behavior.
@@ -136,13 +137,13 @@ require another revalidation. The SQLite snapshot cannot freeze filesystem state
 
 ## Reconstruction execution contract
 
-A separate execution contract now defines the safe boundary between the read-only planner and a future executor. It specifies a strict versioned operation checkpoint, trusted handler interface, input revalidation, private staging, output schema/size/digest verification, atomic no-overwrite publication, immutable artifact registration, and explicit crash recovery. The first vertical slice is a deterministic Pass 2 cut-interval JSON export derived from completed database-native results; it is not required for analytical completion and does not rerun analysis.
+A separate execution contract now defines the safe boundary between the read-only planner and explicit reconstruction. It specifies a strict versioned operation checkpoint, trusted handler interface, input revalidation, private staging, output schema/size/digest verification, atomic no-overwrite publication, immutable artifact registration, and explicit crash recovery. The first vertical slice is a deterministic Pass 2 cut-interval JSON export derived from completed database-native results; it is not required for analytical completion and does not rerun analysis.
 
-The checkpoint transition API is implemented in `operations.py` as `advance_reconstruction_checkpoint()`. It validates a strict versioned envelope, enforces the phase sequence, checks the active worker lease, uses compare-and-swap, and preserves caller-owned transactions through a savepoint. The first pure export builder is implemented in `reconstruction_handlers.py`; it recomputes the persisted Pass 2 semantic result hash before returning canonical JSON with exact rational seconds. It does not write files or mutate the database. The staging service below calls the dispatcher and the checkpoint API. No publication or registration occurs.
+The checkpoint transition API is implemented in `operations.py` as `advance_reconstruction_checkpoint()`. It validates a strict versioned envelope, enforces the phase sequence, checks the active worker lease, uses compare-and-swap, and preserves caller-owned transactions through a savepoint. The first pure export builder is implemented in `reconstruction_handlers.py`; it recomputes the persisted Pass 2 semantic result hash before returning canonical JSON with exact rational seconds. It does not write files or mutate the database. The staging service below calls the dispatcher and the checkpoint API. Publication is a separate call. No registration occurs.
 
 ### Lease-protected staging and verification
 
-Use an idle SQLite connection and the same existing, trusted asset root for both calls.
+Use an idle SQLite connection and the same existing, trusted asset root for all three calls.
 The application supplies the root. Neither recipe JSON nor the checkpoint can select it.
 
 1. Call `prepare_reconstruction(connection, project_id, recipe_id, worker_id, asset_root=root)`.
@@ -167,15 +168,53 @@ The application supplies the root. Neither recipe JSON nor the checkpoint can se
    compare-and-swap service. SQLite immediate transactions serialize these phases
    with other writers, so allow time for deep planning and disk I/O.
 
-Success returns the verified checkpoint and leaves the operation running.
-Failures preserve the last committed phase and any partial file. No automatic
-retry, cleanup, or resume occurs. A future publisher must recheck the lease,
-source and recipe pins, path safety, file identity and digest. A verified checkpoint
-does not guarantee that bytes remain unchanged after handles close.
+Staging returns a dictionary-compatible `VerifiedCheckpoint` and leaves the
+operation running. Retain this object for publication. It captures the original
+input context, file metadata and ancestor identities in memory without changing
+the v1 checkpoint schema. A serialized checkpoint lacks those identities.
+
+### Atomic publication through the published checkpoint
+
+Call `publish_reconstruction(connection, lease, verified, asset_root=root)`
+explicitly with the original staging result. The service checks the database
+lease, verified state and trusted destination policy, opens the same staging
+tree, and validates the single-link payload against its identity, size and SHA-256.
+It reruns planning and the trusted deterministic builder inside a SQLite immediate
+transaction to compare the current input context and canonical bytes. This holds
+a writer lock through filesystem publication. Allow sufficient lease time.
+
+The only destination is `exports/pass2/<new-output-id>.json`. The service writes
+a separate private copy from the verified bytes, flushes and verifies it, then
+rechecks the staging file and lease. This isolates the published file from
+later edits to the retained `payload.tmp`.
+
+- Ubuntu uses an unnamed `O_TMPFILE` and a single exclusive `linkat` via
+  `/proc/self/fd` into a pinned directory. The destination directory is synced.
+  Filesystem support for the unnamed file, descriptor link and directory sync
+  is required. Managed directories must be user-owned and protected from other writers.
+- Windows requires local fixed NTFS with persistent ACLs. It creates a private
+  `publish.tmp` inside the attempt, holds the file against writes and deletion,
+  and renames it by handle with `FileRenameInfo` and replacement disabled.
+  Failed installs may retain this candidate for inspection.
+- Neither path permits replacement or a cross-filesystem copy fallback. Both
+  reopen the destination, verify its identity, size and SHA-256, advance via
+  the leased checkpoint API, then recheck the installed file before commit.
+
+**Crash window.** A destination may exist while the checkpoint still says
+`verified` if installation succeeded but reopening, lease validation, checkpoint
+advancement or commit failed. A competing writer may also own that path.
+Preserve the checkpoint and all files for explicit investigation. Even matching
+bytes do not authorize adoption, overwriting or removal. A restart requires
+future explicit recovery. No automatic recovery or cleanup runs.
+
+Success leaves a running operation at `published`, an unregistered export and
+the original staged payload. SQLite and the filesystem cannot commit together.
+After handles close, filesystem state can change. Future registration must
+revalidate the lease, inputs, destination and bytes.
 
 ## Remaining work
 
-1. Implement and test atomic no-overwrite publication on Ubuntu and Windows, then immutable artifact/recipe registration, and explicit crash recovery.
+1. Implement immutable artifact and recipe registration with operation completion in one transaction, then explicit crash recovery and scoped cleanup.
 2. Finalize the versioned required-artifact-role policy and stable role vocabulary based on the artifact inventory; distinguish analytical completion from optional previews/exports.
 3. Add a read-only CLI adapter for reconstruction plans; do not add implicit rebuild execution.
 4. Finish verifier edge cases: Pass 1 v3 clear semantics are now documented as an assessed invocation frame with no positive category rows (the parser-accepted original response is the evidence); review whether this is sufficiently auditable for v1. Check reconstruction checkpoints against the v1 envelope and reserve staging scans for explicit requests. Probe remaining taxonomy/review lifecycle and filesystem TOCTOU edge cases. Required schema objects, invocation terminal consistency, review provenance, and human correction-chain checks are implemented.

@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Reconstruction Execution Contract
 
-**Status:** execution contract. The checkpoint transition API and pure Pass 2 export builder are implemented; the executor and filesystem publication lifecycle are not yet implemented.  
+**Status:** execution contract. Explicit Pass 2 reconstruction is implemented through the published checkpoint. Database registration, operation completion, cleanup and recovery remain future work.  
 **Branch:** `feature/project-database-foundation`
 
 This contract follows the read-only planner. It defines how an allowlisted handler may turn a `ready` plan into one immutable registered artifact without allowing recipe data to execute code, overwrite evidence, or silently repair project state.
@@ -81,7 +81,8 @@ The final path is selected by trusted role/path policy and generated artifact id
 The filesystem and SQLite cannot participate in one atomic transaction. The order above deliberately makes the remaining crash window recoverable:
 
 - Crash before publication: the registered operation checkpoint identifies its private staging path. Recovery may resume only after validating the checkpoint, current inputs, lease expiry, and staged bytes.
-- Crash after publication but before artifact registration: the checkpoint is `published`; recovery verifies the exact final path, byte length, and digest, then completes the registration transaction. It does not regenerate or overwrite the file.
+- Crash after the filesystem install but before checkpoint commit: the checkpoint can still be `verified` with a file at the intended destination. Preserve both paths for explicit investigation. An occupied destination alone does not prove this operation created it.
+- Crash after the `published` checkpoint but before artifact registration: the checkpoint is `published`; recovery verifies the exact final path, byte length, and digest, then completes the registration transaction. It does not regenerate or overwrite the file.
 - Crash after registration commit: the artifact row and completed operation are authoritative. A leftover staging file is disposable only after the registry confirms the final artifact.
 - Unregistered files that cannot be tied to a valid operation checkpoint are orphans. Verification reports them when an explicit staging/orphan scan is requested; it never deletes or adopts them automatically.
 
