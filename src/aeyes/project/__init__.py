@@ -27,6 +27,7 @@ from .reconstruction import (
     plan_reconstruction,
 )
 from .reconstruction_handlers import (
+    PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC,
     PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE,
     build_pass2_cut_interval_export,
 )
@@ -45,6 +46,7 @@ from .verification import VerificationFinding, VerificationReport, verify_databa
 __all__ = [
     "SCHEMA_VERSION",
     "OperationConflictError",
+    "PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC",
     "PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE",
     "OperationLease",
     "ProjectCreationError",
