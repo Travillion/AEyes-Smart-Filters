@@ -86,13 +86,13 @@ The implementation is in `register_source_media()` and is covered by `tests/test
 ## Validation
 
 Latest focused foundation run:
-- **89 tests passed on Ubuntu and Windows**, Python 3.12.
+- **100 tests passed on Ubuntu and Windows**, Python 3.12.
 - Ruff passed.
 - Wheel build and installation without dependencies passed.
 - Installed-wheel schema initialization smoke test passed.
 
 Latest full repository run:
-- **800 passed, 84 warnings, in 30.62 seconds** on Ubuntu, Python 3.12, with FFmpeg installed.
+- **811 passed, 84 warnings, in 28.16 seconds** on Ubuntu, Python 3.12, with FFmpeg installed.
 - The 84 warnings are existing PyAV deprecations in `ffmpeg_normalization.py` for `VideoStream.width`, `.height`, and `.pix_fmt`; PyAV recommends `VideoStream.cctx`.
 - The full suite has not yet been run on Windows.
 
@@ -116,6 +116,12 @@ A first pure planner now exists in `src/aeyes/project/reconstruction.py`, export
 Recipe configuration v1 is constrained to `schema_version`, `database_inputs`, and `parameters`. Recipe JSON cannot select code, shell commands, or executables. Supported database input types are source revision, frame set, range-selection revision, Handoff, finalized Block Builder revision, and completed Pass 2 run. `database_input_hash()` provides deterministic pins.
 
 Important limitation: there are not yet any production handler implementations or executor. A handler specification supplied to the planner describes an allowlisted capability; `ready` means prerequisites validate, not that a rebuild has been executed. Unknown output availability blocks planning unless the asset root is inspected or a persisted availability state is present. No workflow was migrated.
+
+Validation after the planner changes:
+- **100 focused project-database tests passed on Ubuntu and Windows**, Python 3.12.
+- Ruff passed on both platforms.
+- Wheel build, installed-wheel schema resource smoke test passed on both platforms.
+- **811 full-repository tests passed on Ubuntu**, with 84 existing PyAV deprecation warnings.
 
 ## Remaining work
 
