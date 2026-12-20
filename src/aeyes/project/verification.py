@@ -374,6 +374,33 @@ def verify_database(
                 _finding(findings, "SCHEMA_VERSION_UNSUPPORTED", "error", "schema", "migration",
                          "Migration history does not match this verifier",
                          [SCHEMA_VERSION], versions)
+
+        trigger_rows = _rows(
+            connection, "SELECT name FROM sqlite_master WHERE type='trigger'"
+        )
+        present_triggers = {row["name"] for row in trigger_rows}
+        for missing in sorted(_REQUIRED_TRIGGERS - present_triggers):
+            _finding(findings, "SCHEMA_TRIGGER_MISSING", "error", "schema", missing,
+                     "Required integrity trigger is missing")
+
+        index_rows = _rows(
+            connection,
+            "SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL",
+        )
+        present_indexes = {row["name"] for row in index_rows}
+        for missing in sorted(_REQUIRED_INDEXES - present_indexes):
+            _finding(findings, "SCHEMA_INDEX_MISSING", "error", "schema", missing,
+                     "Required explicit index is missing")
+
+        for table, required_columns in sorted(_REQUIRED_COLUMNS.items()):
+            if table not in tables:
+                continue
+            column_rows = _rows(connection, f"PRAGMA table_info({table})")
+            present_columns = {row["name"] for row in column_rows}
+            for missing in sorted(required_columns - present_columns):
+                _finding(findings, "SCHEMA_COLUMN_MISSING", "error", "schema",
+                         f"{table}.{missing}",
+                         "Required schema column is missing")
     except sqlite3.DatabaseError as exc:
         _finding(findings, "SCHEMA_INSPECTION_FAILED", "error", "schema", "main", str(exc))
 
