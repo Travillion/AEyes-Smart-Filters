@@ -2178,7 +2178,8 @@ def test_recovery_rejects_filesystem_substitution(tmp_path, phase, case):
 
 
 @pytest.mark.parametrize("case", [
-    "recipe", "attempt", "duplicate", "extra", "pin", "source", "conflict", "destination", "phase",
+    "recipe", "attempt", "duplicate", "extra", "pin", "stage_pin", "source", "conflict",
+    "destination", "phase",
 ])
 def test_recovery_preserves_diagnostics_on_conflicting_evidence(tmp_path, case):
     db, operation, state = _interrupt_at(tmp_path)
@@ -2198,6 +2199,8 @@ def test_recovery_preserves_diagnostics_on_conflicting_evidence(tmp_path, case):
             state["attempt_number"] = 2
         elif case == "extra":
             state["unexpected"] = True
+        elif case == "stage_pin":
+            state["stage_pin"] = "a" * 64
         elif case == "pin":
             state["publication_pin"] = "a" * 64
         elif case == "destination":
@@ -2291,4 +2294,45 @@ def test_reconciliation_of_completed_v1_ignores_cache_loss(tmp_path):
     result = recover_reconstruction(db, "p", lease.operation_id, "new", asset_root=tmp_path)
     assert result.action == "already_registered" and result.lease is None
     assert _registration_rows(db) == before and not path.exists()
+    db.close()
+
+
+def test_repeat_recovery_preserves_stage_namespace_and_fences_previous_attempt(tmp_path):
+    db, operation, initial = _interrupt_at(tmp_path, "verified")
+    first = recover_reconstruction(db, "p", operation, "same-worker", asset_root=tmp_path)
+    finish_operation(db, operation, "same-worker", "interrupted")
+    second = recover_reconstruction(db, "p", operation, "same-worker", asset_root=tmp_path)
+    assert second.lease.attempt_number == 3
+    assert second.checkpoint["staging_path"] == initial["staging_path"]
+    with pytest.raises(OperationConflictError):
+        publish_reconstruction(db, first.lease, first.checkpoint, asset_root=tmp_path)
+    result = publish_reconstruction(db, second.lease, second.checkpoint, asset_root=tmp_path)
+    register_reconstruction(db, second.lease, result, asset_root=tmp_path)
+    db.close()
+
+
+def test_recovery_rejects_changed_plan_and_competing_file_during_claim(tmp_path, monkeypatch):
+    from aeyes.project import reconstruction_recovery as recovery
+
+    db, operation, initial = _interrupt_at(tmp_path, "verified")
+    before = _registration_rows(db)
+    original = tmp_path / "cuts.json"
+    original.write_bytes(b"restored")
+    with pytest.raises(OperationConflictError, match="no longer ready"):
+        recover_reconstruction(db, "p", operation, "new", asset_root=tmp_path)
+    original.rename(tmp_path / "moved")
+    destination = tmp_path / initial["relative_path"]
+    claim = recovery.claim_operation
+
+    def collide(*args, **kwargs):
+        lease = claim(*args, **kwargs)
+        destination.parent.mkdir(parents=True)
+        destination.write_bytes(b"competing writer")
+        return lease
+
+    monkeypatch.setattr(recovery, "claim_operation", collide)
+    with pytest.raises(FileExistsError):
+        recover_reconstruction(db, "p", operation, "new", asset_root=tmp_path)
+    assert _registration_rows(db) == before
+    assert destination.read_bytes() == b"competing writer"
     db.close()

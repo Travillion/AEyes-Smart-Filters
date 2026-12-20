@@ -93,6 +93,7 @@ def file_pin(
     if not info.st_ino or info.st_nlink != 1 or info.st_ctime_ns <= 0:
         raise ValueError("insufficient native file identity")
     return semantic_sha256("reconstruction-publication:v2" if published else "reconstruction-stage:v2", [
-        state["origin_pin"], state["relative_path" if published else "staging_path"],
+        state["origin_pin"], state["staging_path"],
+        [state["stage_pin"], state["relative_path"]] if published else None,
         _chain(directories), info.st_dev, info.st_ino, info.st_ctime_ns, info.st_size, digest,
     ])
