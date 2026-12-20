@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** 2026-12-19 (latest implementation checkpoint: `eefbe3ad3b99f20c41f905745c6ce77209a18b2d`)  
+**Updated:** 2026-12-19 (latest code-validation checkpoint: `eefbe3ad3b99f20c41f905745c6ce77209a18b2d`; latest documentation head: `7fbb2e7ce1ce134d6a376e4789b8f9059854fcd7`)  
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh repository reconstruction is implemented through initial project creation, source relocation, read-only verification/reporting, and focused/full-suite validation. Existing analysis workflows and project data remain untouched.
@@ -116,6 +116,12 @@ Recipe configuration v1 is constrained to `schema_version`, `database_inputs`, a
 Important limitation: there are not yet any production handler implementations or executor. A handler specification supplied to the planner describes an allowlisted capability; `ready` means prerequisites validate, not that a rebuild has been executed. Unknown output availability blocks planning unless the asset root is inspected or a persisted availability state is present. No workflow was migrated.
 
 Latest validation is the CI run above: **104 focused project-database tests passed on Ubuntu and Windows; 815 full-repository tests passed on Ubuntu; Ruff, wheel build, and installed-wheel schema-resource smoke test passed.**
+
+## Reconstruction execution contract
+
+A separate execution contract now defines the safe boundary between the read-only planner and a future executor. It specifies a strict versioned operation checkpoint, trusted handler interface, input revalidation, private staging, output schema/size/digest verification, atomic no-overwrite publication, immutable artifact registration, and explicit crash recovery. The first vertical slice is a deterministic Pass 2 cut-interval JSON export derived from completed database-native results; it is not required for analytical completion and does not rerun analysis.
+
+This is a design contract only. No executor, production handler, staging implementation, or publication code has been added. The latest documentation commits are awaiting CI run [50574186326](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50574186326). The earlier documentation head `b25eecf2c95e29fb35569cc26b1f66def03fc178` passed CI in run [50573898288](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50573898288).
 
 ## Remaining work
 
