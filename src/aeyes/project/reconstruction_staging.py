@@ -244,6 +244,11 @@ def stage_reconstruction(
                 if actual_digest != digest or actual != data:
                     raise ValueError("staged content or digest mismatch")
                 _verify_export(connection, output.context, actual)
+                # In-place edits preserve file identity. Read the handle again after
+                # schema validation, which can take longer than the initial read.
+                handle.seek(0)
+                if handle.read(len(data) + 1) != actual:
+                    raise ValueError("staged content changed during verification")
                 tree.check()
                 directory.check_file(original)
                 verified = dict(staged, phase="verified", byte_length=len(actual), sha256=actual_digest)

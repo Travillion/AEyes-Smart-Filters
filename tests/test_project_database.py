@@ -1352,3 +1352,63 @@ def test_failed_fsync_leaves_prepared_attempt(tmp_path, monkeypatch):
     assert (tmp_path / _phase(connection)["staging_path"]).exists()
     assert not connection.in_transaction
     connection.close()
+
+
+def test_stage_payload_create_is_exclusive(tmp_path, monkeypatch):
+    from aeyes.project.staging_files import _Directory
+
+    connection, lease = _prepare_stage(tmp_path)
+    path = tmp_path / _phase(connection)["staging_path"]
+    payload = _Directory.payload
+
+    def collide(directory, *, create):
+        if create:
+            path.write_bytes(b"concurrent writer")
+        return payload(directory, create=create)
+
+    monkeypatch.setattr(_Directory, "payload", collide)
+    with pytest.raises(FileExistsError):
+        stage_reconstruction(connection, lease, asset_root=tmp_path)
+    assert _phase(connection)["phase"] == "prepared"
+    assert path.read_bytes() == b"concurrent writer"
+    connection.close()
+
+
+def test_stage_defends_against_edit_during_schema_check(tmp_path, monkeypatch):
+    from aeyes.project import reconstruction_staging as staging
+
+    connection, lease = _prepare_stage(tmp_path)
+    path = tmp_path / _phase(connection)["staging_path"]
+    verify = staging._verify_export
+
+    def edit(db, context, data):
+        verify(db, context, data)
+        path.write_bytes(b"!" + data[1:])
+
+    monkeypatch.setattr(staging, "_verify_export", edit)
+    # Windows denies the write through the pinned handle. POSIX detects the edit.
+    with pytest.raises((PermissionError, ValueError)):
+        stage_reconstruction(connection, lease, asset_root=tmp_path)
+    assert _phase(connection)["phase"] == "staged"
+    assert _phase(connection)["sha256"] is None
+    connection.close()
+
+
+def test_stage_checkpoint_fails_if_lease_expires_during_flush(tmp_path, monkeypatch):
+    from aeyes.project import operations
+
+    connection, lease = _prepare_stage(tmp_path)
+    flush = os.fsync
+
+    def expire(fd):
+        flush(fd)
+        future = datetime.now(UTC) + timedelta(hours=1)
+        monkeypatch.setattr(operations, "_utc_timestamp", lambda _: future)
+
+    monkeypatch.setattr(os, "fsync", expire)
+    with pytest.raises(OperationConflictError, match="expired"):
+        stage_reconstruction(connection, lease, asset_root=tmp_path)
+    assert _phase(connection)["phase"] == "prepared"
+    assert (tmp_path / _phase(connection)["staging_path"]).is_file()
+    assert not connection.in_transaction
+    connection.close()
