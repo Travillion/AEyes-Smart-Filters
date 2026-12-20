@@ -86,13 +86,13 @@ The implementation is in `register_source_media()` and is covered by `tests/test
 ## Validation
 
 Latest focused foundation run:
-- **80 tests passed on Ubuntu and Windows**, Python 3.12.
+- **89 tests passed on Ubuntu and Windows**, Python 3.12.
 - Ruff passed.
 - Wheel build and installation without dependencies passed.
 - Installed-wheel schema initialization smoke test passed.
 
 Latest full repository run:
-- **791 passed, 84 warnings, in 27.27 seconds** on Ubuntu, Python 3.12, with FFmpeg installed.
+- **800 passed, 84 warnings, in 30.62 seconds** on Ubuntu, Python 3.12, with FFmpeg installed.
 - The 84 warnings are existing PyAV deprecations in `ffmpeg_normalization.py` for `VideoStream.width`, `.height`, and `.pix_fmt`; PyAV recommends `VideoStream.cctx`.
 - The full suite has not yet been run on Windows.
 
@@ -105,19 +105,18 @@ The observed DSA, Pass 1 legacy/v3, Block Builder, and Pass 2 output families ha
 Important findings:
 - Source revision creation for a changed encode is implemented and tested; the earlier remaining-work item was stale.
 - The schema has an artifact registry and immutable recipe/dependency records, but no versioned required-role policy, recipe planner/dispatcher, or executor.
-- The verifier checks registered artifact paths, size, and deep digests, but does not yet independently verify reconstruction graph cycles/readiness or compare stored availability status with observed file state.
+- The verifier now compares recorded artifact availability with observed files, checks artifact paths/sizes/deep digests, detects reconstruction dependency cycles, validates recipe JSON/type, and reports whether declared artifact inputs are available. It also checks active-source ownership, frame-acquisition source identity, invocation-frame acquisition/source provenance, model-assessment workflow/taxonomy provenance, DSA assessment presence, and run-coverage ownership/outcomes.
 - Recipe dependencies currently model artifact inputs only. Source revisions and immutable database-native inputs need explicit validated recipe provenance before an executor is designed.
 - Existing manifests remain necessary for current workflow resume behavior; they cannot be retired until database operations/checkpoints replace that behavior.
 
 ## Remaining work
 
-1. Complete verifier checks for artifact availability-state consistency, reconstruction graph integrity, recipe configuration validity, and input readiness. Keep verification read-only.
-2. Finalize the versioned required-artifact-role policy and stable role vocabulary based on the artifact inventory; distinguish analytical completion from optional previews/exports.
-3. Implement a pure reconstruction planner that reports ready/blocked/unsupported/already-available plans without writing files or database rows.
-4. Decide the narrow representation for recipe inputs that are immutable database records (source revision, frame/acquisition, workflow/revision IDs) rather than artifacts. Avoid a generic workflow engine.
-5. Review remaining verifier edge cases, especially taxonomy/review supersession and lifecycle consistency.
-6. Review minimum SQLite version and Windows path/URI behavior on the user's own Python 3.12.2 machine; run the full repository suite on Windows if the local toolchain permits it.
-7. Review the complete branch diff and API/schema contract before planning any migration.
+1. Finalize the versioned required-artifact-role policy and stable role vocabulary based on the artifact inventory; distinguish analytical completion from optional previews/exports.
+2. Implement a pure reconstruction planner that reports ready/blocked/unsupported/already-available plans without writing files or database rows.
+3. Settle recipe provenance for immutable database-native inputs. My current recommendation is to keep binary inputs in `artifact_dependency`, use `artifact.source_revision_id` and existing typed links such as `frame_acquisition.artifact_id` where applicable, and put other immutable record IDs plus semantic hashes in versioned, allowlisted recipe configuration JSON. This avoids a generic recipe-input engine; handler-specific validation can enforce the references.
+4. Finish verifier edge cases: required schema triggers/indexes/columns, Pass 1 clear/coverage policy, model-invocation terminal consistency, operation checkpoint/staging consistency, and remaining taxonomy/review lifecycle checks.
+5. Review minimum SQLite version and Windows path/URI behavior on the user's own Python 3.12.2 machine; the focused project tests already pass on Windows CI, but the full repository suite remains Ubuntu-only.
+6. Review the complete branch diff and API/schema contract before planning any workflow migration.
 
 ## Explicitly not done
 
