@@ -11,6 +11,7 @@ from .fingerprint import SourceChangedError, SourceFingerprint, fingerprint_file
 from .hashing import canonical_json_bytes, semantic_sha256
 from .operations import (
     OperationConflictError,
+    advance_reconstruction_checkpoint,
     OperationLease,
     claim_operation,
     finish_operation,
@@ -53,6 +54,7 @@ __all__ = [
     "SourceRelocationResult",
     "VerificationFinding",
     "VerificationReport",
+    "advance_reconstruction_checkpoint",
     "asset_root_for_project",
     "block_builder_hash",
     "canonical_json_bytes",
