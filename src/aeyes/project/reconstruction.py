@@ -204,7 +204,7 @@ def _database_input_state(
         return False, f"unsupported database input kind: {kind!r}"
     if not isinstance(record_id, str) or not record_id:
         return False, f"database input {kind!r} has no valid id"
-    query, _, hash_column, required_status = _DATABASE_INPUT_QUERIES[kind]
+    query, _, _, required_status = _DATABASE_INPUT_QUERIES[kind]
     row = _query_one(connection, query, (record_id, project_id))
     if row is None:
         return False, f"database input {kind}:{record_id} does not exist in this project"
