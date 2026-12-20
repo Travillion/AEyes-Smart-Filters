@@ -675,3 +675,52 @@ def test_verifier_detects_missing_critical_schema_column():
     )
     assert finding.subject_id == "project.settings_json"
     connection.close()
+
+
+
+def test_verifier_detects_human_assessment_supersession_cycle():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
+    connection.execute(
+        """INSERT INTO source_media_revision(
+               source_revision_id,project_id,revision_number,original_path,file_size,verification_status
+           ) VALUES ('s','p',1,'movie.mkv',1,'verified')"""
+    )
+    connection.execute(
+        """INSERT INTO video_stream(
+               stream_id,source_revision_id,stream_index,time_base_num,time_base_den
+           ) VALUES ('v','s',0,1,1000)"""
+    )
+    connection.execute(
+        """INSERT INTO canonical_frame(
+               frame_id,project_id,source_revision_id,stream_id,pts
+           ) VALUES ('f','p','s','v',1)"""
+    )
+    connection.execute("INSERT INTO taxonomy(taxonomy_id,name) VALUES ('t','Taxonomy')")
+    connection.execute(
+        """INSERT INTO taxonomy_revision(taxonomy_revision_id,taxonomy_id,revision_number,definition_json)
+           VALUES ('tr','t',1,'{}')"""
+    )
+    connection.execute(
+        """INSERT INTO review_scope(
+               review_scope_id,scope_type,taxonomy_revision_id,definition_hash
+           ) VALUES ('scope','taxonomy','tr','scope-hash')"""
+    )
+    connection.execute(
+        """INSERT INTO human_assessment(
+               human_assessment_id,frame_id,review_scope_id,decision
+           ) VALUES ('h','f','scope','reject')"""
+    )
+    connection.execute("DROP TRIGGER human_assessment_immutable_update_guard")
+    connection.execute(
+        "UPDATE human_assessment SET supersedes_assessment_id='h' WHERE human_assessment_id='h'"
+    )
+    report = verify_database(connection)
+    assert any(
+        item.code == "HUMAN_ASSESSMENT_SUPERSESSION_CYCLE"
+        for item in report.findings
+    )
+    connection.close()
