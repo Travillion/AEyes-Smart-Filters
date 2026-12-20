@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Verifier Implementation Contract
 
-**Status:** read-only verifier and CLI adapter are implemented and runtime-tested; remaining contract gaps are listed below. Verification does not mutate project state.
+**Status:** read-only verifier and CLI adapter are implemented and runtime-tested with source, workflow, artifact, and reconstruction-integrity checks; remaining contract gaps are listed below. Verification does not mutate project state.
 **Scope:** define stable behavior for project verification and the services it will call. This supplements the canonical hash and lifecycle proposals; it does not change schema v1.
 
 ## 1. Contract
