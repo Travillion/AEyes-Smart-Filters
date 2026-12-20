@@ -1,0 +1,114 @@
+"""Exclusive, attempt-local staging. Never clean up or publish from this module."""
+from __future__ import annotations
+
+import os
+import stat
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from typing import BinaryIO
+
+from .operations import _safe_windows_path_component
+
+
+class _Directory:
+    def __init__(self, path: Path, fd: int | None):
+        self.path = path
+        self.fd = fd
+
+    def payload(self, *, create: bool) -> BinaryIO:
+        if os.name == "nt":
+            from .windows_staging import open_payload
+
+            return open_payload(self.path / "payload.tmp", create=create)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL if create else os.O_RDONLY
+        fd = os.open(
+            "payload.tmp", flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=self.fd
+        )
+        return os.fdopen(fd, "wb" if create else "rb")
+
+    def check_file(self, original: os.stat_result) -> None:
+        current = (self.path / "payload.tmp").lstat()
+        if (
+            not stat.S_ISREG(current.st_mode) or current.st_nlink != 1
+            or getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or not os.path.samestat(original, current)
+        ):
+            raise ValueError("staging payload identity changed")
+
+
+class StagingTree:
+    """Keep ancestors open and recheck the visible path before each checkpoint."""
+
+    def __init__(self, stack: ExitStack):
+        self._stack = stack
+        self._chain: list[tuple[Path, os.stat_result]] = []
+
+    def _open(self, path: Path, parent: _Directory | None, *, create: bool) -> _Directory:
+        if os.name == "nt":
+            from .windows_staging import pin_directory
+
+            self._stack.enter_context(pin_directory(path, create=create))
+            fd = None
+            info = path.lstat()
+        else:
+            parent_fd = parent.fd if parent else None
+            name = path.name if parent else path.anchor
+            if create:
+                try:
+                    os.mkdir(name, 0o700, dir_fd=parent_fd)
+                except FileExistsError:
+                    if name != ".staging":
+                        raise
+            fd = os.open(name, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+            self._stack.callback(os.close, fd)
+            info = os.fstat(fd)
+            if create and (info.st_uid != os.geteuid() or info.st_mode & 0o077):
+                raise ValueError("staging directory must be private to the current user")
+        if not info.st_ino or not stat.S_ISDIR(info.st_mode):
+            raise ValueError("cannot establish staging directory identity")
+        self._chain.append((path, info))
+        return _Directory(path, fd)
+
+    def check(self) -> None:
+        for path, original in self._chain:
+            current = path.lstat()
+            if (
+                getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or not os.path.samestat(original, current)
+            ):
+                raise ValueError("staging directory identity changed")
+
+    def create_attempt(self, operation_id: str, attempt: int) -> _Directory:
+        self.check()
+        directory = self.root
+        for name in (".staging", operation_id, str(attempt)):
+            if not _safe_windows_path_component(name) or "/" in name:
+                raise ValueError("unsafe staging component")
+            directory = self._open(directory.path / name, directory, create=True)
+        self.check()
+        return directory
+
+
+@contextmanager
+def pinned_root(asset_root: str | Path) -> Iterator[StagingTree]:
+    if not isinstance(asset_root, (str, Path)) or not str(asset_root).strip():
+        raise ValueError("an existing asset root is required")
+    path = Path(asset_root)
+    if ".." in path.parts or (os.name == "nt" and (
+        path.drive.startswith("\\\\") or (path.drive and not path.is_absolute())
+    )):
+        raise ValueError("unsafe asset root")
+    path = path.absolute()
+    if not path.name or (os.name == "nt" and any(
+        not _safe_windows_path_component(part) for part in path.parts[1:]
+    )):
+        raise ValueError("unsafe asset root")
+    with ExitStack() as stack:
+        tree = StagingTree(stack)
+        parent = None
+        for component in (*reversed(path.parents), path):
+            parent = tree._open(component, parent, create=False)
+        tree.root = parent
+        tree.check()
+        yield tree

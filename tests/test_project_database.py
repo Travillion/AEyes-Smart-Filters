@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import sqlite3
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -10,14 +14,19 @@ from aeyes.project import (
     PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE,
     SCHEMA_VERSION,
     TRUSTED_HANDLER_SPECS,
+    OperationConflictError,
     build_pass2_cut_interval_export,
     build_reconstruction_output,
+    claim_operation,
     connect_database,
+    finish_operation,
     initialize_database,
     initialize_path,
     pass2_config_hash,
     pass2_result_hash,
     plan_reconstruction,
+    prepare_reconstruction,
+    stage_reconstruction,
 )
 
 
@@ -1123,4 +1132,223 @@ def test_dispatch_rechecks_pin_after_planning(tmp_path):
     connection.commit()
     with pytest.raises(ValueError, match="semantic hash"):
         build_reconstruction_output(connection, "p", "r", "out", asset_root=tmp_path)
+    connection.close()
+
+
+def _prepare_stage(root):
+    connection, _ = _export_recipe()
+    lease = prepare_reconstruction(connection, "p", "r", "worker", asset_root=root)
+    return connection, lease
+
+
+def _phase(connection):
+    return json.loads(connection.execute("SELECT state_json FROM project_operation").fetchone()[0])
+
+
+def test_stage_verifies_reopened_export_without_publishing(tmp_path):
+    connection, lease = _prepare_stage(tmp_path)
+    assert _phase(connection)["phase"] == "prepared"
+    connection.row_factory = sqlite3.Row
+    verified = stage_reconstruction(connection, lease, asset_root=tmp_path)
+    assert not connection.in_transaction
+    assert verified == _phase(connection)
+    assert verified["phase"] == "verified"
+    assert verified["output_artifact_id"] != "out"
+    assert verified["staging_path"] == f".staging/{lease.operation_id}/1/payload.tmp"
+    path = tmp_path / verified["staging_path"]
+    payload = path.read_bytes()
+    assert payload == build_pass2_cut_interval_export(connection, "p2", json.loads(payload)["result_hash"])
+    assert verified["byte_length"] == len(payload)
+    assert verified["sha256"] == hashlib.sha256(payload).hexdigest()
+    assert not (tmp_path / verified["relative_path"]).exists()
+    assert not (tmp_path / "cuts.json").exists()
+    assert connection.execute("SELECT status FROM project_operation").fetchone()[0] == "running"
+    assert connection.execute("SELECT count(*) FROM artifact").fetchone()[0] == 1
+    assert connection.execute("SELECT count(*) FROM reconstruction_recipe").fetchone()[0] == 1
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o077 == 0
+        assert path.parent.stat().st_mode & 0o077 == 0
+    with pytest.raises(OperationConflictError):
+        stage_reconstruction(connection, lease, asset_root=tmp_path)
+    second = prepare_reconstruction(connection, "p", "r", "worker", asset_root=tmp_path)
+    other = stage_reconstruction(connection, second, asset_root=tmp_path)
+    assert other["staging_path"] != verified["staging_path"]
+    assert other["sha256"] == verified["sha256"]
+    connection.close()
+
+
+@pytest.mark.parametrize("case", ["owner", "expired", "interrupted", "resumed"])
+def test_stage_requires_live_initial_lease(tmp_path, monkeypatch, case):
+    from aeyes.project import reconstruction_staging as staging
+
+    connection, lease = _prepare_stage(tmp_path)
+    if case == "owner":
+        lease = replace(lease, worker_id="other")
+    elif case == "expired":
+        future = datetime.now(UTC) + timedelta(hours=1)
+        monkeypatch.setattr(staging, "_utc_timestamp", lambda _: future)
+    else:
+        finish_operation(connection, lease.operation_id, lease.worker_id, "interrupted")
+        if case == "resumed":
+            lease = claim_operation(connection, lease.operation_id, "worker", resume_validated=True)
+    monkeypatch.setattr(staging, "_dispatch", lambda *a, **kw: pytest.fail("unexpected dispatch"))
+    with pytest.raises(OperationConflictError):
+        stage_reconstruction(connection, lease, asset_root=tmp_path)
+    assert not list(tmp_path.iterdir())
+    assert _phase(connection)["phase"] == "prepared"
+    connection.close()
+
+
+def test_lease_expires_during_generation(tmp_path, monkeypatch):
+    from aeyes.project import reconstruction_staging as staging
+
+    connection, lease = _prepare_stage(tmp_path)
+    dispatch = staging._dispatch
+
+    def expire(*args, **kwargs):
+        output = dispatch(*args, **kwargs)
+        future = datetime.now(UTC) + timedelta(hours=1)
+        monkeypatch.setattr(staging, "_utc_timestamp", lambda _: future)
+        return output
+
+    monkeypatch.setattr(staging, "_dispatch", expire)
+    with pytest.raises(OperationConflictError):
+        stage_reconstruction(connection, lease, asset_root=tmp_path)
+    assert not list(tmp_path.iterdir())
+    assert _phase(connection)["phase"] == "prepared"
+    connection.close()
+
+
+@pytest.mark.parametrize("case", ["empty", "oversized", "media", "json", "version", "pts", "extra"])
+def test_stage_rejects_malformed_handler_output(tmp_path, monkeypatch, case):
+    from aeyes.project import reconstruction_staging as staging
+
+    connection, lease = _prepare_stage(tmp_path)
+    dispatch = staging._dispatch
+
+    def malformed(*args, **kwargs):
+        output = dispatch(*args, **kwargs)
+        if case == "media":
+            return replace(output, media_type="text/csv")
+        if case == "oversized":
+            monkeypatch.setattr(staging, "MAX_EXPORT_BYTES", len(output.payload) - 1)
+            return output
+        if case in {"empty", "json"}:
+            return replace(output, payload=b"" if case == "empty" else b"{")
+        value = json.loads(output.payload)
+        if case == "version":
+            value["schema_version"] = True
+        elif case == "pts":
+            value["intervals"][0]["start_pts"] = 1
+        else:
+            value["path"] = "../other"
+        payload = json.dumps(value, sort_keys=True, separators=(",", ":")).encode() + b"\n"
+        return replace(output, payload=payload)
+
+    monkeypatch.setattr(staging, "_dispatch", malformed)
+    with pytest.raises(ValueError):
+        stage_reconstruction(connection, lease, asset_root=tmp_path)
+    state = _phase(connection)
+    assert not connection.in_transaction
+    if case in {"empty", "oversized", "media"}:
+        assert state["phase"] == "prepared"
+        assert not list(tmp_path.iterdir())
+    else:
+        assert state["phase"] == "staged"
+        assert state["sha256"] is None and state["byte_length"] is None
+    connection.close()
+
+
+@pytest.mark.parametrize("case", ["tamper", "truncate", "interrupt", "expire"])
+def test_stage_failure_after_staged_commit(tmp_path, monkeypatch, case):
+    from aeyes.project import reconstruction_staging as staging
+
+    connection, lease = _prepare_stage(tmp_path)
+    path = tmp_path / _phase(connection)["staging_path"]
+    active = staging._active
+
+    def after_commit(db, worker, expected=None):
+        if expected and expected["phase"] == "staged":
+            if case == "tamper":
+                path.write_bytes(b"!" + path.read_bytes()[1:])
+            elif case == "truncate":
+                path.write_bytes(b"short")
+            elif case == "interrupt":
+                raise InterruptedError("simulated crash")
+            else:
+                future = datetime.now(UTC) + timedelta(hours=1)
+                monkeypatch.setattr(staging, "_utc_timestamp", lambda _: future)
+        return active(db, worker, expected)
+
+    monkeypatch.setattr(staging, "_active", after_commit)
+    error = {"interrupt": InterruptedError, "expire": OperationConflictError}.get(case, ValueError)
+    with pytest.raises(error):
+        stage_reconstruction(connection, lease, asset_root=tmp_path)
+    assert not connection.in_transaction
+    assert path.is_file()
+    assert _phase(connection)["phase"] == "staged"
+    assert _phase(connection)["sha256"] is None
+    connection.close()
+
+
+def test_stage_never_overwrites_collision(tmp_path):
+    connection, lease = _prepare_stage(tmp_path)
+    path = tmp_path / _phase(connection)["staging_path"]
+    (tmp_path / ".staging").mkdir(mode=0o700)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"preserve")
+    with pytest.raises(FileExistsError):
+        stage_reconstruction(connection, lease, asset_root=tmp_path)
+    assert path.read_bytes() == b"preserve"
+    assert _phase(connection)["phase"] == "prepared"
+    connection.close()
+
+
+@pytest.mark.parametrize("path", [
+    "../payload.tmp", "/payload.tmp", r"\\host\share\payload.tmp",
+    ".staging/other/1/payload.tmp", ".staging/{op}/2/payload.tmp", ".staging/{op}/1/CON",
+])
+def test_stage_rejects_unsafe_staging_checkpoint(tmp_path, path):
+    connection, lease = _prepare_stage(tmp_path)
+    state = _phase(connection)
+    state["staging_path"] = path.format(op=lease.operation_id)
+    connection.execute("UPDATE project_operation SET state_json=?", (json.dumps(state),))
+    connection.commit()
+    with pytest.raises(ValueError):
+        stage_reconstruction(connection, lease, asset_root=tmp_path)
+    assert not list(tmp_path.iterdir())
+    connection.close()
+
+
+@pytest.mark.parametrize("root_link", [True, False])
+def test_stage_rejects_symlink_or_junction(tmp_path, root_link):
+    connection, lease = _prepare_stage(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = tmp_path / ("alias" if root_link else ".staging")
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(outside), str(link))
+    else:
+        link.symlink_to(outside, target_is_directory=True)
+    with pytest.raises((OSError, ValueError)):
+        stage_reconstruction(connection, lease, asset_root=link if root_link else tmp_path)
+    assert not list(outside.iterdir())
+    assert _phase(connection)["phase"] == "prepared"
+    connection.close()
+
+
+def test_failed_fsync_leaves_prepared_attempt(tmp_path, monkeypatch):
+    connection, lease = _prepare_stage(tmp_path)
+
+    def fail(_fd):
+        raise OSError("flush failure")
+
+    monkeypatch.setattr(os, "fsync", fail)
+    with pytest.raises(OSError, match="flush failure"):
+        stage_reconstruction(connection, lease, asset_root=tmp_path)
+    assert _phase(connection)["phase"] == "prepared"
+    assert (tmp_path / _phase(connection)["staging_path"]).exists()
+    assert not connection.in_transaction
     connection.close()

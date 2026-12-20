@@ -1,0 +1,253 @@
+"""Explicit Pass 2 reconstruction through verified staging only."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
+from fractions import Fraction
+from pathlib import Path
+from uuid import uuid4
+
+from .hashing import canonical_json_bytes
+from .operations import (
+    OperationConflictError,
+    OperationLease,
+    _format_timestamp,
+    _utc_timestamp,
+    _validate_reconstruction_checkpoint,
+    advance_reconstruction_checkpoint,
+    claim_operation,
+)
+from .reconstruction import plan_reconstruction
+from .reconstruction_dispatch import (
+    TRUSTED_HANDLER_SPECS,
+    ReconstructionContext,
+    _dispatch,
+    _unique_object,
+)
+from .reconstruction_handlers import PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE
+from .staging_files import pinned_root
+
+MAX_EXPORT_BYTES = 16 * 1024 * 1024
+
+
+@contextmanager
+def _transaction(connection: sqlite3.Connection) -> Iterator[None]:
+    """Serialize lease checks and writes. Each phase must commit independently."""
+    if connection.in_transaction:
+        raise ValueError("staging requires an idle connection")
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        connection.execute("COMMIT")
+    except BaseException:
+        if connection.in_transaction:
+            connection.execute("ROLLBACK")
+        raise
+
+
+def _prepared(operation_id: str, recipe_id: str, output_id: str) -> dict[str, object]:
+    return _validate_reconstruction_checkpoint({
+        "schema_version": 1,
+        "kind": "artifact_reconstruction",
+        "phase": "prepared",
+        "recipe_id": recipe_id,
+        "output_artifact_id": output_id,
+        "relative_path": f"exports/pass2/{output_id}.json",
+        "role": "pass2.cut_intervals.export",
+        "media_type": "application/json",
+        "byte_length": None,
+        "sha256": None,
+        "staging_path": f".staging/{operation_id}/1/payload.tmp",
+    }, operation_id=operation_id, attempt_number=1)
+
+
+def prepare_reconstruction(
+    connection: sqlite3.Connection,
+    project_id: str,
+    recipe_id: str,
+    worker_id: str,
+    *,
+    asset_root: str | Path,
+    lease_seconds: int = 60,
+) -> OperationLease:
+    """Queue and claim a new attempt. The old recipe's artifact is never reused."""
+    operation_id = uuid4().hex
+    prepared = _prepared(operation_id, recipe_id, uuid4().hex)
+    with pinned_root(asset_root) as tree, _transaction(connection):
+        plan = plan_reconstruction(
+            connection, project_id, asset_root=tree.root.path, handlers=TRUSTED_HANDLER_SPECS,
+            deep=True,
+        )
+        if not any(
+            item.recipe_id == recipe_id and item.status == "ready"
+            and item.recipe_type == PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE
+            and not item.artifact_dependencies for item in plan.items
+        ):
+            raise ValueError("Pass 2 recipe is not ready for staging")
+        connection.execute(
+            """INSERT INTO project_operation(operation_id,project_id,operation_type,state_json)
+               VALUES (?,?,'artifact_reconstruction.v1',?)""",
+            (operation_id, project_id, json.dumps(prepared)),
+        )
+        return claim_operation(connection, operation_id, worker_id, lease_seconds=lease_seconds)
+
+
+def _active(
+    connection: sqlite3.Connection,
+    lease: OperationLease,
+    expected: dict[str, object] | None = None,
+) -> tuple[str, str, dict[str, object]]:
+    """Bind the live DB lease, initial attempt, recipe and fresh destination."""
+    if lease.attempt_number != 1 or not re.fullmatch("[0-9a-f]{32}", lease.operation_id):
+        raise OperationConflictError("staging requires an initial prepared operation")
+    now = _format_timestamp(_utc_timestamp(None))
+    row = connection.execute(
+        """SELECT project_id,state_json FROM project_operation
+           WHERE operation_id=? AND operation_type='artifact_reconstruction.v1'
+             AND status='running' AND lease_owner=? AND attempt_number=?
+             AND julianday(heartbeat_at)<=julianday(?) AND julianday(lease_expires_at)>julianday(?)""",
+        (lease.operation_id, lease.worker_id, lease.attempt_number, now, now),
+    ).fetchone()
+    if row is None:
+        raise OperationConflictError("staging requires a valid active worker lease")
+    state = _validate_reconstruction_checkpoint(
+        json.loads(row[1], object_pairs_hook=_unique_object),
+        operation_id=lease.operation_id, attempt_number=lease.attempt_number,
+    )
+    output_id = state["output_artifact_id"]
+    if not re.fullmatch("[0-9a-f]{32}", output_id):
+        raise ValueError("invalid reconstruction output identity")
+    if state != (expected or _prepared(lease.operation_id, state["recipe_id"], output_id)):
+        raise OperationConflictError("unexpected reconstruction checkpoint")
+    recipe = connection.execute(
+        """SELECT a.artifact_id FROM reconstruction_recipe r
+           JOIN artifact a ON a.artifact_id=r.output_artifact_id
+           WHERE r.recipe_id=? AND a.project_id=? AND r.recipe_type=?
+             AND NOT EXISTS (SELECT 1 FROM artifact WHERE artifact_id=?
+                             OR (project_id=? AND relative_path=?))""",
+        (state["recipe_id"], row[0], PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE,
+         output_id, row[0], state["relative_path"]),
+    ).fetchone()
+    if recipe is None:
+        raise ValueError("invalid recipe or destination identity collision")
+    return row[0], recipe[0], state
+
+
+def _seconds(pts: int, numerator: int, denominator: int) -> dict[str, int]:
+    seconds = Fraction(pts * numerator, denominator)
+    return {"numerator": seconds.numerator, "denominator": seconds.denominator}
+
+
+def _verify_export(
+    connection: sqlite3.Connection, context: ReconstructionContext, data: bytes,
+) -> None:
+    """Check the exact v1 schema and every exported value independently of dispatch."""
+    decoded = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object)
+    if not isinstance(decoded, dict) or not isinstance(decoded.get("intervals"), list):
+        raise TypeError("invalid Pass 2 export schema")
+    intervals = decoded.pop("intervals")
+    header = {
+        "schema": "aeyes.pass2-cut-intervals", "schema_version": 1,
+        "project_id": context.project_id, "source_revision_id": context.source_revision_id,
+        "pass2_run_id": context.pass2_run_id, "result_hash": context.result_hash,
+    }
+    if canonical_json_bytes(decoded) != canonical_json_bytes(header):
+        raise ValueError("invalid Pass 2 export schema or provenance")
+    rows = connection.execute(
+        """SELECT c.ordinal,c.cut_interval_id,c.start_result_id,c.end_result_id,
+                  c.start_time_num,c.end_time_num,c.time_base_num,c.time_base_den,f.stream_id
+           FROM pass2_cut_interval c
+           LEFT JOIN pass2_boundary_result r ON r.boundary_result_id=c.start_result_id
+           LEFT JOIN canonical_frame f ON f.frame_id=r.selected_frame_id
+           WHERE c.pass2_run_id=? ORDER BY c.ordinal""",
+        (context.pass2_run_id,),
+    )
+    for item, row in zip(intervals, rows, strict=True):
+        ordinal, key, start_id, end_id, start, end, num, den, stream = row
+        if (
+            any(type(n) is not int for n in (ordinal, start, end, num, den))
+            or any(not isinstance(s, str) or not s for s in (key, start_id, end_id, stream))
+            or ordinal < 0 or start >= end or num <= 0 or den <= 0
+        ):
+            raise ValueError("invalid Pass 2 interval record")
+        expected = {
+            "ordinal": ordinal, "cut_interval_id": key,
+            "start_boundary_result_id": start_id, "end_boundary_result_id": end_id,
+            "stream_id": stream, "start_pts": start, "end_pts": end,
+            "time_base": {"numerator": num, "denominator": den},
+            "start_time_seconds": _seconds(start, num, den),
+            "end_time_seconds": _seconds(end, num, den),
+        }
+        if canonical_json_bytes(item) != canonical_json_bytes(expected):
+            raise ValueError("invalid Pass 2 interval schema or content")
+    if canonical_json_bytes({**header, "intervals": intervals}) + b"\n" != data:
+        raise ValueError("noncanonical Pass 2 export")
+
+
+def stage_reconstruction(
+    connection: sqlite3.Connection, lease: OperationLease, *, asset_root: str | Path,
+) -> dict[str, object]:
+    """Generate and verify a fresh attempt. Leave the operation running and unpublished."""
+    if connection.in_transaction:
+        raise ValueError("staging requires an idle connection")
+    project, original_id, prepared = _active(connection, lease)
+    with pinned_root(asset_root) as tree:
+        def guard() -> None:
+            tree.check()
+            _active(connection, lease, prepared)
+
+        output = _dispatch(
+            connection, project, prepared["recipe_id"], original_id,
+            asset_root=tree.root.path, before_generation=guard,
+        )
+        data = output.payload
+        if not isinstance(data, bytes) or not 0 < len(data) <= MAX_EXPORT_BYTES:
+            raise ValueError("invalid reconstruction output size or type")
+        if (output.role, output.media_type) != (prepared["role"], prepared["media_type"]):
+            raise ValueError("unexpected output description")
+        digest = hashlib.sha256(data).hexdigest()
+        staged = dict(prepared, phase="staged")
+        with _transaction(connection):
+            guard()
+            directory = tree.create_attempt(lease.operation_id, lease.attempt_number)
+            guard()
+            with directory.payload(create=True) as handle:
+                original = os.fstat(handle.fileno())
+                if not stat.S_ISREG(original.st_mode) or original.st_nlink != 1:
+                    raise ValueError("invalid staging file")
+                if handle.write(data) != len(data):
+                    raise OSError("short staging write")
+                handle.flush()
+                os.fsync(handle.fileno())
+            tree.check()
+            directory.check_file(original)
+            advance_reconstruction_checkpoint(
+                connection, lease.operation_id, lease.worker_id, prepared, staged,
+            )
+
+        with _transaction(connection):
+            _active(connection, lease, staged)
+            tree.check()
+            directory.check_file(original)
+            with directory.payload(create=False) as handle:
+                info = os.fstat(handle.fileno())
+                if not os.path.samestat(original, info) or info.st_size != len(data):
+                    raise ValueError("staged identity or size mismatch")
+                actual = handle.read(len(data) + 1)
+                actual_digest = hashlib.sha256(actual).hexdigest()
+                if actual_digest != digest or actual != data:
+                    raise ValueError("staged content or digest mismatch")
+                _verify_export(connection, output.context, actual)
+                tree.check()
+                directory.check_file(original)
+                verified = dict(staged, phase="verified", byte_length=len(actual), sha256=actual_digest)
+                advance_reconstruction_checkpoint(
+                    connection, lease.operation_id, lease.worker_id, staged, verified,
+                )
+        return verified

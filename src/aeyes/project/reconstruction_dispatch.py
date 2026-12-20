@@ -74,6 +74,18 @@ def build_reconstruction_output(
     asset_root: str | Path,
 ) -> ReconstructionOutput:
     """Replan and generate one export from a fresh, consistent SQLite snapshot."""
+    return _dispatch(connection, project_id, recipe_id, output_artifact_id, asset_root=asset_root)
+
+
+def _dispatch(
+    connection: sqlite3.Connection,
+    project_id: str,
+    recipe_id: str,
+    output_artifact_id: str,
+    *,
+    asset_root: str | Path,
+    before_generation: Callable[[], None] | None = None,
+) -> ReconstructionOutput:
     if connection.in_transaction:
         raise ValueError("reconstruction requires a fresh transaction")
     if not isinstance(asset_root, (str, Path)) or not str(asset_root).strip():
@@ -81,7 +93,7 @@ def build_reconstruction_output(
     if any(not isinstance(key, str) or not key.strip() for key in (recipe_id, output_artifact_id)):
         raise ValueError("recipe and output IDs are required")
 
-    connection.execute("BEGIN")
+    connection.execute("BEGIN IMMEDIATE" if before_generation else "BEGIN")
     try:
         plan = plan_reconstruction(
             connection, project_id, asset_root=asset_root, handlers=TRUSTED_HANDLER_SPECS, deep=True
@@ -132,6 +144,8 @@ def build_reconstruction_output(
             project_id, recipe_id, output_artifact_id, item.recipe_type,
             run["source_revision_id"], run_id, pin,
         )
+        if before_generation is not None:
+            before_generation()
         return ReconstructionOutput(
             context, handler.role, handler.media_type, handler.build(connection, context)
         )

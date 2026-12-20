@@ -37,6 +37,7 @@ from .reconstruction_handlers import (
     PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE,
     build_pass2_cut_interval_export,
 )
+from .reconstruction_staging import prepare_reconstruction, stage_reconstruction
 from .report import report_database
 from .semantics import (
     block_builder_hash,
@@ -91,10 +92,12 @@ __all__ = [
     "pass2_config_hash",
     "pass2_result_hash",
     "plan_reconstruction",
+    "prepare_reconstruction",
     "range_selection_hash",
     "register_source_media",
     "relocate_source_location",
     "report_database",
     "semantic_sha256",
+    "stage_reconstruction",
     "verify_database",
 ]
