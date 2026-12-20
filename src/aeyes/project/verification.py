@@ -896,6 +896,113 @@ def verify_database(
                       "acquisition_source_revision_id": row["acquisition_source_revision_id"],
                       "acquisition_status": row["acquisition_status"]})
 
+    if {"model_invocation", "invocation_frame"} <= tables:
+        invalid_invocations = _rows(
+            connection,
+            """SELECT invocation_id, status, response_text, error_text
+               FROM model_invocation
+               WHERE (status='submitted' AND (response_text IS NOT NULL OR error_text IS NOT NULL))
+                  OR (status='completed' AND (response_text IS NULL OR error_text IS NOT NULL))
+                  OR (status='invalid' AND response_text IS NULL)
+                  OR (status='execution_failed' AND error_text IS NULL)""",
+        )
+        for row in invalid_invocations:
+            _finding(findings, "MODEL_INVOCATION_TERMINAL_STATE_INVALID", "error",
+                     "model_invocation", row["invocation_id"],
+                     "Invocation status is inconsistent with its persisted response/error",
+                     "submitted: no response/error; completed: response only; invalid: response; "
+                     "execution_failed: error",
+                     {"status": row["status"], "has_response": row["response_text"] is not None,
+                      "has_error": row["error_text"] is not None})
+
+        assessed_without_completed_invocation = _rows(
+            connection,
+            """SELECT f.invocation_frame_id, f.processing_status, i.status AS invocation_status
+               FROM invocation_frame f
+               JOIN model_invocation i ON i.invocation_id=f.invocation_id
+               WHERE f.processing_status='assessed' AND i.status<>'completed'""",
+        )
+        for row in assessed_without_completed_invocation:
+            _finding(findings, "INVOCATION_FRAME_COMPLETION_INVALID", "error",
+                     "invocation_frame", row["invocation_frame_id"],
+                     "An assessed frame must belong to a completed model invocation",
+                     "completed", row["invocation_status"])
+
+    if {"review_scope", "taxonomy_revision", "taxonomy_category", "taxonomy_subcategory",
+        "dsa_target_revision"} <= tables:
+        invalid_review_scopes = _rows(
+            connection,
+            """SELECT rs.review_scope_id
+               FROM review_scope rs
+               LEFT JOIN taxonomy_revision tr ON tr.taxonomy_revision_id=rs.taxonomy_revision_id
+               LEFT JOIN taxonomy_category c ON c.category_id=rs.category_id
+               LEFT JOIN taxonomy_subcategory s ON s.subcategory_id=rs.subcategory_id
+               WHERE (rs.scope_type='dsa_target' AND (
+                         rs.target_revision_id IS NULL OR rs.taxonomy_revision_id IS NOT NULL
+                         OR rs.category_id IS NOT NULL OR rs.subcategory_id IS NOT NULL
+                     ))
+                  OR (rs.scope_type='taxonomy' AND (
+                         rs.target_revision_id IS NOT NULL OR tr.taxonomy_revision_id IS NULL
+                         OR (rs.category_id IS NOT NULL AND c.taxonomy_revision_id<>rs.taxonomy_revision_id)
+                         OR (rs.subcategory_id IS NOT NULL AND (
+                             s.subcategory_id IS NULL OR s.category_id<>rs.category_id
+                             OR c.taxonomy_revision_id<>rs.taxonomy_revision_id
+                         ))
+                     ))""",
+        )
+        for row in invalid_review_scopes:
+            _finding(findings, "REVIEW_SCOPE_PROVENANCE_INVALID", "error",
+                     "review_scope", row["review_scope_id"],
+                     "Review scope references do not match its declared scope type and taxonomy revision")
+
+    if {"human_assessment", "canonical_frame", "review_scope"} <= tables:
+        invalid_supersession = _rows(
+            connection,
+            """SELECT h.human_assessment_id, h.frame_id, h.review_scope_id,
+                      parent.frame_id AS parent_frame_id,
+                      parent.review_scope_id AS parent_scope_id
+               FROM human_assessment h
+               LEFT JOIN human_assessment parent
+                 ON parent.human_assessment_id=h.supersedes_assessment_id
+               WHERE h.supersedes_assessment_id IS NOT NULL
+                 AND (parent.human_assessment_id IS NULL
+                      OR parent.frame_id<>h.frame_id
+                      OR parent.review_scope_id<>h.review_scope_id)""",
+        )
+        for row in invalid_supersession:
+            _finding(findings, "HUMAN_ASSESSMENT_SUPERSESSION_INVALID", "error",
+                     "human_assessment", row["human_assessment_id"],
+                     "A correction must supersede an assessment for the same frame and review scope",
+                     {"frame_id": row["frame_id"], "review_scope_id": row["review_scope_id"]},
+                     {"frame_id": row["parent_frame_id"], "review_scope_id": row["parent_scope_id"]})
+
+        try:
+            cycles = _rows(
+                connection,
+                """WITH RECURSIVE chain(start_id, current_id, path, cycle) AS (
+                       SELECT human_assessment_id, supersedes_assessment_id,
+                              '|' || human_assessment_id || '|' || supersedes_assessment_id || '|',
+                              human_assessment_id=supersedes_assessment_id
+                       FROM human_assessment
+                       WHERE supersedes_assessment_id IS NOT NULL
+                       UNION ALL
+                       SELECT chain.start_id, h.supersedes_assessment_id,
+                              chain.path || h.supersedes_assessment_id || '|',
+                              instr(chain.path, '|' || h.supersedes_assessment_id || '|')>0
+                       FROM chain
+                       JOIN human_assessment h ON h.human_assessment_id=chain.current_id
+                       WHERE chain.cycle=0 AND h.supersedes_assessment_id IS NOT NULL
+                   )
+                   SELECT DISTINCT start_id FROM chain WHERE cycle=1 ORDER BY start_id""",
+            )
+            for row in cycles:
+                _finding(findings, "HUMAN_ASSESSMENT_SUPERSESSION_CYCLE", "error",
+                         "human_assessment", row["start_id"],
+                         "Human assessment correction history contains a cycle")
+        except sqlite3.DatabaseError as exc:
+            _finding(findings, "HUMAN_ASSESSMENT_CHAIN_CHECK_FAILED", "error",
+                     "human_assessment", "supersession", str(exc))
+
     if {"model_assessment", "invocation_frame", "model_invocation", "model_run", "pass1_scan", "pass1_scan_profile_revision", "taxonomy_category", "taxonomy_subcategory"} <= tables:
         invalid_assessments = _rows(
             connection,
