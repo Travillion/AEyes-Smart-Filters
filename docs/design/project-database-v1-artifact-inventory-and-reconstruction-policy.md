@@ -71,14 +71,15 @@ The schema currently records an artifact's role, path, media type, size, digest,
 
 | Class | Examples | Policy |
 |---|---|---|
-| Essential analytical provenance | DSA model response attempts; Pass 1 canonical window artifacts; Pass 2 per-block results; immutable human decisions; finalized Block Builder revisions | Required to preserve the historical meaning of completed work. Never silently replace with a rerun. |
+| Database-native analytical provenance (not an external artifact role) | DSA model invocation/request/response records; human assessments; finalized Block Builder decisions; Pass 2 boundary tasks/results/intervals | Store authoritative records in `.aeyes`. They are protected by database lifecycle/immutability rules and must never be replaced by a model rerun. Do not create duplicate required file artifacts merely to preserve these records. |
+| External immutable analytical payloads | Pass 1 canonical window JSON while the legacy file workflow remains active; Pass 2 per-block JSON until its evidence is represented natively in the database | Preserve exact historical bytes as immutable artifacts during the compatibility period. After migration, database records become authoritative and JSON becomes an export unless a specific binary payload remains essential. |
 | Canonical reusable evidence | DSA canonical frame JPEGs and their acquisition metadata | Retain while referenced by runs, reviews, calibration or reconstruction recipes. If missing, report the dependency and offer explicit reacquisition from the exact source revision. |
 | Rebuildable evidence/cache | Pass 1 evidence PNGs, legacy cutsheet images | Missing bytes affect review convenience and rebuildability, not the validity of the analytical record, provided exact frame provenance remains. |
 | Downstream derived output | Pass 2 cut preview, Kodi EDL, human-reference export | Optional relative to upstream analytical completion. Give each its own generation operation and artifact status. |
 | Operational export/checkpoint | DSA/Pass 1/Pass 2 manifests and run summaries | Required by current legacy runners while active/resumable. Once database orchestration replaces them, manifests/summaries become reproducible exports. |
 | Transient staging | Temporary files and unpublished outputs | Not registered as completed artifacts. Verifier/recovery reports them; it does not clean them up. |
 
-A workflow's analytical completion must be based on its database-native results and required provenance, not the presence of every optional preview or HTML export. During migration, preserve current runner-specific completion behavior until equivalent database transactions exist.
+A workflow's analytical completion must be based on its database-native records and required provenance, not the presence of every optional preview or HTML export. Artifact roles apply only to external payloads registered in the `artifact` table; database rows such as model responses, human decisions and editorial revisions are not artifacts. During migration, preserve current runner-specific completion behavior until equivalent database transactions exist.
 
 ## 4. Reconstruction recipe contract
 
