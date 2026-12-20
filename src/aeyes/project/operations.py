@@ -148,8 +148,8 @@ def advance_reconstruction_checkpoint(
     It preserves a caller-owned transaction through a savepoint.
     """
     if (
-        not operation_id or not operation_id.strip() or operation_id in {".", ".."}
-        or "/" in operation_id or "\\" in operation_id or ":" in operation_id
+        not _safe_windows_path_component(operation_id)
+        or "/" in operation_id or "\\" in operation_id
     ):
         raise ValueError("operation_id must be a safe non-empty path component")
     if not worker_id or not worker_id.strip():
