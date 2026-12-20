@@ -22,7 +22,7 @@ Use two explicit profiles rather than making a default command unexpectedly hash
 
 ### Standard (default)
 - SQLite integrity and foreign-key checks.
-- Required table names and migration-history compatibility. Required trigger/index/column checks are not yet complete.
+- Required table names, migration-history compatibility, required trigger and index names, and critical columns across core project, source, acquisition, model-run/invocation, assessment, review, operation, and reconstruction records.
 - All database-resident semantic counts, ownership relationships, and canonical hashes.
 - Source existence, readability, size, and sampled fingerprint when the source is available.
 - Artifact path containment, existence, regular-file type, and recorded byte length.
@@ -115,10 +115,9 @@ The verifier should cross-check:
 - frame acquisitions against canonical frame/source identity, and invocation frames against the model run's source/project;
 - DSA Boolean assessments and Pass 1 category/subcategory assessments against workflow type and the pinned taxonomy revision;
 - DSA assessed frames against the presence of one Boolean visibility assessment;
-- Pass 1 clear interpretations against complete applicable taxonomy coverage (not yet implemented);
-- skipped/unsupported outcomes against a persisted reason and explicit policy (not yet implemented);
+- Pass 1 clear interpretations against complete applicable taxonomy coverage; the current verifier reports unauthorized skipped/unsupported coverage, but a complete versioned exclusion/clear-policy contract still needs to be established from persisted workflow semantics;
 - Pass 2 completion against terminal boundary tasks and valid cut intervals;
-- operation state, lease/heartbeat, checkpoint, and staging artifacts (lease/lifecycle checks exist; checkpoint/staging cross-checks remain incomplete).
+- operation state, lease/heartbeat, terminal timestamps, and lifecycle consistency (checkpoint/staging cross-checks remain incomplete).
 
 An expired lease is evidence that an operation may be abandoned; it is not proof that the worker is dead. Standard verification reports stale leases and does not change operation state. A separate recovery command must acquire a new lease/generation before resuming and must validate the last committed checkpoint.
 
@@ -144,7 +143,7 @@ These defaults avoid false confidence and unnecessary UHD I/O:
 - partial model runs are represented explicitly, not mislabeled as completed;
 - stale operations are reported, never auto-recovered.
 
-The skip/unsupported and partial-run defaults must be mapped to the actual v1 status vocabulary before schema or service changes. This proposal does not authorize changing existing DDL by assumption.
+The verifier currently treats skipped/unsupported coverage as unauthorized under its default completion policy. A future exception mechanism must be explicit, versioned, and grounded in actual workflow semantics; this contract does not authorize changing existing DDL by assumption.
 
 ## 10. Test matrix before production use
 
@@ -167,22 +166,22 @@ At minimum, test:
 
 The current `verify_database()` implementation checks:
 
-- SQLite integrity, foreign keys, required table names and migration version;
+- SQLite integrity, foreign keys, required table names, migration version, required trigger/index names, and critical-column presence;
 - sealed frame-set member counts and semantic hashes;
 - range-selection, Handoff, Block Builder, and Pass 2 configuration/result hashes;
 - Handoff provenance, finalized Block Builder decision coverage, and Pass 2 input pins, boundary-task completion, invocation provenance, and interval integrity;
 - DSA/Pass 1 parent-to-model-run identity and status linkage;
-- operation leases, terminal timestamps, model-run coverage, and unsupported/skipped coverage warnings;
+- operation lease/lifecycle checks, terminal timestamps, model-run coverage, invocation terminal-state consistency, invocation-frame completion consistency, and unsupported/skipped coverage warnings;
 - active source revision ownership/verification, current source location state, sampled fingerprints, and optional deep source digests;
-- canonical-frame acquisition source identity, invocation-frame source/acquisition provenance, model-assessment workflow/taxonomy provenance, DSA assessment presence, and run-coverage ownership/outcome consistency;
+- canonical-frame acquisition source identity, invocation-frame source/acquisition provenance, model-assessment workflow/taxonomy provenance, review-scope taxonomy provenance, DSA assessment presence, run-coverage ownership/outcome consistency, and human-assessment supersession integrity/cycle detection;
 - artifact path containment, existence, regular-file type, byte length, stored-versus-observed availability state, and deep digests;
 - reconstruction recipe type/JSON shape, artifact dependency project ownership, dependency cycles, and availability of declared artifact inputs when an asset root is available.
 
-The reconstruction checks are deliberately bounded: recipe input availability covers only `artifact_dependency` edges. Source revisions and other immutable database-native inputs embedded in recipe configuration, recipe handler/tool availability, required artifact roles, and a full reconstruction planner are not implemented yet.
+The reconstruction planner is implemented as a separate read-only API. It validates typed database-native recipe references and semantic pins, recursively evaluates artifact dependencies, detects cycles and competing recipes, and checks trusted handler/tool capability declarations. It does not execute handlers. Required artifact-role policy and production execution/publication remain unimplemented.
 
-Remaining gaps include required trigger/index/column checks, Pass 1 clear/coverage policy, policy-versioned exclusions, model-invocation terminal-state consistency, operation checkpoint/staging verification, taxonomy/review edge cases, and path/open-handle TOCTOU hardening. Verification remains read-only and should not be described as production-complete.
+Remaining verifier work includes establishing a defensible Pass 1 clear/coverage and versioned-exclusion policy from actual persisted semantics, reviewing operation checkpoint/staging cross-checks, probing remaining taxonomy/review edge cases, and hardening path/open-handle TOCTOU behavior. Verification remains read-only and should not be described as production-complete.
 
-The focused foundation suite now contains **89 tests** and passes on Ubuntu and Windows with Python 3.12; Ruff, wheel/resource smoke checks, and the full Ubuntu repository suite (**800 passed, 84 existing PyAV deprecation warnings**) also pass. The full repository suite has not been run on Windows.
+Latest CI checkpoint on commit `eefbe3ad3b99f20c41f905745c6ce77209a18b2d`: **104 focused project-database tests passed on Ubuntu and Windows; 815 full-repository tests passed on Ubuntu; Ruff, wheel build, and installed-wheel schema-resource smoke test passed.** The full repository suite has not been run on Windows.
 
 ## CLI adapter status
 
