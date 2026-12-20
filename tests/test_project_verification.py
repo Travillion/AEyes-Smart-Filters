@@ -489,7 +489,9 @@ def test_reconstruction_planner_validates_database_native_input_hashes():
     assert plan.items[0].status == "ready"
     assert plan.items[0].database_dependencies == ("source_revision:source",)
     connection.execute(
-        "UPDATE source_media_revision SET sampled_fingerprint='changed' WHERE source_revision_id='source'"
+        "UPDATE reconstruction_recipe SET configuration_json=? WHERE recipe_id='recipe'",
+        ('{"schema_version":1,"database_inputs":[{"kind":"source_revision","id":"source","semantic_hash":"'
+         + "0" * 64 + '"}],"parameters":{}}',),
     )
     changed = plan_reconstruction(
         connection, "p",
