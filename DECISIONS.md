@@ -1,0 +1,148 @@
+# AEyes Smart Filters — architectural decision register
+
+This file records settled project choices so future Codex sessions do not reopen
+them unnecessarily. It complements, but does not replace, the detailed design
+contracts under `docs/design/`.
+
+**Status key:** Accepted = implement consistently; Proposed = do not treat as approved;
+Superseded = historical only. Entries below summarize prior user-approved direction
+and the established repository contracts; they are not new authorizations to migrate
+or destructively modify existing data.
+
+## Accepted decisions
+
+### D-001 — Local-first processing and media safety
+**Status:** Accepted
+
+Analyze personal movie files locally. Do not upload movies or frames to cloud models,
+introduce telemetry, or modify original media as a side effect of analysis.
+Generated previews and cuts are separate outputs.
+
+### D-002 — One canonical per-movie project
+**Status:** Accepted
+
+Use a single `.aeyes` SQLite database per movie as the canonical structured record.
+Store large frames, previews, and other generated payloads outside SQLite in a
+managed sibling assets directory. Avoid a sprawling collection of independent JSON
+manifests as the long-term source of truth. Do not retire existing manifests until
+migration is separately validated.
+
+### D-003 — Source revision identity and relocation
+**Status:** Accepted
+
+A source revision is not its filesystem path. A verified relocation preserves
+revision identity and path history; a changed encode creates a new revision while
+preserving prior results and provenance. Never silently remap frame identities
+across changed encodes.
+
+### D-004 — Durable provenance, recoverable artifacts
+**Status:** Accepted
+
+Keep enough immutable metadata to reconstruct missing generated outputs.
+Missing or deleted caches do not invalidate model findings, human review decisions,
+or editorial work. Distinguish canonical data from optional rebuildable artifacts.
+
+### D-005 — Two analysis paths, one downstream editorial workflow
+**Status:** Accepted
+
+Directed Scene Analysis (DSA) is the preferred targeted path and records
+flagged *and* clear frame outcomes for its requested content. Pass 1 remains the
+full-movie path with positive taxonomy findings; absence of positive categories
+is not equivalent to an unassessed frame. Both feed a shared human review,
+Handoff, Block Builder, and Pass 2 process.
+
+### D-006 — Human review is canonical and category-aware
+**Status:** Accepted
+
+One reviewer is sufficient. Review decisions are durable independently of
+model runs, and category-specific decisions must not inadvertently erase
+evidence shared with another category. A shared frame can be referenced by
+multiple groups without duplicating its underlying image.
+
+### D-007 — Frame identity and time precision
+**Status:** Accepted
+
+Use the established canonical frame identity and exact video stream PTS/time-base
+semantics. Do not replace them with rounded floating-point seconds. Prefer
+regenerating image bytes from durable frame records when a cache is missing.
+
+### D-008 — Non-overlapping Pass 1 windows and explicit selection
+**Status:** Accepted
+
+Pass 1 v3 uses non-overlapping windows and explicitly selected timestamps,
+without context-only frames. Selection rate is configurable. Follow-up frames
+are assessed as ordinary images rather than unclassified context.
+
+### D-009 — Assessment taxonomy must not infer hidden anatomy
+**Status:** Accepted
+
+Underwear alone is not nudity. Do not infer concealed genitalia because the
+lower body is off-frame, covered, or obscured. Exposed skin, clothing state,
+or undressing alone is not qualifying anatomy. Avoid broad contextual
+carryover between frames. Changes to model prompts or taxonomy that alter
+behavior require review.
+
+### D-010 — Block Builder decisions constrain Pass 2
+**Status:** Accepted
+
+Block Builder converts reviewed frames into editable keep/cut sequences with
+per-block gap handling. Pass 2 first looks for eligible shot boundaries and,
+if none are found, may use iterative vision search bounded by the selected
+keep/cut frames. It must not cross a protected Keep decision. If vision cannot
+resolve a boundary, use the Block Builder Keep frame. No automatic vision retries
+in this stage.
+
+### D-011 — Read-only verification and reconstruction planning
+**Status:** Accepted
+
+Project verification and reconstruction planning must not mutate the database,
+repair outputs, or delete files. Planning may return ready, blocked, unsupported,
+or already-available states; ready is not permission to execute automatically.
+
+### D-012 — Trusted, explicit reconstruction execution
+**Status:** Accepted contract; implementation incomplete
+
+Recipe JSON is data-only. Only code-registered handlers may run. Revalidate
+database semantic pins and artifact dependencies before execution. Use
+lease-protected versioned checkpoints, private exclusive staging, verified
+content digests, atomic no-overwrite publication, append-only registration,
+and explicit recovery. Fail closed on unsafe filesystem behavior. The first
+vertical slice is a deterministic Pass 2 cut-interval JSON export, not a
+movie modification or model rerun.
+
+**Source:** `docs/design/project-database-v1-reconstruction-execution-contract.md`.
+
+### D-013 — Preserve working workflows during database development
+**Status:** Accepted
+
+Build the project database opt-in alongside existing DSA/Pass 1/Block Builder/
+Pass 2 workflows. Do not silently switch existing commands, rewrite historical
+manifests, or migrate old projects. Propose migration only after the foundation
+is validated and reviewed.
+
+### D-014 — Autonomous routine development, protected consequential choices
+**Status:** Accepted by user request, 2026-12-19
+
+Codex may inspect, implement, test, debug, commit, and push routine work on
+the active feature branch without seeking approval at every step. It must ask
+before destructive user-data changes, altering accepted architecture or
+classification behavior, enabling automatic migration/reconstruction, merging
+to main, releases, paid/cloud media processing, or other irreversible actions.
+A passing CI run is required before reporting a completed validated milestone.
+
+## Pending work, not yet decisions
+
+- Trusted handler registry and execution context for the first reconstruction
+  vertical slice.
+- Safe staging, no-overwrite publication, database registration, and recovery.
+- Versioned required-artifact-role policy distinguishing analytical completion
+  from optional previews and exports.
+- Integration/migration strategy for existing DSA and Pass 1 workflows.
+- Real-machine validation on the user's Windows environment.
+
+## Recording future decisions
+
+For each material new choice, append an entry with an ID, date, status,
+context, decision, rationale, and implications. Do not rewrite a settled entry
+to make a later incompatible choice appear previously approved. Mark it
+Superseded and link the replacement decision.
