@@ -23,6 +23,7 @@ from .reconstruction import (
     RecipeHandlerSpec,
     ReconstructionItem,
     ReconstructionPlan,
+    database_input_hash,
     plan_reconstruction,
 )
 from .semantics import (
@@ -58,6 +59,7 @@ __all__ = [
     "claim_operation",
     "connect_database",
     "create_project_database",
+    "database_input_hash",
     "fingerprint_file",
     "finish_operation",
     "frame_set_hash",
