@@ -596,3 +596,31 @@ def test_reconstruction_planner_marks_all_cycle_members_unsupported():
     )
     assert {item.status for item in plan.items} == {"unsupported"}
     connection.close()
+
+
+
+def test_database_input_hash_helper_returns_pinned_source_revision_hash():
+    from aeyes.project import database_input_hash
+    from aeyes.project.hashing import semantic_sha256
+
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
+    connection.execute(
+        """INSERT INTO source_media_revision(
+               source_revision_id,project_id,revision_number,original_path,file_size,
+               sampled_fingerprint,fingerprint_algorithm,verification_status
+           ) VALUES ('source','p',1,'movie.mkv',100,'fingerprint','sampled-sha256-v1','verified')"""
+    )
+    expected = semantic_sha256(
+        "reconstruction-input:source-revision:v1",
+        {
+            "source_revision_id": "source", "project_id": "p", "file_size": 100,
+            "sampled_fingerprint": "fingerprint", "fingerprint_algorithm": "sampled-sha256-v1",
+            "full_sha256": None, "duration_num": None, "duration_den": None,
+        },
+    )
+    assert database_input_hash(connection, "p", "source_revision", "source") == expected
+    connection.close()
