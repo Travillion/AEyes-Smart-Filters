@@ -1,4 +1,5 @@
 """Transactional worker-lease operations for project execution records."""
+
 from __future__ import annotations
 
 import json
@@ -47,7 +48,6 @@ def _savepoint(connection: sqlite3.Connection) -> Iterator[None]:
         raise
     else:
         connection.execute(f"RELEASE SAVEPOINT {name}")
-
 
 
 _RECONSTRUCTION_PHASES = {
