@@ -75,14 +75,42 @@ def build_pass2_cut_interval_export(
                   ci.start_result_id, ci.end_result_id,
                   ci.start_time_num AS start_pts, ci.end_time_num AS end_pts,
                   ci.time_base_num, ci.time_base_den,
-                  sf.stream_id
+                  st.pass2_run_id AS start_run_id,
+                  et.pass2_run_id AS end_run_id,
+                  st.boundary_type AS start_boundary_type,
+                  et.boundary_type AS end_boundary_type,
+                  sf.stream_id AS start_stream_id,
+                  ef.stream_id AS end_stream_id,
+                  sf.pts AS selected_start_pts,
+                  ef.pts AS selected_end_pts,
+                  vs.time_base_num AS stream_time_base_num,
+                  vs.time_base_den AS stream_time_base_den
            FROM pass2_cut_interval ci
            JOIN pass2_boundary_result sr ON sr.boundary_result_id=ci.start_result_id
+           JOIN pass2_boundary_task st ON st.boundary_task_id=sr.boundary_task_id
            JOIN canonical_frame sf ON sf.frame_id=sr.selected_frame_id
+           JOIN video_stream vs ON vs.stream_id=sf.stream_id
+           JOIN pass2_boundary_result er ON er.boundary_result_id=ci.end_result_id
+           JOIN pass2_boundary_task et ON et.boundary_task_id=er.boundary_task_id
+           JOIN canonical_frame ef ON ef.frame_id=er.selected_frame_id
            WHERE ci.pass2_run_id=?
            ORDER BY ci.ordinal""",
         (pass2_run_id,),
     )
+    for row in interval_rows:
+        if row["start_run_id"] != pass2_run_id or row["end_run_id"] != pass2_run_id:
+            raise ValueError("Pass 2 cut interval references a boundary from another run")
+        if row["start_boundary_type"] != "start" or row["end_boundary_type"] != "end":
+            raise ValueError("Pass 2 cut interval boundary types are invalid")
+        if row["start_stream_id"] != row["end_stream_id"]:
+            raise ValueError("Pass 2 cut interval boundaries must belong to the same video stream")
+        if row["start_pts"] != row["selected_start_pts"] or row["end_pts"] != row["selected_end_pts"]:
+            raise ValueError("Pass 2 cut interval timestamps must match their selected boundary frames")
+        if (
+            row["time_base_num"] != row["stream_time_base_num"]
+            or row["time_base_den"] != row["stream_time_base_den"]
+        ):
+            raise ValueError("Pass 2 cut interval time base must match its video stream")
 
     boundaries = [
         {
@@ -127,7 +155,7 @@ def build_pass2_cut_interval_export(
             "cut_interval_id": row["cut_interval_id"],
             "start_boundary_result_id": row["start_result_id"],
             "end_boundary_result_id": row["end_result_id"],
-            "stream_id": row["stream_id"],
+            "stream_id": row["start_stream_id"],
             "start_pts": row["start_pts"],
             "end_pts": row["end_pts"],
             "time_base": {
