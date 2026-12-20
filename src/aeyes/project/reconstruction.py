@@ -373,17 +373,11 @@ def plan_reconstruction(
         output_state, output_detail = states.get(output_id, ("unavailable", "output artifact is not registered"))
         status = "blocked"
 
-        if output_id in cycle_outputs:
-            status = "unsupported"
-            reasons.append("reconstruction dependency cycle detected")
-        elif len(by_output.get(output_id, ())) > 1:
-            status = "unsupported"
-            reasons.append("multiple reconstruction recipes target the same output artifact")
+        if output_state == "available":
+            status = "already_available"
+            reasons.append(output_detail)
         elif output_state in {"unknown", "unavailable"}:
             status = "blocked"
-            reasons.append(output_detail)
-        elif output_state == "available":
-            status = "already_available"
             reasons.append(output_detail)
         elif output_state == "unsafe":
             status = "unsupported"
@@ -391,6 +385,12 @@ def plan_reconstruction(
         elif output_state not in {"missing", "corrupt"}:
             status = "unsupported"
             reasons.append(f"output artifact state {output_state!r} cannot be reconstructed safely")
+        elif output_id in cycle_outputs:
+            status = "unsupported"
+            reasons.append("reconstruction dependency cycle detected")
+        elif len(by_output.get(output_id, ())) > 1:
+            status = "unsupported"
+            reasons.append("multiple reconstruction recipes target the same output artifact")
         else:
             spec = handler_map.get(recipe_type)
             if spec is None:
@@ -410,7 +410,10 @@ def plan_reconstruction(
                     elif set(config) - {"schema_version", "database_inputs", "parameters"}:
                         status = "unsupported"
                         reasons.append("recipe configuration contains unknown top-level keys")
-                    elif config.get("schema_version") != spec.config_version:
+                    elif (
+                        type(config.get("schema_version")) is not int
+                        or config.get("schema_version") != spec.config_version
+                    ):
                         status = "unsupported"
                         reasons.append(
                             f"configuration schema version {config.get('schema_version')!r} "
