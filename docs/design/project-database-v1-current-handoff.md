@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** 2026-12-19  
+**Updated:** 2026-12-19 (latest implementation checkpoint: `eefbe3ad3b99f20c41f905745c6ce77209a18b2d`)  
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh repository reconstruction is implemented through initial project creation, source relocation, read-only verification/reporting, and focused/full-suite validation. Existing analysis workflows and project data remain untouched.
@@ -85,16 +85,14 @@ The implementation is in `register_source_media()` and is covered by `tests/test
 
 ## Validation
 
-Latest focused foundation run:
-- **100 tests passed on Ubuntu and Windows**, Python 3.12.
-- Ruff passed.
-- Wheel build and installation without dependencies passed.
-- Installed-wheel schema initialization smoke test passed.
+Latest CI run: [Project database foundation — run 50558035035](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50558035035), on commit `eefbe3ad3b99f20c41f905745c6ce77209a18b2d`:
+- **104 focused project-database tests passed on Ubuntu and Windows**, Python 3.12.
+- **815 full-repository tests passed on Ubuntu**, with 84 existing PyAV deprecation warnings.
+- Ruff passed on both platforms.
+- Wheel build and installed-wheel schema-resource smoke test passed.
+- The full repository suite has not been run on Windows.
 
-Latest full repository run:
-- **811 passed, 84 warnings, in 28.16 seconds** on Ubuntu, Python 3.12, with FFmpeg installed.
-- The 84 warnings are existing PyAV deprecations in `ffmpeg_normalization.py` for `VideoStream.width`, `.height`, and `.pix_fmt`; PyAV recommends `VideoStream.cctx`.
-- The full suite has not yet been run on Windows.
+The focused Windows CI result is not a substitute for validation on the user's own Windows/Python 3.12.2 machine.
 
 Validation on the user's own Windows/Python 3.12.2 machine remains outstanding.
 
@@ -105,7 +103,7 @@ The observed DSA, Pass 1 legacy/v3, Block Builder, and Pass 2 output families ha
 Important findings:
 - Source revision creation for a changed encode is implemented and tested; the earlier remaining-work item was stale.
 - The schema has an artifact registry and immutable recipe/dependency records, but no versioned required-role policy, recipe planner/dispatcher, or executor.
-- The verifier now compares recorded artifact availability with observed files, checks artifact paths/sizes/deep digests, detects reconstruction dependency cycles, validates recipe JSON/type, and reports whether declared artifact inputs are available. It also checks active-source ownership, frame-acquisition source identity, invocation-frame acquisition/source provenance, model-assessment workflow/taxonomy provenance, DSA assessment presence, and run-coverage ownership/outcomes.
+- The verifier now checks required schema tables, triggers, indexes, and critical columns; invocation terminal-state and invocation-frame consistency; review-scope taxonomy provenance; human-assessment supersession integrity/cycles; active-source ownership; frame-acquisition and invocation-frame provenance; DSA assessment presence; run-coverage ownership/outcomes; artifact paths/sizes/deep digests; and reconstruction recipe/dependency integrity.
 - Recipe dependencies currently model artifact inputs only. Source revisions and immutable database-native inputs need explicit validated recipe provenance before an executor is designed.
 - Existing manifests remain necessary for current workflow resume behavior; they cannot be retired until database operations/checkpoints replace that behavior.
 
@@ -117,24 +115,20 @@ Recipe configuration v1 is constrained to `schema_version`, `database_inputs`, a
 
 Important limitation: there are not yet any production handler implementations or executor. A handler specification supplied to the planner describes an allowlisted capability; `ready` means prerequisites validate, not that a rebuild has been executed. Unknown output availability blocks planning unless the asset root is inspected or a persisted availability state is present. No workflow was migrated.
 
-Validation after the planner changes:
-- **100 focused project-database tests passed on Ubuntu and Windows**, Python 3.12.
-- Ruff passed on both platforms.
-- Wheel build, installed-wheel schema resource smoke test passed on both platforms.
-- **811 full-repository tests passed on Ubuntu**, with 84 existing PyAV deprecation warnings.
+Latest validation is the CI run above: **104 focused project-database tests passed on Ubuntu and Windows; 815 full-repository tests passed on Ubuntu; Ruff, wheel build, and installed-wheel schema-resource smoke test passed.**
 
 ## Remaining work
 
 1. Finalize the versioned required-artifact-role policy and stable role vocabulary based on the artifact inventory; distinguish analytical completion from optional previews/exports.
 2. Implement and test the first allowlisted deterministic recipe handlers (JSON export and Pass 2 preview/EDL are initial candidates), then design atomic staging, output verification, and immutable artifact publication.
 3. Add a read-only CLI adapter for reconstruction plans; do not add implicit rebuild execution.
-4. Finish verifier edge cases: required schema triggers/indexes/columns, Pass 1 clear/coverage policy, model-invocation terminal consistency, operation checkpoint/staging consistency, and remaining taxonomy/review lifecycle checks.
-5. Review minimum SQLite version and Windows path/URI behavior on the user's own Python 3.12.2 machine; the focused project tests already pass on Windows CI, but the full repository suite remains Ubuntu-only.
-6. Review the complete branch diff and API/schema contract before planning any workflow migration.
+4. Finish verifier edge cases: establish whether the persisted Pass 1 records are sufficient to verify clear/coverage policy; review operation checkpoint/staging invariants; and probe remaining taxonomy/review lifecycle edge cases. Required schema objects, invocation terminal consistency, review provenance, and human correction-chain checks are implemented.
+5. Review minimum SQLite version and Windows path/URI behavior on the user's own Python 3.12.2 machine; focused project tests pass on Windows CI, but the full repository suite remains Ubuntu-only.
+6. Complete a branch-wide API/schema contract review before planning any workflow migration.
 
 ## Explicitly not done
 
 - No existing DSA, Pass 1, Block Builder, or Pass 2 workflow was migrated.
 - No existing JSON manifests or user movie files were modified.
 - No automatic artifact cleanup or reconstruction executor is enabled.
-- No PR has been created and nothing has been merged to `main`.
+- No PR has been created for this foundation branch and nothing from it has been merged to `main`.
