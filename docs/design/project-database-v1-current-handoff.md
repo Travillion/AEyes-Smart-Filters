@@ -3,7 +3,7 @@
 **Updated:** 2026-12-20 (current branch head is tracked separately from the last fully green validation checkpoint below)  
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
-**Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, and trusted in-memory dispatch are implemented. The filesystem executor/publication lifecycle is still in progress. Existing analysis workflows and project data remain untouched.
+**Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and lease-protected staging through verification are implemented. Publication and registration remain out of scope. Existing analysis workflows and project data remain untouched.
 
 ## Scratch prototype recovery
 
@@ -31,6 +31,8 @@ The schema contains **42 tables, 143 triggers, and 6 explicit indexes**.
 | `reconstruction.py` | Read-only recursive artifact planner and semantic input pin validation |
 | `reconstruction_handlers.py` | Pure, hash-verifying Pass 2 cut-interval JSON builder; no filesystem or database writes |
 | `reconstruction_dispatch.py` | Read-only handler registry, validated context, and in-memory output |
+| `reconstruction_staging.py` | Prepare and claim a fresh operation, stage, and verify Pass 2 JSON |
+| `staging_files.py`, `windows_staging.py` | Private directories, exclusive creation, pinned ancestors, and file identity checks |
 | `verification.py` | Read-only integrity, semantic, provenance, lifecycle, source, artifact, Pass 2, and reconstruction checks |
 | `report.py` | Read-only inventory summary of sources, frames, workflows, reviews, editorial work, and artifacts |
 | `main.py` | Project create, verify, report, relocate, and add-source CLI commands |
@@ -88,14 +90,12 @@ The implementation is in `register_source_media()` and is covered by `tests/test
 
 ## Validation
 
-Last fully green baseline: [Project database foundation — run 50589906066](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50589906066), on commit `81cd44cfd428c647918b700e21351c331c279950`:
-- **123 focused project-database tests passed on Ubuntu and Windows**, Python 3.12.
-- **834 full-repository tests passed on Ubuntu**, with 84 warnings.
+Last fully green baseline: [Project database foundation — run 50591118239](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50591118239), on commit `4476e574a803ec69ae3558128d2ce9580f27c10e`:
+- **153 focused project-database tests passed on Ubuntu and Windows**, Python 3.12.
+- **864 full-repository tests passed on Ubuntu**, with 84 warnings.
 - Ruff passed on both platforms.
 - Wheel build and installed-wheel schema-resource smoke test passed.
 - The full repository suite has not been run on Windows.
-
-The focused Windows CI result is not a substitute for validation on the user's own Windows/Python 3.12.2 machine.
 
 Validation on the user's own Windows/Python 3.12.2 machine remains outstanding.
 
@@ -105,7 +105,7 @@ The observed DSA, Pass 1 legacy/v3, Block Builder, and Pass 2 output families ha
 
 Important findings:
 - Source revision creation for a changed encode is implemented and tested; the earlier remaining-work item was stale.
-- The schema has an artifact registry and immutable recipe/dependency records. The planner, pure Pass 2 export builder, and trusted in-memory dispatch are implemented. Staging, publication, and versioned required-role policy remain open.
+- The schema has an artifact registry and immutable recipe/dependency records. The planner, pure Pass 2 export builder, and trusted in-memory dispatch are implemented. Staging now stops at a verified temporary file. Publication and versioned required-role policy remain open.
 - The verifier now checks required schema tables, triggers, indexes, and critical columns; invocation terminal-state and invocation-frame consistency; review-scope taxonomy provenance; human-assessment supersession integrity/cycles; active-source ownership; frame-acquisition and invocation-frame provenance; DSA assessment presence; run-coverage ownership/outcomes; artifact paths/sizes/deep digests; and reconstruction recipe/dependency integrity.
 - Recipe dependency edges model artifact inputs; immutable database-native inputs are separately pinned in recipe configuration and validated by the planner. The execution contract covers trusted dispatch and the remaining publication lifecycle.
 - Existing manifests remain necessary for current workflow resume behavior; they cannot be retired until database operations/checkpoints replace that behavior.
@@ -131,18 +131,51 @@ the run. A nullable artifact source is resolved from the run, never the active s
 The frozen context records the existing recipe/output and validated input identities.
 The builder recomputes the result hash from persisted rows. The return value contains
 the context, role, media type, and bytes. It grants no permission to publish or reuse
-the old destination. A future executor must revalidate after lease acquisition and
-before registration. The SQLite snapshot cannot freeze filesystem state.
+the old destination. Staging revalidates after lease acquisition. Registration will
+require another revalidation. The SQLite snapshot cannot freeze filesystem state.
 
 ## Reconstruction execution contract
 
 A separate execution contract now defines the safe boundary between the read-only planner and a future executor. It specifies a strict versioned operation checkpoint, trusted handler interface, input revalidation, private staging, output schema/size/digest verification, atomic no-overwrite publication, immutable artifact registration, and explicit crash recovery. The first vertical slice is a deterministic Pass 2 cut-interval JSON export derived from completed database-native results; it is not required for analytical completion and does not rerun analysis.
 
-The checkpoint transition API is implemented in `operations.py` as `advance_reconstruction_checkpoint()`. It validates a strict versioned envelope, enforces the phase sequence, checks the active worker lease, uses compare-and-swap, and preserves caller-owned transactions through a savepoint. The first pure export builder is implemented in `reconstruction_handlers.py`; it recomputes the persisted Pass 2 semantic result hash before returning canonical JSON with exact rational seconds. It does not write files or mutate the database. The executor, staging, no-overwrite publication, artifact/recipe registration, and crash recovery remain unimplemented.
+The checkpoint transition API is implemented in `operations.py` as `advance_reconstruction_checkpoint()`. It validates a strict versioned envelope, enforces the phase sequence, checks the active worker lease, uses compare-and-swap, and preserves caller-owned transactions through a savepoint. The first pure export builder is implemented in `reconstruction_handlers.py`; it recomputes the persisted Pass 2 semantic result hash before returning canonical JSON with exact rational seconds. It does not write files or mutate the database. The staging service below calls the dispatcher and the checkpoint API. No publication or registration occurs.
+
+### Lease-protected staging and verification
+
+Use an idle SQLite connection and the same existing, trusted asset root for both calls.
+The application supplies the root. Neither recipe JSON nor the checkpoint can select it.
+
+1. Call `prepare_reconstruction(connection, project_id, recipe_id, worker_id, asset_root=root)`.
+   It checks readiness, allocates fresh operation and output IDs, records a prepared
+   checkpoint, and calls `claim_operation` in one transaction. The default lease is
+   60 seconds. The recipe still refers to the original artifact. The checkpoint
+   records the new output ID and intended path `exports/pass2/<id>.json`.
+2. Pass the returned lease to `stage_reconstruction(connection, lease, asset_root=root)`.
+   Only a running first attempt with a current matching owner and prepared checkpoint
+   qualifies. The service replans and checks the live lease immediately before
+   generation and again before filesystem writes. It rejects empty output and
+   payloads over 16 MiB before creating directories. The cap applies to generated
+   bytes and bounded reads. The pure builder still constructs the export in memory.
+3. The service creates `.staging/<operation-id>/1/payload.tmp` exclusively.
+   POSIX uses private permissions and directory-relative opens without following
+   links. Windows requires persistent ACLs, pins directories against replacement,
+   and rejects reparse points. Existing operation directories are collisions.
+4. After flush and fsync, the service commits `staged`. It reopens the file,
+   checks identity, length, SHA-256, exact bytes, canonical JSON, provenance and
+   interval values against SQLite, then checks the bytes again. Only the separate
+   `verified` transition pins length and digest. Both transitions use the leased
+   compare-and-swap service. SQLite immediate transactions serialize these phases
+   with other writers, so allow time for deep planning and disk I/O.
+
+Success returns the verified checkpoint and leaves the operation running.
+Failures preserve the last committed phase and any partial file. No automatic
+retry, cleanup, or resume occurs. A future publisher must recheck the lease,
+source and recipe pins, path safety, file identity and digest. A verified checkpoint
+does not guarantee that bytes remain unchanged after handles close.
 
 ## Remaining work
 
-1. Implement lease-bound generation, output size limits, private staging, output verification, atomic no-overwrite publication, immutable artifact/recipe registration, and explicit crash recovery.
+1. Implement and test atomic no-overwrite publication on Ubuntu and Windows, then immutable artifact/recipe registration, and explicit crash recovery.
 2. Finalize the versioned required-artifact-role policy and stable role vocabulary based on the artifact inventory; distinguish analytical completion from optional previews/exports.
 3. Add a read-only CLI adapter for reconstruction plans; do not add implicit rebuild execution.
 4. Finish verifier edge cases: Pass 1 v3 clear semantics are now documented as an assessed invocation frame with no positive category rows (the parser-accepted original response is the evidence); review whether this is sufficiently auditable for v1. Check reconstruction checkpoints against the v1 envelope and reserve staging scans for explicit requests. Probe remaining taxonomy/review lifecycle and filesystem TOCTOU edge cases. Required schema objects, invocation terminal consistency, review provenance, and human correction-chain checks are implemented.
@@ -153,5 +186,5 @@ The checkpoint transition API is implemented in `operations.py` as `advance_reco
 
 - No existing DSA, Pass 1, Block Builder, or Pass 2 workflow was migrated.
 - No existing JSON manifests or user movie files were modified.
-- No automatic artifact cleanup or reconstruction executor is enabled.
+- No automatic reconstruction, cleanup, publication, registration, or recovery is enabled.
 - No PR has been created for this foundation branch and nothing from it has been merged to `main`.
