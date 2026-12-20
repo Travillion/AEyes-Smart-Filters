@@ -359,3 +359,157 @@ def test_verifier_detects_frame_acquisition_from_another_source_revision():
     assert finding.expected == "s1"
     assert finding.actual == "s2"
     connection.close()
+
+
+
+def _database_with_recipe(*, output_status="missing", input_status=None, recipe_type="json_export", config=None):
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
+    connection.execute(
+        """INSERT INTO artifact(
+               artifact_id,project_id,role,relative_path,availability_status
+           ) VALUES ('output','p','report','output.json',?)""",
+        (output_status,),
+    )
+    if input_status is not None:
+        connection.execute(
+            """INSERT INTO artifact(
+                   artifact_id,project_id,role,relative_path,availability_status
+               ) VALUES ('input','p','source_data','input.json',?)""",
+            (input_status,),
+        )
+    connection.execute(
+        """INSERT INTO reconstruction_recipe(
+               recipe_id,output_artifact_id,recipe_type,configuration_json
+           ) VALUES ('recipe','output',?,?)""",
+        (
+            recipe_type,
+            config if config is not None else
+            '{"schema_version":1,"database_inputs":[],"parameters":{}}',
+        ),
+    )
+    if input_status is not None:
+        connection.execute(
+            "INSERT INTO artifact_dependency(recipe_id,input_artifact_id) VALUES ('recipe','input')"
+        )
+    return connection
+
+
+def test_reconstruction_planner_returns_ready_without_mutating_database():
+    from aeyes.project import RecipeHandlerSpec, plan_reconstruction
+
+    connection = _database_with_recipe(input_status="available")
+    before = connection.total_changes
+    plan = plan_reconstruction(
+        connection, "p",
+        handlers={"json_export": RecipeHandlerSpec()},
+    )
+    assert plan.items[0].status == "ready"
+    assert plan.ready_count == 1
+    assert connection.total_changes == before
+    connection.close()
+
+
+def test_reconstruction_planner_reports_already_available_output():
+    from aeyes.project import RecipeHandlerSpec, plan_reconstruction
+
+    connection = _database_with_recipe(output_status="available")
+    plan = plan_reconstruction(
+        connection, "p",
+        handlers={"json_export": RecipeHandlerSpec()},
+    )
+    assert plan.items[0].status == "already_available"
+    connection.close()
+
+
+def test_reconstruction_planner_blocks_missing_artifact_inputs():
+    from aeyes.project import RecipeHandlerSpec, plan_reconstruction
+
+    connection = _database_with_recipe(input_status="missing")
+    plan = plan_reconstruction(
+        connection, "p",
+        handlers={"json_export": RecipeHandlerSpec()},
+    )
+    assert plan.items[0].status == "blocked"
+    assert any("cannot be supplied" in reason for reason in plan.items[0].reasons)
+    connection.close()
+
+
+def test_reconstruction_planner_marks_unregistered_recipe_type_unsupported():
+    from aeyes.project import plan_reconstruction
+
+    connection = _database_with_recipe()
+    plan = plan_reconstruction(connection, "p")
+    assert plan.items[0].status == "unsupported"
+    connection.close()
+
+
+def test_reconstruction_planner_checks_toolchain_capabilities():
+    from aeyes.project import RecipeHandlerSpec, plan_reconstruction
+
+    connection = _database_with_recipe()
+    plan = plan_reconstruction(
+        connection, "p",
+        handlers={"json_export": RecipeHandlerSpec(required_tools=("ffmpeg",))},
+    )
+    assert plan.items[0].status == "blocked"
+    assert plan.items[0].missing_tools == ("ffmpeg",)
+    connection.close()
+
+
+def test_reconstruction_planner_validates_database_native_input_hashes():
+    from aeyes.project import RecipeHandlerSpec, plan_reconstruction
+    from aeyes.project.hashing import semantic_sha256
+
+    connection = _database_with_recipe()
+    connection.execute(
+        """INSERT INTO source_media_revision(
+               source_revision_id,project_id,revision_number,original_path,file_size,
+               sampled_fingerprint,fingerprint_algorithm,verification_status
+           ) VALUES ('source','p',1,'movie.mkv',100,'fingerprint','sampled-sha256-v1','verified')"""
+    )
+    payload = {
+        "source_revision_id": "source", "project_id": "p", "file_size": 100,
+        "sampled_fingerprint": "fingerprint", "fingerprint_algorithm": "sampled-sha256-v1",
+        "full_sha256": None, "duration_num": None, "duration_den": None,
+    }
+    pinned_hash = semantic_sha256("reconstruction-input:source-revision:v1", payload)
+    connection.execute(
+        "UPDATE reconstruction_recipe SET configuration_json=? WHERE recipe_id='recipe'",
+        ('{"schema_version":1,"database_inputs":[{"kind":"source_revision","id":"source","semantic_hash":"'
+         + pinned_hash + '"}],"parameters":{}}',),
+    )
+    plan = plan_reconstruction(
+        connection, "p",
+        handlers={"json_export": RecipeHandlerSpec(database_input_kinds=("source_revision",))},
+    )
+    assert plan.items[0].status == "ready"
+    assert plan.items[0].database_dependencies == ("source_revision:source",)
+    connection.execute(
+        "UPDATE source_media_revision SET sampled_fingerprint='changed' WHERE source_revision_id='source'"
+    )
+    changed = plan_reconstruction(
+        connection, "p",
+        handlers={"json_export": RecipeHandlerSpec(database_input_kinds=("source_revision",))},
+    )
+    assert changed.items[0].status == "blocked"
+    assert any("semantic hash does not match" in reason for reason in changed.items[0].reasons)
+    connection.close()
+
+
+def test_reconstruction_planner_rejects_unapproved_configuration_keys():
+    from aeyes.project import RecipeHandlerSpec, plan_reconstruction
+
+    connection = _database_with_recipe(
+        config='{"schema_version":1,"command":"do-not-run","parameters":{}}'
+    )
+    plan = plan_reconstruction(
+        connection, "p",
+        handlers={"json_export": RecipeHandlerSpec()},
+    )
+    assert plan.items[0].status == "unsupported"
+    assert any("unknown top-level keys" in reason for reason in plan.items[0].reasons)
+    connection.close()
