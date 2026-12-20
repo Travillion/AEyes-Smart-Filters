@@ -25,16 +25,10 @@ def _rows(
     return cursor.execute(query, parameters).fetchall()
 
 
-def build_pass2_cut_interval_export(
-    connection: sqlite3.Connection,
-    pass2_run_id: str,
-    expected_result_hash: str,
-) -> bytes:
-    """Build canonical JSON bytes from a completed, hash-verified Pass 2 run.
-
-    No filesystem or database writes occur. PTS and time-base values remain
-    integers, and exact seconds are represented as reduced rational numbers.
-    """
+def _validated_pass2_result(
+    connection: sqlite3.Connection, pass2_run_id: str, expected_result_hash: str,
+) -> tuple[sqlite3.Row, list[sqlite3.Row]]:
+    """Verify the stored semantic result without generating or writing an export."""
     if not isinstance(pass2_run_id, str) or not pass2_run_id.strip():
         raise ValueError("pass2_run_id must be a non-empty string")
     if not isinstance(expected_result_hash, str) or not expected_result_hash:
@@ -144,6 +138,20 @@ def build_pass2_cut_interval_export(
     if actual_hash != run["result_hash"]:
         raise ValueError("Pass 2 result hash does not match its stored boundary and interval records")
 
+    return run, interval_rows
+
+
+def build_pass2_cut_interval_export(
+    connection: sqlite3.Connection,
+    pass2_run_id: str,
+    expected_result_hash: str,
+) -> bytes:
+    """Build canonical JSON bytes from a completed, hash-verified Pass 2 run.
+
+    No filesystem or database writes occur. PTS and time-base values remain
+    integers, and exact seconds are represented as reduced rational numbers.
+    """
+    run, interval_rows = _validated_pass2_result(connection, pass2_run_id, expected_result_hash)
     intervals = []
     for row in interval_rows:
         time_base_num = row["time_base_num"]

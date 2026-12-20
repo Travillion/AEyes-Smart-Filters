@@ -89,11 +89,16 @@ class StagingTree:
     def identity(self) -> tuple[tuple[Path, int, int], ...]:
         return tuple((path, info.st_dev, info.st_ino) for path, info in self._chain)
 
-    def exports(self) -> _Directory:
+    def export_identity(self) -> tuple[tuple[Path, int, int], ...]:
+        """Record only the destination chain, independently of staging retention."""
+        destination = self.root.path / "exports" / "pass2"
+        return tuple(entry for entry in self.identity() if destination.is_relative_to(entry[0]))
+
+    def exports(self, *, create: bool = True) -> _Directory:
         directory = self.root
         for name in ("exports", "pass2"):
             self.check()
-            directory = self._open(directory.path / name, directory, create=True, shared=True)
+            directory = self._open(directory.path / name, directory, create=create, shared=True)
         self.check()
         return directory
 

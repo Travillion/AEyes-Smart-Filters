@@ -28,6 +28,7 @@ from aeyes.project import (
     plan_reconstruction,
     prepare_reconstruction,
     publish_reconstruction,
+    register_reconstruction,
     stage_reconstruction,
 )
 
@@ -1676,4 +1677,254 @@ def test_publication_rejects_checkpoint_without_live_identity(tmp_path):
         publish_reconstruction(db, lease, verified, asset_root=tmp_path)
     assert source.is_file() and not destination.exists()
     assert not (tmp_path / "untrusted.json").exists()
+    db.close()
+
+
+def _published_export(root):
+    db, lease, verified, source, destination = _verified_export(root)
+    published = publish_reconstruction(db, lease, verified, asset_root=root)
+    return db, lease, published, source, destination
+
+
+def _registration_rows(db):
+    return tuple(
+        db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+        for table in ("artifact", "reconstruction_recipe", "artifact_dependency", "project_operation")
+    )
+
+
+def test_registration_completes_lifecycle_and_preserves_history(tmp_path):
+    db, lease, published, stage, path = _published_export(tmp_path)
+    before = _registration_rows(db)
+    registered = register_reconstruction(db, lease, published, asset_root=tmp_path)
+    assert not db.in_transaction
+    assert _phase(db) == registered == dict(published, phase="registered")
+    assert db.execute(
+        """SELECT status,lease_owner,lease_expires_at,heartbeat_at,completed_at IS NOT NULL
+           FROM project_operation"""
+    ).fetchone() == ("completed", None, None, None, 1)
+    assert db.execute(
+        """SELECT project_id,source_revision_id,role,relative_path,media_type,byte_length,
+                  sha256,availability_status FROM artifact WHERE artifact_id=?""",
+        (published["output_artifact_id"],),
+    ).fetchone() == (
+        "p", "s", "pass2.cut_intervals.export", path.relative_to(tmp_path).as_posix(),
+        "application/json", len(path.read_bytes()), hashlib.sha256(path.read_bytes()).hexdigest(),
+        "available",
+    )
+    artifacts, recipes, edges, _ = _registration_rows(db)
+    assert artifacts[:-1] == before[0]
+    assert recipes[:-1] == before[1]
+    assert registered["recipe_id"] == recipes[0][0] == "r"
+    assert recipes[1][0] != "r" and recipes[1][1] == published["output_artifact_id"]
+    assert recipes[1][2:4] == recipes[0][2:4]
+    assert edges == []
+    assert stage.read_bytes() == path.read_bytes()
+    with pytest.raises(OperationConflictError):
+        register_reconstruction(db, lease, published, asset_root=tmp_path)
+    # A subsequent independent rebuild appends history, including for identical bytes.
+    lease2 = prepare_reconstruction(db, "p", "r", "worker", asset_root=tmp_path)
+    verified2 = stage_reconstruction(db, lease2, asset_root=tmp_path)
+    published2 = publish_reconstruction(db, lease2, verified2, asset_root=tmp_path)
+    register_reconstruction(db, lease2, published2, asset_root=tmp_path)
+    after = _registration_rows(db)
+    assert after[0][:-1] == artifacts and after[1][:-1] == recipes
+    assert path.read_bytes() == (tmp_path / published2["relative_path"]).read_bytes()
+    assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+    db.close()
+
+
+@pytest.mark.parametrize("step", [
+    "AFTER INSERT ON artifact",
+    "AFTER INSERT ON reconstruction_recipe",
+    "AFTER UPDATE OF state_json ON project_operation",
+    "AFTER UPDATE OF status ON project_operation WHEN NEW.status='completed'",
+])
+def test_registration_rolls_back_every_step(tmp_path, step):
+    db, lease, published, stage, path = _published_export(tmp_path)
+    before = _registration_rows(db)
+    db.execute(f"""CREATE TEMP TRIGGER inject {step}
+                   BEGIN SELECT RAISE(ABORT, 'injected failure'); END""")
+    with pytest.raises(sqlite3.IntegrityError, match="injected failure"):
+        register_reconstruction(db, lease, published, asset_root=tmp_path)
+    assert not db.in_transaction and _registration_rows(db) == before
+    assert _phase(db) == published
+    assert stage.is_file() and path.is_file()
+    db.close()
+
+
+@pytest.mark.parametrize("case", ["wrong", "stale", "expired", "interrupted", "during", "phase", "id"])
+def test_registration_checks_live_lease_and_exact_checkpoint(tmp_path, monkeypatch, case):
+    from aeyes.project import operations, reconstruction_registration
+
+    db, lease, published, _, _ = _published_export(tmp_path)
+    future = datetime.now(UTC) + timedelta(hours=1)
+    if case == "wrong":
+        lease = replace(lease, worker_id="competing")
+    elif case == "stale":
+        lease = replace(lease, attempt_number=2)
+    elif case == "expired":
+        from aeyes.project import reconstruction_staging
+
+        monkeypatch.setattr(reconstruction_staging, "_utc_timestamp", lambda _: future)
+    elif case == "interrupted":
+        finish_operation(db, lease.operation_id, lease.worker_id, "interrupted")
+    elif case == "during":
+        advance = reconstruction_registration.advance_reconstruction_checkpoint
+
+        def expire(*args):
+            advance(*args)
+            monkeypatch.setattr(operations, "_utc_timestamp", lambda _: future)
+
+        monkeypatch.setattr(reconstruction_registration, "advance_reconstruction_checkpoint", expire)
+    else:
+        changed = dict(published, phase="verified")
+        if case == "id":
+            changed = dict(published, output_artifact_id="a" * 32)
+        db.execute("UPDATE project_operation SET state_json=?", (json.dumps(changed),))
+        db.commit()
+    before = _registration_rows(db)
+    with pytest.raises(OperationConflictError):
+        register_reconstruction(db, lease, published, asset_root=tmp_path)
+    assert _registration_rows(db) == before
+    db.close()
+
+
+@pytest.mark.parametrize("case", ["missing", "digest", "short", "same_bytes", "alias", "parent"])
+def test_registration_rejects_missing_or_changed_publication(tmp_path, case):
+    db, lease, published, stage, path = _published_export(tmp_path)
+    data = path.read_bytes()
+    if case in {"same_bytes", "missing"}:
+        path.rename(path.with_suffix(".moved"))
+        if case == "same_bytes":
+            path.write_bytes(data)
+    elif case == "digest":
+        path.write_bytes(b"x" + data[1:])
+    elif case == "short":
+        path.write_bytes(data[:-1])
+    elif case == "alias":
+        os.link(path, tmp_path / "alias")
+    else:
+        old = path.parent.with_name("old")
+        path.parent.rename(old)
+        path.parent.mkdir()
+        (old / path.name).rename(path)
+    before = _registration_rows(db)
+    with pytest.raises((ValueError, OSError)):
+        register_reconstruction(db, lease, published, asset_root=tmp_path)
+    assert _registration_rows(db) == before and stage.is_file()
+    db.close()
+
+
+@pytest.mark.parametrize("case", ["foreign", "dependency", "pin", "role", "media", "duplicate"])
+def test_registration_rechecks_provenance_and_identity(tmp_path, case):
+    db, lease, published, _, _ = _published_export(tmp_path)
+    if case == "foreign":
+        db.execute("INSERT INTO project(project_id,format_version,name) VALUES ('q',1,'Other')")
+        db.execute("DROP TRIGGER artifact_identity_guard")
+        db.execute("UPDATE artifact SET project_id='q' WHERE artifact_id='out'")
+    elif case == "dependency":
+        db.execute(
+            """INSERT INTO artifact(artifact_id,project_id,role,relative_path)
+               VALUES ('dep','p','cache','dep.bin')"""
+        )
+        db.execute("INSERT INTO artifact_dependency VALUES ('r','dep')")
+    elif case == "pin":
+        db.execute("DROP TRIGGER pass2_run_terminal_update_guard")
+        db.execute("DROP TRIGGER pass2_run_identity_guard")
+        db.execute("UPDATE pass2_run SET result_hash='changed'")
+    elif case == "duplicate":
+        db.execute(
+            """INSERT INTO artifact(artifact_id,project_id,role,relative_path)
+               VALUES (?,'p','cache','other.bin')""", (published["output_artifact_id"],),
+        )
+    else:
+        db.execute("DROP TRIGGER artifact_identity_guard")
+        field = "role" if case == "role" else "media_type"
+        db.execute(f"UPDATE artifact SET {field}='unexpected'")
+    db.commit()
+    before = _registration_rows(db)
+    with pytest.raises(ValueError):
+        register_reconstruction(db, lease, published, asset_root=tmp_path)
+    assert _registration_rows(db) == before
+    db.close()
+
+
+def test_registration_serializes_competing_connections(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    db, lease, published, _, _ = _published_export(tmp_path)
+    project = tmp_path / "race.aeyes"
+    disk = connect_database(project)
+    db.backup(disk)
+    db.close()
+    barrier = Barrier(2)
+
+    def compete():
+        connection = connect_database(project)
+        try:
+            barrier.wait(timeout=10)
+            register_reconstruction(connection, lease, published, asset_root=tmp_path)
+            return "registered"
+        except OperationConflictError:
+            return "rejected"
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        tasks = [pool.submit(compete) for _ in range(2)]
+        assert sorted(task.result() for task in tasks) == ["registered", "rejected"]
+    assert _phase(disk)["phase"] == "registered"
+    assert disk.execute("SELECT count(*) FROM artifact").fetchone()[0] == 2
+    assert disk.execute("SELECT count(*) FROM reconstruction_recipe").fetchone()[0] == 2
+    disk.close()
+
+
+def _crash_at_registration_commit(path, root, after):
+    class CrashConnection(sqlite3.Connection):
+        armed = False
+
+        def execute(self, sql, *args):
+            if self.armed and sql == "COMMIT":
+                if after:
+                    super().execute(sql)
+                os._exit(73)
+            return super().execute(sql, *args)
+
+    db = sqlite3.connect(path, factory=CrashConnection)
+    db.execute("PRAGMA foreign_keys=ON")
+    lease = prepare_reconstruction(db, "p", "r", "worker", asset_root=root)
+    verified = stage_reconstruction(db, lease, asset_root=root)
+    published = publish_reconstruction(db, lease, verified, asset_root=root)
+    db.armed = True
+    register_reconstruction(db, lease, published, asset_root=root)
+
+
+@pytest.mark.parametrize("after", [False, True])
+def test_registration_process_crash_commit_boundary(tmp_path, after):
+    from multiprocessing import get_context
+
+    project = tmp_path / "crash.aeyes"
+    source, _ = _export_recipe()
+    disk = connect_database(project)
+    source.backup(disk)
+    disk.close()
+    source.close()
+    process = get_context("spawn").Process(
+        target=_crash_at_registration_commit, args=(project, tmp_path, after),
+    )
+    process.start()
+    process.join(timeout=30)
+    assert process.exitcode == 73
+    db = connect_database(project)
+    state = _phase(db)
+    assert state["phase"] == ("registered" if after else "published")
+    status = db.execute("SELECT status FROM project_operation").fetchone()[0]
+    assert status == ("completed" if after else "running")
+    assert db.execute("SELECT count(*) FROM artifact").fetchone()[0] == 1 + int(after)
+    assert db.execute("SELECT count(*) FROM reconstruction_recipe").fetchone()[0] == 1 + int(after)
+    assert (tmp_path / state["staging_path"]).is_file()
+    assert (tmp_path / state["relative_path"]).is_file()
+    assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     db.close()

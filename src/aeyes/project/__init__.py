@@ -38,6 +38,7 @@ from .reconstruction_handlers import (
     build_pass2_cut_interval_export,
 )
 from .reconstruction_publication import publish_reconstruction
+from .reconstruction_registration import register_reconstruction
 from .reconstruction_staging import prepare_reconstruction, stage_reconstruction
 from .report import report_database
 from .semantics import (
@@ -96,6 +97,7 @@ __all__ = [
     "prepare_reconstruction",
     "publish_reconstruction",
     "range_selection_hash",
+    "register_reconstruction",
     "register_source_media",
     "relocate_source_location",
     "report_database",

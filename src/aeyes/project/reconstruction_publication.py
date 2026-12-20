@@ -12,8 +12,9 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
+from .hashing import canonical_json_bytes
 from .operations import OperationConflictError, OperationLease, advance_reconstruction_checkpoint
-from .reconstruction_dispatch import _dispatch_in_transaction
+from .reconstruction_dispatch import ReconstructionContext, _dispatch_in_transaction
 from .reconstruction_staging import (
     MAX_EXPORT_BYTES,
     VerifiedCheckpoint,
@@ -64,9 +65,13 @@ def _install(candidate: BinaryIO, target: _Directory, name: str) -> None:
         os.fsync(target.fd)
 
 
-def _reopen(target: _Directory, name: str) -> BinaryIO:
+def _reopen(target: _Directory, name: str, *, publishing: bool = True) -> BinaryIO:
     if os.name == "nt":
-        from .windows_staging import reopen_published
+        from .windows_staging import open_payload, reopen_published
+
+        if not publishing:
+            # Registration has no open writer. Deny new writes/deletes through COMMIT.
+            return open_payload(target.path / name, create=False)
 
         return reopen_published(target.path / name)
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=target.fd)
@@ -90,13 +95,29 @@ def _verify(
     return data
 
 
+class PublishedCheckpoint(dict[str, object]):
+    """The persisted envelope plus live identities for explicit registration."""
+
+    def __init__(
+        self, state: dict[str, object], context: ReconstructionContext,
+        directories: tuple[tuple[Path, int, int], ...], file: os.stat_result,
+        configuration_json: str,
+    ):
+        super().__init__(state)
+        self.snapshot = canonical_json_bytes(state)
+        self.context = context
+        self.directories = directories
+        self.file = file
+        self.configuration_json = configuration_json
+
+
 def publish_reconstruction(
     connection: sqlite3.Connection,
     lease: OperationLease,
     verified: VerifiedCheckpoint,
     *,
     asset_root: str | Path,
-) -> dict[str, object]:
+) -> PublishedCheckpoint:
     """Install exactly once using the live result from stage_reconstruction.
 
     A checkpoint loaded after a restart lacks the original filesystem identities.
@@ -182,4 +203,10 @@ def publish_reconstruction(
         tree.check()
         target.check_file(identity, name)
         _active(connection, lease, result)
-        return result
+        configuration = connection.execute(
+            "SELECT configuration_json FROM reconstruction_recipe WHERE recipe_id=?",
+            (state["recipe_id"],),
+        ).fetchone()[0]
+        return PublishedCheckpoint(
+            result, output.context, tree.export_identity(), os.fstat(published.fileno()), configuration
+        )
