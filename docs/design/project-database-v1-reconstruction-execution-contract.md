@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Reconstruction Execution Contract
 
-**Status:** implementation contract for the first reconstruction executor; not yet implemented.  
+**Status:** execution contract. The checkpoint transition API and pure Pass 2 export builder are implemented; the executor and filesystem publication lifecycle are not yet implemented.  
 **Branch:** `feature/project-database-foundation`
 
 This contract follows the read-only planner. It defines how an allowlisted handler may turn a `ready` plan into one immutable registered artifact without allowing recipe data to execute code, overwrite evidence, or silently repair project state.
@@ -29,6 +29,8 @@ Start with a deterministic database-derived Pass 2 cut-interval JSON export:
 - No video decode, model call, external executable, or source-movie copy is required.
 
 This is a deliberate plumbing test: it exercises database-native semantic pins, a trusted handler, deterministic output bytes, staging, digest verification, immutable publication, and artifact registration without risking historical analytical evidence. A Kodi EDL writer or frame reacquisition handler can follow only after this vertical slice proves the executor lifecycle.
+
+The pure builder is implemented as `aeyes.project.build_pass2_cut_interval_export()`. It accepts a database connection and completed Pass 2 run ID, recomputes the Pass 2 semantic result hash from the persisted boundary and interval rows, rejects a mismatch, and returns canonical UTF-8 JSON bytes. Exact seconds are represented as reduced integer numerator/denominator pairs rather than floating-point values. The trusted capability declaration is `PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC`; neither component writes to disk or changes the database.
 
 ## 3. Operation checkpoint envelope
 
