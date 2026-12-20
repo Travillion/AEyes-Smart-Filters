@@ -109,3 +109,22 @@ commit, wait for actual lease expiry and reopen the on-disk database. Further
 cases exercise concurrent connections, interruption during registration,
 stale plans, directory replacement, hard links, junctions, changed pins and
 duplicate JSON keys.
+
+## Cleanup interruptions
+
+Recovery never removes files. The `already_registered` result confirms durable
+history even when an export is missing. It cannot authorize cleanup. Use the
+[separate assessment and cleanup calls](project-database-v1-reconstruction-execution-contract.md#explicit-staging-cleanup)
+only for one identified operation at a time.
+
+| Observation on a fresh assessment | Action |
+|---|---|
+| Incomplete, interrupted, failed, malformed, unproven v1 or inconsistent registration | Block. Preserve every remnant for investigation. |
+| Committed v2 registration, validated export, exact original staged payload and no other entries | A new explicit request may revalidate and remove the payload if handle-only deletion is supported. |
+| Worker exits before disposition or a competing request holds a handle | Retry explicitly from a fresh assessment. Never assume the earlier checks still hold. |
+| Worker exits after disposition, leaving the attempt empty | Report `absent` and retain the directories. No second deletion or ownership claim. |
+| Missing or replaced parents, unknown entries, changed export or changed payload | Keep the remnants and report the block. Never search for substitutes. |
+
+The file removal has no corresponding SQLite transition. A crash cannot roll back
+a successful disposition or invalidate the completed operation. A new request
+uses current observations and never infers success from an earlier return value.

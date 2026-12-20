@@ -2544,7 +2544,7 @@ def test_competing_cleanup_requests(tmp_path):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="NTFS disposition and stream checks")
-@pytest.mark.parametrize("case", ["stream", "changed", "pinned", "unavailable"])
+@pytest.mark.parametrize("case", ["stream", "changed", "pinned", "unavailable", "registry", "destination", "other"])
 def test_cleanup_revalidates_before_ntfs_disposition(tmp_path, case, monkeypatch):
     from aeyes.project import reconstruction_cleanup as cleanup
     from aeyes.project import windows_staging as native
@@ -2560,6 +2560,14 @@ def test_cleanup_revalidates_before_ntfs_disposition(tmp_path, case, monkeypatch
         if case == "changed":
             stage.rename(moved)
             stage.write_bytes(target.read_bytes())
+        if case == "registry":
+            db.execute("UPDATE artifact SET availability_status='corrupt' WHERE artifact_id!='out'")
+            db.commit()
+        if case == "destination":
+            target.rename(moved)
+            target.write_bytes(stage.read_bytes())
+        if case == "other":
+            (stage.parent / "unknown").write_bytes(b"do not remove")
         if case == "stream":
             with open(str(stage) + ":evidence", "wb") as stream:
                 stream.write(b"preserve")
@@ -2633,4 +2641,35 @@ def test_cleanup_rejects_file_symlinks(tmp_path, published):
     result = cleanup_reconstruction(db, "p", operation, asset_root=tmp_path)
     assert result.status == "blocked" and result.evidence is None
     assert path.is_symlink() and stage.read_bytes() == original.read_bytes()
+    db.close()
+
+
+def test_cleanup_scoped_to_one_operation_and_root(tmp_path):
+    db, operation, stage, target = _cleanup_fixture(tmp_path)
+    other = prepare_reconstruction(db, "p", "r", "other", asset_root=tmp_path, recoverable=True)
+    verified = stage_reconstruction(db, other, asset_root=tmp_path)
+    sibling = tmp_path / verified["staging_path"]
+    data = sibling.read_bytes()
+    wrong = tmp_path / "wrong"
+    wrong.mkdir()
+    result = cleanup_reconstruction(db, "p", operation, asset_root=wrong)
+    assert result.status == "blocked" and stage.exists() and not list(wrong.iterdir())
+    assert cleanup_reconstruction(db, "p", other.operation_id, asset_root=tmp_path).status == "blocked"
+    result = cleanup_reconstruction(db, "p", operation, asset_root=tmp_path)
+    assert result.status == ("removed" if os.name == "nt" else "blocked"), result
+    assert sibling.read_bytes() == target.read_bytes() == data
+    db.close()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Win32 path normalization")
+def test_cleanup_blocks_alias_of_historical_locator(tmp_path):
+    db, operation, stage, target = _cleanup_fixture(tmp_path)
+    db.execute(
+        "INSERT INTO source_media_location(location_id,source_revision_id,path) VALUES ('old','s',?)",
+        ("\\\\?\\" + str(stage) + "::$DATA",),
+    )
+    db.commit()
+    result = cleanup_reconstruction(db, "p", operation, asset_root=tmp_path)
+    assert result.status == "blocked" and "reserved" in result.blocked[0].reason
+    assert stage.read_bytes() == target.read_bytes()
     db.close()

@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Reconstruction Execution Contract
 
-**Status:** execution contract. Explicit Pass 2 reconstruction is implemented through the `registered` checkpoint and `completed` operation status. Explicit recovery is available for new opt-in v2 operations. Cleanup remains future work.  
+**Status:** execution contract. Explicit Pass 2 reconstruction is implemented through the `registered` checkpoint and `completed` operation status. Explicit recovery is available for new opt-in v2 operations. A separate cleanup service can assess completed v2 operations and remove a proven temporary payload on supported local NTFS volumes.  
 **Branch:** `feature/project-database-foundation`
 
 This contract follows the read-only planner. It defines how an allowlisted handler may turn a `ready` plan into one immutable registered artifact without allowing recipe data to execute code, overwrite evidence, or silently repair project state.
@@ -88,7 +88,7 @@ regardless of which later attempt owns the lease.
 6. Reopen the staged file, calculate byte length and SHA-256, validate the output schema/content, and checkpoint `verified`.
 7. Publish without replacing an existing file. Use an atomic same-filesystem no-overwrite primitive (for example, an exclusive hard-link publication where supported). If the platform/filesystem cannot provide the required no-overwrite guarantee, fail closed rather than falling back to a racy existence-check-plus-rename. Reopen the published path and verify size and digest; then checkpoint `published`.
 8. In one short SQLite transaction, revalidate the active lease and all pinned identities, insert the immutable artifact record with `availability_status='available'`, insert immutable recipe provenance and dependency edges, set checkpoint phase to `registered`, and finish the operation as `completed`.
-9. Future cleanup may remove only the operation's own staging file/directory after the registration transaction succeeds. Cleanup failure is reported but does not invalidate the registered artifact.
+9. Stop after registration. Cleanup is a separate explicit request and cannot change registration or completion.
 
 The final path is selected by trusted role/path policy and generated artifact identity, not by recipe JSON. A new rebuild receives a new artifact ID and a new immutable destination; it never updates or replaces an older artifact record or payload.
 
@@ -127,10 +127,53 @@ for both versions. For v2 the following rules apply.
 - Crash before publication: the registered operation checkpoint identifies its private staging path. Recovery may resume only after validating the checkpoint, current inputs, lease expiry, and staged bytes.
 - Crash after the filesystem install but before checkpoint commit: the checkpoint can still be `verified` with a file at the intended destination. Preserve both paths for explicit investigation. An occupied destination alone does not prove this operation created it.
 - Crash after the `published` checkpoint but before artifact registration: the checkpoint is `published`; recovery verifies the exact final path, byte length, and digest, then completes the registration transaction. It does not regenerate or overwrite the file.
-- Crash after registration commit: the artifact row and completed operation are authoritative. A leftover staging file is disposable only after the registry confirms the final artifact.
+- Crash after registration commit: the artifact row and completed operation are authoritative. A separate cleanup request must prove both the final artifact and the temporary file before deleting anything.
 - Unregistered files that cannot be tied to a valid operation checkpoint are orphans. Orphan scanning remains future work. The service never deletes or adopts these files.
 
 The recovery service never runs on opening a project, verifying, planning or running analysis. The verifier remains read-only. An interrupted operation is never resumed merely because its lease expired; the checkpoint and staged/published output must be validated before `claim_operation(..., resume_validated=True)`.
+
+### Explicit staging cleanup
+
+Call `assess_reconstruction_cleanup(connection, project_id, operation_id, asset_root=root)`
+on an idle connection for a read-only assessment. A committed SQLite snapshot
+and existing files are sufficient. No directory is created. The returned
+`CleanupAssessment` gives the status, exact asset-relative staging path when
+trusted, `eligible_files`, `evidence`, `blocked` paths and reasons, and
+`removed_files`. A block without a path means no checkpoint path could be
+trusted. Only inspect the requested operation. List unknown entries by name,
+leave them in place and never descend into them.
+
+Call `cleanup_reconstruction(connection, project_id, operation_id, asset_root=root)`
+separately. It always assesses first. It takes no caller-selected file path
+or cached authorization. For an eligible candidate, acquire `BEGIN IMMEDIATE`
+and repeat the checks under that lock using fresh handles. Require the same
+evidence. Neither call updates SQLite. Planning, opening, verifying, executing,
+registering and recovering never invoke cleanup.
+
+1. Require a completed, lease-free, registered v2 operation. Recheck the
+   original recipe, source and Pass 2 semantic pins, independent output
+   recipe, dependencies and artifact. Require availability of the registered
+   Pass 2 JSON export. Reopen it under the pinned destination directories,
+   check native identity, size, digest and canonical schema including the
+   exact intervals. Require the same root and origin as at preparation.
+2. Only consider `.staging/<operation>/<original-attempt>/payload.tmp`.
+   The namespace can predate a recovered lease. Require exactly that attempt
+   under the operation and exactly that file in the attempt. Validate the
+   stage pin, the parent chain, independent single-link file identities
+   and identical verified bytes. Reject symlinks, reparse points, substitutions,
+   extra data streams and overlapping registered paths.
+3. On a fixed local Windows NTFS volume hold all ancestors and the export
+   against replacement. Open the payload exclusively with read and delete
+   access. Recheck the open objects and directory inventory. Request
+   `FileDispositionInfoEx` with delete and POSIX semantics on that handle.
+   A failed disposition has no pathname fallback.
+4. On Ubuntu retain the payload even when the evidence matches. Linux
+   `unlinkat` does not support `AT_EMPTY_PATH` for deletion by file descriptor.
+   A pinned parent still permits a different object to take the final name
+   after a check. Report this platform block with the verified evidence.
+5. Never delete a directory. The v2 stage pin combines the file and its
+   ancestor identities. Once the payload is absent it cannot independently
+   establish directory ownership. See the [interruption cases](project-database-v1-reconstruction-recovery.md#cleanup-interruptions).
 
 ## 6. Required invariants
 

@@ -79,7 +79,13 @@ def _check_references(connection: sqlite3.Connection, root: Path, payload: Path)
            UNION ALL SELECT path FROM source_media_location"""
     )
     for (value,) in paths:
-        path = Path(value.replace("\\", "/"))
+        if not isinstance(value, str) or not value or "\x00" in value:
+            raise ValueError("invalid artifact or source locator")
+        value = value.replace("\\", "/").removeprefix("//?/")
+        # Win32 normalizes trailing dots/spaces and accepts explicit data stream names.
+        path = Path(value)
+        if os.name == "nt" and path.name:
+            path = path.with_name(path.name.split(":")[0].rstrip(" ."))
         if Path(os.path.abspath(root / path)) == payload or Path(os.path.abspath(path)) == payload:
             raise ValueError("staging path reserved by an artifact or source")
     for _, _, path in connection.execute("PRAGMA database_list"):
@@ -108,9 +114,9 @@ _BLOCKING_ERRORS = (
 
 def _inspect(
     connection: sqlite3.Connection, project_id: str, operation_id: str, asset_root: str | Path,
-    *, expected: CleanupAssessment | None = None,
-) -> CleanupAssessment:
-    # expected is only supplied by cleanup after its own read-only assessment.
+    handles: ExitStack, *, exclusive: bool,
+) -> tuple[CleanupAssessment, BinaryIO | None]:
+    """Keep both files and all ancestors open in the caller's stack. Never delete."""
     report = CleanupAssessment(project_id, operation_id, "blocked")
     path = None
     try:
@@ -130,89 +136,80 @@ def _inspect(
             raise ValueError("registered export is not available")
         if not 0 < state["byte_length"] <= MAX_EXPORT_BYTES:
             raise ValueError("invalid registered size")
-        with pinned_root(asset_root) as tree, ExitStack() as handles:
-            root = tree.root.path
-            if origin_pin(connection, operation_id, state, context, configuration, tree) != state["origin_pin"]:
-                raise ValueError("origin or asset root changed")
-            root_identity = tree.identity()
-            target = tree.exports(create=False)
-            name = Path(path).name
-            target.check_file((target.path / name).lstat(), name)
-            published = handles.enter_context(_reopen(target, name, publishing=False))
-            data = _check_file(published, target, name, state, tree.export_identity(), published=True)
-            _verify_export(connection, context, data)
+        tree = handles.enter_context(pinned_root(asset_root))
+        root = tree.root.path
+        origin = origin_pin(connection, operation_id, state, context, configuration, tree)
+        if origin != state["origin_pin"]:
+            raise ValueError("origin or asset root changed")
+        root_identity = tree.identity()
+        target = tree.exports(create=False)
+        name = Path(path).name
+        target.check_file((target.path / name).lstat(), name)
+        published = handles.enter_context(_reopen(target, name, publishing=False))
+        data = _check_file(published, target, name, state, tree.export_identity(), published=True)
+        _verify_export(connection, context, data)
 
-            path = state["staging_path"]
-            _check_references(connection, root, root / path)
-            stage = handles.enter_context(pinned_root(root))
-            if stage.identity() != root_identity:
-                raise ValueError("asset root changed")
-            attempt = int(path.split("/")[2])
-            operation = stage.operation(operation_id, create=False)
-            children = _entries(operation)
-            blocks = _unexpected(root, operation, children, str(attempt))
-            if str(attempt) not in children:
-                return replace(report, blocked=blocks + (CleanupBlock(path, "missing attempt"),))
-            directory = stage.attempt_directory(operation, attempt, create=False)
-            entries = _entries(directory)
-            blocks += _unexpected(root, directory, entries, "payload.tmp")
-            if blocks:
-                return replace(report, blocked=blocks)
-            if not entries:
-                return replace(report, status="absent", blocked=(
-                    CleanupBlock(directory.path.relative_to(root).as_posix(),
-                                 "no payload remains to prove directory ownership"),
-                ))
-
-            directory.check_file((directory.path / "payload.tmp").lstat())
-            if os.name == "nt":
-                from .windows_staging import (
-                    check_payload_streams,
-                    delete_payload,
-                    open_cleanup_payload,
-                    require_local_ntfs,
-                )
-
-                require_local_ntfs(directory.path)
-            if expected is not None:
-                if os.name != "nt":
-                    raise ValueError("no handle-only deletion primitive")
-                payload = handles.enter_context(open_cleanup_payload(directory.path))
-            else:
-                payload = handles.enter_context(directory.payload(create=False))
-            if os.name == "nt":
-                check_payload_streams(payload)
-            if os.path.samestat(os.fstat(payload.fileno()), os.fstat(published.fileno())):
-                raise ValueError("publication aliases staging")
-            if _check_file(
-                payload, directory, "payload.tmp", state, stage.identity(), published=False
-            ) != data:
-                raise ValueError("staging differs from the registered export")
-            tree.check()
-            stage.check()
-            target.check_file(os.fstat(published.fileno()), name)
-            directory.check_file(os.fstat(payload.fileno()))
-            if _entries(operation) != children or _entries(directory) != entries:
-                raise ValueError("staging contents changed")
-            evidence = CleanupEvidence(
-                path, attempt, row["attempt_number"], state["output_artifact_id"],
-                state["relative_path"], state["role"], state["media_type"], state["byte_length"],
-                state["sha256"], state["origin_pin"], state["stage_pin"], state["publication_pin"],
+        path = state["staging_path"]
+        _check_references(connection, root, root / path)
+        stage = handles.enter_context(pinned_root(root))
+        if stage.identity() != root_identity:
+            raise ValueError("asset root changed")
+        attempt = int(path.split("/")[2])
+        operation = stage.operation(operation_id, create=False)
+        children = _entries(operation)
+        blocks = _unexpected(root, operation, children, str(attempt))
+        if str(attempt) not in children:
+            blocks += (CleanupBlock(path, "missing attempt"),)
+            return replace(report, blocked=blocks), None
+        directory = stage.attempt_directory(operation, attempt, create=False)
+        entries = _entries(directory)
+        blocks += _unexpected(root, directory, entries, "payload.tmp")
+        if blocks:
+            return replace(report, blocked=blocks), None
+        if not entries:
+            retained = CleanupBlock(
+                directory.path.relative_to(root).as_posix(),
+                "no payload remains to prove directory ownership",
             )
-            report = replace(report, evidence=evidence)
+            return replace(report, status="absent", blocked=(retained,)), None
+
+        directory.check_file((directory.path / "payload.tmp").lstat())
+        if exclusive:
             if os.name != "nt":
-                raise ValueError("no handle-only deletion primitive; name-based unlink is unsafe")
-            eligible = replace(report, status="eligible")
-            if expected is None:
-                return eligible
-            if expected != eligible:
-                raise ValueError("cleanup evidence changed since assessment")
-            # Both files and all ancestors remain pinned through disposition.
-            # No pathname is supplied to the destructive operation.
-            delete_payload(payload)
-            return replace(report, status="removed")
+                raise ValueError("no handle-only deletion primitive")
+            from .windows_staging import open_cleanup_payload
+
+            payload = handles.enter_context(open_cleanup_payload(directory.path))
+        else:
+            payload = handles.enter_context(directory.payload(create=False))
+        if os.name == "nt":
+            from .windows_staging import check_payload_streams, require_local_ntfs
+
+            require_local_ntfs(directory.path)
+            check_payload_streams(payload)
+        if os.path.samestat(os.fstat(payload.fileno()), os.fstat(published.fileno())):
+            raise ValueError("publication aliases staging")
+        if _check_file(
+            payload, directory, "payload.tmp", state, stage.identity(), published=False
+        ) != data:
+            raise ValueError("staging differs from the registered export")
+        tree.check()
+        stage.check()
+        target.check_file(os.fstat(published.fileno()), name)
+        directory.check_file(os.fstat(payload.fileno()))
+        if _entries(operation) != children or _entries(directory) != entries:
+            raise ValueError("staging contents changed")
+        evidence = CleanupEvidence(
+            path, attempt, row["attempt_number"], state["output_artifact_id"],
+            state["relative_path"], state["role"], state["media_type"], state["byte_length"],
+            state["sha256"], state["origin_pin"], state["stage_pin"], state["publication_pin"],
+        )
+        report = replace(report, evidence=evidence)
+        if os.name != "nt":
+            raise ValueError("no handle-only deletion primitive; name-based unlink is unsafe")
+        return replace(report, status="eligible"), payload
     except _BLOCKING_ERRORS as exc:
-        return replace(report, blocked=(CleanupBlock(path, str(exc)),))
+        return replace(report, blocked=(CleanupBlock(path, str(exc)),)), None
 
 
 def assess_reconstruction_cleanup(
@@ -225,7 +222,11 @@ def assess_reconstruction_cleanup(
         raise ValueError("cleanup requires committed reads")
     connection.execute("BEGIN")
     try:
-        return _inspect(connection, project_id, operation_id, asset_root)
+        with ExitStack() as handles:
+            result, _ = _inspect(
+                connection, project_id, operation_id, asset_root, handles, exclusive=False,
+            )
+            return result
     finally:
         connection.execute("ROLLBACK")
 
@@ -237,5 +238,23 @@ def cleanup_reconstruction(
     report = assess_reconstruction_cleanup(connection, project_id, operation_id, asset_root=asset_root)
     if not report.eligible_files:
         return report
-    with _transaction(connection):
-        return _inspect(connection, project_id, operation_id, asset_root, expected=report)
+    with _transaction(connection), ExitStack() as handles:
+        current, payload = _inspect(
+            connection, project_id, operation_id, asset_root, handles, exclusive=True,
+        )
+        if payload is None:
+            return current
+        if current != report:
+            block = CleanupBlock(current.staging_path, "cleanup evidence changed since assessment")
+            return replace(current, status="blocked", blocked=(block,))
+
+        # Only the explicit entry point can request disposition. The handle
+        # returned by the locked inspection is the sole deletion target.
+        from .windows_staging import delete_payload
+
+        try:
+            delete_payload(payload)
+        except (OSError, ValueError) as exc:
+            block = CleanupBlock(current.staging_path, str(exc))
+            return replace(current, status="blocked", blocked=(block,))
+        return replace(current, status="removed")
