@@ -4,9 +4,8 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import PurePosixPath, PureWindowsPath
-from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -77,11 +76,12 @@ def _validate_reconstruction_checkpoint(
         raise ValueError("unsupported reconstruction checkpoint schema version")
     if value["kind"] != "artifact_reconstruction":
         raise ValueError("checkpoint kind must be artifact_reconstruction")
-    if value["phase"] not in _RECONSTRUCTION_PHASES and value["phase"] != "registered":
+    phase = value["phase"]
+    if not isinstance(phase, str) or (phase not in _RECONSTRUCTION_PHASES and phase != "registered"):
         raise ValueError("invalid reconstruction checkpoint phase")
     for key in ("recipe_id", "output_artifact_id", "relative_path", "role", "media_type", "staging_path"):
         field = value[key]
-        if not isinstance(field, str) or not field or field.strip() != field or "\\0" in field:
+        if not isinstance(field, str) or not field or field.strip() != field or "\x00" in field:
             raise ValueError(f"checkpoint {key} must be a non-empty trimmed string")
 
     relative = value["relative_path"]
@@ -90,23 +90,23 @@ def _validate_reconstruction_checkpoint(
     if (
         posix.is_absolute() or windows.is_absolute() or windows.drive
         or "\\" in relative or any(part in {"", ".", ".."} for part in relative.split("/"))
-        or relative.startswith(".staging/")
+        or ".staging" in posix.parts
     ):
         raise ValueError("checkpoint output path must be a safe asset-root-relative path")
 
     staging = value["staging_path"]
-    staging_parts = PurePosixPath(staging).parts
+    staging_parts = staging.split("/")
     if (
         PurePosixPath(staging).is_absolute() or PureWindowsPath(staging).is_absolute()
         or PureWindowsPath(staging).drive or "\\" in staging
         or len(staging_parts) != 4 or staging_parts[0] != ".staging"
         or staging_parts[1] != operation_id or staging_parts[3] != "payload.tmp"
         or not staging_parts[2].isdigit()
+        or str(int(staging_parts[2])) != staging_parts[2]
         or int(staging_parts[2]) < 1 or int(staging_parts[2]) > attempt_number
     ):
         raise ValueError("checkpoint staging path is outside this operation's staging namespace")
 
-    phase = value["phase"]
     length, digest = value["byte_length"], value["sha256"]
     if phase in {"prepared", "staged"}:
         if length is not None or digest is not None:
