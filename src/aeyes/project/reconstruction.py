@@ -271,6 +271,35 @@ def plan_reconstruction(
         dependencies[recipe["recipe_id"]] = tuple(row["input_artifact_id"] for row in rows)
 
     memo: dict[str, ReconstructionItem] = {}
+    # Detect graph cycles up front so every recipe participating in one is
+    # explicitly unsupported, independent of traversal order.
+    graph: dict[str, set[str]] = {
+        output_id: {
+            input_id for recipe in candidates
+            for input_id in dependencies[recipe["recipe_id"]]
+        }
+        for output_id, candidates in by_output.items()
+    }
+    cycle_outputs: set[str] = set()
+    visiting_artifacts: set[str] = set()
+    visited_artifacts: set[str] = set()
+
+    def visit_artifact(artifact_id: str, trail: tuple[str, ...] = ()) -> None:
+        if artifact_id in visiting_artifacts:
+            cycle_outputs.update(trail[trail.index(artifact_id):])
+            cycle_outputs.add(artifact_id)
+            return
+        if artifact_id in visited_artifacts:
+            return
+        visiting_artifacts.add(artifact_id)
+        for dependency_id in graph.get(artifact_id, set()):
+            visit_artifact(dependency_id, (*trail, artifact_id))
+        visiting_artifacts.remove(artifact_id)
+        visited_artifacts.add(artifact_id)
+
+    for output_id in sorted(graph):
+        visit_artifact(output_id)
+
     visiting: set[str] = set()
 
     def evaluate(recipe: sqlite3.Row) -> ReconstructionItem:
@@ -291,12 +320,21 @@ def plan_reconstruction(
         output_state, output_detail = states.get(output_id, ("unavailable", "output artifact is not registered"))
         status = "blocked"
 
-        if output_state == "available":
+        if output_id in cycle_outputs:
+            status = "unsupported"
+            reasons.append("reconstruction dependency cycle detected")
+        elif output_state in {"unknown", "unavailable"}:
+            status = "blocked"
+            reasons.append(output_detail)
+        elif output_state == "available":
             status = "already_available"
             reasons.append(output_detail)
         elif output_state == "unsafe":
             status = "unsupported"
             reasons.append(f"unsafe output path: {output_detail}")
+        elif output_state not in {"missing", "corrupt"}:
+            status = "unsupported"
+            reasons.append(f"output artifact state {output_state!r} cannot be reconstructed safely")
         else:
             spec = handler_map.get(recipe_type)
             if spec is None:
