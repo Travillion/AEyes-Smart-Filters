@@ -8,12 +8,14 @@ from contextlib import ExitStack
 from pathlib import Path
 from uuid import uuid4
 
+from .hashing import canonical_json_bytes
 from .operations import (
     OperationConflictError,
     OperationLease,
     advance_reconstruction_checkpoint,
     finish_operation,
 )
+from .reconstruction_dispatch import _unique_object
 from .reconstruction_handlers import PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE, _validated_pass2_result
 from .reconstruction_publication import PublishedCheckpoint, _reopen, _verify
 from .reconstruction_staging import (
@@ -54,6 +56,17 @@ def _check_provenance(
     ).fetchone()
     if row is None or row[0] != published.configuration_json:
         raise ValueError("published Pass 2 provenance or dependencies changed")
+    config = json.loads(row[0], object_pairs_hook=_unique_object)
+    expected = {
+        "schema_version": 1,
+        "database_inputs": [{
+            "kind": "pass2_run", "id": context.pass2_run_id, "semantic_hash": context.result_hash,
+        }],
+    }
+    if isinstance(config, dict) and "parameters" in config:
+        expected["parameters"] = {}
+    if canonical_json_bytes(config) != canonical_json_bytes(expected):
+        raise ValueError("invalid registered recipe inputs")
     _validated_pass2_result(connection, context.pass2_run_id, context.result_hash)
     _verify_export(connection, context, data)
 
@@ -78,6 +91,12 @@ def register_reconstruction(
     # Keep pinned directories and the read handle open through COMMIT or ROLLBACK.
     with ExitStack() as handles, _transaction(connection):
         project, original, _ = _active(connection, lease, state)
+        if connection.execute(
+            """SELECT 1 FROM project_operation
+               WHERE operation_id=? AND heartbeat_at=? AND lease_expires_at=?""",
+            (lease.operation_id, lease.heartbeat_at, lease.lease_expires_at),
+        ).fetchone() is None:
+            raise OperationConflictError("registration requires the current lease")
         policy = _prepared(lease.operation_id, context.recipe_id, output_id)
         if (
             project != context.project_id or original != context.output_artifact_id
@@ -127,6 +146,8 @@ def register_reconstruction(
         advance_reconstruction_checkpoint(
             connection, lease.operation_id, lease.worker_id, state, registered,
         )
-        checked_bytes()
         finish_operation(connection, lease.operation_id, lease.worker_id, "completed")
+        # The operation is still uncommitted. An edit during either service call
+        # must roll back the terminal transition as well as both insertions.
+        checked_bytes()
         return registered

@@ -55,14 +55,23 @@ def _validated_pass2_result(
         connection,
         """SELECT t.ordinal, t.boundary_type, t.keep_frame_id, t.cut_frame_id,
                   r.selected_frame_id, f.pts AS selected_pts, r.method,
-                  r.invocation_id
+                  r.invocation_id, t.status, f.project_id, f.source_revision_id,
+                  v.source_revision_id AS stream_source
            FROM pass2_boundary_task t
-           JOIN pass2_boundary_result r ON r.boundary_task_id=t.boundary_task_id
-           JOIN canonical_frame f ON f.frame_id=r.selected_frame_id
+           LEFT JOIN pass2_boundary_result r ON r.boundary_task_id=t.boundary_task_id
+           LEFT JOIN canonical_frame f ON f.frame_id=r.selected_frame_id
+           LEFT JOIN video_stream v ON v.stream_id=f.stream_id
            WHERE t.pass2_run_id=?
            ORDER BY t.ordinal""",
         (pass2_run_id,),
     )
+    if any(
+        row["status"] != "resolved" or row["project_id"] != run["project_id"]
+        or row["source_revision_id"] != run["source_revision_id"]
+        or row["stream_source"] != run["source_revision_id"]
+        for row in boundary_rows
+    ):
+        raise ValueError("Pass 2 boundary result or stream has invalid ownership")
     interval_rows = _rows(
         connection,
         """SELECT ci.ordinal, ci.cut_interval_id,

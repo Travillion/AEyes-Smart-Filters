@@ -1928,3 +1928,60 @@ def test_registration_process_crash_commit_boundary(tmp_path, after):
     assert (tmp_path / state["relative_path"]).is_file()
     assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     db.close()
+
+
+def test_registration_requires_latest_heartbeat(tmp_path):
+    from aeyes.project import heartbeat_operation
+
+    db, lease, published, _, _ = _published_export(tmp_path)
+    current = heartbeat_operation(db, lease.operation_id, lease.worker_id, lease_seconds=120)
+    with pytest.raises(OperationConflictError, match="current lease"):
+        register_reconstruction(db, lease, published, asset_root=tmp_path)
+    assert _phase(db) == published
+    register_reconstruction(db, current, published, asset_root=tmp_path)
+    db.close()
+
+
+def test_registration_tamper_during_finish_rolls_back(tmp_path, monkeypatch):
+    from aeyes.project import reconstruction_registration as registration
+
+    db, lease, published, _, path = _published_export(tmp_path)
+    before = _registration_rows(db)
+    finish = registration.finish_operation
+
+    def tamper(*args):
+        finish(*args)
+        path.write_bytes(b"!" * published["byte_length"])
+
+    monkeypatch.setattr(registration, "finish_operation", tamper)
+    with pytest.raises((PermissionError, ValueError)):
+        register_reconstruction(db, lease, published, asset_root=tmp_path)
+    assert _registration_rows(db) == before
+    db.close()
+
+
+@pytest.mark.parametrize("case", ["stream", "builder", "result"])
+def test_registration_rechecks_pass2_records_beneath_pin(tmp_path, case):
+    db, lease, published, _, _ = _published_export(tmp_path)
+    # Simulate damaged provenance in the isolated fixture without changing the run pin.
+    if case == "stream":
+        db.execute("INSERT INTO project(project_id,format_version,name) VALUES ('q',1,'Other')")
+        db.execute(
+            """INSERT INTO source_media_revision(
+                   source_revision_id,project_id,revision_number,original_path,file_size,verification_status
+               ) VALUES ('other','q',1,'other.mkv',2,'verified')"""
+        )
+        db.execute("DROP TRIGGER video_stream_immutable_update_guard")
+        db.execute("UPDATE video_stream SET source_revision_id='other'")
+    elif case == "builder":
+        db.execute("DROP TRIGGER finalized_block_builder_immutable_update")
+        db.execute("UPDATE block_builder_revision SET semantic_hash='different'")
+    else:
+        db.execute("DROP TRIGGER pass2_boundary_result_immutable_update_guard")
+        db.execute("UPDATE pass2_boundary_result SET method='block_builder_fallback'")
+    db.commit()
+    before = _registration_rows(db)
+    with pytest.raises(ValueError):
+        register_reconstruction(db, lease, published, asset_root=tmp_path)
+    assert _registration_rows(db) == before
+    db.close()
