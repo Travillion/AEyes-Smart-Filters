@@ -949,6 +949,10 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
                ('task-time-end','p2-bad-timestamp','end','f','f-end',1)"""
     )
     connection.execute(
+        """UPDATE pass2_run SET status='running',started_at='2026-12-19T13:00:00Z'
+           WHERE pass2_run_id='p2-bad-timestamp'"""
+    )
+    connection.execute(
         """INSERT INTO pass2_boundary_result(
                boundary_result_id,boundary_task_id,method,selected_frame_id
            ) VALUES
@@ -976,7 +980,7 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
             },
             {
                 "ordinal": 1, "boundary_type": "end",
-                "keep_frame_id": "f", "cut_frame_id": "f",
+                "keep_frame_id": "f", "cut_frame_id": "f-end",
                 "selected_frame_id": "f-end", "selected_pts": 1,
                 "method": "scdet", "invocation_id": None,
             },
@@ -985,10 +989,6 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
             "ordinal": 0, "start_pts": 0, "end_pts": 2,
             "time_base_num": 1, "time_base_den": 1000,
         }],
-    )
-    connection.execute(
-        """UPDATE pass2_run SET status='running',started_at='2026-12-19T13:00:00Z'
-           WHERE pass2_run_id='p2-bad-timestamp'"""
     )
     connection.execute(
         """UPDATE pass2_run SET status='completed',result_hash=?,
