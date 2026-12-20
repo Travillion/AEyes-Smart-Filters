@@ -5,26 +5,27 @@
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
 
-## Audit checkpoint — hold workflow integration
+## Audit remediation and second review
 
-Read the [foundation audit and remediation gates](project-database-v1-foundation-audit.md)
-before planning any writer integration. It reviews `b3aa06c577b79921e70501ce5345f186ad9a81ad`.
-The audit changes documentation only. All findings remain open. The integrity
-statements below describe intended contracts and ordinary service paths.
-The audit records counterexamples to those guarantees.
+Read the [remediation ledger and second audit](project-database-v1-remediation-ledger.md)
+alongside the [original findings](project-database-v1-foundation-audit.md).
+All 19 findings have a disposition, regression evidence or a documented limit.
+The project layer is ready for isolated read-only comparison with synthetic
+workflow fixtures. Keep live writers and migrations on hold.
 
-Two critical cases were reproduced on disposable Linux fixtures. A SQLite
-replacement insert discarded an earlier human decision. A Pass 2 export
-registered a cut when both editorial decisions were KEEP, even with valid
-semantic hashes. Generic operation completion, stale worker fencing, source
-binding and creation atomicity also require remediation.
-
-The audited revision passed [project CI and the Ubuntu suite](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50646710540)
-and the [Windows suite](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50646710489).
-Those suites do not exercise all audit counterexamples. Start by evaluating
-the report's history and editorial gates. Keep legacy workflows, historical
-manifests and user media unchanged. No migration or implementation was approved
-by this audit.
+- Supported writers enable foreign keys and recursive triggers. Original v1
+  files receive connection-local guards without a persistent upgrade. Use
+  `connect_database`. Independent SQLite clients can bypass application safeguards.
+- Recompute editorial ancestry and exact KEEP/CUT transitions before trusting
+  any export. Missing outer KEEP limits and unsafe start fallback remain blocked.
+- Operation ownership includes the attempt. Pass `attempt_number=lease.attempt_number`
+  to heartbeat and finish. Generic completion cannot register a reconstruction.
+- Verification, inventory and planning use a consistent read snapshot. The
+  verifier distinguishes schema-only validity from a structurally ready movie
+  via `movie_ready`. Current payload availability is a separate observation.
+- Rebuilds are append-only. Use the completed operation's registered output ID,
+  never an implicit latest version. The only executable output is optional
+  Pass 2 JSON. Its absence cannot erase analysis or editorial work.
 
 ## Scratch prototype recovery
 
@@ -36,12 +37,14 @@ The current `src/aeyes/project/` package is a fresh reconstruction from the comm
 
 ## Current implementation
 
-The schema contains **42 tables, 143 triggers, and 6 explicit indexes**.
+The schema contains **42 tables, 188 persistent triggers, and 6 explicit indexes**.
 
 | Module | Responsibility |
 |---|---|
 | `schema.sql` | Project, source, frames, DSA, Pass 1, model runs, review, Handoff, Block Builder, Pass 2, artifacts, reconstruction |
-| `database.py` | Foreign-key connections, busy timeout, atomic guarded initialization, packaged schema loading |
+| `database.py` | Guarded connections, schema catalog, atomic initialization and read snapshots |
+| `editorial.py` | Collection recomputation, ordered CUT blocks and KEEP protection |
+| `artifact_policy.py` | Export role, locator and single-handle observation policy |
 | `creation.py` | Atomic `.aeyes` creation, initial source registration, and subsequent same-source relocation / changed-encode revision registration using FFprobe and sampled fingerprints |
 | `fingerprint.py` | Deterministic `sampled-sha256-v1` (10 × 64 KiB samples), optional full SHA-256, file stability checks |
 | `source.py` | Verified source relocation while preserving source revision identity and location history |
@@ -83,7 +86,7 @@ aeyes project report "Alien.aeyes"
 
 The default asset directory is a sibling named `Alien.assets`. The verifier checks it when artifact records exist; `--assets-root` overrides the default.
 
-Move the movie file while preserving its source revision:
+After moving a movie, explicitly register its verified new location. This command writes locator history and leaves the movie in place.
 
 ```powershell
 aeyes project relocate "Alien.aeyes" --source "E:\\Movies\\Alien.mkv"
@@ -116,20 +119,21 @@ The implementation is in `register_source_media()` and is covered by `tests/test
 
 ## Validation
 
-Validated cleanup implementation at `27dddaf28048cca1d2dfcbdcf44ad55958610390`
-with [project database CI and the Ubuntu full suite](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50646420430)
-and the [Windows full suite](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50646420461).
+The final implementation commit is `f671ddb8bd180fadd999955495d6a20f4961db23`.
+See [focused CI and full Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50683327280)
+and [full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50683327282).
+Later documentation commits have their own [branch checks](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation).
 
-| Python 3.12 hosted runner | Focused project tests | Full repository suite |
+| Hosted Python 3.12 | Focused | Full repository |
 |---|---|---|
-| Ubuntu | 284 passed, 10 skipped | 995 passed, 10 skipped, 84 warnings |
-| Windows | 294 passed | 1,005 passed, 84 warnings |
+| Ubuntu | 314 passed, 11 skipped | 1,025 passed, 11 skipped, 84 warnings |
+| Windows | 325 passed | 1,036 passed, 84 warnings |
 
-The ten Windows-specific tests exercise NTFS handles, interruption at disposition
-and Win32 aliases. Both runners passed the project Ruff checks, wheel build,
-installation and packaged schema smoke test.
-
-Validation on the user's own Windows/Python 3.12.2 machine remains outstanding.
+Both focused jobs passed the configured Ruff checks, wheel build, installation
+without dependencies and packaged schema smoke test. The 11 skipped tests
+exercise Windows-only behavior. Real-machine Windows 11 qualification remains
+outstanding. The [ledger](project-database-v1-remediation-ledger.md) records
+the failed CI controls, follow-up changes, independent probes and scope limits.
 
 ## Artifact and reconstruction audit
 
@@ -137,14 +141,14 @@ The observed DSA, Pass 1 legacy/v3, Block Builder, and Pass 2 output families ha
 
 Important findings:
 - Source revision creation for a changed encode is implemented and tested; the earlier remaining-work item was stale.
-- The schema has an artifact registry and immutable recipe/dependency records. The planner, pure Pass 2 export builder, and trusted in-memory dispatch are implemented. Publication is explicit. Registration is transactional. Versioned required-role policy remains open.
+- The schema has an artifact registry and immutable recipe/dependency records. The planner, pure Pass 2 export builder, and trusted in-memory dispatch are implemented. Publication is explicit. Registration is transactional. Role policy v1 covers this optional export. Legacy role mappings remain proposals.
 - The verifier now checks required schema tables, triggers, indexes, and critical columns; invocation terminal-state and invocation-frame consistency; review-scope taxonomy provenance; human-assessment supersession integrity/cycles; active-source ownership; frame-acquisition and invocation-frame provenance; DSA assessment presence; run-coverage ownership/outcomes; artifact paths/sizes/deep digests; and reconstruction recipe/dependency integrity.
-- Recipe dependency edges model artifact inputs; immutable database-native inputs are separately pinned in recipe configuration and validated by the planner. The execution contract covers trusted dispatch and the remaining publication lifecycle.
+- Recipe dependency edges model artifact inputs; immutable database-native inputs are separately pinned in recipe configuration and validated by the planner. The execution contract covers trusted dispatch through registration and explicit recovery.
 - Existing manifests remain necessary for current workflow resume behavior; they cannot be retired until database operations/checkpoints replace that behavior.
 
 ## Reconstruction planner implementation
 
-A first pure planner now exists in `src/aeyes/project/reconstruction.py`, exported as `plan_reconstruction()`. It returns deterministic `ready`, `blocked`, `unsupported`, and `already_available` items without mutating the database or filesystem. It evaluates artifact dependencies recursively, detects cycles, checks safe paths/recorded sizes (and optional deep digests), validates allowlisted database-native input references and semantic pins, and checks handler/tool capabilities supplied by trusted code.
+A first pure planner now exists in `src/aeyes/project/reconstruction.py`, exported as `plan_reconstruction()`. It returns deterministic `ready`, `blocked`, `unsupported`, and `already_available` items without mutating the database or filesystem. It evaluates artifact dependencies iteratively, detects cycles, checks safe paths/recorded sizes (and optional deep digests), validates allowlisted database-native input references and semantic pins, and checks handler/tool capabilities supplied by trusted code.
 
 Recipe configuration v1 is constrained to `schema_version`, `database_inputs`, and `parameters`. Recipe JSON cannot select code, shell commands, or executables. Supported database input types are source revision, frame set, range-selection revision, Handoff, finalized Block Builder revision, and completed Pass 2 run. `database_input_hash()` provides deterministic pins.
 
@@ -275,7 +279,7 @@ two independent connections. Staging remains in place in both crash cases.
 ### Explicit recovery
 
 Read the [checkpoint matrix](project-database-v1-reconstruction-recovery.md)
-before attempting reconciliation. The SQLite schema is unchanged. The default
+before attempting reconciliation. The original v1 tables and checkpoint formats remain compatible. The default
 v1 operation format remains live-process only. Use `recoverable=True` during
 preparation to record native identities for a new v2 operation. The evidence
 pins bind the operation and source, trusted root, staging file and destination
@@ -325,14 +329,15 @@ connections, and process termination immediately before and after disposition.
 
 ## Remaining work
 
-The audit remediation sequence takes priority over this existing backlog.
-
-1. Keep Linux deletion blocked unless a primitive can remove the exact verified open file while excluding path substitution. Never use a final name check followed by unlink.
-2. Finalize the versioned required-artifact-role policy and stable role vocabulary based on the artifact inventory; distinguish analytical completion from optional previews/exports.
-3. Add a read-only CLI adapter for reconstruction plans; do not add implicit rebuild execution.
-4. Finish verifier edge cases: Pass 1 v3 clear semantics are now documented as an assessed invocation frame with no positive category rows (the parser-accepted original response is the evidence); review whether this is sufficiently auditable for v1. Check reconstruction checkpoints against both versioned envelopes and reserve staging scans for explicit requests. Probe remaining taxonomy/review lifecycle and filesystem TOCTOU edge cases. Required schema objects, invocation terminal consistency, review provenance, and human correction-chain checks are implemented.
-5. Review minimum SQLite version and Windows path/URI behavior on the user's own Python 3.12.2 machine; hosted CI does not establish behavior on that machine.
-6. The first branch-wide audit is complete. Evaluate the findings and pass its remediation gates before proposing a read-only workflow comparison. Any migration remains a separate decision.
+1. Qualify local Windows 11 NTFS, ACL inheritance, aliases, antivirus sharing,
+   storage durability and Python 3.12.2 with disposable files. Keep Linux
+   deletion blocked until equivalent handle-only disposition exists.
+2. Compare synthetic DSA and Pass 1 target/context mappings, parser behavior,
+   evidence roles and coverage. Preserve review independence and existing
+   manifests. No migration or live adapters are authorized.
+3. Validate edge-limit representation for Pass 2, explicit stream selection,
+   acquisition specifications and real-size lease headroom before expanding
+   the supported slice. A read-only planner CLI remains optional future work.
 
 ## Explicitly not done
 
