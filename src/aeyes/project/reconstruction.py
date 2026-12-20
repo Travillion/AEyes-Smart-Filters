@@ -205,7 +205,7 @@ def _database_input_state(
     if not isinstance(record_id, str) or not record_id:
         return False, f"database input {kind!r} has no valid id"
     query, _, hash_column, required_status = _DATABASE_INPUT_QUERIES[kind]
-    row = connection.execute(query, (record_id, project_id)).fetchone()
+    row = _query_one(connection, query, (record_id, project_id))
     if row is None:
         return False, f"database input {kind}:{record_id} does not exist in this project"
     if row["status"] != required_status:
@@ -224,11 +224,12 @@ def _artifact_states(
     asset_root: str | Path | None,
     deep: bool,
 ) -> dict[str, tuple[str, str]]:
-    rows = connection.execute(
+    rows = _query_all(
+        connection,
         """SELECT artifact_id, relative_path, byte_length, sha256, availability_status
            FROM artifact WHERE project_id=? ORDER BY artifact_id""",
         (project_id,),
-    ).fetchall()
+    )
     states: dict[str, tuple[str, str]] = {}
     for row in rows:
         artifact_id = row["artifact_id"]
@@ -292,10 +293,11 @@ def plan_reconstruction(
     if project is None:
         raise ValueError(f"unknown project_id: {project_id}")
 
-    artifact_rows = connection.execute(
+    artifact_rows = _query_all(
+        connection,
         "SELECT artifact_id FROM artifact WHERE project_id=? ORDER BY artifact_id",
         (project_id,),
-    ).fetchall()
+    )
     artifact_ids = {row["artifact_id"] for row in artifact_rows}
     states = _artifact_states(connection, project_id, asset_root, deep)
 
