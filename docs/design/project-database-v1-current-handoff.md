@@ -1,9 +1,9 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** 2026-12-19 (latest code-validation checkpoint: `eefbe3ad3b99f20c41f905745c6ce77209a18b2d`; latest documentation head: `7fbb2e7ce1ce134d6a376e4789b8f9059854fcd7`)  
+**Updated:** 2026-12-20 (current branch head is tracked separately from the last fully green validation checkpoint below)  
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
-**Status:** fresh repository reconstruction is implemented through initial project creation, source relocation, read-only verification/reporting, and focused/full-suite validation. Existing analysis workflows and project data remain untouched.
+**Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, and a pure deterministic Pass 2 export builder are implemented. The filesystem executor/publication lifecycle is still in progress. Existing analysis workflows and project data remain untouched.
 
 ## Scratch prototype recovery
 
@@ -27,7 +27,9 @@ The schema contains **42 tables, 143 triggers, and 6 explicit indexes**.
 | `paths.py` | Default sibling asset-root path: `<project-stem>.assets` |
 | `hashing.py` | Canonical compact JSON and versioned domain-separated SHA-256 |
 | `semantics.py` | Versioned hash payloads for frame sets, ranges, Handoff, Block Builder, and Pass 2 |
-| `operations.py` | Transaction-safe worker claim, heartbeat, finish, interruption, and validated resume |
+| `operations.py` | Transaction-safe worker claim, heartbeat, finish, interruption, validated resume, and lease/CAS-protected reconstruction checkpoint transitions |
+| `reconstruction.py` | Read-only recursive artifact planner and semantic input pin validation |
+| `reconstruction_handlers.py` | Pure, hash-verifying Pass 2 cut-interval JSON builder; no filesystem or database writes |
 | `verification.py` | Read-only integrity, semantic, provenance, lifecycle, source, artifact, Pass 2, and reconstruction checks |
 | `report.py` | Read-only inventory summary of sources, frames, workflows, reviews, editorial work, and artifacts |
 | `main.py` | Project create, verify, report, relocate, and add-source CLI commands |
@@ -85,7 +87,7 @@ The implementation is in `register_source_media()` and is covered by `tests/test
 
 ## Validation
 
-Latest CI run: [Project database foundation — run 50558035035](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50558035035), on commit `eefbe3ad3b99f20c41f905745c6ce77209a18b2d`:
+Last fully green baseline: [Project database foundation — run 50558035035](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50558035035), on commit `eefbe3ad3b99f20c41f905745c6ce77209a18b2d`:
 - **104 focused project-database tests passed on Ubuntu and Windows**, Python 3.12.
 - **815 full-repository tests passed on Ubuntu**, with 84 existing PyAV deprecation warnings.
 - Ruff passed on both platforms.
@@ -102,7 +104,7 @@ The observed DSA, Pass 1 legacy/v3, Block Builder, and Pass 2 output families ha
 
 Important findings:
 - Source revision creation for a changed encode is implemented and tested; the earlier remaining-work item was stale.
-- The schema has an artifact registry and immutable recipe/dependency records. The read-only planner is implemented; no versioned required-role policy, production handler registry, dispatcher, or executor exists yet.
+- The schema has an artifact registry and immutable recipe/dependency records. The read-only planner and first pure Pass 2 export builder are implemented; no execution dispatcher, staging/publication executor, or versioned required-role policy exists yet.
 - The verifier now checks required schema tables, triggers, indexes, and critical columns; invocation terminal-state and invocation-frame consistency; review-scope taxonomy provenance; human-assessment supersession integrity/cycles; active-source ownership; frame-acquisition and invocation-frame provenance; DSA assessment presence; run-coverage ownership/outcomes; artifact paths/sizes/deep digests; and reconstruction recipe/dependency integrity.
 - Recipe dependency edges model artifact inputs; immutable database-native inputs are separately pinned in recipe configuration and validated by the planner. No production handler or execution/publication contract exists yet.
 - Existing manifests remain necessary for current workflow resume behavior; they cannot be retired until database operations/checkpoints replace that behavior.
@@ -113,7 +115,7 @@ A first pure planner now exists in `src/aeyes/project/reconstruction.py`, export
 
 Recipe configuration v1 is constrained to `schema_version`, `database_inputs`, and `parameters`. Recipe JSON cannot select code, shell commands, or executables. Supported database input types are source revision, frame set, range-selection revision, Handoff, finalized Block Builder revision, and completed Pass 2 run. `database_input_hash()` provides deterministic pins.
 
-Important limitation: there are not yet any production handler implementations or executor. A handler specification supplied to the planner describes an allowlisted capability; `ready` means prerequisites validate, not that a rebuild has been executed. Unknown output availability blocks planning unless the asset root is inspected or a persisted availability state is present. No workflow was migrated.
+Important limitation: the Pass 2 export builder is a pure function, not yet wired into an execution dispatcher. A handler specification supplied to the planner describes an allowlisted capability; `ready` means prerequisites validate, not that a rebuild has been executed. Unknown output availability blocks planning unless the asset root is inspected or a persisted availability state is present. No workflow was migrated.
 
 Latest validation is the CI run above: **104 focused project-database tests passed on Ubuntu and Windows; 815 full-repository tests passed on Ubuntu; Ruff, wheel build, and installed-wheel schema-resource smoke test passed.**
 
@@ -121,14 +123,16 @@ Latest validation is the CI run above: **104 focused project-database tests pass
 
 A separate execution contract now defines the safe boundary between the read-only planner and a future executor. It specifies a strict versioned operation checkpoint, trusted handler interface, input revalidation, private staging, output schema/size/digest verification, atomic no-overwrite publication, immutable artifact registration, and explicit crash recovery. The first vertical slice is a deterministic Pass 2 cut-interval JSON export derived from completed database-native results; it is not required for analytical completion and does not rerun analysis.
 
-This is a design contract only. No executor, production handler, staging implementation, or publication code has been added. The latest documentation commits are awaiting CI run [50574186326](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50574186326). The earlier documentation head `b25eecf2c95e29fb35569cc26b1f66def03fc178` passed CI in run [50573898288](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50573898288).
+The checkpoint transition API is implemented in `operations.py` as `advance_reconstruction_checkpoint()`. It validates a strict versioned envelope, enforces the phase sequence, checks the active worker lease, uses compare-and-swap, and preserves caller-owned transactions through a savepoint. The first pure export builder is implemented in `reconstruction_handlers.py`; it recomputes the persisted Pass 2 semantic result hash before returning canonical JSON with exact rational seconds. It does not write files or mutate the database. The executor, staging, no-overwrite publication, artifact/recipe registration, and crash recovery remain unimplemented. The newest code is being revalidated; do not treat the earlier 815-test baseline as validation of these additions.
 
 ## Remaining work
 
-1. Finalize the versioned required-artifact-role policy and stable role vocabulary based on the artifact inventory; distinguish analytical completion from optional previews/exports.
-2. Implement and test the first allowlisted deterministic recipe handlers (JSON export and Pass 2 preview/EDL are initial candidates), then design atomic staging, output verification, and immutable artifact publication.
-3. Add a read-only CLI adapter for reconstruction plans; do not add implicit rebuild execution.
-4. Finish verifier edge cases: Pass 1 v3 clear semantics are now documented as an assessed invocation frame with no positive category rows (the parser-accepted original response is the evidence); review whether this is sufficiently auditable for v1. Inspect operation checkpoint/staging only if a concrete persisted contract is introduced; `state_json` currently has no defined checkpoint schema. Probe remaining taxonomy/review lifecycle and filesystem TOCTOU edge cases. Required schema objects, invocation terminal consistency, review provenance, and human correction-chain checks are implemented.
+1. Finish cross-platform validation of the checkpoint API and deterministic Pass 2 export builder.
+2. Wire the trusted Pass 2 builder into a narrow handler registry and validated execution context; keep recipe JSON data-only.
+3. Implement staging, output verification, atomic no-overwrite publication, immutable artifact/recipe registration, and explicit crash recovery.
+4. Finalize the versioned required-artifact-role policy and stable role vocabulary based on the artifact inventory; distinguish analytical completion from optional previews/exports.
+5. Add a read-only CLI adapter for reconstruction plans; do not add implicit rebuild execution.
+6. Finish verifier edge cases: Pass 1 v3 clear semantics are now documented as an assessed invocation frame with no positive category rows (the parser-accepted original response is the evidence); review whether this is sufficiently auditable for v1. Inspect operation checkpoint/staging only if a concrete persisted contract is introduced; `state_json` currently has no defined checkpoint schema. Probe remaining taxonomy/review lifecycle and filesystem TOCTOU edge cases. Required schema objects, invocation terminal consistency, review provenance, and human correction-chain checks are implemented.
 5. Review minimum SQLite version and Windows path/URI behavior on the user's own Python 3.12.2 machine; focused project tests pass on Windows CI, but the full repository suite remains Ubuntu-only.
 6. Complete a branch-wide API/schema contract review before planning any workflow migration.
 
