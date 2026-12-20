@@ -1985,3 +1985,37 @@ def test_registration_rechecks_pass2_records_beneath_pin(tmp_path, case):
         register_reconstruction(db, lease, published, asset_root=tmp_path)
     assert _registration_rows(db) == before
     db.close()
+
+
+def test_restart_evidence_distinguishes_identical_copies_and_replaced_parents(tmp_path):
+    import subprocess
+    import sys
+
+    parent = tmp_path / "attempt"
+    parent.mkdir()
+    file = parent / "payload.tmp"
+    file.write_bytes(b"same bytes")
+
+    def observe():
+        script = """
+import json, os, sys
+path = sys.argv[1]
+d = os.stat(os.path.dirname(path))
+with open(path, 'rb') as handle:
+    s = os.fstat(handle.fileno())
+    print(json.dumps([d.st_dev, d.st_ino, s.st_dev, s.st_ino, s.st_ctime_ns, s.st_nlink]))
+"""
+        return json.loads(subprocess.check_output([sys.executable, "-c", script, str(file)]))
+
+    original = observe()
+    assert original == observe()
+    file.rename(parent / "original")
+    file.write_bytes(b"same bytes")
+    copy = observe()
+    assert original[2:5] != copy[2:5]
+    parent.rename(tmp_path / "old")
+    parent.mkdir()
+    (tmp_path / "old" / file.name).rename(file)
+    assert observe()[:2] != copy[:2]
+    os.link(file, parent / "alias")
+    assert observe()[-1] == 2
