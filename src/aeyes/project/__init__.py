@@ -11,8 +11,8 @@ from .fingerprint import SourceChangedError, SourceFingerprint, fingerprint_file
 from .hashing import canonical_json_bytes, semantic_sha256
 from .operations import (
     OperationConflictError,
-    advance_reconstruction_checkpoint,
     OperationLease,
+    advance_reconstruction_checkpoint,
     claim_operation,
     finish_operation,
     heartbeat_operation,
