@@ -63,6 +63,15 @@ _RECONSTRUCTION_CHECKPOINT_KEYS = {
 }
 
 
+def _safe_windows_path_component(value: str) -> bool:
+    return (
+        bool(value)
+        and not any(ord(character) < 32 or character in '<>:"\\\\|?*' for character in value)
+        and not value.endswith((".", " "))
+        and not PureWindowsPath(value).is_reserved()
+    )
+
+
 def _validate_reconstruction_checkpoint(
     checkpoint: Mapping[str, object],
     *,
@@ -91,7 +100,7 @@ def _validate_reconstruction_checkpoint(
         posix.is_absolute() or windows.is_absolute() or windows.drive
         or "\\" in relative or any(part in {"", ".", ".."} for part in relative.split("/"))
         or any(
-            ":" in part or part.endswith((".", " ")) or PureWindowsPath(part).is_reserved()
+            not _safe_windows_path_component(part)
             for part in relative.split("/")
         )
         or ".staging" in posix.parts
