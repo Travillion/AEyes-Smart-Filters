@@ -29,6 +29,7 @@ def _rows(
 def build_pass2_cut_interval_export(
     connection: sqlite3.Connection,
     pass2_run_id: str,
+    expected_result_hash: str,
 ) -> bytes:
     """Build canonical JSON bytes from a completed, hash-verified Pass 2 run.
 
@@ -37,6 +38,8 @@ def build_pass2_cut_interval_export(
     """
     if not isinstance(pass2_run_id, str) or not pass2_run_id.strip():
         raise ValueError("pass2_run_id must be a non-empty string")
+    if not isinstance(expected_result_hash, str) or not expected_result_hash:
+        raise ValueError("expected_result_hash must be a non-empty semantic pin")
 
     cursor = connection.cursor()
     cursor.row_factory = sqlite3.Row
@@ -52,6 +55,8 @@ def build_pass2_cut_interval_export(
         raise ValueError("Pass 2 cut interval export requires a completed run")
     if not isinstance(run["result_hash"], str) or not run["result_hash"]:
         raise ValueError("completed Pass 2 run has no result hash")
+    if run["result_hash"] != expected_result_hash:
+        raise ValueError("Pass 2 result hash does not match the recipe's pinned input hash")
 
     boundary_rows = _rows(
         connection,
