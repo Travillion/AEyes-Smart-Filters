@@ -108,7 +108,46 @@ A read-only reconstruction planner should return one of:
 
 The plan should include the missing/corrupt output, selected recipe, all dependencies, blockers, expected output role/path policy, and the exact operation that would be needed. Planning must not write files or database rows.
 
-## 5. Important schema/service gaps discovered
+## 5. Reconstruction planner contract
+
+The first read-only planner is implemented in `aeyes.project.reconstruction` and exported through the project package.
+
+### Recipe configuration v1
+
+Recipe configuration is a JSON object with this deliberately narrow envelope:
+
+```json
+{
+  "schema_version": 1,
+  "database_inputs": [
+    {
+      "kind": "source_revision",
+      "id": "immutable-record-id",
+      "semantic_hash": "sha256-pin"
+    }
+  ],
+  "parameters": {}
+}
+```
+
+Only `schema_version`, `database_inputs`, and `parameters` are accepted at the top level. The planner never interprets commands, module paths, executable names, or callable references from recipe JSON. A trusted, allowlisted handler specification declares its supported configuration version, allowed parameter keys, accepted database-input kinds, and required tools.
+
+Supported database-input kinds are `source_revision`, `frame_set`, `range_selection_revision`, `handoff`, `block_builder_revision`, and `pass2_run`. Inputs must belong to the same project, be in the required terminal/immutable state, and match their pinned semantic hash. Source revisions use a domain-separated hash over immutable identity fields; paths and mutable verification status are intentionally excluded. `database_input_hash()` exposes the deterministic pin calculation to recipe authors.
+
+### Planning behavior
+
+`plan_reconstruction()` is read-only and returns one item per registered recipe:
+
+- `already_available`: the output is present and size-valid (or the stored availability state says available when no asset root is supplied).
+- `ready`: a missing/corrupt output has exactly one allowlisted handler, valid configuration, matching database pins, available artifact dependencies, and all required tools.
+- `blocked`: an input is missing/unverified, a dependency cannot currently be supplied, or a required tool is unavailable.
+- `unsupported`: no handler is registered, configuration is invalid/unknown, the output path is unsafe, multiple recipes target one output, or a dependency cycle exists.
+
+Missing artifact dependencies are evaluated recursively when another recipe can produce them. Cycles are detected before traversal so every participating output is marked unsupported. Supplying `asset_root` causes the planner to inspect safe paths and recorded sizes; `deep=True` additionally checks registered SHA-256 values. Without an asset root, only the stored availability state is available, and `unknown` blocks planning rather than being treated as missing.
+
+The planner currently accepts handler capability specifications from trusted calling code. No production recipe handlers, executor, output staging, or publication workflow exists yet. A `ready` plan means its declared prerequisites and handler capabilities validate; it does not mean that an executor is installed or that rebuilding has occurred. Planning does not write database rows or files.
+
+## 6. Important schema/service gaps discovered
 
 1. No versioned required-artifact-role policy exists yet. The verifier currently checks registered paths, sizes and (in deep mode) recorded SHA-256 values, but does not decide whether a missing role makes a workflow incomplete.
 2. The verifier now detects dependency cycles, validates recipe type/JSON shape, checks artifact input project ownership, and reports whether declared artifact inputs are available. It does not validate database-native recipe references or handler/tool availability.
@@ -117,16 +156,15 @@ The plan should include the missing/corrupt output, selected recipe, all depende
 5. Manifests are still needed by current runners for resume. Database integration must replace their checkpoint semantics before treating them as disposable exports.
 6. Current source-revision registration (including changed-encode supersession) is implemented in `register_source_media()` and covered by `tests/test_project_source.py`; the older handoff's claim that this remains outstanding is stale.
 
-## 6. Safe implementation sequence
+## 7. Safe implementation sequence
 
 1. Finalize the required-role policy and assign stable artifact role names to the observed outputs above.
-2. Define the small allowlisted recipe vocabulary and versioned configuration shapes, including validated references to immutable database records.
-3. Implement a pure reconstruction planner that returns ready/blocked/unsupported/already-available plans without mutation. It must distinguish artifact-input availability from database-input and toolchain readiness.
-4. Add explicit, allowlisted recipe handlers for a small set of deterministic derived outputs (start with JSON exports and Pass 2 preview/EDL); never execute arbitrary recipe instructions.
-5. Add atomic staging, output verification, new artifact-version publication and operation history.
-6. Only then plan integration of DSA, Pass 1 and Pass 2 writers with the project database. Existing workflows/manifests remain untouched until that migration is deliberately designed and tested.
+2. Implement the first allowlisted deterministic recipe handlers (start with JSON exports and Pass 2 preview/EDL); never execute arbitrary recipe instructions.
+3. Add atomic staging, output verification, new artifact-version publication and operation history.
+4. Integrate planner output into a concise read-only project CLI command, with no implicit execution.
+5. Only then plan integration of DSA, Pass 1 and Pass 2 writers with the project database. Existing workflows/manifests remain untouched until that migration is deliberately designed and tested.
 
-## 7. Non-goals for this phase
+## 8. Non-goals for this phase
 
 - No changes to DSA, Pass 1, Block Builder or Pass 2 runtime behavior.
 - No automatic deletion, cleanup, or repair.
