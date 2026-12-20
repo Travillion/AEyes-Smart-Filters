@@ -164,6 +164,12 @@ The planner currently accepts handler capability specifications from trusted cal
 4. Integrate planner output into a concise read-only project CLI command, with no implicit execution.
 5. Only then plan integration of DSA, Pass 1 and Pass 2 writers with the project database. Existing workflows/manifests remain untouched until that migration is deliberately designed and tested.
 
+## 9. Reconstruction execution contract
+
+The first executor's safety and recovery contract is specified separately in [Reconstruction Execution Contract](project-database-v1-reconstruction-execution-contract.md). The first vertical slice is deliberately a deterministic database-derived Pass 2 cut-interval JSON export. It validates the end-to-end publication lifecycle without rerunning analysis, decoding the source movie, or changing any existing workflow.
+
+The execution contract uses a versioned `project_operation.state_json` checkpoint, private per-operation staging, content verification, no-overwrite publication, and a final SQLite transaction that registers the immutable artifact/recipe provenance and completes the operation. Recovery is explicit; the verifier remains read-only. This does not yet establish required-artifact roles or analytical completion rules.
+
 ## 8. Non-goals for this phase
 
 - No changes to DSA, Pass 1, Block Builder or Pass 2 runtime behavior.
