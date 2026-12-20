@@ -86,7 +86,7 @@ _DATABASE_INPUT_QUERIES = {
     "source_revision": (
         """SELECT source_revision_id, project_id, file_size, sampled_fingerprint,
                   fingerprint_algorithm, full_sha256, duration_num, duration_den,
-                  verification_status
+                  verification_status AS status
            FROM source_media_revision WHERE source_revision_id=? AND project_id=?""",
         "source_revision_id",
         None,
