@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime
 
@@ -7,6 +8,7 @@ import pytest
 
 from aeyes.project import (
     OperationConflictError,
+    advance_reconstruction_checkpoint,
     claim_operation,
     finish_operation,
     heartbeat_operation,
@@ -97,4 +99,118 @@ def test_operation_service_savepoint_preserves_caller_transaction():
     assert connection.in_transaction
     connection.rollback()
     assert connection.execute("SELECT count(*) FROM project").fetchone()[0] == 0
+    connection.close()
+
+
+
+def _reconstruction_checkpoint(phase="prepared"):
+    return {
+        "schema_version": 1,
+        "kind": "artifact_reconstruction",
+        "phase": phase,
+        "recipe_id": "recipe-1",
+        "output_artifact_id": "artifact-1",
+        "relative_path": "exports/pass2/cuts.json",
+        "role": "pass2.cut_intervals.export",
+        "media_type": "application/json",
+        "byte_length": None if phase in {"prepared", "staged"} else 123,
+        "sha256": None if phase in {"prepared", "staged"} else "a" * 64,
+        "staging_path": ".staging/op/1/payload.tmp",
+    }
+
+
+def _database_with_reconstruction_operation():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
+    connection.execute(
+        """INSERT INTO project_operation(
+               operation_id,project_id,operation_type,state_json
+           ) VALUES ('op','p','artifact_reconstruction.v1',?)""",
+        (json.dumps(_reconstruction_checkpoint(), sort_keys=True, separators=(",", ":")),),
+    )
+    return connection
+
+
+def test_reconstruction_checkpoint_advances_under_active_lease():
+    connection = _database_with_reconstruction_operation()
+    start = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+    claim_operation(connection, "op", "worker-a", now=start)
+
+    prepared = _reconstruction_checkpoint("prepared")
+    staged = _reconstruction_checkpoint("staged")
+    advance_reconstruction_checkpoint(
+        connection, "op", "worker-a", prepared, staged,
+        now=datetime(2026, 12, 19, 12, 0, 5, tzinfo=UTC),
+    )
+    verified = _reconstruction_checkpoint("verified")
+    advance_reconstruction_checkpoint(
+        connection, "op", "worker-a", staged, verified,
+        now=datetime(2026, 12, 19, 12, 0, 10, tzinfo=UTC),
+    )
+    stored = json.loads(connection.execute(
+        "SELECT state_json FROM project_operation WHERE operation_id='op'"
+    ).fetchone()[0])
+    assert stored == verified
+    connection.close()
+
+
+def test_reconstruction_checkpoint_rejects_skipped_phase_and_path_traversal():
+    connection = _database_with_reconstruction_operation()
+    start = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+    claim_operation(connection, "op", "worker-a", now=start)
+    prepared = _reconstruction_checkpoint("prepared")
+    verified = _reconstruction_checkpoint("verified")
+    with pytest.raises(ValueError, match="exactly one"):
+        advance_reconstruction_checkpoint(
+            connection, "op", "worker-a", prepared, verified, now=start
+        )
+
+    unsafe = _reconstruction_checkpoint("prepared")
+    unsafe["relative_path"] = "../outside.json"
+    with pytest.raises(ValueError, match="safe asset-root-relative"):
+        advance_reconstruction_checkpoint(
+            connection, "op", "worker-a", prepared, unsafe, now=start
+        )
+    connection.close()
+
+
+def test_reconstruction_checkpoint_requires_current_worker_and_compare_and_swap():
+    connection = _database_with_reconstruction_operation()
+    start = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+    claim_operation(connection, "op", "worker-a", now=start)
+    prepared = _reconstruction_checkpoint("prepared")
+    staged = _reconstruction_checkpoint("staged")
+    with pytest.raises(OperationConflictError, match="does not own"):
+        advance_reconstruction_checkpoint(
+            connection, "op", "worker-b", prepared, staged, now=start
+        )
+    advance_reconstruction_checkpoint(
+        connection, "op", "worker-a", prepared, staged, now=start
+    )
+    with pytest.raises(OperationConflictError, match="stored checkpoint changed"):
+        advance_reconstruction_checkpoint(
+            connection, "op", "worker-a", prepared, staged, now=start
+        )
+    connection.close()
+
+
+def test_reconstruction_checkpoint_update_preserves_outer_transaction():
+    connection = _database_with_reconstruction_operation()
+    start = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+    claim_operation(connection, "op", "worker-a", now=start)
+    prepared = _reconstruction_checkpoint("prepared")
+    staged = _reconstruction_checkpoint("staged")
+    advance_reconstruction_checkpoint(
+        connection, "op", "worker-a", prepared, staged, now=start
+    )
+    assert connection.in_transaction
+    connection.rollback()
+    row = connection.execute(
+        "SELECT state_json,status FROM project_operation WHERE operation_id='op'"
+    ).fetchone()
+    assert json.loads(row[0]) == prepared
+    assert row[1] == "queued"
     connection.close()
