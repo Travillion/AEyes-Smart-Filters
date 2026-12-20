@@ -927,6 +927,87 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
     assert connection.execute(
         "SELECT status,result_hash FROM pass2_run WHERE pass2_run_id='p2'"
     ).fetchone() == before
+
+    # The schema permits references to boundary results from another stream;
+    # the export handler must reject that structurally invalid interval.
+    connection.execute(
+        """INSERT INTO video_stream(
+               stream_id,source_revision_id,stream_index,time_base_num,time_base_den
+           ) VALUES ('v2','s',1,1,1000)"""
+    )
+    connection.execute(
+        """INSERT INTO canonical_frame(
+               frame_id,project_id,source_revision_id,stream_id,pts
+           ) VALUES ('f-other-stream','p','s','v2',1)"""
+    )
+    connection.execute(
+        """INSERT INTO pass2_run(
+               pass2_run_id,project_id,source_revision_id,handoff_id,
+               block_builder_revision_id,handoff_hash,block_builder_hash,
+               configuration_json,configuration_hash
+           ) SELECT 'p2-cross-stream',project_id,source_revision_id,handoff_id,
+                    block_builder_revision_id,handoff_hash,block_builder_hash,
+                    configuration_json,configuration_hash
+             FROM pass2_run WHERE pass2_run_id='p2'"""
+    )
+    connection.execute(
+        """INSERT INTO pass2_boundary_task(
+               boundary_task_id,pass2_run_id,boundary_type,keep_frame_id,cut_frame_id,ordinal
+           ) VALUES
+               ('task-cross-start','p2-cross-stream','start','f','f',0),
+               ('task-cross-end','p2-cross-stream','end','f','f',1)"""
+    )
+    connection.execute(
+        """INSERT INTO pass2_boundary_result(
+               boundary_result_id,boundary_task_id,method,selected_frame_id
+           ) VALUES
+               ('result-cross-start','task-cross-start','scdet','f'),
+               ('result-cross-end','task-cross-end','scdet','f-other-stream')"""
+    )
+    connection.execute(
+        """INSERT INTO pass2_cut_interval(
+               cut_interval_id,pass2_run_id,start_result_id,end_result_id,
+               start_time_num,end_time_num,time_base_num,time_base_den,ordinal
+           ) VALUES (
+               'cut-cross-stream','p2-cross-stream','result-cross-start',
+               'result-cross-end',0,1,1,1000,0
+           )"""
+    )
+    cross_stream_hash = pass2_result_hash(
+        "handoff-hash",
+        "builder-hash",
+        [
+            {
+                "ordinal": 0, "boundary_type": "start",
+                "keep_frame_id": "f", "cut_frame_id": "f",
+                "selected_frame_id": "f", "selected_pts": 0,
+                "method": "scdet", "invocation_id": None,
+            },
+            {
+                "ordinal": 1, "boundary_type": "end",
+                "keep_frame_id": "f", "cut_frame_id": "f",
+                "selected_frame_id": "f-other-stream", "selected_pts": 1,
+                "method": "scdet", "invocation_id": None,
+            },
+        ],
+        [{
+            "ordinal": 0, "start_pts": 0, "end_pts": 1,
+            "time_base_num": 1, "time_base_den": 1000,
+        }],
+    )
+    connection.execute(
+        """UPDATE pass2_run SET status='running',started_at='2026-12-19T13:00:00Z'
+           WHERE pass2_run_id='p2-cross-stream'"""
+    )
+    connection.execute(
+        """UPDATE pass2_run SET status='completed',result_hash=?,
+               completed_at='2026-12-19T13:05:00Z' WHERE pass2_run_id='p2-cross-stream'""",
+        (cross_stream_hash,),
+    )
+    with pytest.raises(ValueError, match="same video stream"):
+        build_pass2_cut_interval_export(
+            connection, "p2-cross-stream", cross_stream_hash
+        )
     connection.close()
 
 
