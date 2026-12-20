@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Source Fingerprint and Location Policy
 
-**Status:** `sampled-sha256-v1` and verified source relocation are implemented and covered by the current cross-platform test suite. New source-revision creation for a different encode remains to be implemented.
+**Status** — Sampled and full comparisons, explicit relocation and changed-encode registration are implemented.
 
 ## 1. Path is a locator, not identity
 
@@ -10,10 +10,10 @@ The source revision represents one exact movie encode. Its path is only one way 
 - `source_media_location` stores current and alternate paths.
 - A source revision may have multiple location rows, but at most one is current.
 - A move updates location records only after the candidate file is verified against the existing source revision.
-- A file that does not match is not a relocation. It must be registered as a new source revision; that operation is the next source-lifecycle feature.
+- A mismatch requires explicit new-revision registration through `add-source`. Supersession preserves the original source and all frame identities.
 - Modification time is a stability diagnostic, never source identity proof.
 
-This supports drive-letter changes, folder reorganizations, and restored backups without silently reusing analysis from a different encode.
+The command registers a file already moved by the user. It reads its own evidence and rechecks the active revision under the write lock. File snapshots detect ordinary changes during observation. Neither snapshots nor sampling prove byte equality.
 
 ## 2. Implemented sampled fingerprint v1
 
@@ -68,8 +68,8 @@ A mismatch raises `SourceIdentityMismatchError` and leaves the database unchange
 1. Whether the 10 × 64 KiB sample budget should become configurable. Keep the current deterministic policy until evidence supports changing it.
 2. Whether full SHA-256 should ever become the default for new imports. Current behavior is opt-in.
 3. Whether verification events need a dedicated append-only table. Current implementation records the latest verification timestamp on each location row; historical location rows remain preserved.
-4. Implement explicit new-source-revision registration for a changed encode, with supersession ordering and active-revision update. A candidate that matches the current identity should use relocation instead.
+4. Before any source-based handler, require explicit stream selection and a pinned decoder and normalization specification. An absent FFprobe stream index cannot authorize project registration.
 
 ## Validation
 
-The source fingerprint, project creation, and relocation paths are covered by the 80-test focused suite, which passes on Windows and Ubuntu with Python 3.12. The full repository suite also passes on Ubuntu/Python 3.12 with FFmpeg.
+See [validation](project-database-v1-current-handoff.md#validation). A request for full hashing on a new revision cannot retroactively upgrade an earlier sampled identity.

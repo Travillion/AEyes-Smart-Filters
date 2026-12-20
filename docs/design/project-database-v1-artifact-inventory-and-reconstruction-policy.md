@@ -67,7 +67,7 @@ A cutsheet is configured per run. When enabled, its configured outputs are writt
 
 ## 3. Requiredness and retention policy proposal
 
-The schema currently records an artifact's role, path, media type, size, digest, availability and retention class, but it does not yet define a versioned required-artifact policy. The following defaults are proposed for review and implementation:
+The code-owned policy v1 below covers the sole executable export. The remaining legacy mappings in this table are proposals pending compatibility tests.
 
 | Class | Examples | Policy |
 |---|---|---|
@@ -77,13 +77,13 @@ The schema currently records an artifact's role, path, media type, size, digest,
 | Rebuildable evidence/cache | Pass 1 evidence PNGs, legacy cutsheet images | Missing bytes affect review convenience and rebuildability, not the validity of the analytical record, provided exact frame provenance remains. |
 | Downstream derived output | Pass 2 cut preview, Kodi EDL, human-reference export | Optional relative to upstream analytical completion. Give each its own generation operation and artifact status. |
 | Operational export/checkpoint | DSA/Pass 1/Pass 2 manifests and run summaries | Required by current legacy runners while active/resumable. Once database orchestration replaces them, manifests/summaries become reproducible exports. |
-| Transient staging | Temporary files and unpublished outputs | Not registered as completed artifacts. Verifier/recovery reports them; it does not clean them up. |
+| Transient staging | Operation-specific payload | Never counts as analytical evidence. Only an explicit operation-specific assessment can establish cleanup eligibility. |
 
 A workflow's analytical completion must be based on its database-native records and required provenance, not the presence of every optional preview or HTML export. Artifact roles apply only to external payloads registered in the `artifact` table; database rows such as model responses, human decisions and editorial revisions are not artifacts. During migration, preserve current runner-specific completion behavior until equivalent database transactions exist.
 
 ## 4. Reconstruction recipe contract
 
-The current schema provides one output artifact per `reconstruction_recipe`, plus artifact-to-artifact dependency edges. It rejects dependency cycles at insertion time. The application layer now includes a read-only planner and a narrow versioned recipe configuration envelope; stable production recipe types and handlers remain to be defined.
+The current schema provides one output artifact per `reconstruction_recipe`, plus artifact-to-artifact dependency edges. It rejects dependency cycles at insertion time. The application layer now includes a read-only planner and a narrow versioned recipe configuration envelope; the only executable type is `pass2.cut_intervals.json.v1`.
 
 The schema rejects dependency cycles on insert, and the current verifier independently detects cycles in persisted graphs. A recipe should capture, at minimum:
 
@@ -143,32 +143,45 @@ Supported database-input kinds are `source_revision`, `frame_set`, `range_select
 - `blocked`: an input is missing/unverified, a dependency cannot currently be supplied, or a required tool is unavailable.
 - `unsupported`: no handler is registered, configuration is invalid/unknown, the output path is unsafe, multiple recipes target one output, or a dependency cycle exists.
 
-Missing artifact dependencies are evaluated recursively when another recipe can produce them. Cycles are detected before traversal so every participating output is marked unsupported. Supplying `asset_root` causes the planner to inspect safe paths and recorded sizes; `deep=True` additionally checks registered SHA-256 values. Without an asset root, only the stored availability state is available, and `unknown` blocks planning rather than being treated as missing.
+Planning evaluates dependency components iteratively, including cycles. With an asset root the planner observes pinned files and can verify recorded SHA-256 digests. Without a root it reports registry state, which may be stale.
 
-The planner currently accepts handler capability specifications from trusted calling code. No production recipe handlers, executor, output staging, or publication workflow exists yet. A `ready` plan means its declared prerequisites and handler capabilities validate; it does not mean that an executor is installed or that rebuilding has occurred. Planning does not write database rows or files.
+The trusted registry supports Pass 2 interval JSON. A ready plan is advisory. Execution validates current inputs again. Planning is read-only.
 
 ## 6. Important schema/service gaps discovered
 
-1. No versioned required-artifact-role policy exists yet. The verifier checks registered paths, sizes and (in deep mode) recorded SHA-256 values, but does not decide whether a missing role makes a workflow incomplete.
+1. Current policy v1 treats `pass2.cut_intervals.export` as optional. Legacy role mappings are unapproved.
 2. The verifier checks persisted recipe graph/configuration integrity. The planner additionally validates allowlisted database-native references, semantic pins, handler capabilities and required tools.
 3. Schema-level artifact dependencies remain binary artifact-to-artifact edges; immutable database-native inputs are separately pinned in recipe configuration JSON.
-4. No production recipe handler, dispatcher, executor, atomic staging, or immutable publication workflow exists yet. Never execute arbitrary code or shell commands from recipe JSON.
+4. Explicit Pass 2 JSON dispatch, staging, no-overwrite publication, registration, recovery and separate cleanup are implemented.
 5. Manifests are still needed by current runners for resume. Database integration must replace their checkpoint semantics before treating them as disposable exports.
 6. Current source-revision registration (including changed-encode supersession) is implemented in `register_source_media()` and covered by `tests/test_project_source.py`.
 
 ## 7. Safe implementation sequence
 
 1. Finalize the required-role policy and assign stable artifact role names to the observed outputs above.
-2. Implement the first allowlisted deterministic recipe handlers (start with JSON exports and Pass 2 preview/EDL); never execute arbitrary recipe instructions.
-3. Add atomic staging, output verification, new artifact-version publication and operation history.
+2. Validate proposed legacy mappings with isolated compatibility fixtures.
+3. Preserve the existing JSON executor boundary. Other handlers require their own evidence contracts.
 4. Integrate planner output into a concise read-only project CLI command, with no implicit execution.
 5. Only then plan integration of DSA, Pass 1 and Pass 2 writers with the project database. Existing workflows/manifests remain untouched until that migration is deliberately designed and tested.
 
-## 9. Reconstruction execution contract
+## 8. Reconstruction execution contract
 
 The first executor's safety and recovery contract is specified separately in [Reconstruction Execution Contract](project-database-v1-reconstruction-execution-contract.md). The first vertical slice is deliberately a deterministic database-derived Pass 2 cut-interval JSON export. It validates the end-to-end publication lifecycle without rerunning analysis, decoding the source movie, or changing any existing workflow.
 
-The execution contract uses a versioned `project_operation.state_json` checkpoint, private per-operation staging, content verification, no-overwrite publication, and a final SQLite transaction that registers the immutable artifact/recipe provenance and completes the operation. Recovery is explicit; the verifier remains read-only. This does not yet establish required-artifact roles or analytical completion rules.
+### Artifact policy v1
+
+The registered output role is `pass2.cut_intervals.export` with media type
+`application/json`. Its loss, including loss of an optional-only root, is a
+warning. Corrupt bytes, unsafe paths and ambiguous locators are errors.
+Analytical and review records remain independent. An unavailable root containing
+unclassified roles remains an error. Stored availability is a historical claim.
+
+Consumers select the exact registered artifact ID. For a requested rebuild,
+follow the completed operation's original recipe ID to the new output ID and
+its separate recipe. Check project, source, role, type, configuration, semantic
+pin and current bytes. Never select a replacement by filename, time, digest
+alone or implicit latest version. Multiple explicit rebuilds remain distinct.
+No policy authorizes replacing historical records or deleting missing-role rows.
 
 ## 8. Non-goals for this phase
 

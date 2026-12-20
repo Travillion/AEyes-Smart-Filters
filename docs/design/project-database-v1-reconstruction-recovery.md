@@ -61,6 +61,17 @@ overwrite a destination.
 4. Reconciliation of completed operations must be idempotent and independent
    of staged or published cache availability.
 
+## Revalidation boundary
+
+Recompute the source and editorial chain on a fresh snapshot before reclaim.
+A completed registration must reconcile with its exact artifact and new recipe.
+Missing optional bytes do not reverse that completion. Use the attempt number
+on the lease returned by recovery for heartbeat and finish. A worker name may
+be reused and is insufficient alone. Checkpoint verification cannot claim work.
+Existing managed Windows directories require the protected owner-only DACL.
+Ambiguous short or normalized Windows locators block cleanup. Retain the payload
+on systems without supported handle-only disposition.
+
 ## Calling the service
 
 Choose `recoverable=True` on `prepare_reconstruction` before starting a new

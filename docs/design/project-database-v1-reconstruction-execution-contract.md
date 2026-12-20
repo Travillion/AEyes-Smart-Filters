@@ -20,7 +20,7 @@ No existing DSA, Pass 1, Handoff, Block Builder, or Pass 2 workflow is invoked o
 
 ## 2. First vertical-slice handler
 
-Start with a deterministic database-derived Pass 2 cut-interval JSON export:
+The supported export derives Pass 2 cut intervals directly from the database.
 
 - Input: one completed `pass2_run`, pinned by its existing result hash.
 - Payload: ordered cut intervals and their exact rational stream-time-base values, with stable identifiers and a versioned export schema.
@@ -31,6 +31,20 @@ Start with a deterministic database-derived Pass 2 cut-interval JSON export:
 This is a deliberate plumbing test: it exercises database-native semantic pins, a trusted handler, deterministic output bytes, staging, digest verification, immutable publication, and artifact registration without risking historical analytical evidence. A Kodi EDL writer or frame reacquisition handler can follow only after this vertical slice proves the executor lifecycle.
 
 The pure builder is implemented as `aeyes.project.build_pass2_cut_interval_export()`. It accepts a database connection and completed Pass 2 run ID, recomputes the Pass 2 semantic result hash from the persisted boundary and interval rows, rejects a mismatch, and returns canonical UTF-8 JSON bytes. Exact seconds are represented as reduced integer numerator/denominator pairs rather than floating-point values. The trusted capability declaration is `PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC`; neither component writes to disk or changes the database.
+
+### Preconditions verified throughout execution
+
+The sole handler accepts one completed Pass 2 run, strict JSON with unique keys,
+empty or absent parameters, zero artifact dependencies and the exact optional
+export role and media type. Recompute ordered range membership, Handoff links,
+builder decisions, configuration and result. Each CUT block needs a start and
+end task bounded by adjacent KEEP frames. Pairs follow editorial order. Require
+the selected PTS to match interval endpoints and never include KEEP in a cut.
+An actual fallback must select the specified KEEP. A missing outer limit or a
+start fallback that includes KEEP cannot be represented safely by this v1
+half-open export. Block those cases without modifying editorial decisions.
+The original semantic hash domain is unchanged. Export bytes include local
+record IDs and have their own length and SHA-256. The upper bound is 16 MiB.
 
 ## 3. Operation checkpoint envelope
 
@@ -91,6 +105,16 @@ regardless of which later attempt owns the lease.
 9. Stop after registration. Cleanup is a separate explicit request and cannot change registration or completion.
 
 The final path is selected by trusted role/path policy and generated artifact identity, not by recipe JSON. A new rebuild receives a new artifact ID and a new immutable destination; it never updates or replaces an older artifact record or payload.
+
+### Ownership and completion
+
+Heartbeat and finish compare operation, worker and attempt under a writer
+reservation before testing expiry. Omitted attempts mean attempt one.
+Recovery alone may reclaim a reconstruction. Generic checkpoint calls cannot
+advance to registered. Only registration may finish reconstruction successfully.
+On Windows verify the current token owner and protected owner-only inherited
+access policy of every managed child directory on its pinned handle.
+A substituted, ambiguous or inaccessible parent blocks the action.
 
 ### Registration boundary
 
@@ -204,7 +228,7 @@ registering and recovering never invoke cleanup.
 - SQLite registration failure leaves no artifact row marked available.
 - Concurrent workers cannot publish/register the same operation twice.
 - Windows and Linux CI exercise the actual no-overwrite publication primitive.
-- Verifier remains read-only and reports interrupted operations/orphans without changing them.
+- The verifier reports interrupted operations and invalid or conflicting checkpoints. It never enumerates staging or assumes orphan ownership.
 
 ## 8. Deliberate exclusions
 

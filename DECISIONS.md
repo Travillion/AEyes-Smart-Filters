@@ -100,7 +100,7 @@ repair outputs, or delete files. Planning may return ready, blocked, unsupported
 or already-available states; ready is not permission to execute automatically.
 
 ### D-012 — Trusted, explicit reconstruction execution
-**Status:** Accepted contract; implementation incomplete
+**Status:** Accepted contract. Implemented for explicit Pass 2 interval JSON, with opt-in v2 recovery and separate staging cleanup.
 
 Recipe JSON is data-only. Only code-registered handlers may run. Revalidate
 database semantic pins and artifact dependencies before execution. Use
@@ -132,11 +132,8 @@ A passing CI run is required before reporting a completed validated milestone.
 
 ## Pending work, not yet decisions
 
-- Trusted handler registry and execution context for the first reconstruction
-  vertical slice.
-- Safe staging, no-overwrite publication, database registration, and recovery.
-- Versioned required-artifact-role policy distinguishing analytical completion
-  from optional previews and exports.
+- Role mappings and required evidence for legacy workflow adapters beyond
+  the implemented optional Pass 2 JSON export.
 - Integration/migration strategy for existing DSA and Pass 1 workflows.
 - Real-machine validation on the user's Windows environment.
 

@@ -24,7 +24,18 @@ Inspect a project without modifying it:
 aeyes project verify "Alien.aeyes"
 aeyes project verify "Alien.aeyes" --deep --json
 aeyes project report "Alien.aeyes"
+```
+
+After moving the movie yourself, register its new location. This writes the
+verified locator to the project and preserves the previous location in history.
+
+```powershell
 aeyes project relocate "Alien.aeyes" --source "E:\\Movies\\Alien.mkv"
 ```
 
-The default managed asset directory is a sibling named `Alien.assets`; move it alongside `Alien.aeyes` when relocating a project. To move the original movie file while preserving its source identity, use `aeyes project relocate` with the new path. The `--assets-root` option overrides that convention. The verifier opens the SQLite database read-only. It never repairs or changes project state. This foundation is still under development; consult `docs/design/project-database-v1-current-handoff.md` for current validation status and remaining integration work.
+The default asset directory is a sibling named `Alien.assets`. Keep it with
+`Alien.aeyes` when relocating the project, or use `--assets-root` during verification.
+A sampled match can miss differences outside the sampled regions. Use
+`--full-source-hash` at creation when full byte comparison matters.
+See the [project handoff](docs/design/project-database-v1-current-handoff.md)
+for implementation status and remaining integration checks.

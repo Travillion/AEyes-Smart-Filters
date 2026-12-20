@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Verifier Implementation Contract
 
-**Status:** read-only verifier, CLI adapter, and pure reconstruction planner are implemented and runtime-tested. The planner is API-only; no production handlers or executor exist. Verification and planning do not mutate project state.
+**Status** — The verifier, inventory report and API planner are read-only. Explicit execution exists for Pass 2 interval JSON only.
 **Scope:** define stable behavior for project verification and the services it will call. This supplements the canonical hash and lifecycle proposals; it does not change schema v1.
 
 ## 1. Contract
@@ -66,7 +66,7 @@ A source path is a locator, not identity. For each candidate current location:
 4. Re-check the path's metadata snapshot after sampling; report the source as unstable if the file changed during the read.
 5. Compare the result with the stored fingerprint.
 
-The current implementation uses path-based snapshots around the fingerprint operation. Holding one open file handle across metadata checks and reads, where supported, remains a hardening item; do not claim TOCTOU-proof source verification.
+Fingerprinting reads a single open file and compares file metadata across the observation. FFprobe and the final locator update are separate operations guarded by snapshots. Concurrent external modification remains possible.
 
 Classify outcomes distinctly:
 - verified_sampled: size and sampled fingerprint match.
@@ -90,7 +90,7 @@ Artifact paths stored in the database should be relative to the project asset ro
 - compare byte length with recorded size;
 - never trust a stored path merely because it begins with the asset-root text.
 
-Path containment should be checked against resolved filesystem paths, not string prefixes. Current code inspects symlinks and Windows reparse-point metadata and verifies resolved containment, but does not yet hold the final file open while checking metadata and hashing. This leaves a residual time-of-check/time-of-use race. Tests must cover Windows drive letters, UNC paths, junctions/symlinks, mixed separators, parent traversal, and case-insensitive path comparisons.
+Artifact observations pin directory handles from the volume root, reject unsafe path components and reparse points, and check a single-link regular file before and after reading. Size and digest come from the opened file. Recheck the visible name and directory identities. Inaccessible or changed paths produce structured diagnostics. An observation grants no future file authority.
 
 In standard mode, existence and size are checked for all available artifacts. In deep mode, hash every available artifact with a recorded digest. Missing assets do not invalidate the historical database record; they affect artifact availability and reconstruction readiness.
 
@@ -177,7 +177,7 @@ The current `verify_database()` implementation checks:
 - artifact path containment, existence, regular-file type, byte length, stored-versus-observed availability state, and deep digests;
 - reconstruction recipe type/JSON shape, artifact dependency project ownership, dependency cycles, and availability of declared artifact inputs when an asset root is available.
 
-The reconstruction planner is implemented as a separate read-only API. It validates typed database-native recipe references and semantic pins, recursively evaluates artifact dependencies, detects cycles and competing recipes, and checks trusted handler/tool capability declarations. It does not execute handlers. Required artifact-role policy and production execution/publication remain unimplemented.
+The planner validates typed database inputs, semantic pins, handler declarations and tools without execution. Dependency traversal is iterative. The built-in JSON recipe requires exact configuration, output role and type, zero artifact inputs and a recomputed Pass 2 chain. Verification, reporting and planning borrow a caller transaction or establish their own read snapshot. The verifier reconciles v1 and v2 envelopes and registered links independently of cache loss. It never scans staging or repairs interrupted work.
 
 Remaining verifier work includes establishing a defensible Pass 1 clear/coverage and versioned-exclusion policy from actual persisted semantics, reviewing operation checkpoint/staging cross-checks, probing remaining taxonomy/review edge cases, and hardening path/open-handle TOCTOU behavior. Verification remains read-only and should not be described as production-complete.
 
@@ -198,4 +198,15 @@ The command opens the database through SQLite URI `mode=ro`, never initializes o
 
 ## Default asset-root convention
 
-Unless explicitly overridden with `--assets-root`, the CLI derives the managed asset directory as a sibling named `<database-stem>.assets`. The directory is not created for an empty project. A missing asset root is an error only when the database actually references artifacts; projects with no artifacts do not require an empty asset directory. The verifier itself never creates the directory. If no artifact rows exist, a missing sibling directory does not produce an error. The CLI defaults to this derived path unless `--assets-root` is supplied.
+The default root is the sibling `<database-stem>.assets`. The CLI accepts an explicit `--assets-root`. No rows require no directory. Missing optional-only roots produce a warning. Missing roots for unclassified roles are errors. The verifier never creates a directory.
+
+## Readiness and enforcement
+
+Compare database object definitions with the packaged schema on the same
+SQLite runtime. Report missing columns and stop dependent projections if
+table structure is incompatible. Original v1 files need the supported writer
+to supply supplemental connection guards. A same-name altered guard is an
+error. An intentionally empty schema can pass structural verification with
+`movie_ready=false`. Movie readiness additionally requires one supported
+project and an active video stream. This is structural readiness, independent
+of playback, media availability and permission to integrate a writer.

@@ -104,14 +104,15 @@ reason to ask. Favor a documented conservative default.
 If tool access or runtime capability is missing, say exactly what could not be done.
 Never invent commits, CI results, files, or execution outcomes.
 
-## Current reconstruction milestone
+## Project database integration boundary
 
-Follow [the execution contract](docs/design/project-database-v1-reconstruction-execution-contract.md).
-The pure Pass 2 cut-interval JSON builder and read-only planner already exist.
-Next, implement a narrow trusted handler registry and validated execution context,
-then private staging, output verification, atomic no-overwrite publication, immutable
-registration, and explicit crash recovery. Exercise actual publication primitives on
-Windows and Linux before enabling the executor. Do not prematurely migrate DSA/Pass 1.
+The [execution contract](docs/design/project-database-v1-reconstruction-execution-contract.md)
+is implemented for explicit Pass 2 interval JSON through registration, opt-in
+recovery and separately requested cleanup. Read the
+[remediation ledger](docs/design/project-database-v1-remediation-ledger.md)
+and current handoff before planning compatibility work. Keep all live workflows,
+manifests and defaults unchanged. Preserve the no-overwrite, lease and
+handle-based safety requirements on both platforms.
 
 ## Useful repository landmarks
 

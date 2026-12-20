@@ -184,20 +184,20 @@ The database verifier now reports expired/invalid operation leases, interrupted 
 
 ### Deliberate limitations
 
-This is not yet the full orchestration contract. DSA request and Pass 1 scan parent states remain unmodeled beyond their current pending fields. The database layer does not decide when to recover an expired worker; the verifier only reports it. Application services still need transactional claim/heartbeat/checkpoint APIs. Artifact-role requirements and policy-versioned exclusions are not yet defined. These gaps must be closed before workflow integration.
+Parent states follow the linked model run. Recovery requires an explicit request. The Pass 2 interval JSON is optional. Role mappings and versioned exclusions for future workflow adapters remain open.
 
 
 ### Worker service API
 
 The first application-facing lease layer is implemented in `aeyes.project.operations`:
 
-- `claim_operation(...)` performs a conditional update so only one caller can move a queued operation to running. Interrupted work is claimable only with explicit `resume_validated=True`, which increments the attempt number.
-- `heartbeat_operation(...)` renews only an unexpired lease owned by the calling worker. Heartbeats cannot move backward in time.
-- `finish_operation(...)` accepts completed, failed, cancelled, or interrupted outcomes and clears the lease atomically.
+- `claim_operation` claims queued work. A validated generic resume increments the attempt. Reconstruction resumption is reserved for `recover_reconstruction`.
+- Supply `attempt_number=lease.attempt_number` to heartbeat and finish. Omission identifies the first attempt only. The service acquires the writer reservation before sampling time.
+- Generic finish clears an owned live lease. Only the registration transaction can advance reconstruction to registered and complete it.
 - `interrupt_expired_operation(...)` explicitly moves an expired running operation to interrupted. It does not restart work.
 - These helpers use SQLite savepoints so they preserve an outer caller transaction rather than committing it.
 
-The API intentionally does not auto-recover stale work. The caller must inspect checkpoint/provenance state before setting `resume_validated=True`. More granular checkpoint validators and process-level concurrency tests remain future work.
+Checkpoint versions are bound to their operation type. Only v2 permits recovery of an incomplete reconstruction. See the [recovery matrix](project-database-v1-reconstruction-recovery.md).
 
 
 ### DSA and Pass 1 parent workflow linkage
@@ -205,3 +205,15 @@ The API intentionally does not auto-recover stale work. The caller must inspect 
 The v1 schema now requires each DSA model run to reference exactly one pending DSA request, and each Pass 1 model run to reference exactly one pending Pass 1 scan. Each parent pins the exact project, source revision, immutable target/profile revision, and sealed input frame set. A parent cannot be retargeted or deleted. Model-run state transitions automatically synchronize the parent status; direct status changes that disagree with the linked run are rejected. Requests/scans without a model run may only terminate as failed or cancelled.
 
 The model-run table enforces one-to-one linkage to DSA requests and Pass 1 scans. Pass 2 remains a distinct parent workflow and is linked through its own Pass 2 run identifier.
+
+## Evidence closure for the project layer
+
+A submitted invocation belongs to a running model run. Its assessed frames
+require matching acquired inputs. DSA and Pass 1 completion checks the original
+response against the submitted frame IDs in input order. DSA requires a Boolean
+and reason. Pass 1 requires exact category findings with assessments and reasons.
+An empty array can establish a clear only in a valid completed response.
+Late findings and coverage changes are forbidden. Preserve invalid attempts.
+The current project fixture uses canonical frame IDs. A future adapter must
+map opaque model IDs and context frames explicitly and prove parser equivalence
+before writing production evidence. No legacy model behavior changes here.

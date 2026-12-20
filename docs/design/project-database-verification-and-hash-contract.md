@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Verification and Canonical Hash Contract
 
-**Status:** design proposal for review; not implemented in the database package.  
+**Status** — Historical design proposal. See the [implemented verifier contract](project-database-verifier-implementation-contract.md) and the [execution contract](project-database-v1-reconstruction-execution-contract.md) for current behavior.
 **Scope:** define deterministic identities for immutable workflow records and the behavior of a read-only project verifier.
 
 ## 1. Four different concepts
@@ -45,7 +45,7 @@ Include project/source identity, exact range-selection revision hash, ordered un
 Include exact Handoff semantic hash and the ordered CUT/KEEP decisions in Handoff frame order, plus a decision-vocabulary version. A changed decision creates a new immutable revision and a new hash.
 
 ### Pass 2
-Keep the immutable configuration hash separate from the result hash. The result identity should pin the exact Handoff and Block Builder hashes, boundary task identities, selected frame/PTS, method, and relevant model invocation identity. Preview rendering is a downstream artifact and must not mutate the analytical result hash.
+V1 hashes configuration separately from results. The result pin covers Handoff and builder hashes, ordered boundary semantics, selected frames and PTS, method, invocation and interval times. Validate actual task/result relationships separately. The JSON also emits database-local identifiers, so compare exact bytes using the artifact SHA-256. No hash domain changes. Preview generation cannot modify analytical records.
 
 ## 4. Artifact verification
 
