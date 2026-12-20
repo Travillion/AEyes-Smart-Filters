@@ -867,11 +867,11 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only():
     before = connection.execute(
         "SELECT status,result_hash FROM pass2_run WHERE pass2_run_id='p2'"
     ).fetchone()
-    payload = build_pass2_cut_interval_export(connection, "p2")
+    payload = build_pass2_cut_interval_export(connection, "p2", result_hash)
     decoded = json.loads(payload)
     interval = decoded["intervals"][0]
     assert payload.endswith(b"\\n")
-    assert build_pass2_cut_interval_export(connection, "p2") == payload
+    assert build_pass2_cut_interval_export(connection, "p2", result_hash) == payload
     assert PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE == "pass2.cut_intervals.json.v1"
     assert PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC.database_input_kinds == ("pass2_run",)
     assert decoded["schema"] == "aeyes.pass2-cut-intervals"
@@ -880,6 +880,8 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only():
     assert interval["start_time_seconds"] == {"numerator": 0, "denominator": 1}
     assert interval["end_time_seconds"] == {"numerator": 1, "denominator": 1000}
     assert interval["time_base"] == {"numerator": 1, "denominator": 1000}
+    with pytest.raises(ValueError, match="pinned input hash"):
+        build_pass2_cut_interval_export(connection, "p2", "stale-result-hash")
     assert connection.execute(
         "SELECT status,result_hash FROM pass2_run WHERE pass2_run_id='p2'"
     ).fetchone() == before
@@ -891,7 +893,7 @@ def test_pass2_cut_interval_export_rejects_incomplete_runs():
     initialize_database(connection)
     _insert_pass2_fixture(connection)
     with pytest.raises(ValueError, match="completed run"):
-        build_pass2_cut_interval_export(connection, "p2")
+        build_pass2_cut_interval_export(connection, "p2", "pinned-hash")
     with pytest.raises(ValueError, match="does not exist"):
-        build_pass2_cut_interval_export(connection, "missing")
+        build_pass2_cut_interval_export(connection, "missing", "pinned-hash")
     connection.close()
