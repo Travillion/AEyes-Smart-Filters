@@ -30,6 +30,7 @@ from .reconstruction_dispatch import (
     _dispatch,
     _unique_object,
 )
+from .reconstruction_evidence import file_pin, origin_pin, validated_inputs
 from .reconstruction_handlers import PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE
 from .staging_files import pinned_root
 
@@ -67,6 +68,17 @@ def _prepared(operation_id: str, recipe_id: str, output_id: str) -> dict[str, ob
     }, operation_id=operation_id, attempt_number=1)
 
 
+def _check_policy(operation_id: str, state: dict[str, object]) -> None:
+    output_id = state["output_artifact_id"]
+    if not re.fullmatch("[0-9a-f]{32}", output_id):
+        raise ValueError("invalid reconstruction output identity")
+    policy = _prepared(operation_id, state["recipe_id"], output_id)
+    if any(state[key] != policy[key] for key in ("role", "media_type", "relative_path")):
+        raise ValueError("checkpoint violates output policy")
+    if state["schema_version"] == 1 and state["staging_path"] != policy["staging_path"]:
+        raise ValueError("unexpected initial staging path")
+
+
 def prepare_reconstruction(
     connection: sqlite3.Connection,
     project_id: str,
@@ -75,6 +87,7 @@ def prepare_reconstruction(
     *,
     asset_root: str | Path,
     lease_seconds: int = 60,
+    recoverable: bool = False,
 ) -> OperationLease:
     """Queue and claim a new attempt. The old recipe's artifact is never reused."""
     operation_id = uuid4().hex
@@ -90,10 +103,19 @@ def prepare_reconstruction(
             and not item.artifact_dependencies for item in plan.items
         ):
             raise ValueError("Pass 2 recipe is not ready for staging")
+        if recoverable:
+            context, configuration = validated_inputs(connection, project_id, prepared)
+            prepared.update(
+                schema_version=2, attempt_number=1, stage_pin=None, publication_pin=None,
+                origin_pin=origin_pin(
+                    connection, operation_id, prepared, context, configuration, tree
+                ),
+            )
         connection.execute(
             """INSERT INTO project_operation(operation_id,project_id,operation_type,state_json)
-               VALUES (?,?,'artifact_reconstruction.v1',?)""",
-            (operation_id, project_id, json.dumps(prepared)),
+               VALUES (?,?,?,?)""",
+            (operation_id, project_id, f"artifact_reconstruction.v{prepared['schema_version']}",
+             json.dumps(prepared)),
         )
         return claim_operation(connection, operation_id, worker_id, lease_seconds=lease_seconds)
 
@@ -104,12 +126,12 @@ def _active(
     expected: dict[str, object] | None = None,
 ) -> tuple[str, str, dict[str, object]]:
     """Bind the live DB lease, initial attempt, recipe and fresh destination."""
-    if lease.attempt_number != 1 or not re.fullmatch("[0-9a-f]{32}", lease.operation_id):
+    if not re.fullmatch("[0-9a-f]{32}", lease.operation_id):
         raise OperationConflictError("staging requires an initial prepared operation")
     now = _format_timestamp(_utc_timestamp(None))
     row = connection.execute(
-        """SELECT project_id,state_json FROM project_operation
-           WHERE operation_id=? AND operation_type='artifact_reconstruction.v1'
+        """SELECT project_id,state_json,operation_type FROM project_operation
+           WHERE operation_id=?
              AND status='running' AND lease_owner=? AND attempt_number=?
              AND julianday(heartbeat_at)<=julianday(?) AND julianday(lease_expires_at)>julianday(?)""",
         (lease.operation_id, lease.worker_id, lease.attempt_number, now, now),
@@ -120,11 +142,16 @@ def _active(
         json.loads(row[1], object_pairs_hook=_unique_object),
         operation_id=lease.operation_id, attempt_number=lease.attempt_number,
     )
-    output_id = state["output_artifact_id"]
-    if not re.fullmatch("[0-9a-f]{32}", output_id):
-        raise ValueError("invalid reconstruction output identity")
-    if state != (expected or _prepared(lease.operation_id, state["recipe_id"], output_id)):
+    if row[2] != f"artifact_reconstruction.v{state['schema_version']}" or (
+        state["schema_version"] == 1 and lease.attempt_number != 1
+    ):
+        raise OperationConflictError("wrong operation version or attempt")
+    if (expected is None and state["phase"] != "prepared") or (
+        expected is not None and expected != state
+    ):
         raise OperationConflictError("unexpected reconstruction checkpoint")
+    _check_policy(lease.operation_id, state)
+    output_id = state["output_artifact_id"]
     recipe = connection.execute(
         """SELECT a.artifact_id FROM reconstruction_recipe r
            JOIN artifact a ON a.artifact_id=r.output_artifact_id
@@ -191,7 +218,7 @@ def _verify_export(
 
 
 class VerifiedCheckpoint(dict[str, object]):
-    """A v1 checkpoint plus process-local evidence. JSON alone cannot authorize publication."""
+    """A validated checkpoint plus process-local evidence. JSON alone cannot authorize publication."""
 
     def __init__(
         self, state: dict[str, object], context: ReconstructionContext,
@@ -212,6 +239,13 @@ def stage_reconstruction(
         raise ValueError("staging requires an idle connection")
     project, original_id, prepared = _active(connection, lease)
     with pinned_root(asset_root) as tree:
+        if prepared["schema_version"] == 2:
+            context, configuration = validated_inputs(connection, project, prepared)
+            if prepared["origin_pin"] != origin_pin(
+                connection, lease.operation_id, prepared, context, configuration, tree
+            ):
+                raise ValueError("reconstruction origin changed")
+
         def guard() -> None:
             tree.check()
             _active(connection, lease, prepared)
@@ -246,6 +280,11 @@ def stage_reconstruction(
                 os.fsync(directory.fd)
             tree.check()
             directory.check_file(original)
+            if prepared["schema_version"] == 2:
+                info = (directory.path / "payload.tmp").lstat()
+                if not os.path.samestat(original, info):
+                    raise ValueError("staging identity changed before checkpoint")
+                staged["stage_pin"] = file_pin(prepared, tree.identity(), info, digest)
             advance_reconstruction_checkpoint(
                 connection, lease.operation_id, lease.worker_id, prepared, staged,
             )
@@ -262,6 +301,10 @@ def stage_reconstruction(
                 actual_digest = hashlib.sha256(actual).hexdigest()
                 if actual_digest != digest or actual != data:
                     raise ValueError("staged content or digest mismatch")
+                if staged["schema_version"] == 2 and staged["stage_pin"] != file_pin(
+                    staged, tree.identity(), info, actual_digest
+                ):
+                    raise ValueError("staged evidence changed")
                 _verify_export(connection, output.context, actual)
                 # In-place edits preserve file identity. Read the handle again after
                 # schema validation, which can take longer than the initial read.

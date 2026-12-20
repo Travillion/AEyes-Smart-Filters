@@ -102,6 +102,24 @@ class StagingTree:
         self.check()
         return directory
 
+    def require_absent(self, *parts: str) -> None:
+        """Read-only collision check. Never authorize a later nonexclusive create."""
+        directory = self.root
+        for name in parts[:-1]:
+            self.check()
+            try:
+                directory = self._open(directory.path / name, directory, create=False, shared=True)
+            except FileNotFoundError:
+                self.check()
+                return
+        self.check()
+        try:
+            (directory.path / parts[-1]).lstat()
+        except FileNotFoundError:
+            self.check()
+            return
+        raise FileExistsError("recovery requires an unoccupied path")
+
     def attempt(self, operation_id: str, attempt: int, *, create: bool) -> _Directory:
         self.check()
         directory = self.root

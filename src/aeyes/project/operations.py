@@ -57,6 +57,7 @@ _RECONSTRUCTION_PHASES = {
     "verified": "published",
     "published": "registered",
 }
+_RECOVERY_KEYS = {"attempt_number", "origin_pin", "stage_pin", "publication_pin"}
 _RECONSTRUCTION_CHECKPOINT_KEYS = {
     "schema_version", "kind", "phase", "recipe_id", "output_artifact_id",
     "relative_path", "role", "media_type", "byte_length", "sha256", "staging_path",
@@ -78,10 +79,16 @@ def _validate_reconstruction_checkpoint(
     operation_id: str,
     attempt_number: int,
 ) -> dict[str, object]:
-    if not isinstance(checkpoint, Mapping) or set(checkpoint) != _RECONSTRUCTION_CHECKPOINT_KEYS:
+    if not isinstance(checkpoint, Mapping) or not checkpoint:
         raise ValueError("reconstruction checkpoint has an invalid shape")
     value = dict(checkpoint)
-    if type(value["schema_version"]) is not int or value["schema_version"] != 1:
+    version = value.get("schema_version")
+    keys = _RECONSTRUCTION_CHECKPOINT_KEYS
+    if version == 2:
+        keys = keys | _RECOVERY_KEYS
+    if set(value) != keys:
+        raise ValueError("reconstruction checkpoint has an invalid shape")
+    if type(version) is not int or version not in (1, 2):
         raise ValueError("unsupported reconstruction checkpoint schema version")
     if value["kind"] != "artifact_reconstruction":
         raise ValueError("checkpoint kind must be artifact_reconstruction")
@@ -121,6 +128,23 @@ def _validate_reconstruction_checkpoint(
     ):
         raise ValueError("checkpoint staging path is outside this operation's staging namespace")
 
+    if version == 2:
+        if type(value["attempt_number"]) is not int or value["attempt_number"] != attempt_number:
+            raise ValueError("checkpoint attempt mismatch")
+        if phase == "prepared" and int(staging_parts[2]) != attempt_number:
+            raise ValueError("prepared staging attempt mismatch")
+        for key, required in (
+            ("origin_pin", True),
+            ("stage_pin", phase != "prepared"),
+            ("publication_pin", phase in {"published", "registered"}),
+        ):
+            pin = value[key]
+            if required:
+                if not isinstance(pin, str) or not re.fullmatch("[0-9a-f]{64}", pin):
+                    raise ValueError(f"invalid recovery evidence: {key}")
+            elif pin is not None:
+                raise ValueError(f"premature recovery evidence: {key}")
+
     length, digest = value["byte_length"], value["sha256"]
     if phase in {"prepared", "staged"}:
         if length is not None or digest is not None:
@@ -144,7 +168,7 @@ def advance_reconstruction_checkpoint(
 ) -> None:
     """Compare-and-swap one validated reconstruction checkpoint phase under its lease.
 
-    The helper deliberately handles only artifact_reconstruction.v1 operations.
+    The operation type fixes the checkpoint version for its entire lifetime.
     It preserves a caller-owned transaction through a savepoint.
     """
     if (
@@ -165,8 +189,8 @@ def advance_reconstruction_checkpoint(
         ).fetchone()
         if row is None:
             raise OperationConflictError(f"operation {operation_id!r} does not exist")
-        if row[0] != "artifact_reconstruction.v1":
-            raise OperationConflictError("operation does not use artifact_reconstruction.v1")
+        if row[0] not in ("artifact_reconstruction.v1", "artifact_reconstruction.v2"):
+            raise OperationConflictError("operation does not use artifact_reconstruction.v1 or v2")
         if row[1] != "running" or row[2] != worker_id:
             raise OperationConflictError("checkpoint update rejected: worker does not own the running operation")
         if (
@@ -188,6 +212,8 @@ def advance_reconstruction_checkpoint(
         updated = _validate_reconstruction_checkpoint(
             new_checkpoint, operation_id=operation_id, attempt_number=row[5]
         )
+        if row[0] != f"artifact_reconstruction.v{expected['schema_version']}":
+            raise OperationConflictError("checkpoint version does not match operation")
         if stored != expected:
             raise OperationConflictError("checkpoint update rejected: stored checkpoint changed")
         if _RECONSTRUCTION_PHASES.get(expected["phase"]) != updated["phase"]:
@@ -195,6 +221,10 @@ def advance_reconstruction_checkpoint(
         for key in _RECONSTRUCTION_CHECKPOINT_KEYS - {"phase", "byte_length", "sha256"}:
             if updated[key] != expected[key]:
                 raise ValueError(f"checkpoint field {key} is immutable")
+        if expected["schema_version"] == 2:
+            for key in _RECOVERY_KEYS:
+                if expected[key] is not None and expected[key] != updated[key]:
+                    raise ValueError(f"checkpoint field {key} is immutable")
         if expected["phase"] != "staged" and (
             updated["byte_length"] != expected["byte_length"]
             or updated["sha256"] != expected["sha256"]
@@ -211,11 +241,11 @@ def advance_reconstruction_checkpoint(
         )
         cursor = connection.execute(
             """UPDATE project_operation SET state_json=?
-               WHERE operation_id=? AND operation_type='artifact_reconstruction.v1'
+               WHERE operation_id=? AND operation_type=?
                  AND status='running' AND lease_owner=? AND state_json=?
                  AND julianday(lease_expires_at)>julianday(?)
                  AND julianday(heartbeat_at)<=julianday(?)""",
-            (encoded, operation_id, worker_id, row[6], timestamp, timestamp),
+            (encoded, operation_id, row[0], worker_id, row[6], timestamp, timestamp),
         )
         if cursor.rowcount != 1:
             raise OperationConflictError("checkpoint update rejected: lease or checkpoint changed concurrently")
@@ -364,3 +394,4 @@ def interrupt_expired_operation(
             (operation_id, timestamp),
         )
         return cursor.rowcount == 1
+

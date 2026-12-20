@@ -15,11 +15,11 @@ from typing import BinaryIO
 from .hashing import canonical_json_bytes
 from .operations import OperationConflictError, OperationLease, advance_reconstruction_checkpoint
 from .reconstruction_dispatch import ReconstructionContext, _dispatch_in_transaction
+from .reconstruction_evidence import file_pin, origin_pin, validated_inputs
 from .reconstruction_staging import (
     MAX_EXPORT_BYTES,
     VerifiedCheckpoint,
     _active,
-    _prepared,
     _transaction,
 )
 from .staging_files import _Directory, pinned_root
@@ -136,12 +136,10 @@ def publish_reconstruction(
     with ExitStack() as handles, _transaction(connection):
         project, original_id, _ = _active(connection, lease, state)
         output_id = state["output_artifact_id"]
-        policy = _prepared(lease.operation_id, state["recipe_id"], output_id)
-        if state != dict(policy, phase="verified", byte_length=length, sha256=digest):
-            raise ValueError("verified checkpoint violates output policy")
         name = f"{output_id}.json"
         tree = handles.enter_context(pinned_root(asset_root))
-        attempt = tree.attempt(lease.operation_id, lease.attempt_number, create=False)
+        attempt_number = int(state["staging_path"].split("/")[2])
+        attempt = tree.attempt(lease.operation_id, attempt_number, create=False)
         if tree.identity() != verified.directories:
             raise ValueError("staging directory identity changed")
         attempt.check_file(verified.file)
@@ -162,6 +160,12 @@ def publish_reconstruction(
             return data
 
         data = check_source()
+        if state["schema_version"] == 2:
+            context, configuration = validated_inputs(connection, project, state)
+            if state["origin_pin"] != origin_pin(
+                connection, lease.operation_id, state, context, configuration, tree
+            ) or state["stage_pin"] != file_pin(state, tree.identity(), verified.file, digest):
+                raise ValueError("publication evidence changed")
         # Recompute from the pinned DB records under the same writer lock as
         # the checkpoint. Only the verified file supplies bytes for publication.
         output = _dispatch_in_transaction(
@@ -194,6 +198,10 @@ def publish_reconstruction(
         guard()
         target.check_file(identity, name)
         result = dict(state, phase="published")
+        if state["schema_version"] == 2:
+            result["publication_pin"] = file_pin(
+                state, tree.export_identity(), os.fstat(published.fileno()), digest, published=True
+            )
         advance_reconstruction_checkpoint(
             connection, lease.operation_id, lease.worker_id, state, result,
         )

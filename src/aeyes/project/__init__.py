@@ -38,6 +38,7 @@ from .reconstruction_handlers import (
     build_pass2_cut_interval_export,
 )
 from .reconstruction_publication import publish_reconstruction
+from .reconstruction_recovery import RecoveryResult, recover_reconstruction
 from .reconstruction_registration import register_reconstruction
 from .reconstruction_staging import prepare_reconstruction, stage_reconstruction
 from .report import report_database
@@ -66,6 +67,7 @@ __all__ = [
     "ReconstructionItem",
     "ReconstructionOutput",
     "ReconstructionPlan",
+    "RecoveryResult",
     "SourceChangedError",
     "SourceFingerprint",
     "SourceIdentityMismatchError",
@@ -97,6 +99,7 @@ __all__ = [
     "prepare_reconstruction",
     "publish_reconstruction",
     "range_selection_hash",
+    "recover_reconstruction",
     "register_reconstruction",
     "register_source_media",
     "relocate_source_location",

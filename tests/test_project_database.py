@@ -28,6 +28,7 @@ from aeyes.project import (
     plan_reconstruction,
     prepare_reconstruction,
     publish_reconstruction,
+    recover_reconstruction,
     register_reconstruction,
     stage_reconstruction,
 )
@@ -2019,3 +2020,275 @@ with open(path, 'rb') as handle:
     assert observe()[:2] != copy[:2]
     os.link(file, parent / "alias")
     assert observe()[-1] == 2
+
+
+def _crash_at_reconstruction_phase(project, root, phase):
+    class CrashConnection(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql != "COMMIT":
+                return super().execute(sql, *args)
+            checkpoint = _phase(self)
+            if phase == "installed" and checkpoint["phase"] == "published":
+                # The install succeeded. The published checkpoint is uncommitted.
+                os._exit(71)
+            result = super().execute(sql)
+            if checkpoint["phase"] == phase:
+                os._exit(72)
+            return result
+
+    db = sqlite3.connect(project, factory=CrashConnection)
+    db.execute("PRAGMA foreign_keys=ON")
+    lease = prepare_reconstruction(
+        db, "p", "r", "crashing", asset_root=root, lease_seconds=3, recoverable=True,
+    )
+    verified = stage_reconstruction(db, lease, asset_root=root)
+    published = publish_reconstruction(db, lease, verified, asset_root=root)
+    register_reconstruction(db, lease, published, asset_root=root)
+
+
+def _new_disk_project(root):
+    project = root / "restart.aeyes"
+    source, _ = _export_recipe()
+    disk = connect_database(project)
+    source.backup(disk)
+    disk.close()
+    source.close()
+    return project
+
+
+@pytest.mark.parametrize("phase", [
+    "prepared", "staged", "verified", "installed", "published", "registered",
+])
+def test_explicit_recovery_after_real_process_exit(tmp_path, phase):
+    import time
+    from multiprocessing import get_context
+
+    project = _new_disk_project(tmp_path)
+    child = get_context("spawn").Process(
+        target=_crash_at_reconstruction_phase, args=(project, tmp_path, phase),
+    )
+    child.start()
+    child.join(timeout=30)
+    assert child.exitcode == (71 if phase == "installed" else 72)
+    db = connect_database(project)
+    state = _phase(db)
+    assert state["phase"] == ("verified" if phase == "installed" else phase)
+    operation, expires = db.execute(
+        "SELECT operation_id,lease_expires_at FROM project_operation"
+    ).fetchone()
+    before = _registration_rows(db)
+    plan_reconstruction(db, "p", handlers=TRUSTED_HANDLER_SPECS, asset_root=tmp_path)
+    assert _registration_rows(db) == before
+    if expires:
+        delay = (datetime.fromisoformat(expires) - datetime.now(UTC)).total_seconds()
+        time.sleep(max(0, delay) + 0.02)
+
+    destination = tmp_path / state["relative_path"]
+    if phase == "installed":
+        data = destination.read_bytes()
+        assert hashlib.sha256(data).hexdigest() == state["sha256"]
+        with pytest.raises(FileExistsError):
+            recover_reconstruction(db, "p", operation, "new", asset_root=tmp_path)
+        assert _registration_rows(db) == before and destination.read_bytes() == data
+        db.close()
+        return
+
+    result = recover_reconstruction(db, "p", operation, "new", asset_root=tmp_path)
+    if phase in {"prepared", "staged", "verified"}:
+        assert result.lease.attempt_number == 2
+        assert not destination.exists()
+        if phase == "prepared":
+            assert result.action == "resume_staging"
+            verified = stage_reconstruction(db, result.lease, asset_root=tmp_path)
+            assert verified["staging_path"] == f".staging/{operation}/2/payload.tmp"
+        else:
+            assert result.action == "resume_publication"
+            verified = result.checkpoint
+            assert verified["staging_path"] == state["staging_path"]
+        published = publish_reconstruction(db, result.lease, verified, asset_root=tmp_path)
+        register_reconstruction(db, result.lease, published, asset_root=tmp_path)
+    elif phase == "published":
+        assert result.action == "registered"
+    else:
+        assert result.action == "already_registered" and _registration_rows(db) == before
+    saved = _phase(db)
+    assert saved["output_artifact_id"] == state["output_artifact_id"]
+    assert saved["phase"] == "registered"
+    assert (tmp_path / saved["staging_path"]).is_file()
+    assert destination.is_file()
+    assert db.execute("SELECT count(*) FROM artifact").fetchone()[0] == 2
+    assert db.execute("SELECT count(*) FROM reconstruction_recipe").fetchone()[0] == 2
+    assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    db.close()
+
+
+def _interrupt_at(root, phase="published", *, recoverable=True):
+    db, _ = _export_recipe()
+    lease = prepare_reconstruction(db, "p", "r", "old", asset_root=root, recoverable=recoverable)
+    if phase != "prepared":
+        verified = stage_reconstruction(db, lease, asset_root=root)
+        if phase == "published":
+            publish_reconstruction(db, lease, verified, asset_root=root)
+    finish_operation(db, lease.operation_id, "old", "interrupted")
+    return db, lease.operation_id, _phase(db)
+
+
+@pytest.mark.parametrize("phase", ["prepared", "verified", "published"])
+def test_no_recovery_authority_from_incomplete_v1(tmp_path, phase):
+    db, operation, _ = _interrupt_at(tmp_path, phase, recoverable=False)
+    before = _registration_rows(db)
+    with pytest.raises(OperationConflictError, match="lacks durable"):
+        recover_reconstruction(db, "p", operation, "new", asset_root=tmp_path)
+    assert _registration_rows(db) == before
+    db.close()
+
+
+@pytest.mark.parametrize("phase", ["verified", "published"])
+@pytest.mark.parametrize("case", ["copy", "directory", "alias", "link", "bytes", "missing"])
+def test_recovery_rejects_filesystem_substitution(tmp_path, phase, case):
+    db, operation, state = _interrupt_at(tmp_path, phase)
+    path = tmp_path / state["relative_path" if phase == "published" else "staging_path"]
+    data = path.read_bytes()
+    if case == "alias":
+        os.link(path, tmp_path / "alias")
+    elif case == "bytes":
+        path.write_bytes(b"x" + data[1:])
+    elif case in {"copy", "missing"}:
+        path.rename(path.with_suffix(".original"))
+        if case == "copy":
+            path.write_bytes(data)
+    else:
+        original = path.parent.with_name("moved")
+        path.parent.rename(original)
+        if case == "directory":
+            path.parent.mkdir(mode=0o700)
+            (original / path.name).rename(path)
+        elif os.name == "nt":
+            import _winapi
+
+            _winapi.CreateJunction(str(original), str(path.parent))
+        else:
+            path.parent.symlink_to(original, target_is_directory=True)
+    before = _registration_rows(db)
+    with pytest.raises((OSError, ValueError)):
+        recover_reconstruction(db, "p", operation, "new", asset_root=tmp_path)
+    assert _registration_rows(db) == before
+    assert path.exists() == (case != "missing")
+    db.close()
+
+
+@pytest.mark.parametrize("case", [
+    "recipe", "attempt", "duplicate", "extra", "pin", "source", "conflict", "destination", "phase",
+])
+def test_recovery_preserves_diagnostics_on_conflicting_evidence(tmp_path, case):
+    db, operation, state = _interrupt_at(tmp_path)
+    if case == "source":
+        db.execute("UPDATE source_media_revision SET verification_status='mismatch'")
+    elif case == "conflict":
+        db.execute(
+            """INSERT INTO artifact(artifact_id,project_id,role,relative_path)
+               VALUES ('conflict','p','cache',?)""", (state["relative_path"],),
+        )
+    elif case == "recipe":
+        db.execute("DROP TRIGGER pass2_run_identity_guard")
+        db.execute("DROP TRIGGER pass2_run_terminal_update_guard")
+        db.execute("UPDATE pass2_run SET result_hash='different'")
+    else:
+        if case == "attempt":
+            state["attempt_number"] = 2
+        elif case == "extra":
+            state["unexpected"] = True
+        elif case == "pin":
+            state["publication_pin"] = "a" * 64
+        elif case == "destination":
+            state["relative_path"] = "different.json"
+        elif case == "phase":
+            state["phase"] = "verified"
+        encoded = json.dumps(state)
+        if case == "duplicate":
+            encoded = encoded[:-1] + ',"phase":"published"}'
+        db.execute("UPDATE project_operation SET state_json=?", (encoded,))
+    db.commit()
+    before = _registration_rows(db)
+    with pytest.raises((OperationConflictError, ValueError)):
+        recover_reconstruction(db, "p", operation, "new", asset_root=tmp_path)
+    assert not db.in_transaction and _registration_rows(db) == before
+    db.close()
+
+
+def test_recovery_refuses_live_lease_and_occupied_prepared_directory(tmp_path):
+    db, _ = _export_recipe()
+    lease = prepare_reconstruction(db, "p", "r", "old", asset_root=tmp_path, recoverable=True)
+    before = _registration_rows(db)
+    with pytest.raises(OperationConflictError, match="active"):
+        recover_reconstruction(db, "p", lease.operation_id, "new", asset_root=tmp_path)
+    assert _registration_rows(db) == before
+    finish_operation(db, lease.operation_id, "old", "interrupted")
+    (tmp_path / ".staging").mkdir(mode=0o700)
+    directory = tmp_path / ".staging" / lease.operation_id
+    directory.mkdir(mode=0o700)
+    before = _registration_rows(db)
+    with pytest.raises(FileExistsError):
+        recover_reconstruction(db, "p", lease.operation_id, "new", asset_root=tmp_path)
+    assert directory.is_dir() and _registration_rows(db) == before
+    db.close()
+
+
+def test_recovery_registration_failure_restores_interruption_and_files(tmp_path):
+    db, operation, state = _interrupt_at(tmp_path)
+    db.execute("""CREATE TEMP TRIGGER fail AFTER INSERT ON reconstruction_recipe
+                  BEGIN SELECT RAISE(ABORT, 'registration failure'); END""")
+    before = _registration_rows(db)
+    with pytest.raises(sqlite3.IntegrityError, match="registration failure"):
+        recover_reconstruction(db, "p", operation, "new", asset_root=tmp_path)
+    assert _registration_rows(db) == before
+    assert (tmp_path / state["staging_path"]).exists()
+    assert (tmp_path / state["relative_path"]).exists()
+    db.close()
+
+
+@pytest.mark.parametrize("phase", ["verified", "published"])
+def test_recovery_claim_is_serialized(tmp_path, phase):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    db, operation, state = _interrupt_at(tmp_path, phase)
+    path = tmp_path / "race.aeyes"
+    disk = connect_database(path)
+    db.backup(disk)
+    db.close()
+    barrier = Barrier(2)
+
+    def compete(worker):
+        connection = connect_database(path)
+        try:
+            barrier.wait(timeout=10)
+            return recover_reconstruction(
+                connection, "p", operation, worker, asset_root=tmp_path
+            ).action
+        except OperationConflictError:
+            return "busy"
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        actions = sorted(pool.map(compete, ("first", "second")))
+    if phase == "verified":
+        assert actions == ["busy", "resume_publication"]
+        assert not (tmp_path / state["relative_path"]).exists()
+    else:
+        assert actions == ["already_registered", "registered"]
+        assert disk.execute("SELECT count(*) FROM artifact").fetchone()[0] == 2
+    assert _phase(disk)["attempt_number"] == 2
+    disk.close()
+
+
+def test_reconciliation_of_completed_v1_ignores_cache_loss(tmp_path):
+    db, lease, published, _, path = _published_export(tmp_path)
+    register_reconstruction(db, lease, published, asset_root=tmp_path)
+    path.rename(path.with_suffix(".moved"))
+    before = _registration_rows(db)
+    result = recover_reconstruction(db, "p", lease.operation_id, "new", asset_root=tmp_path)
+    assert result.action == "already_registered" and result.lease is None
+    assert _registration_rows(db) == before and not path.exists()
+    db.close()
