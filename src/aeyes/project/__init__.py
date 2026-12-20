@@ -19,6 +19,12 @@ from .operations import (
 )
 from .paths import asset_root_for_project
 from .report import report_database
+from .reconstruction import (
+    RecipeHandlerSpec,
+    ReconstructionItem,
+    ReconstructionPlan,
+    plan_reconstruction,
+)
 from .semantics import (
     block_builder_hash,
     frame_set_hash,
@@ -36,6 +42,9 @@ __all__ = [
     "OperationLease",
     "ProjectCreationError",
     "ProjectCreationResult",
+    "RecipeHandlerSpec",
+    "ReconstructionItem",
+    "ReconstructionPlan",
     "SourceChangedError",
     "SourceFingerprint",
     "SourceIdentityMismatchError",
@@ -59,6 +68,7 @@ __all__ = [
     "interrupt_expired_operation",
     "pass2_config_hash",
     "pass2_result_hash",
+    "plan_reconstruction",
     "range_selection_hash",
     "register_source_media",
     "relocate_source_location",
