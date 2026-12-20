@@ -26,6 +26,12 @@ from .reconstruction import (
     database_input_hash,
     plan_reconstruction,
 )
+from .reconstruction_dispatch import (
+    TRUSTED_HANDLER_SPECS,
+    ReconstructionContext,
+    ReconstructionOutput,
+    build_reconstruction_output,
+)
 from .reconstruction_handlers import (
     PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC,
     PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE,
@@ -47,12 +53,15 @@ __all__ = [
     "PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC",
     "PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE",
     "SCHEMA_VERSION",
+    "TRUSTED_HANDLER_SPECS",
     "OperationConflictError",
     "OperationLease",
     "ProjectCreationError",
     "ProjectCreationResult",
     "RecipeHandlerSpec",
+    "ReconstructionContext",
     "ReconstructionItem",
+    "ReconstructionOutput",
     "ReconstructionPlan",
     "SourceChangedError",
     "SourceFingerprint",
@@ -65,6 +74,7 @@ __all__ = [
     "asset_root_for_project",
     "block_builder_hash",
     "build_pass2_cut_interval_export",
+    "build_reconstruction_output",
     "canonical_json_bytes",
     "claim_operation",
     "connect_database",

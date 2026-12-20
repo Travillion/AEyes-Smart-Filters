@@ -9,7 +9,9 @@ from aeyes.project import (
     PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC,
     PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE,
     SCHEMA_VERSION,
+    TRUSTED_HANDLER_SPECS,
     build_pass2_cut_interval_export,
+    build_reconstruction_output,
     connect_database,
     initialize_database,
     initialize_path,
@@ -813,7 +815,7 @@ def test_pass1_scan_is_pinned_to_model_run_and_status_stays_synchronized():
     connection.close()
 
 
-def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
+def _completed_export_run():
     connection = sqlite3.connect(":memory:")
     initialize_database(connection)
     _insert_pass2_fixture(connection)
@@ -871,6 +873,11 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
         (result_hash,),
     )
 
+    return connection, result_hash
+
+
+def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
+    connection, result_hash = _completed_export_run()
     before = connection.execute(
         "SELECT status,result_hash FROM pass2_run WHERE pass2_run_id='p2'"
     ).fetchone()
@@ -1010,4 +1017,110 @@ def test_pass2_cut_interval_export_rejects_incomplete_runs():
         build_pass2_cut_interval_export(connection, "p2", "pinned-hash")
     with pytest.raises(ValueError, match="does not exist"):
         build_pass2_cut_interval_export(connection, "missing", "pinned-hash")
+    connection.close()
+
+
+def _export_recipe(*, kind=PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE, role="pass2.cut_intervals.export",
+                   media="application/json", source=None, count=1, extra="", pin=None):
+    connection, digest = _completed_export_run()
+    if source == "other":
+        connection.execute(
+            """INSERT INTO source_media_revision(
+                   source_revision_id,project_id,revision_number,original_path,file_size,verification_status
+               ) VALUES ('other','p',2,'other.mkv',2,'verified')"""
+        )
+    connection.execute(
+        """INSERT INTO artifact(artifact_id,project_id,role,relative_path,media_type,source_revision_id)
+           VALUES ('out','p',?,'cuts.json',?,?)""", (role, media, source),
+    )
+    config = json.dumps({
+        "schema_version": 1,
+        "database_inputs": [{"kind": "pass2_run", "id": "p2", "semantic_hash": pin or digest}] * count,
+        "parameters": {},
+    })
+    connection.execute(
+        """INSERT INTO reconstruction_recipe(recipe_id,output_artifact_id,recipe_type,configuration_json)
+           VALUES ('r','out',?,?)""", (kind, config[:-1] + extra + "}"),
+    )
+    connection.commit()
+    return connection, digest
+
+
+def test_dispatch_replans_without_writes(tmp_path):
+    connection, digest = _export_recipe(source="s")
+    connection.execute("PRAGMA query_only=ON")
+    before = connection.total_changes
+    output = build_reconstruction_output(connection, "p", "r", "out", asset_root=tmp_path)
+    assert output.payload == build_pass2_cut_interval_export(connection, "p2", digest)
+    assert output.context.source_revision_id == "s"
+    assert output.context.result_hash == digest
+    assert output.role == "pass2.cut_intervals.export"
+    assert output.media_type == "application/json"
+    assert not list(tmp_path.iterdir())
+    assert connection.total_changes == before
+    assert not connection.in_transaction
+    with pytest.raises(TypeError):
+        TRUSTED_HANDLER_SPECS["other"] = PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC
+    with pytest.raises(ValueError, match="do not match"):
+        build_reconstruction_output(connection, "p", "r", "other", asset_root=tmp_path)
+    (tmp_path / "cuts.json").write_bytes(output.payload)
+    with pytest.raises(ValueError, match="not ready"):
+        build_reconstruction_output(connection, "p", "r", "out", asset_root=tmp_path)
+    assert not connection.in_transaction
+    connection.close()
+
+
+@pytest.mark.parametrize("options,reason", [
+    ({"kind": "os.system"}, "unregistered"),
+    ({"extra": ',"command":"run"'}, "not ready"),
+    ({"extra": ',"parameters":{"path":"../output"}'}, "not ready"),
+    ({"extra": ',"parameters":{}'}, "duplicate"),
+    ({"count": 0}, "exactly one"),
+    ({"count": 2}, "exactly one"),
+    ({"pin": "stale"}, "not ready"),
+    ({"role": "evidence"}, "role"),
+    ({"source": "other"}, "source revision"),
+    ({"media": "text/plain"}, "media type"),
+])
+def test_dispatch_rejects_untrusted_recipe(tmp_path, options, reason):
+    connection, _ = _export_recipe(**options)
+    with pytest.raises(ValueError, match=reason):
+        build_reconstruction_output(connection, "p", "r", "out", asset_root=tmp_path)
+    assert not connection.in_transaction
+    assert not list(tmp_path.iterdir())
+    connection.close()
+
+
+def test_dispatch_rejects_new_dependency_and_preserves_transaction(tmp_path):
+    connection, _ = _export_recipe()
+    plan = plan_reconstruction(connection, "p", asset_root=tmp_path, handlers=TRUSTED_HANDLER_SPECS)
+    assert plan.ready_count == 1
+    connection.execute(
+        """INSERT INTO artifact(artifact_id,project_id,role,relative_path)
+           VALUES ('dep','p','cache','dep.bin')"""
+    )
+    connection.execute("INSERT INTO artifact_dependency VALUES ('r','dep')")
+    with pytest.raises(ValueError, match="fresh transaction"):
+        build_reconstruction_output(connection, "p", "r", "out", asset_root=tmp_path)
+    assert connection.in_transaction
+    connection.commit()
+    with pytest.raises(ValueError, match="not ready"):
+        build_reconstruction_output(connection, "p", "r", "out", asset_root=tmp_path)
+    (tmp_path / "dep.bin").write_bytes(b"unexpected")
+    with pytest.raises(ValueError, match="artifact dependencies"):
+        build_reconstruction_output(connection, "p", "r", "out", asset_root=tmp_path)
+    connection.close()
+
+
+def test_dispatch_rechecks_pin_after_planning(tmp_path):
+    connection, _ = _export_recipe()
+    plan = plan_reconstruction(connection, "p", asset_root=tmp_path, handlers=TRUSTED_HANDLER_SPECS)
+    assert plan.ready_count == 1
+    # Simulate a damaged project in this isolated in-memory fixture.
+    connection.execute("DROP TRIGGER pass2_run_terminal_update_guard")
+    connection.execute("DROP TRIGGER pass2_run_identity_guard")
+    connection.execute("UPDATE pass2_run SET result_hash='changed' WHERE pass2_run_id='p2'")
+    connection.commit()
+    with pytest.raises(ValueError, match="semantic hash"):
+        build_reconstruction_output(connection, "p", "r", "out", asset_root=tmp_path)
     connection.close()
