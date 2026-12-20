@@ -1,7 +1,11 @@
 """Transactional worker-lease operations for project execution records."""
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
+from collections.abc import Mapping
+from pathlib import PurePosixPath, PureWindowsPath
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -45,6 +49,159 @@ def _savepoint(connection: sqlite3.Connection) -> Iterator[None]:
         raise
     else:
         connection.execute(f"RELEASE SAVEPOINT {name}")
+
+
+
+_RECONSTRUCTION_PHASES = {
+    "prepared": "staged",
+    "staged": "verified",
+    "verified": "published",
+    "published": "registered",
+}
+_RECONSTRUCTION_CHECKPOINT_KEYS = {
+    "schema_version", "kind", "phase", "recipe_id", "output_artifact_id",
+    "relative_path", "role", "media_type", "byte_length", "sha256", "staging_path",
+}
+
+
+def _validate_reconstruction_checkpoint(
+    checkpoint: Mapping[str, object],
+    *,
+    operation_id: str,
+    attempt_number: int,
+) -> dict[str, object]:
+    if not isinstance(checkpoint, Mapping) or set(checkpoint) != _RECONSTRUCTION_CHECKPOINT_KEYS:
+        raise ValueError("reconstruction checkpoint has an invalid shape")
+    value = dict(checkpoint)
+    if type(value["schema_version"]) is not int or value["schema_version"] != 1:
+        raise ValueError("unsupported reconstruction checkpoint schema version")
+    if value["kind"] != "artifact_reconstruction":
+        raise ValueError("checkpoint kind must be artifact_reconstruction")
+    if value["phase"] not in _RECONSTRUCTION_PHASES and value["phase"] != "registered":
+        raise ValueError("invalid reconstruction checkpoint phase")
+    for key in ("recipe_id", "output_artifact_id", "relative_path", "role", "media_type", "staging_path"):
+        field = value[key]
+        if not isinstance(field, str) or not field or field.strip() != field or "\\0" in field:
+            raise ValueError(f"checkpoint {key} must be a non-empty trimmed string")
+
+    relative = value["relative_path"]
+    posix = PurePosixPath(relative)
+    windows = PureWindowsPath(relative)
+    if (
+        posix.is_absolute() or windows.is_absolute() or windows.drive
+        or "\\" in relative or any(part in {"", ".", ".."} for part in posix.parts)
+        or relative.startswith(".staging/")
+    ):
+        raise ValueError("checkpoint output path must be a safe asset-root-relative path")
+
+    staging = value["staging_path"]
+    staging_parts = PurePosixPath(staging).parts
+    if (
+        PurePosixPath(staging).is_absolute() or PureWindowsPath(staging).is_absolute()
+        or PureWindowsPath(staging).drive or "\\" in staging
+        or len(staging_parts) != 4 or staging_parts[0] != ".staging"
+        or staging_parts[1] != operation_id or staging_parts[3] != "payload.tmp"
+        or not staging_parts[2].isdigit()
+        or int(staging_parts[2]) < 1 or int(staging_parts[2]) > attempt_number
+    ):
+        raise ValueError("checkpoint staging path is outside this operation's staging namespace")
+
+    phase = value["phase"]
+    length, digest = value["byte_length"], value["sha256"]
+    if phase in {"prepared", "staged"}:
+        if length is not None or digest is not None:
+            raise ValueError("unverified checkpoint cannot pin output size or digest")
+    else:
+        if isinstance(length, bool) or not isinstance(length, int) or length < 0:
+            raise ValueError("verified checkpoint requires a non-negative byte_length")
+        if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+            raise ValueError("verified checkpoint requires a lowercase SHA-256 digest")
+    return value
+
+
+def advance_reconstruction_checkpoint(
+    connection: sqlite3.Connection,
+    operation_id: str,
+    worker_id: str,
+    expected_checkpoint: Mapping[str, object],
+    new_checkpoint: Mapping[str, object],
+    *,
+    now: datetime | None = None,
+) -> None:
+    """Compare-and-swap one validated reconstruction checkpoint phase under its lease.
+
+    The helper deliberately handles only artifact_reconstruction.v1 operations.
+    It preserves a caller-owned transaction through a savepoint.
+    """
+    if not operation_id or not operation_id.strip():
+        raise ValueError("operation_id must be non-empty")
+    if not worker_id or not worker_id.strip():
+        raise ValueError("worker_id must be non-empty")
+    timestamp = _format_timestamp(_utc_timestamp(now))
+
+    with _savepoint(connection):
+        row = connection.execute(
+            """SELECT operation_type,status,lease_owner,lease_expires_at,
+                      heartbeat_at,attempt_number,state_json
+               FROM project_operation WHERE operation_id=?""",
+            (operation_id,),
+        ).fetchone()
+        if row is None:
+            raise OperationConflictError(f"operation {operation_id!r} does not exist")
+        if row[0] != "artifact_reconstruction.v1":
+            raise OperationConflictError("operation does not use artifact_reconstruction.v1")
+        if row[1] != "running" or row[2] != worker_id:
+            raise OperationConflictError("checkpoint update rejected: worker does not own the running operation")
+        if (
+            row[3] is None or row[4] is None
+            or connection.execute(
+                "SELECT julianday(?)>julianday(?) AND julianday(?)<=julianday(?)",
+                (row[3], timestamp, row[4], timestamp),
+            ).fetchone()[0] != 1
+        ):
+            raise OperationConflictError("checkpoint update rejected: worker lease is expired or invalid")
+
+        try:
+            stored = json.loads(row[6])
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise OperationConflictError("stored reconstruction checkpoint is invalid JSON") from exc
+        expected = _validate_reconstruction_checkpoint(
+            expected_checkpoint, operation_id=operation_id, attempt_number=row[5]
+        )
+        updated = _validate_reconstruction_checkpoint(
+            new_checkpoint, operation_id=operation_id, attempt_number=row[5]
+        )
+        if stored != expected:
+            raise OperationConflictError("checkpoint update rejected: stored checkpoint changed")
+        if _RECONSTRUCTION_PHASES.get(expected["phase"]) != updated["phase"]:
+            raise ValueError("checkpoint must advance exactly one permitted phase")
+        for key in _RECONSTRUCTION_CHECKPOINT_KEYS - {"phase", "byte_length", "sha256"}:
+            if updated[key] != expected[key]:
+                raise ValueError(f"checkpoint field {key} is immutable")
+        if expected["phase"] != "staged" and (
+            updated["byte_length"] != expected["byte_length"]
+            or updated["sha256"] != expected["sha256"]
+        ):
+            raise ValueError("checkpoint size and digest may only be added at verification")
+        if expected["phase"] == "staged" and (
+            updated["byte_length"] is None or updated["sha256"] is None
+        ):
+            raise ValueError("verification phase must pin output size and digest")
+
+        encoded = json.dumps(
+            updated, ensure_ascii=False, allow_nan=False,
+            sort_keys=True, separators=(",", ":"),
+        )
+        cursor = connection.execute(
+            """UPDATE project_operation SET state_json=?
+               WHERE operation_id=? AND operation_type='artifact_reconstruction.v1'
+                 AND status='running' AND lease_owner=? AND state_json=?
+                 AND julianday(lease_expires_at)>julianday(?)
+                 AND julianday(heartbeat_at)<=julianday(?)""",
+            (encoded, operation_id, worker_id, row[6], timestamp, timestamp),
+        )
+        if cursor.rowcount != 1:
+            raise OperationConflictError("checkpoint update rejected: lease or checkpoint changed concurrently")
 
 
 def claim_operation(
