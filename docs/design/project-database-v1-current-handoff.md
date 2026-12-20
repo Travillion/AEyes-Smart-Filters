@@ -109,11 +109,19 @@ Important findings:
 - Recipe dependencies currently model artifact inputs only. Source revisions and immutable database-native inputs need explicit validated recipe provenance before an executor is designed.
 - Existing manifests remain necessary for current workflow resume behavior; they cannot be retired until database operations/checkpoints replace that behavior.
 
+## Reconstruction planner implementation
+
+A first pure planner now exists in `src/aeyes/project/reconstruction.py`, exported as `plan_reconstruction()`. It returns deterministic `ready`, `blocked`, `unsupported`, and `already_available` items without mutating the database or filesystem. It evaluates artifact dependencies recursively, detects cycles, checks safe paths/recorded sizes (and optional deep digests), validates allowlisted database-native input references and semantic pins, and checks handler/tool capabilities supplied by trusted code.
+
+Recipe configuration v1 is constrained to `schema_version`, `database_inputs`, and `parameters`. Recipe JSON cannot select code, shell commands, or executables. Supported database input types are source revision, frame set, range-selection revision, Handoff, finalized Block Builder revision, and completed Pass 2 run. `database_input_hash()` provides deterministic pins.
+
+Important limitation: there are not yet any production handler implementations or executor. A handler specification supplied to the planner describes an allowlisted capability; `ready` means prerequisites validate, not that a rebuild has been executed. Unknown output availability blocks planning unless the asset root is inspected or a persisted availability state is present. No workflow was migrated.
+
 ## Remaining work
 
 1. Finalize the versioned required-artifact-role policy and stable role vocabulary based on the artifact inventory; distinguish analytical completion from optional previews/exports.
-2. Implement a pure reconstruction planner that reports ready/blocked/unsupported/already-available plans without writing files or database rows.
-3. Settle recipe provenance for immutable database-native inputs. My current recommendation is to keep binary inputs in `artifact_dependency`, use `artifact.source_revision_id` and existing typed links such as `frame_acquisition.artifact_id` where applicable, and put other immutable record IDs plus semantic hashes in versioned, allowlisted recipe configuration JSON. This avoids a generic recipe-input engine; handler-specific validation can enforce the references.
+2. Implement and test the first allowlisted deterministic recipe handlers (JSON export and Pass 2 preview/EDL are initial candidates), then design atomic staging, output verification, and immutable artifact publication.
+3. Add a read-only CLI adapter for reconstruction plans; do not add implicit rebuild execution.
 4. Finish verifier edge cases: required schema triggers/indexes/columns, Pass 1 clear/coverage policy, model-invocation terminal consistency, operation checkpoint/staging consistency, and remaining taxonomy/review lifecycle checks.
 5. Review minimum SQLite version and Windows path/URI behavior on the user's own Python 3.12.2 machine; the focused project tests already pass on Windows CI, but the full repository suite remains Ubuntu-only.
 6. Review the complete branch diff and API/schema contract before planning any workflow migration.
