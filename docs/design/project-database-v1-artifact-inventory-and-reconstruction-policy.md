@@ -84,7 +84,7 @@ A workflow's analytical completion must be based on its database-native results 
 
 The current schema provides one output artifact per `reconstruction_recipe`, plus artifact-to-artifact dependency edges. It rejects dependency cycles at insertion time. The application layer still needs a stable recipe vocabulary and a planner.
 
-A recipe should capture, at minimum:
+The schema rejects dependency cycles on insert, and the current verifier independently detects cycles in persisted graphs. A recipe should capture, at minimum:
 
 - stable `recipe_type` and recipe schema/version;
 - producing AEyes algorithm/code version and relevant external tool versions;
@@ -111,7 +111,7 @@ The plan should include the missing/corrupt output, selected recipe, all depende
 ## 5. Important schema/service gaps discovered
 
 1. No versioned required-artifact-role policy exists yet. The verifier currently checks registered paths, sizes and (in deep mode) recorded SHA-256 values, but does not decide whether a missing role makes a workflow incomplete.
-2. The verifier does not yet independently walk the full reconstruction graph or report recipe readiness. The schema trigger prevents a cycle during ordinary insertion, but verification must still detect cycles/corruption in an existing database.
+2. The verifier now detects dependency cycles, validates recipe type/JSON shape, checks artifact input project ownership, and reports whether declared artifact inputs are available. It does not validate database-native recipe references or handler/tool availability.
 3. Recipe inputs can currently reference only other artifact rows through `artifact_dependency`. Source revisions and immutable database records need explicit, validated recipe provenance.
 4. There is no recipe registry/dispatcher or reconstruction planner/executor yet. Do not execute arbitrary code or shell commands from recipe JSON.
 5. Manifests are still needed by current runners for resume. Database integration must replace their checkpoint semantics before treating them as disposable exports.
@@ -120,8 +120,8 @@ The plan should include the missing/corrupt output, selected recipe, all depende
 ## 6. Safe implementation sequence
 
 1. Finalize the required-role policy and assign stable artifact role names to the observed outputs above.
-2. Extend verifier output to include artifact inventory, missing required roles, dependency graph integrity, recipe input availability and deterministic reconstruction-readiness findings.
-3. Implement a pure reconstruction planner that returns ready/blocked/unsupported/already-available plans without mutation.
+2. Define the small allowlisted recipe vocabulary and versioned configuration shapes, including validated references to immutable database records.
+3. Implement a pure reconstruction planner that returns ready/blocked/unsupported/already-available plans without mutation. It must distinguish artifact-input availability from database-input and toolchain readiness.
 4. Add explicit, allowlisted recipe handlers for a small set of deterministic derived outputs (start with JSON exports and Pass 2 preview/EDL); never execute arbitrary recipe instructions.
 5. Add atomic staging, output verification, new artifact-version publication and operation history.
 6. Only then plan integration of DSA, Pass 1 and Pass 2 writers with the project database. Existing workflows/manifests remain untouched until that migration is deliberately designed and tested.
