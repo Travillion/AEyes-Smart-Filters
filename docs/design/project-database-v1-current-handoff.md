@@ -102,9 +102,9 @@ The observed DSA, Pass 1 legacy/v3, Block Builder, and Pass 2 output families ha
 
 Important findings:
 - Source revision creation for a changed encode is implemented and tested; the earlier remaining-work item was stale.
-- The schema has an artifact registry and immutable recipe/dependency records, but no versioned required-role policy, recipe planner/dispatcher, or executor.
+- The schema has an artifact registry and immutable recipe/dependency records. The read-only planner is implemented; no versioned required-role policy, production handler registry, dispatcher, or executor exists yet.
 - The verifier now checks required schema tables, triggers, indexes, and critical columns; invocation terminal-state and invocation-frame consistency; review-scope taxonomy provenance; human-assessment supersession integrity/cycles; active-source ownership; frame-acquisition and invocation-frame provenance; DSA assessment presence; run-coverage ownership/outcomes; artifact paths/sizes/deep digests; and reconstruction recipe/dependency integrity.
-- Recipe dependencies currently model artifact inputs only. Source revisions and immutable database-native inputs need explicit validated recipe provenance before an executor is designed.
+- Recipe dependency edges model artifact inputs; immutable database-native inputs are separately pinned in recipe configuration and validated by the planner. No production handler or execution/publication contract exists yet.
 - Existing manifests remain necessary for current workflow resume behavior; they cannot be retired until database operations/checkpoints replace that behavior.
 
 ## Reconstruction planner implementation
@@ -122,7 +122,7 @@ Latest validation is the CI run above: **104 focused project-database tests pass
 1. Finalize the versioned required-artifact-role policy and stable role vocabulary based on the artifact inventory; distinguish analytical completion from optional previews/exports.
 2. Implement and test the first allowlisted deterministic recipe handlers (JSON export and Pass 2 preview/EDL are initial candidates), then design atomic staging, output verification, and immutable artifact publication.
 3. Add a read-only CLI adapter for reconstruction plans; do not add implicit rebuild execution.
-4. Finish verifier edge cases: establish whether the persisted Pass 1 records are sufficient to verify clear/coverage policy; review operation checkpoint/staging invariants; and probe remaining taxonomy/review lifecycle edge cases. Required schema objects, invocation terminal consistency, review provenance, and human correction-chain checks are implemented.
+4. Finish verifier edge cases: Pass 1 v3 clear semantics are now documented as an assessed invocation frame with no positive category rows (the parser-accepted original response is the evidence); review whether this is sufficiently auditable for v1. Inspect operation checkpoint/staging only if a concrete persisted contract is introduced; `state_json` currently has no defined checkpoint schema. Probe remaining taxonomy/review lifecycle and filesystem TOCTOU edge cases. Required schema objects, invocation terminal consistency, review provenance, and human correction-chain checks are implemented.
 5. Review minimum SQLite version and Windows path/URI behavior on the user's own Python 3.12.2 machine; focused project tests pass on Windows CI, but the full repository suite remains Ubuntu-only.
 6. Complete a branch-wide API/schema contract review before planning any workflow migration.
 
