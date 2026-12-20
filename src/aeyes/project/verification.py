@@ -943,7 +943,9 @@ def verify_database(
                      ))
                   OR (rs.scope_type='taxonomy' AND (
                          rs.target_revision_id IS NOT NULL OR tr.taxonomy_revision_id IS NULL
-                         OR (rs.category_id IS NOT NULL AND c.taxonomy_revision_id<>rs.taxonomy_revision_id)
+                         OR (rs.category_id IS NOT NULL AND (
+                             c.category_id IS NULL OR c.taxonomy_revision_id<>rs.taxonomy_revision_id
+                         ))
                          OR (rs.subcategory_id IS NOT NULL AND (
                              s.subcategory_id IS NULL OR s.category_id<>rs.category_id
                              OR c.taxonomy_revision_id<>rs.taxonomy_revision_id
