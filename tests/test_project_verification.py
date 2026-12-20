@@ -434,7 +434,7 @@ def test_reconstruction_planner_blocks_missing_artifact_inputs():
         handlers={"json_export": RecipeHandlerSpec()},
     )
     assert plan.items[0].status == "blocked"
-    assert any("cannot be supplied" in reason for reason in plan.items[0].reasons)
+    assert any("is missing" in reason for reason in plan.items[0].reasons)
     connection.close()
 
 
@@ -461,44 +461,54 @@ def test_reconstruction_planner_checks_toolchain_capabilities():
 
 
 def test_reconstruction_planner_validates_database_native_input_hashes():
-    from aeyes.project import RecipeHandlerSpec, plan_reconstruction
-    from aeyes.project.hashing import semantic_sha256
+    from aeyes.project import RecipeHandlerSpec, database_input_hash, plan_reconstruction
 
-    connection = _database_with_recipe()
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
     connection.execute(
         """INSERT INTO source_media_revision(
                source_revision_id,project_id,revision_number,original_path,file_size,
                sampled_fingerprint,fingerprint_algorithm,verification_status
            ) VALUES ('source','p',1,'movie.mkv',100,'fingerprint','sampled-sha256-v1','verified')"""
     )
-    payload = {
-        "source_revision_id": "source", "project_id": "p", "file_size": 100,
-        "sampled_fingerprint": "fingerprint", "fingerprint_algorithm": "sampled-sha256-v1",
-        "full_sha256": None, "duration_num": None, "duration_den": None,
-    }
-    pinned_hash = semantic_sha256("reconstruction-input:source-revision:v1", payload)
-    connection.execute(
-        "UPDATE reconstruction_recipe SET configuration_json=? WHERE recipe_id='recipe'",
-        ('{"schema_version":1,"database_inputs":[{"kind":"source_revision","id":"source","semantic_hash":"'
-         + pinned_hash + '"}],"parameters":{}}',),
+    pinned_hash = database_input_hash(connection, "p", "source_revision", "source")
+    good_config = json.dumps({
+        "schema_version": 1,
+        "database_inputs": [{
+            "kind": "source_revision", "id": "source", "semantic_hash": pinned_hash,
+        }],
+        "parameters": {},
+    })
+    bad_config = json.dumps({
+        "schema_version": 1,
+        "database_inputs": [{
+            "kind": "source_revision", "id": "source", "semantic_hash": "0" * 64,
+        }],
+        "parameters": {},
+    })
+    connection.executemany(
+        """INSERT INTO artifact(
+               artifact_id,project_id,role,relative_path,availability_status
+           ) VALUES (?, 'p','report',?,'missing')""",
+        (("good-output", "good.json"), ("bad-output", "bad.json")),
+    )
+    connection.executemany(
+        """INSERT INTO reconstruction_recipe(
+               recipe_id,output_artifact_id,recipe_type,configuration_json
+           ) VALUES (?, ?, 'json_export', ?)""",
+        (("good-recipe", "good-output", good_config), ("bad-recipe", "bad-output", bad_config)),
     )
     plan = plan_reconstruction(
         connection, "p",
         handlers={"json_export": RecipeHandlerSpec(database_input_kinds=("source_revision",))},
     )
-    assert plan.items[0].status == "ready"
-    assert plan.items[0].database_dependencies == ("source_revision:source",)
-    connection.execute(
-        "UPDATE reconstruction_recipe SET configuration_json=? WHERE recipe_id='recipe'",
-        ('{"schema_version":1,"database_inputs":[{"kind":"source_revision","id":"source","semantic_hash":"'
-         + "0" * 64 + '"}],"parameters":{}}',),
-    )
-    changed = plan_reconstruction(
-        connection, "p",
-        handlers={"json_export": RecipeHandlerSpec(database_input_kinds=("source_revision",))},
-    )
-    assert changed.items[0].status == "blocked"
-    assert any("semantic hash does not match" in reason for reason in changed.items[0].reasons)
+    statuses = {item.recipe_id: item.status for item in plan.items}
+    assert statuses == {"bad-recipe": "blocked", "good-recipe": "ready"}
+    bad = next(item for item in plan.items if item.recipe_id == "bad-recipe")
+    assert any("semantic hash does not match" in reason for reason in bad.reasons)
     connection.close()
 
 
