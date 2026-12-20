@@ -16,9 +16,11 @@ from aeyes.project import (
     SCHEMA_VERSION,
     TRUSTED_HANDLER_SPECS,
     OperationConflictError,
+    assess_reconstruction_cleanup,
     build_pass2_cut_interval_export,
     build_reconstruction_output,
     claim_operation,
+    cleanup_reconstruction,
     connect_database,
     finish_operation,
     initialize_database,
@@ -2335,4 +2337,300 @@ def test_recovery_rejects_changed_plan_and_competing_file_during_claim(tmp_path,
         recover_reconstruction(db, "p", operation, "new", asset_root=tmp_path)
     assert _registration_rows(db) == before
     assert destination.read_bytes() == b"competing writer"
+    db.close()
+
+
+def _cleanup_fixture(root, *, recoverable=True, disk=False):
+    db = connect_database(_new_disk_project(root)) if disk else _export_recipe()[0]
+    lease = prepare_reconstruction(db, "p", "r", "worker", asset_root=root, recoverable=recoverable)
+    verified = stage_reconstruction(db, lease, asset_root=root)
+    published = publish_reconstruction(db, lease, verified, asset_root=root)
+    state = register_reconstruction(db, lease, published, asset_root=root)
+    return db, lease.operation_id, root / state["staging_path"], root / state["relative_path"]
+
+
+def test_cleanup_assessment_and_explicit_handle_deletion(tmp_path):
+    db, operation, stage, target = _cleanup_fixture(tmp_path)
+    state = _phase(db)
+    db.execute("PRAGMA query_only=ON")
+    before = _registration_rows(db)
+    data = target.read_bytes()
+    original = {p: p.lstat() for p in tmp_path.rglob("*")}
+    report = assess_reconstruction_cleanup(db, "p", operation, asset_root=tmp_path)
+    # Reading a file or listing a directory may advance its access time.
+    assert original.keys() == set(tmp_path.rglob("*"))
+    for path, info in original.items():
+        current = path.lstat()
+        assert os.path.samestat(info, current)
+        assert (info.st_size, info.st_mtime_ns) == (current.st_size, current.st_mtime_ns)
+    assert stage.read_bytes() == data
+    assert report.evidence.stage_pin == state["stage_pin"]
+    assert report.evidence.publication_pin == state["publication_pin"]
+    assert report.evidence.sha256 == hashlib.sha256(data).hexdigest()
+    assert report.evidence.artifact_id == state["output_artifact_id"]
+    assert report.evidence.staging_path == state["staging_path"]
+    assert report.evidence.published_path == state["relative_path"]
+    assert not report.removed_files
+    db.execute("PRAGMA query_only=OFF")
+    result = cleanup_reconstruction(db, "p", operation, asset_root=tmp_path)
+    again = cleanup_reconstruction(db, "p", operation, asset_root=tmp_path)
+    if os.name == "nt":
+        assert report.eligible_files == (state["staging_path"],), report
+        assert result.removed_files == report.eligible_files, result
+        assert again.status == "absent"
+        assert not stage.exists()
+    else:
+        assert result == again == report
+        assert not report.eligible_files and "handle-only" in report.blocked[0].reason
+        assert stage.read_bytes() == data
+    assert stage.parent.is_dir() and not again.removed_files
+    assert target.read_bytes() == data and os.path.samestat(original[target], target.stat())
+    assert _registration_rows(db) == before and not db.in_transaction
+    db.close()
+
+
+@pytest.mark.parametrize("phase", ["prepared", "verified", "published", "v1"])
+def test_cleanup_requires_completed_v2(tmp_path, phase):
+    if phase == "v1":
+        db, operation, stage, _ = _cleanup_fixture(tmp_path, recoverable=False)
+    else:
+        db, operation, state = _interrupt_at(tmp_path, phase)
+        stage = tmp_path / state["staging_path"]
+    before = _registration_rows(db)
+    paths = set(tmp_path.rglob("*"))
+    result = cleanup_reconstruction(db, "p", operation, asset_root=tmp_path)
+    assert result.status == "blocked" and result.evidence is None
+    assert result.blocked[0].path == stage.relative_to(tmp_path).as_posix()
+    assert _registration_rows(db) == before and paths == set(tmp_path.rglob("*"))
+    db.close()
+
+
+@pytest.mark.parametrize("case", [
+    "missing", "bytes", "directory", "junction", "hard_link", "identical_copy",
+])
+@pytest.mark.parametrize("published", [True, False])
+def test_cleanup_requires_original_objects(tmp_path, case, published):
+    db, operation, stage, target = _cleanup_fixture(tmp_path)
+    path = target if published else stage
+    data = path.read_bytes()
+    moved = tmp_path / "preserved"
+    if case == "hard_link":
+        os.link(path, moved)
+    elif case == "bytes":
+        path.write_bytes(b"X" + data[1:])
+    elif case in ("missing", "identical_copy"):
+        path.rename(moved)
+        if case == "identical_copy":
+            path.write_bytes(data)
+    else:
+        path.parent.rename(moved)
+        if case == "directory":
+            path.parent.mkdir(mode=0o700)
+            (moved / path.name).rename(path)
+        elif os.name == "nt":
+            import _winapi
+
+            _winapi.CreateJunction(str(moved), str(path.parent))
+        else:
+            path.parent.symlink_to(moved, target_is_directory=True)
+    before = set(tmp_path.rglob("*"))
+    result = cleanup_reconstruction(db, "p", operation, asset_root=tmp_path)
+    assert result.status == ("absent" if case == "missing" and not published else "blocked")
+    assert result.blocked and not result.evidence and not result.removed_files
+    assert set(tmp_path.rglob("*")) == before
+    assert stage.exists() or (case == "missing" and not published)
+    db.close()
+
+
+@pytest.mark.parametrize("case", ["sibling", "publish.tmp", "foreign", "both"])
+def test_cleanup_lists_unknown_entries_without_removing_them(tmp_path, case):
+    db, operation, stage, target = _cleanup_fixture(tmp_path)
+    paths = []
+    if case in ("sibling", "both"):
+        paths.append(stage.parent.parent / "2")
+        paths[-1].mkdir()
+        (paths[-1] / "payload.tmp").write_bytes(b"preserve")
+    if case != "sibling":
+        paths.append(stage.parent / case)
+        paths[-1].write_bytes(b"unknown")
+    report = assess_reconstruction_cleanup(db, "p", operation, asset_root=tmp_path)
+    assert {x.path for x in report.blocked} == {p.relative_to(tmp_path).as_posix() for p in paths}
+    assert report == cleanup_reconstruction(db, "p", operation, asset_root=tmp_path)
+    assert all(p.exists() for p in paths) and stage.read_bytes() == target.read_bytes()
+    db.close()
+
+
+@pytest.mark.parametrize("case", [
+    "available", "completion", "lease", "recipe", "checkpoint", "source", "artifact", "foreign",
+])
+def test_cleanup_conflicting_registry_and_provenance(tmp_path, case):
+    db, operation, stage, target = _cleanup_fixture(tmp_path)
+    # Simulate a damaged database in this private fixture only.
+    db.setconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_TRIGGER, False)
+    if case == "available":
+        db.execute("UPDATE artifact SET availability_status='missing' WHERE artifact_id!='out'")
+    elif case == "completion":
+        db.execute("UPDATE project_operation SET completed_at=NULL")
+    elif case == "lease":
+        db.execute("UPDATE project_operation SET lease_owner='another'")
+    elif case == "recipe":
+        db.execute("UPDATE reconstruction_recipe SET configuration_json='{}' WHERE recipe_id!='r'")
+    elif case == "checkpoint":
+        state = dict(_phase(db), stage_pin="e" * 64)
+        db.execute("UPDATE project_operation SET state_json=?", (json.dumps(state),))
+    elif case == "source":
+        db.execute("INSERT INTO source_media_location(location_id,source_revision_id,path) "
+                   "VALUES ('loc','s',?)", (str(stage),))
+    elif case == "artifact":
+        db.execute("INSERT INTO artifact(artifact_id,project_id,role,relative_path) "
+                   "VALUES ('history','p','analysis',?)", (_phase(db)["staging_path"],))
+    db.commit()
+    db.setconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_TRIGGER, True)
+    before = _registration_rows(db)
+    result = cleanup_reconstruction(
+        db, "other" if case == "foreign" else "p", operation, asset_root=tmp_path,
+    )
+    assert result.status == "blocked" and result.blocked and result.evidence is None
+    assert stage.read_bytes() == target.read_bytes() and _registration_rows(db) == before
+    db.close()
+
+
+def test_cleanup_rejects_uncommitted_or_dirty_reads(tmp_path):
+    db, operation, stage, target = _cleanup_fixture(tmp_path)
+    db.execute("BEGIN")
+    with pytest.raises(ValueError, match="idle"):
+        cleanup_reconstruction(db, "p", operation, asset_root=tmp_path)
+    assert db.in_transaction
+    db.rollback()
+    db.execute("PRAGMA read_uncommitted=ON")
+    with pytest.raises(ValueError, match="committed"):
+        cleanup_reconstruction(db, "p", operation, asset_root=tmp_path)
+    assert stage.read_bytes() == target.read_bytes()
+    db.close()
+
+
+def test_cleanup_checks_original_attempt_after_recovery(tmp_path):
+    db, operation, state = _interrupt_at(tmp_path, "published")
+    recover_reconstruction(db, "p", operation, "new", asset_root=tmp_path)
+    result = cleanup_reconstruction(db, "p", operation, asset_root=tmp_path)
+    assert result.evidence.staging_attempt == 1 and result.evidence.completed_attempt == 2
+    assert result.staging_path == state["staging_path"]
+    assert result.status == ("removed" if os.name == "nt" else "blocked")
+    db.close()
+
+
+def test_competing_cleanup_requests(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    db, operation, stage, target = _cleanup_fixture(tmp_path, disk=True)
+    before = _registration_rows(db)
+    barrier = Barrier(2)
+
+    def request(_):
+        connection = connect_database(tmp_path / "restart.aeyes")
+        try:
+            barrier.wait(timeout=10)
+            return cleanup_reconstruction(connection, "p", operation, asset_root=tmp_path)
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        reports = list(pool.map(request, range(2)))
+    assert sum(len(r.removed_files) for r in reports) == int(os.name == "nt"), reports
+    assert stage.exists() == (os.name != "nt")
+    assert target.is_file() and _registration_rows(db) == before
+    db.close()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="NTFS disposition and stream checks")
+@pytest.mark.parametrize("case", ["stream", "changed", "pinned", "unavailable"])
+def test_cleanup_revalidates_before_ntfs_disposition(tmp_path, case, monkeypatch):
+    from aeyes.project import reconstruction_cleanup as cleanup
+    from aeyes.project import windows_staging as native
+
+    db, operation, stage, target = _cleanup_fixture(tmp_path)
+    moved = tmp_path / "keep"
+    assess = cleanup.assess_reconstruction_cleanup
+    delete = native.delete_payload
+
+    def intervene(*args, **kwargs):
+        report = assess(*args, **kwargs)
+        assert report.eligible_files
+        if case == "changed":
+            stage.rename(moved)
+            stage.write_bytes(target.read_bytes())
+        if case == "stream":
+            with open(str(stage) + ":evidence", "wb") as stream:
+                stream.write(b"preserve")
+        return report
+
+    def at_disposition(payload):
+        if case != "pinned":
+            assert case == "unavailable"
+            raise OSError("unsupported disposition")
+        for path in (stage, target, stage.parent, stage.parent.parent, target.parent):
+            with pytest.raises(OSError):
+                path.rename(moved)
+        delete(payload)
+
+    monkeypatch.setattr(cleanup, "assess_reconstruction_cleanup", intervene)
+    monkeypatch.setattr(native, "delete_payload", at_disposition)
+    result = cleanup_reconstruction(db, "p", operation, asset_root=tmp_path)
+    assert result.status == ("removed" if case == "pinned" else "blocked"), result
+    assert target.is_file() and stage.exists() == (case != "pinned")
+    db.close()
+
+
+def _crash_cleanup(root, operation, after):
+    from aeyes.project import windows_staging as native
+
+    delete = native.delete_payload
+
+    def interrupt(payload):
+        if after:
+            delete(payload)
+        os._exit(74)
+
+    native.delete_payload = interrupt
+    db = connect_database(root / "restart.aeyes")
+    cleanup_reconstruction(db, "p", operation, asset_root=root)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="actual NTFS handle deletion")
+@pytest.mark.parametrize("after", [False, True])
+def test_cleanup_process_restart(tmp_path, after):
+    from multiprocessing import get_context
+
+    db, operation, stage, target = _cleanup_fixture(tmp_path, disk=True)
+    before = _registration_rows(db)
+    db.close()
+    child = get_context("spawn").Process(target=_crash_cleanup, args=(tmp_path, operation, after))
+    child.start()
+    child.join(timeout=30)
+    assert child.exitcode == 74
+    assert stage.exists() != after
+    db = connect_database(tmp_path / "restart.aeyes")
+    result = cleanup_reconstruction(db, "p", operation, asset_root=tmp_path)
+    assert result.status == ("absent" if after else "removed"), result
+    assert not stage.exists() and target.is_file() and _registration_rows(db) == before
+    db.close()
+
+
+@pytest.mark.parametrize("published", [True, False])
+def test_cleanup_rejects_file_symlinks(tmp_path, published):
+    db, operation, stage, target = _cleanup_fixture(tmp_path)
+    path = target if published else stage
+    original = tmp_path / "original"
+    path.rename(original)
+    try:
+        path.symlink_to(original)
+    except OSError as error:
+        db.close()
+        if getattr(error, "winerror", None) == 1314:
+            pytest.skip("Windows runner lacks symlink privilege. Junction tests run separately.")
+        raise
+    result = cleanup_reconstruction(db, "p", operation, asset_root=tmp_path)
+    assert result.status == "blocked" and result.evidence is None
+    assert path.is_symlink() and stage.read_bytes() == original.read_bytes()
     db.close()

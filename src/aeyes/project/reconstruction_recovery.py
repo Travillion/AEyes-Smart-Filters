@@ -23,7 +23,7 @@ from .operations import (
     interrupt_expired_operation,
 )
 from .reconstruction import plan_reconstruction
-from .reconstruction_dispatch import TRUSTED_HANDLER_SPECS, _unique_object
+from .reconstruction_dispatch import TRUSTED_HANDLER_SPECS, ReconstructionContext, _unique_object
 from .reconstruction_evidence import file_pin, origin_pin, validated_inputs
 from .reconstruction_publication import PublishedCheckpoint, _reopen, _verify
 from .reconstruction_registration import _register_locked
@@ -93,9 +93,9 @@ def _reclaim(
     return lease, updated
 
 
-def _completed(
+def _completed_inputs(
     connection: sqlite3.Connection, row: sqlite3.Row, state: dict[str, object],
-) -> RecoveryResult:
+) -> tuple[ReconstructionContext, str]:
     """Reconcile durable registration only. Cache availability is independent."""
     if (
         row["status"] != "completed" or not row["completed_at"]
@@ -122,7 +122,33 @@ def _completed(
         or not outputs[0][10] or outputs[0][10] == context.recipe_id or outputs[0][11] is not None
     ):
         raise OperationConflictError("conflicting registered artifact or recipe")
-    return RecoveryResult("already_registered", state)
+    return context, configuration
+
+
+def _validated_operation(
+    connection: sqlite3.Connection, project_id: str, operation_id: str,
+) -> tuple[sqlite3.Row, dict[str, object]]:
+    if not isinstance(operation_id, str) or not re.fullmatch("[0-9a-f]{32}", operation_id):
+        raise ValueError("invalid operation identity")
+    cursor = connection.cursor()
+    cursor.row_factory = sqlite3.Row
+    row = cursor.execute(
+        "SELECT * FROM project_operation WHERE operation_id=? AND project_id=?",
+        (operation_id, project_id),
+    ).fetchone()
+    if row is None or type(row["attempt_number"]) is not int or not row["started_at"]:
+        raise OperationConflictError("unknown or invalid reconstruction attempt")
+    state = _validate_reconstruction_checkpoint(
+        json.loads(row["state_json"], object_pairs_hook=_unique_object),
+        operation_id=operation_id, attempt_number=row["attempt_number"],
+    )
+    version = state["schema_version"]
+    if row["operation_type"] != f"artifact_reconstruction.v{version}" or (
+        version == 1 and row["attempt_number"] != 1
+    ):
+        raise OperationConflictError("wrong reconstruction operation type")
+    _check_policy(operation_id, state)
+    return row, state
 
 
 def recover_reconstruction(
@@ -135,29 +161,12 @@ def recover_reconstruction(
     lease_seconds: int = 60,
 ) -> RecoveryResult:
     """Reclaim proven work or reconcile completion. No publication, cleanup or adoption."""
-    if not isinstance(operation_id, str) or not re.fullmatch("[0-9a-f]{32}", operation_id):
-        raise ValueError("invalid operation identity")
     with ExitStack() as handles, _transaction(connection):
-        cursor = connection.cursor()
-        cursor.row_factory = sqlite3.Row
-        row = cursor.execute(
-            "SELECT * FROM project_operation WHERE operation_id=? AND project_id=?",
-            (operation_id, project_id),
-        ).fetchone()
-        if row is None or type(row["attempt_number"]) is not int or not row["started_at"]:
-            raise OperationConflictError("unknown or invalid reconstruction attempt")
-        state = _validate_reconstruction_checkpoint(
-            json.loads(row["state_json"], object_pairs_hook=_unique_object),
-            operation_id=operation_id, attempt_number=row["attempt_number"],
-        )
+        row, state = _validated_operation(connection, project_id, operation_id)
         version, phase = state["schema_version"], state["phase"]
-        if row["operation_type"] != f"artifact_reconstruction.v{version}" or (
-            version == 1 and row["attempt_number"] != 1
-        ):
-            raise OperationConflictError("wrong reconstruction operation type")
-        _check_policy(operation_id, state)
         if phase == "registered":
-            return _completed(connection, row, state)
+            _completed_inputs(connection, row, state)
+            return RecoveryResult("already_registered", state)
         if version != 2 or row["completed_at"] is not None:
             raise OperationConflictError("incomplete operation lacks durable recovery evidence")
         expired = _expired(row)

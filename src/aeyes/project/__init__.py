@@ -26,6 +26,13 @@ from .reconstruction import (
     database_input_hash,
     plan_reconstruction,
 )
+from .reconstruction_cleanup import (
+    CleanupAssessment,
+    CleanupBlock,
+    CleanupEvidence,
+    assess_reconstruction_cleanup,
+    cleanup_reconstruction,
+)
 from .reconstruction_dispatch import (
     TRUSTED_HANDLER_SPECS,
     ReconstructionContext,
@@ -58,6 +65,9 @@ __all__ = [
     "PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE",
     "SCHEMA_VERSION",
     "TRUSTED_HANDLER_SPECS",
+    "CleanupAssessment",
+    "CleanupBlock",
+    "CleanupEvidence",
     "OperationConflictError",
     "OperationLease",
     "ProjectCreationError",
@@ -76,12 +86,14 @@ __all__ = [
     "VerificationFinding",
     "VerificationReport",
     "advance_reconstruction_checkpoint",
+    "assess_reconstruction_cleanup",
     "asset_root_for_project",
     "block_builder_hash",
     "build_pass2_cut_interval_export",
     "build_reconstruction_output",
     "canonical_json_bytes",
     "claim_operation",
+    "cleanup_reconstruction",
     "connect_database",
     "create_project_database",
     "database_input_hash",

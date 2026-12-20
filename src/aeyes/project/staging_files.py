@@ -120,16 +120,28 @@ class StagingTree:
             return
         raise FileExistsError("recovery requires an unoccupied path")
 
-    def attempt(self, operation_id: str, attempt: int, *, create: bool) -> _Directory:
+    def operation(self, operation_id: str, *, create: bool) -> _Directory:
         self.check()
         directory = self.root
-        for name in (".staging", operation_id, str(attempt)):
+        for name in (".staging", operation_id):
             if not _safe_windows_path_component(name) or "/" in name:
                 raise ValueError("unsafe staging component")
             self.check()
             directory = self._open(
                 directory.path / name, directory, create=create, shared=name == ".staging"
             )
+        self.check()
+        return directory
+
+    def attempt(self, operation_id: str, attempt: int, *, create: bool) -> _Directory:
+        directory = self.operation(operation_id, create=create)
+        return self.attempt_directory(directory, attempt, create=create)
+
+    def attempt_directory(self, operation: _Directory, attempt: int, *, create: bool) -> _Directory:
+        if type(attempt) is not int or attempt < 1:
+            raise ValueError("unsafe staging attempt")
+        self.check()
+        directory = self._open(operation.path / str(attempt), operation, create=create)
         self.check()
         return directory
 

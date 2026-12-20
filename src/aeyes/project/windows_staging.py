@@ -116,15 +116,19 @@ def _stream(handle: int, flags: int, mode: str) -> BinaryIO:
     return os.fdopen(fd, mode)
 
 
-def publication_candidate(attempt: Path) -> BinaryIO:
-    """Hold a new private file against writes and deletion through the final reopen."""
+def require_local_ntfs(attempt: Path) -> None:
     drive_type = _kernel.GetDriveTypeW
     drive_type.argtypes = [wt.LPCWSTR]
     filesystem = ct.create_unicode_buffer(64)
     if not _volume(attempt.anchor, None, 0, None, None, None, filesystem, len(filesystem)):
         raise ct.WinError(ct.get_last_error())
     if drive_type(attempt.anchor) != 3 or filesystem.value != "NTFS":
-        raise OSError("publication requires a local fixed NTFS drive")
+        raise OSError("operation requires a local fixed NTFS drive")
+
+
+def publication_candidate(attempt: Path) -> BinaryIO:
+    """Hold a new private file against writes and deletion through the final reopen."""
+    require_local_ntfs(attempt)
     # GENERIC_READ | GENERIC_WRITE | DELETE (required for FileRenameInfo).
     handle = _open(attempt / "publish.tmp", 0xC0010000, _CREATE_NEW, directory=False)
     return _stream(handle, os.O_RDWR, "w+b")
@@ -154,3 +158,37 @@ def reopen_published(path: Path) -> BinaryIO:
     # continues to deny any new writer or deletion until the checkpoint commits.
     handle = _open(path, 0x80000000, _OPEN_EXISTING, directory=False, share=7)
     return _stream(handle, os.O_RDONLY, "rb")
+
+
+def open_cleanup_payload(attempt: Path) -> BinaryIO:
+    """Request DELETE without setting a disposition. Deny write and delete sharing."""
+    require_local_ntfs(attempt)
+    handle = _open(
+        attempt / "payload.tmp", 0x80010000, _OPEN_EXISTING, directory=False, share=0,
+    )
+    return _stream(handle, os.O_RDONLY, "rb")
+
+
+def check_payload_streams(payload: BinaryIO) -> None:
+    # FileStreamInfo. A single unnamed data stream, no additional content to destroy.
+    handle = msvcrt.get_osfhandle(payload.fileno())
+    buffer = ct.create_string_buffer(65536)
+    if not _attributes(handle, 7, buffer, ct.sizeof(buffer)):
+        raise ct.WinError(ct.get_last_error())
+    name = "::$DATA".encode("utf-16-le")
+    if (
+        int.from_bytes(buffer[:4], "little") != 0
+        or int.from_bytes(buffer[4:8], "little") != len(name)
+        or buffer[24:24 + len(name)] != name
+    ):
+        raise ValueError("unrecognized staging data stream")
+
+
+def delete_payload(payload: BinaryIO) -> None:
+    """Unlink this open NTFS file only. No name-based fallback or delete on open."""
+    check_payload_streams(payload)
+    set_info = _kernel.SetFileInformationByHandle
+    set_info.argtypes = [wt.HANDLE, ct.c_int, wt.LPVOID, wt.DWORD]
+    flags = wt.DWORD(1 | 2)  # FileDispositionInfoEx, DELETE | POSIX_SEMANTICS
+    if not set_info(msvcrt.get_osfhandle(payload.fileno()), 21, ct.byref(flags), ct.sizeof(flags)):
+        raise ct.WinError(ct.get_last_error())
