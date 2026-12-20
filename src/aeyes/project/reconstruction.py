@@ -148,6 +148,32 @@ def _record_hash(kind: str, row: sqlite3.Row) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def database_input_hash(
+    connection: sqlite3.Connection,
+    project_id: str,
+    kind: str,
+    record_id: str,
+) -> str:
+    """Return the current semantic pin for a supported immutable database input."""
+    if not isinstance(kind, str) or kind not in _DATABASE_INPUT_QUERIES:
+        raise ValueError(f"unsupported database input kind: {kind!r}")
+    if not isinstance(record_id, str) or not record_id:
+        raise ValueError("record_id must be a non-empty string")
+    query, _, _, required_status = _DATABASE_INPUT_QUERIES[kind]
+    row = connection.execute(query, (record_id, project_id)).fetchone()
+    if row is None:
+        raise ValueError(f"database input {kind}:{record_id} does not exist in this project")
+    if row["status"] != required_status:
+        raise ValueError(
+            f"database input {kind}:{record_id} is {row['status']!r}, "
+            f"expected {required_status!r}"
+        )
+    digest = _record_hash(kind, row)
+    if not digest:
+        raise ValueError(f"database input {kind}:{record_id} has no semantic hash")
+    return digest
+
+
 def _database_input_state(
     connection: sqlite3.Connection,
     project_id: str,
