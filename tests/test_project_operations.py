@@ -205,10 +205,14 @@ def test_reconstruction_checkpoint_requires_current_worker_and_compare_and_swap(
 
 def test_reconstruction_checkpoint_update_preserves_outer_transaction():
     connection = _database_with_reconstruction_operation()
+    connection.commit()
     start = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
     claim_operation(connection, "op", "worker-a", now=start)
+    connection.commit()
+
     prepared = _reconstruction_checkpoint("prepared")
     staged = _reconstruction_checkpoint("staged")
+    connection.execute("BEGIN")
     advance_reconstruction_checkpoint(
         connection, "op", "worker-a", prepared, staged, now=start
     )
@@ -218,5 +222,5 @@ def test_reconstruction_checkpoint_update_preserves_outer_transaction():
         "SELECT state_json,status FROM project_operation WHERE operation_id='op'"
     ).fetchone()
     assert json.loads(row[0]) == prepared
-    assert row[1] == "queued"
+    assert row[1] == "running"
     connection.close()
