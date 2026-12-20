@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Reconstruction Execution Contract
 
-**Status:** execution contract. Explicit Pass 2 reconstruction is implemented through the published checkpoint. Database registration, operation completion, cleanup and recovery remain future work.  
+**Status:** execution contract. Explicit Pass 2 reconstruction is implemented through the `registered` checkpoint and `completed` operation status. Cleanup and explicit recovery remain future work.  
 **Branch:** `feature/project-database-foundation`
 
 This contract follows the read-only planner. It defines how an allowlisted handler may turn a `ready` plan into one immutable registered artifact without allowing recipe data to execute code, overwrite evidence, or silently repair project state.
@@ -72,9 +72,35 @@ Checkpoint updates must be compare-and-swap transitions under the active operati
 6. Reopen the staged file, calculate byte length and SHA-256, validate the output schema/content, and checkpoint `verified`.
 7. Publish without replacing an existing file. Use an atomic same-filesystem no-overwrite primitive (for example, an exclusive hard-link publication where supported). If the platform/filesystem cannot provide the required no-overwrite guarantee, fail closed rather than falling back to a racy existence-check-plus-rename. Reopen the published path and verify size and digest; then checkpoint `published`.
 8. In one short SQLite transaction, revalidate the active lease and all pinned identities, insert the immutable artifact record with `availability_status='available'`, insert immutable recipe provenance and dependency edges, set checkpoint phase to `registered`, and finish the operation as `completed`.
-9. Remove only the operation's own staging file/directory after the registration transaction succeeds. Cleanup failure is reported but does not invalidate the registered artifact.
+9. Future cleanup may remove only the operation's own staging file/directory after the registration transaction succeeds. Cleanup failure is reported but does not invalidate the registered artifact.
 
 The final path is selected by trusted role/path policy and generated artifact identity, not by recipe JSON. A new rebuild receives a new artifact ID and a new immutable destination; it never updates or replaces an older artifact record or payload.
+
+### Registration boundary
+
+The registration service takes the live publication result, the latest worker lease
+and the same trusted asset root. The result retains the file and directory identities
+observed during publication. These are process-local checks. They do not extend
+the v1 checkpoint or authorize recovery from a serialized checkpoint.
+
+Registration acquires a SQLite writer lock before reading current state. It requires
+the original running attempt, a matching unexpired lease, the exact published
+checkpoint, and an unused output ID and path. It opens the existing destination
+under pinned ancestors, validates the file identity, size, digest, role, media type
+and schema, and independently checks Pass 2 provenance and the pinned result hash.
+It holds the file and directory handles through commit and rechecks the bytes after
+the operation writes. The transaction cannot prevent subsequent filesystem changes.
+
+The original recipe continues to describe its original output. The checkpoint
+retains that recipe ID and the new artifact ID. The new immutable recipe has
+a fresh ID, the new artifact as its output, and the same validated type and
+configuration. Dependency edges describe actual input artifacts. The first
+handler consumes only a pinned database run, so the new recipe has no edges.
+The service rejects any artifact input for this handler.
+
+Only a single commit makes the available artifact, new recipe, registered
+checkpoint and completed operation visible. Errors roll back all four writes.
+The service leaves both the final and staged files in place.
 
 ## 5. Crash recovery and orphan policy
 
@@ -86,7 +112,7 @@ The filesystem and SQLite cannot participate in one atomic transaction. The orde
 - Crash after registration commit: the artifact row and completed operation are authoritative. A leftover staging file is disposable only after the registry confirms the final artifact.
 - Unregistered files that cannot be tied to a valid operation checkpoint are orphans. Verification reports them when an explicit staging/orphan scan is requested; it never deletes or adopts them automatically.
 
-Recovery is an explicit command/service operation. The verifier remains read-only. An interrupted operation is never resumed merely because its lease expired; the checkpoint and staged/published output must be validated before `claim_operation(..., resume_validated=True)`.
+The recovery behavior described here is reserved for a future explicit command or service. The verifier remains read-only. An interrupted operation is never resumed merely because its lease expired; the checkpoint and staged/published output must be validated before `claim_operation(..., resume_validated=True)`.
 
 ## 6. Required invariants
 
