@@ -10,7 +10,7 @@ from .artifact_policy import EXPORT_MEDIA, OPTIONAL_EXPORT
 from .hashing import canonical_json_bytes, semantic_sha256, unique_object
 from .reconstruction import database_input_hash
 from .reconstruction_dispatch import ReconstructionContext
-from .reconstruction_handlers import PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE, _validated_pass2_result
+from .reconstruction_handlers import PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE
 from .staging_files import StagingTree
 
 
@@ -69,7 +69,6 @@ def validated_inputs(
     ).fetchone()
     if row is None or recipe[1] not in (None, row[0]):
         raise ValueError("invalid Pass 2 source revision, Handoff or Block Builder provenance")
-    _validated_pass2_result(connection, run_id, pin)
     context = ReconstructionContext(
         project_id, state["recipe_id"], recipe[0], PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE,
         row[0], run_id, pin,

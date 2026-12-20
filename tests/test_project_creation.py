@@ -225,3 +225,48 @@ def test_duplicate_and_unreported_indices_rejected_before_creation(tmp_path, mon
         with pytest.raises(ProjectCreationError, match="explicit and unique"):
             create_project_database(path, media)
         assert not path.exists()
+
+
+def _terminate_creation(database, media, after_commit):
+    import os
+    import sqlite3
+
+    from aeyes.project import creation
+
+    class Interrupted(sqlite3.Connection):
+        def commit(self):
+            if after_commit:
+                super().commit()
+            os._exit(79)
+
+    def open_test_db(path):
+        db = sqlite3.connect(path, factory=Interrupted)
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA recursive_triggers=ON")
+        return db
+
+    creation.connect_database = open_test_db
+    creation.probe_media = lambda *args, **kw: _media_info(media)
+    creation.create_project_database(database, media)
+
+
+@pytest.mark.parametrize("after_commit", [False, True])
+def test_creation_process_restart_has_no_partial_movie(tmp_path, after_commit):
+    from multiprocessing import get_context
+
+    database = tmp_path / "created.aeyes"
+    media = tmp_path / "local.mkv"
+    media.write_bytes(b"disposable")
+    child = get_context("spawn").Process(target=_terminate_creation, args=(database, media, after_commit))
+    child.start()
+    child.join(timeout=30)
+    assert child.exitcode == 79
+    db = connect_database(database)
+    try:
+        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        if after_commit:
+            assert verify_database(db, profile="deep").movie_ready
+        else:
+            assert not db.execute("SELECT * FROM sqlite_master").fetchall()
+    finally:
+        db.close()

@@ -406,9 +406,9 @@ def test_model_invocation_is_one_terminal_attempt():
     connection.close()
 
 
-def _insert_pass2_fixture(connection, *, middle="CUT"):
+def _insert_pass2_fixture(connection, *, middle="CUT", extra=()):
     _insert_minimal_source(connection)
-    frames = [("before", -1, "KEEP"), ("f", 0, middle), ("f-end", 1, "KEEP")]
+    frames = [("before", -1, "KEEP"), ("f", 0, middle), *extra, ("f-end", len(extra) + 1, "KEEP")]
     connection.execute(
         "INSERT INTO range_selection(range_selection_id,project_id,source_revision_id) VALUES ('rs','p','s')"
     )
@@ -2729,7 +2729,13 @@ def test_all_keep_cannot_authorize_cut():
 
 
 def test_range_membership_locked_and_recomputed_for_legacy_rows():
+    from aeyes.project import database_input_hash
+
     db, pin = _completed_export_run()
+    ancestors = (("range_selection_revision", "rr"), ("handoff", "h"),
+                 ("block_builder_revision", "bb"), ("pass2_run", "p2"))
+    for kind, key in ancestors:
+        assert database_input_hash(db, "p", kind, key)
     sql = """INSERT INTO range_selection_entry
         SELECT 'extra',range_revision_id,1,stream_id,start_frame_id,end_frame_id,leading_padding,trailing_padding
         FROM range_selection_entry WHERE range_entry_id='re'"""
@@ -2739,6 +2745,9 @@ def test_range_membership_locked_and_recomputed_for_legacy_rows():
     db.execute(sql)
     with pytest.raises(ValueError, match="range"):
         build_pass2_cut_interval_export(db, "p2", pin)
+    for kind, key in ancestors:
+        with pytest.raises(ValueError, match="range"):
+            database_input_hash(db, "p", kind, key)
     assert "PASS2_EDITORIAL_CONFLICT" in {f.code for f in verify_database(db).findings}
 
 
@@ -2804,8 +2813,12 @@ def test_optional_export_loss_and_conflicting_paths(tmp_path):
     db, _ = _export_recipe()
     report = verify_database(db, asset_root=tmp_path / "absent")
     assert report.ok and any(f.code == "ASSET_ROOT_UNAVAILABLE" for f in report.findings)
-    db.execute("""INSERT INTO artifact(artifact_id,project_id,role,relative_path)
-                  VALUES('alias','p','cache','CUTS.JSON')""")
+    sql = """INSERT INTO artifact(artifact_id,project_id,role,relative_path)
+             VALUES('alias','p','cache','CUTS.JSON')"""
+    with pytest.raises(sqlite3.IntegrityError, match="locator"):
+        db.execute(sql)
+    db.execute("DROP TRIGGER artifact_locator_exclusive")
+    db.execute(sql)
     assert not verify_database(db, asset_root=tmp_path).ok
     assert not plan_reconstruction(db, "p", handlers=TRUSTED_HANDLER_SPECS, asset_root=tmp_path).ready_count
 
@@ -2904,3 +2917,55 @@ def test_completed_checkpoint_must_reconcile_after_cache_loss(tmp_path):
         with pytest.raises(sqlite3.IntegrityError):
             db.execute(f"INSERT OR REPLACE INTO {table} SELECT * FROM {table}")
     assert _registration_rows(db) == before
+
+
+def test_two_cut_blocks_cannot_cross_an_interior_keep_or_swap_results():
+    db = sqlite3.connect(":memory:")
+    initialize_database(db)
+    _insert_pass2_fixture(db, extra=(("barrier", 1, "KEEP"), ("last", 2, "CUT")))
+    task = """INSERT INTO pass2_boundary_task(
+        boundary_task_id,pass2_run_id,boundary_type,keep_frame_id,cut_frame_id,ordinal
+    ) VALUES (?,'p2',?,?,?,?)"""
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute(task, ("invalid", "start", "before", "last", 0))
+    db.executemany(task, [
+        ("a", "start", "before", "f", 0), ("b", "end", "barrier", "f", 1),
+        ("c", "start", "barrier", "last", 2), ("d", "end", "f-end", "last", 3),
+    ])
+    db.execute("UPDATE pass2_run SET status='running',started_at='2026-12-20T00:00:00Z'")
+    result = """INSERT INTO pass2_boundary_result(
+        boundary_result_id,boundary_task_id,method,selected_frame_id
+    ) VALUES (?,?,?,?)"""
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute(result, ("bad", "a", "block_builder_fallback", "f"))
+    db.executemany(result, [
+        ("ra", "a", "scdet", "f"), ("rb", "b", "block_builder_fallback", "barrier"),
+        ("rc", "c", "scdet", "last"), ("rd", "d", "scdet", "f-end"),
+    ])
+    interval = """INSERT INTO pass2_cut_interval(
+        cut_interval_id,pass2_run_id,start_result_id,end_result_id,
+        start_time_num,end_time_num,time_base_num,time_base_den,ordinal
+    ) VALUES (?,'p2',?,?,?,?,1,1000,?)"""
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute(interval, ("cross", "ra", "rd", 0, 3, 0))
+    db.executemany(interval, [("first", "ra", "rb", 0, 1, 0), ("second", "rc", "rd", 2, 3, 1)])
+    from aeyes.project.editorial import validate_editorial_chain
+
+    validate_editorial_chain(db, "p2")
+
+
+def test_reader_detects_replacement_while_hashing(tmp_path, monkeypatch):
+    from aeyes.project.artifact_policy import observe
+
+    target = tmp_path / "target"
+    target.write_bytes(b"approved")
+    digest = hashlib.file_digest
+
+    def substitute(handle, algorithm):
+        result = digest(handle, algorithm)
+        target.rename(tmp_path / "prior")
+        target.write_bytes(b"replaced")
+        return result
+
+    monkeypatch.setattr(hashlib, "file_digest", substitute)
+    assert observe(tmp_path, target.name, digest=True)[2]

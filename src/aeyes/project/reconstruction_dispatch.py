@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
+from .artifact_policy import EXPORT_MEDIA, OPTIONAL_EXPORT
 from .reconstruction import RecipeHandlerSpec, plan_reconstruction
 from .reconstruction_handlers import (
     PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC,
@@ -49,8 +50,8 @@ def _export(connection: sqlite3.Connection, context: ReconstructionContext) -> b
 _HANDLERS = MappingProxyType({
     PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE: _Handler(
         PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC,
-        "pass2.cut_intervals.export",
-        "application/json",
+        OPTIONAL_EXPORT,
+        EXPORT_MEDIA,
         _export,
     ),
 })

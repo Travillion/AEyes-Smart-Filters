@@ -109,7 +109,7 @@ def _completed_inputs(
                   r.recipe_id, d.input_artifact_id
            FROM artifact a LEFT JOIN reconstruction_recipe r ON r.output_artifact_id=a.artifact_id
            LEFT JOIN artifact_dependency d ON d.recipe_id=r.recipe_id
-           WHERE a.artifact_id=? OR (a.project_id=? AND a.relative_path=?)""",
+           WHERE a.artifact_id=? OR (a.project_id=? AND lower(replace(a.relative_path,char(92),'/'))=lower(?))""",
         (state["output_artifact_id"], row["project_id"], state["relative_path"]),
     ).fetchall()
     expected = (
@@ -171,7 +171,7 @@ def recover_reconstruction(
             raise OperationConflictError("incomplete operation lacks durable recovery evidence")
         expired = _expired(row)
         if connection.execute(
-            """SELECT 1 FROM artifact WHERE artifact_id=? OR (project_id=? AND relative_path=?)""",
+            """SELECT 1 FROM artifact WHERE artifact_id=? OR (project_id=? AND lower(replace(relative_path,char(92),'/'))=lower(?))""",
             (state["output_artifact_id"], project_id, state["relative_path"]),
         ).fetchone():
             raise OperationConflictError("conflicting artifact registration")

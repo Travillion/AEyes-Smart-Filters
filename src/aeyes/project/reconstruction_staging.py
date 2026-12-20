@@ -13,6 +13,7 @@ from fractions import Fraction
 from pathlib import Path
 from uuid import uuid4
 
+from .artifact_policy import EXPORT_MEDIA, OPTIONAL_EXPORT
 from .hashing import canonical_json_bytes, unique_object
 from .operations import (
     OperationConflictError,
@@ -57,8 +58,8 @@ def _prepared(operation_id: str, recipe_id: str, output_id: str) -> dict[str, ob
         "recipe_id": recipe_id,
         "output_artifact_id": output_id,
         "relative_path": f"exports/pass2/{output_id}.json",
-        "role": "pass2.cut_intervals.export",
-        "media_type": "application/json",
+        "role": OPTIONAL_EXPORT,
+        "media_type": EXPORT_MEDIA,
         "byte_length": None,
         "sha256": None,
         "staging_path": f".staging/{operation_id}/1/payload.tmp",
@@ -154,7 +155,7 @@ def _active(
            JOIN artifact a ON a.artifact_id=r.output_artifact_id
            WHERE r.recipe_id=? AND a.project_id=? AND r.recipe_type=?
              AND NOT EXISTS (SELECT 1 FROM artifact WHERE artifact_id=?
-                             OR (project_id=? AND lower(relative_path)=lower(?)))""",
+                             OR (project_id=? AND lower(replace(relative_path,char(92),'/'))=lower(?)))""",
         (state["recipe_id"], row[0], PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE,
          output_id, row[0], state["relative_path"]),
     ).fetchone()

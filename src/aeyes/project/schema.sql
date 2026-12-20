@@ -2069,3 +2069,15 @@ BEGIN
       END
     ) THEN RAISE(ABORT,'invalid or ambiguous model response mapping') END;
 END;
+
+CREATE TRIGGER artifact_locator_exclusive BEFORE INSERT ON artifact
+WHEN EXISTS (
+    SELECT 1 FROM artifact a WHERE a.project_id=NEW.project_id
+      AND lower(replace(a.relative_path,char(92),'/'))=lower(replace(NEW.relative_path,char(92),'/'))
+)
+BEGIN SELECT RAISE(ABORT,'artifact locator already registered'); END;
+
+CREATE TRIGGER invocation_terminal_parent BEFORE UPDATE ON model_invocation
+WHEN (SELECT status FROM model_run WHERE model_run_id=NEW.model_run_id)
+     IN ('completed','failed','cancelled','partial')
+BEGIN SELECT RAISE(ABORT,'terminal model evidence is closed'); END;

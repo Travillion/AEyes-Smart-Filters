@@ -32,3 +32,7 @@ The implementation record follows the dependency order above. No migration is pa
   Windows jobs 156391238266 and 156391151037 caught two stale test assumptions.
   The substituted staging directory now fails at DACL verification. The positive
   frame fixture must use a managed directory. Both controls retain the ACL check.
+- 0624ce9 · Follow-up to C1, H1, H3, H4, M1, M4. Guard owner replacement and
+  foreign draft insertion, enforce ordered frame responses, detect changed
+  schema bodies on writer open, and distinguish permissions from file identity
+  in the Windows fixtures. Runs 50682889792 and 50682889762 passed all jobs.

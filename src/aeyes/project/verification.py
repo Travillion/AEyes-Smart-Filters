@@ -12,6 +12,7 @@ from .database import SCHEMA_VERSION, read_snapshot, reference_schema, supplemen
 from .editorial import validate_editorial_chain
 from .fingerprint import SourceChangedError, fingerprint_file
 from .hashing import unique_object
+from .reconstruction import dependency_order
 from .semantics import (
     block_builder_hash,
     frame_set_hash,
@@ -291,21 +292,16 @@ def verify_database(
                    WHERE hf.handoff_id=? ORDER BY hf.ordinal""",
                 (handoff["handoff_id"],),
             )
-            normalized_frames = []
-            for frame in frames:
-                associations = _rows(
-                    connection,
-                    """SELECT hfr.range_entry_id
-                       FROM handoff_frame_range hfr
-                       JOIN range_selection_entry e ON e.range_entry_id=hfr.range_entry_id
-                       WHERE hfr.handoff_id=? AND hfr.frame_id=?
-                       ORDER BY e.ordinal""",
-                    (handoff["handoff_id"], frame["frame_id"]),
-                )
-                normalized_frames.append({
-                    **dict(frame),
-                    "range_entry_ids": [row["range_entry_id"] for row in associations],
-                })
+            links = {}
+            for link in _rows(connection, """
+                SELECT l.frame_id,l.range_entry_id FROM handoff_frame_range l
+                JOIN range_selection_entry e USING(range_entry_id)
+                WHERE l.handoff_id=? ORDER BY e.ordinal
+            """, (handoff["handoff_id"],)):
+                links.setdefault(link["frame_id"], []).append(link["range_entry_id"])
+            normalized_frames = [
+                dict(frame, range_entry_ids=links.get(frame["frame_id"], [])) for frame in frames
+            ]
             try:
                 actual_hash = handoff_hash(
                     handoff["project_id"], handoff["source_revision_id"],
@@ -341,26 +337,17 @@ def verify_database(
             )
             decisions = []
             missing = []
-            total_decisions = _rows(
-                connection,
-                "SELECT count(*) AS count FROM block_builder_decision WHERE block_builder_revision_id=?",
+            choices = dict(connection.execute(
+                "SELECT frame_id,decision FROM block_builder_decision WHERE block_builder_revision_id=?",
                 (revision["block_builder_revision_id"],),
-            )[0]["count"]
+            ))
+            total_decisions = len(choices)
             for ordinal, frame in enumerate(handoff_frames):
-                decision = _rows(
-                    connection,
-                    """SELECT decision FROM block_builder_decision
-                       WHERE block_builder_revision_id=? AND frame_id=?""",
-                    (revision["block_builder_revision_id"], frame["frame_id"]),
-                )
-                if not decision:
-                    missing.append(frame["frame_id"])
+                key = frame["frame_id"]
+                if key not in choices:
+                    missing.append(key)
                 else:
-                    decisions.append({
-                        "ordinal": ordinal,
-                        "frame_id": frame["frame_id"],
-                        "decision": decision[0]["decision"],
-                    })
+                    decisions.append({"ordinal": ordinal, "frame_id": key, "decision": choices[key]})
             if missing or len(decisions) != len(handoff_frames) or total_decisions != len(handoff_frames):
                 _finding(findings, "BLOCK_BUILDER_COVERAGE_INCOMPLETE", "error",
                          "block_builder_revision", revision["block_builder_revision_id"],
@@ -626,27 +613,6 @@ def verify_database(
                      row["review_scope_id"], "Frame/review scope has multiple root human assessments",
                      1, row["count"])
 
-        cycles = _rows(
-            connection,
-            """WITH RECURSIVE chain(start_id, current_id, path, cycle) AS (
-                   SELECT human_assessment_id, supersedes_assessment_id,
-                          '|' || human_assessment_id || '|', 0
-                   FROM human_assessment WHERE supersedes_assessment_id IS NOT NULL
-                   UNION ALL
-                   SELECT chain.start_id, h.supersedes_assessment_id,
-                          chain.path || h.human_assessment_id || '|',
-                          instr(chain.path, '|' || h.human_assessment_id || '|')>0
-                   FROM chain JOIN human_assessment h
-                     ON h.human_assessment_id=chain.current_id
-                   WHERE chain.current_id IS NOT NULL AND chain.cycle=0
-               )
-               SELECT DISTINCT start_id FROM chain WHERE cycle=1""",
-        )
-        for row in cycles:
-            _finding(findings, "HUMAN_REVIEW_SUPERSESSION_CYCLE", "error", "human_assessment",
-                     row["start_id"], "Human assessment supersession chain contains a cycle")
-
-
     if {"dsa_request", "model_run"} <= tables:
         dsa_mismatches = _rows(
             connection,
@@ -788,32 +754,15 @@ def verify_database(
                      {"frame_id": row["frame_id"], "review_scope_id": row["review_scope_id"]},
                      {"frame_id": row["parent_frame_id"], "review_scope_id": row["parent_scope_id"]})
 
-        try:
-            cycles = _rows(
-                connection,
-                """WITH RECURSIVE chain(start_id, current_id, path, cycle) AS (
-                       SELECT human_assessment_id, supersedes_assessment_id,
-                              '|' || human_assessment_id || '|' || supersedes_assessment_id || '|',
-                              human_assessment_id=supersedes_assessment_id
-                       FROM human_assessment
-                       WHERE supersedes_assessment_id IS NOT NULL
-                       UNION ALL
-                       SELECT chain.start_id, h.supersedes_assessment_id,
-                              chain.path || h.supersedes_assessment_id || '|',
-                              instr(chain.path, '|' || h.supersedes_assessment_id || '|')>0
-                       FROM chain
-                       JOIN human_assessment h ON h.human_assessment_id=chain.current_id
-                       WHERE chain.cycle=0 AND h.supersedes_assessment_id IS NOT NULL
-                   )
-                   SELECT DISTINCT start_id FROM chain WHERE cycle=1 ORDER BY start_id""",
-            )
-            for row in cycles:
-                _finding(findings, "HUMAN_ASSESSMENT_SUPERSESSION_CYCLE", "error",
-                         "human_assessment", row["start_id"],
-                         "Human assessment correction history contains a cycle")
-        except sqlite3.DatabaseError as exc:
-            _finding(findings, "HUMAN_ASSESSMENT_CHAIN_CHECK_FAILED", "error",
-                     "human_assessment", "supersession", str(exc))
+        corrections = {
+            row[0]: {row[1]} for row in connection.execute("""
+                SELECT human_assessment_id,supersedes_assessment_id FROM human_assessment
+                WHERE supersedes_assessment_id IS NOT NULL
+            """)
+        }
+        for identity in sorted(dependency_order(corrections)[1]):
+            _finding(findings, "HUMAN_ASSESSMENT_SUPERSESSION_CYCLE", "error",
+                     "human_assessment", identity, "Human assessment correction history contains a cycle")
 
     if {"model_assessment", "invocation_frame", "model_invocation", "model_run", "pass1_scan", "pass1_scan_profile_revision", "taxonomy_category", "taxonomy_subcategory"} <= tables:
         invalid_assessments = _rows(
@@ -919,6 +868,18 @@ def verify_database(
                         raise ValueError("checkpoint and completion disagree")
                     if state["phase"] == "registered":
                         _completed_inputs(connection, row, state)
+                    else:
+                        from .reconstruction_evidence import validated_inputs
+                        from .reconstruction_handlers import MAX_EXPORT_BYTES
+
+                        validated_inputs(connection, row["project_id"], state)
+                        if state["byte_length"] is not None and not 0 < state["byte_length"] <= MAX_EXPORT_BYTES:
+                            raise ValueError("invalid reconstruction size")
+                        if connection.execute("""
+                            SELECT 1 FROM artifact WHERE artifact_id=? OR
+                            (project_id=? AND lower(replace(relative_path,char(92),'/'))=lower(?))
+                        """, (state["output_artifact_id"], row["project_id"], state["relative_path"])).fetchone():
+                            raise ValueError("premature or conflicting artifact registration")
                 except (ValueError, TypeError, KeyError, RuntimeError, RecursionError) as exc:
                     _finding(findings, "RECONSTRUCTION_CHECKPOINT_INVALID", "error", "operation",
                              operation_id, str(exc))
@@ -1223,12 +1184,17 @@ def verify_database(
                JOIN artifact output ON output.artifact_id=r.output_artifact_id
                ORDER BY r.recipe_id""",
         )
-        from .reconstruction import dependency_order
         from .reconstruction_evidence import validate_builtin
 
         invalid_recipes = set()
         graph = {}
         recipe_inputs: dict[str, list[str]] = {}
+        edge_groups = {}
+        for edge in _rows(connection, """
+            SELECT d.*,a.project_id AS input_project_id FROM artifact_dependency d
+            JOIN artifact a ON a.artifact_id=d.input_artifact_id ORDER BY d.input_artifact_id
+        """):
+            edge_groups.setdefault(edge["recipe_id"], []).append(edge)
         for recipe in recipes:
             recipe_id = recipe["recipe_id"]
             if not isinstance(recipe["recipe_type"], str) or not recipe["recipe_type"].strip():
@@ -1250,14 +1216,7 @@ def verify_database(
                              "reconstruction_recipe", recipe_id,
                              "Reconstruction recipe configuration must be a JSON object")
 
-            inputs = _rows(
-                connection,
-                """SELECT d.input_artifact_id, input.project_id AS input_project_id
-                   FROM artifact_dependency d
-                   JOIN artifact input ON input.artifact_id=d.input_artifact_id
-                   WHERE d.recipe_id=? ORDER BY d.input_artifact_id""",
-                (recipe_id,),
-            )
+            inputs = edge_groups.get(recipe_id, [])
             recipe_inputs[recipe_id] = [row["input_artifact_id"] for row in inputs]
             graph.setdefault(recipe["output_artifact_id"], set()).update(recipe_inputs[recipe_id])
             for item in inputs:

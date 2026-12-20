@@ -169,6 +169,7 @@ def _record_hash(kind: str, row: sqlite3.Row) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+@read_snapshot
 def database_input_hash(
     connection: sqlite3.Connection,
     project_id: str,
@@ -192,6 +193,26 @@ def database_input_hash(
     digest = _record_hash(kind, row)
     if not digest:
         raise ValueError(f"database input {kind}:{record_id} has no semantic hash")
+    if kind in ("range_selection_revision", "handoff", "block_builder_revision"):
+        from .editorial import validate_collection_pin
+
+        validate_collection_pin(connection, kind, record_id, project_id)
+    elif kind == "frame_set":
+        from .semantics import frame_set_hash
+
+        owner = _query_one(connection, "SELECT * FROM frame_set WHERE frame_set_id=?", (record_id,))
+        frames = _query_all(connection, """
+            SELECT m.ordinal, f.stream_id, f.pts FROM frame_set_member m JOIN canonical_frame f USING(frame_id)
+            WHERE m.frame_set_id=? AND f.project_id=? AND f.source_revision_id=? ORDER BY m.ordinal
+        """, (record_id, project_id, owner["source_revision_id"]))
+        if len(frames) != owner["member_count"] or frame_set_hash(
+            project_id, owner["source_revision_id"], owner["purpose"], [dict(f) for f in frames]
+        ) != digest:
+            raise ValueError("frame set semantic hash changed")
+    elif kind == "pass2_run":
+        from .reconstruction_handlers import _validated_pass2_result
+
+        _validated_pass2_result(connection, record_id, digest)
     return digest
 
 
@@ -201,17 +222,10 @@ def _database_input_state(
     item: Mapping[str, Any],
 ) -> tuple[bool, str]:
     kind, record_id, expected_hash = item.get("kind"), item.get("id"), item.get("semantic_hash")
-    if not isinstance(kind, str) or kind not in _DATABASE_INPUT_QUERIES:
-        return False, f"unsupported database input kind: {kind!r}"
-    if not isinstance(record_id, str) or not record_id:
-        return False, f"database input {kind!r} has no valid id"
-    query, _, _, required_status = _DATABASE_INPUT_QUERIES[kind]
-    row = _query_one(connection, query, (record_id, project_id))
-    if row is None:
-        return False, f"database input {kind}:{record_id} does not exist in this project"
-    if row["status"] != required_status:
-        return False, f"database input {kind}:{record_id} is {row['status']!r}, expected {required_status!r}"
-    actual_hash = _record_hash(kind, row)
+    try:
+        actual_hash = database_input_hash(connection, project_id, kind, record_id)
+    except (ValueError, TypeError, RecursionError) as exc:
+        return False, f"cannot validate semantic hash: {exc}"
     if not isinstance(expected_hash, str) or not expected_hash:
         return False, f"database input {kind}:{record_id} has no pinned semantic hash"
     if actual_hash is None or actual_hash != expected_hash:

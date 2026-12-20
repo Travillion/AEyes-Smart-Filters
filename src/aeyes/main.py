@@ -93,6 +93,7 @@ def _verify_project(args: argparse.Namespace) -> int:
         infos = sum(item.severity == "info" for item in report.findings)
         status = "OK" if report.ok else "FAILED"
         print(f"Project verification: {status}")
+        print("Movie structure ready" if report.movie_ready else "Movie structure incomplete or invalid")
         print(f"Database: {database.resolve()}")
         print(f"Profile: {report.profile}")
         print(f"Findings: {errors} error(s), {warnings} warning(s), {infos} info")
