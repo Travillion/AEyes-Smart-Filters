@@ -115,7 +115,7 @@ The verifier should cross-check:
 - frame acquisitions against canonical frame/source identity, and invocation frames against the model run's source/project;
 - DSA Boolean assessments and Pass 1 category/subcategory assessments against workflow type and the pinned taxonomy revision;
 - DSA assessed frames against the presence of one Boolean visibility assessment;
-- Pass 1 clear interpretations against complete applicable taxonomy coverage; the current verifier reports unauthorized skipped/unsupported coverage, but a complete versioned exclusion/clear-policy contract still needs to be established from persisted workflow semantics;
+- Pass 1 v3 clear semantics: a successfully assessed invocation frame with no positive `pass1` model-assessment rows represents a clear frame; positive rows represent only qualifying/suspicious categories. The verifier validates assessed-frame/invocation consistency and every persisted positive finding's pinned taxonomy provenance. Because clear categories are intentionally not stored as negative rows, the relational schema cannot independently prove category-by-category model coverage; it relies on the parser-established `processing_status='assessed'` and preserved invocation response. Do not invent negative rows or require one row per taxonomy category;
 - Pass 2 completion against terminal boundary tasks and valid cut intervals;
 - operation state, lease/heartbeat, terminal timestamps, and lifecycle consistency (checkpoint/staging cross-checks remain incomplete).
 
@@ -143,7 +143,7 @@ These defaults avoid false confidence and unnecessary UHD I/O:
 - partial model runs are represented explicitly, not mislabeled as completed;
 - stale operations are reported, never auto-recovered.
 
-The verifier currently treats skipped/unsupported coverage as unauthorized under its default completion policy. A future exception mechanism must be explicit, versioned, and grounded in actual workflow semantics; this contract does not authorize changing existing DDL by assumption.
+Pass 1 v3 intentionally uses positive-only category assessments: an empty category list is a valid clear result, not missing coverage. A frame can be trusted as assessed only when its invocation-frame processing state is `assessed` and its invocation completed; the original response remains the evidence for the empty list. The current relational model does not persist explicit negative category rows, so the verifier must not infer them. Skipped/unsupported coverage remains unauthorized by default unless a future explicit, versioned policy is introduced. This contract does not authorize changing existing DDL by assumption.
 
 ## 10. Test matrix before production use
 
@@ -155,7 +155,7 @@ At minimum, test:
 - deterministic semantic hashes across insertion-order differences;
 - semantic hash mismatch without automatic mutation;
 - completed run with pending, failed, skipped, or unsupported frames;
-- Pass 1 clear state with incomplete category coverage;
+- Pass 1 v3 clear frame represented by an assessed invocation frame with no positive category rows; incomplete/malformed response handling must be enforced by the parser before the frame is marked assessed;
 - Pass 2 complete state with unresolved boundary task or invalid interval;
 - stale operation lease without state mutation;
 - deterministic JSON output and exit codes;
