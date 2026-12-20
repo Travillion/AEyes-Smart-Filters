@@ -1,8 +1,8 @@
 """Trusted, deterministic handlers for reconstructable project artifacts."""
 from __future__ import annotations
 
+import fractions
 import sqlite3
-from fractions import Fraction
 from typing import Any
 
 from .hashing import canonical_json_bytes
@@ -121,8 +121,8 @@ def build_pass2_cut_interval_export(
     for row in interval_rows:
         time_base_num = row["time_base_num"]
         time_base_den = row["time_base_den"]
-        start_seconds = Fraction(row["start_pts"] * time_base_num, time_base_den)
-        end_seconds = Fraction(row["end_pts"] * time_base_num, time_base_den)
+        start_seconds = fractions.Fraction(row["start_pts"] * time_base_num, time_base_den)
+        end_seconds = fractions.Fraction(row["end_pts"] * time_base_num, time_base_den)
         intervals.append({
             "ordinal": row["ordinal"],
             "cut_interval_id": row["cut_interval_id"],
