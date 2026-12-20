@@ -1286,7 +1286,7 @@ def test_stage_never_overwrites_collision(tmp_path):
     (tmp_path / ".staging").mkdir(mode=0o700)
     path.parent.mkdir(parents=True)
     path.write_bytes(b"preserve")
-    with pytest.raises(FileExistsError):
+    with pytest.raises((FileExistsError, PermissionError)):
         stage_reconstruction(connection, lease, asset_root=tmp_path)
     assert path.read_bytes() == b"preserve"
     assert _phase(connection)["phase"] == "prepared"
@@ -2218,7 +2218,7 @@ def test_recovery_refuses_live_lease_and_occupied_prepared_directory(tmp_path):
     directory = tmp_path / ".staging" / lease.operation_id
     directory.mkdir(mode=0o700)
     before = _registration_rows(db)
-    with pytest.raises(FileExistsError):
+    with pytest.raises((FileExistsError, PermissionError)):
         recover_reconstruction(db, "p", lease.operation_id, "new", asset_root=tmp_path)
     assert directory.is_dir() and _registration_rows(db) == before
     db.close()
@@ -2320,7 +2320,7 @@ def test_recovery_rejects_changed_plan_and_competing_file_during_claim(tmp_path,
         return lease
 
     monkeypatch.setattr(recovery, "claim_operation", collide)
-    with pytest.raises(FileExistsError):
+    with pytest.raises((FileExistsError, PermissionError)):
         recover_reconstruction(db, "p", operation, "new", asset_root=tmp_path)
     assert _registration_rows(db) == before
     assert destination.read_bytes() == b"competing writer"
@@ -2823,3 +2823,20 @@ def test_artifact_observer_rejects_hardlinks_and_redirected_roots(tmp_path):
         redirect.symlink_to(root, target_is_directory=True)
         assert not verify_database(db, asset_root=redirect).ok
         assert not plan_reconstruction(db, "p", handlers=TRUSTED_HANDLER_SPECS, asset_root=redirect).ready_count
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Win32 DACL and junction checks")
+def test_unmanaged_windows_parent_and_redirected_reader_are_blocked(tmp_path):
+    import _winapi
+
+    db, lease = _prepare_stage(tmp_path)
+    parent = tmp_path / ".staging"
+    parent.mkdir()
+    with pytest.raises(PermissionError):
+        stage_reconstruction(db, lease, asset_root=tmp_path)
+    assert not list(parent.iterdir())
+    alias = tmp_path / "root-alias"
+    _winapi.CreateJunction(str(parent), str(alias))
+    assert not verify_database(db, asset_root=alias).ok
+    assert not plan_reconstruction(db, "p", handlers=TRUSTED_HANDLER_SPECS, asset_root=alias).ready_count
+    db.close()

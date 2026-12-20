@@ -85,6 +85,8 @@ def _check_references(connection: sqlite3.Connection, root: Path, payload: Path)
         # Win32 normalizes trailing dots/spaces and accepts explicit data stream names.
         path = Path(value)
         if os.name == "nt" and path.name:
+            if any("~" in part or part.endswith((" ", ".")) for part in path.parts):
+                raise ValueError("ambiguous short or normalized Windows locator")
             path = path.with_name(path.name.split(":")[0].rstrip(" ."))
         if Path(os.path.abspath(root / path)) == payload or Path(os.path.abspath(path)) == payload:
             raise ValueError("staging path reserved by an artifact or source")

@@ -61,7 +61,9 @@ class StagingTree:
         if os.name == "nt":
             from .windows_staging import pin_directory
 
-            self._stack.enter_context(pin_directory(path, create=create, shared=shared))
+            self._stack.enter_context(pin_directory(
+                path, create=create, shared=shared, managed=self._inside_root
+            ))
             fd = None
             info = path.lstat()
         else:

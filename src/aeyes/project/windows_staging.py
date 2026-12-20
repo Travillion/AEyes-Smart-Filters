@@ -82,7 +82,7 @@ def _open(path: Path, access: int, disposition: int, *, directory: bool, share: 
 
 
 @contextmanager
-def pin_directory(path: Path, *, create: bool, shared: bool) -> Iterator[None]:
+def pin_directory(path: Path, *, create: bool, shared: bool, managed: bool = False) -> Iterator[None]:
     if not path.name:
         flags = wt.DWORD()
         if not _volume(str(path), None, 0, None, None, ct.byref(flags), None, 0):
@@ -92,8 +92,10 @@ def pin_directory(path: Path, *, create: bool, shared: bool) -> Iterator[None]:
     if create:
         _mkdir(path, shared=shared)
     # FILE_READ_ATTRIBUTES, with neither delete nor write sharing.
-    handle = _open(path, 0x80, _OPEN_EXISTING, directory=True)
+    handle = _open(path, 0x20080 if managed else 0x80, _OPEN_EXISTING, directory=True)
     try:
+        if managed:
+            _require_private_directory(handle)
         yield
     finally:
         _close(handle)
@@ -192,3 +194,43 @@ def delete_payload(payload: BinaryIO) -> None:
     flags = wt.DWORD(1 | 2)  # FileDispositionInfoEx, DELETE | POSIX_SEMANTICS
     if not set_info(msvcrt.get_osfhandle(payload.fileno()), 21, ct.byref(flags), ct.sizeof(flags)):
         raise ct.WinError(ct.get_last_error())
+
+
+def _require_private_directory(handle: int) -> None:
+    """Accept only a protected owner-rights DACL on the pinned managed directory."""
+    get_security = _security.GetSecurityInfo
+    get_security.argtypes = [wt.HANDLE, wt.DWORD, wt.DWORD] + [wt.LPVOID] * 5
+    get_security.restype = wt.DWORD
+    owner = wt.LPVOID()
+    descriptor = wt.LPVOID()
+    # SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
+    error = get_security(handle, 1, 5, ct.byref(owner), None, None, None, ct.byref(descriptor))
+    if error:
+        raise ct.WinError(error)
+    try:
+        token_info = _security.GetTokenInformation
+        token_info.argtypes = [wt.HANDLE, ct.c_int, wt.LPVOID, wt.DWORD, wt.LPVOID]
+        buffer = ct.create_string_buffer(256)
+        used = wt.DWORD()
+        # Windows 11 current process token pseudo-handle, TokenOwner.
+        if not token_info(-4, 4, buffer, ct.sizeof(buffer), ct.byref(used)):
+            raise ct.WinError(ct.get_last_error())
+        equal = _security.EqualSid
+        equal.argtypes = [wt.LPVOID, wt.LPVOID]
+        if not owner or not equal(owner, wt.LPVOID.from_buffer(buffer)):
+            raise PermissionError("managed directory owner differs from the process token")
+        stringify = _security.ConvertSecurityDescriptorToStringSecurityDescriptorW
+        stringify.argtypes = [wt.LPVOID, wt.DWORD, wt.DWORD, wt.LPVOID, wt.LPVOID]
+        text = wt.LPWSTR()
+        if not stringify(descriptor, 1, 4, ct.byref(text), None):
+            raise ct.WinError(ct.get_last_error())
+        try:
+            # Windows versions may render the OWNER RIGHTS SID numerically.
+            if text.value.replace("S-1-3-4", "OW") not in (
+                "D:P(A;OICI;FA;;;OW)", "D:PAI(A;OICI;FA;;;OW)",
+            ):
+                raise PermissionError("managed directory lacks the protected owner-only DACL")
+        finally:
+            _free(text)
+    finally:
+        _free(descriptor)
