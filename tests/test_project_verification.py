@@ -635,3 +635,43 @@ def test_database_input_hash_helper_returns_pinned_source_revision_hash():
     )
     assert database_input_hash(connection, "p", "source_revision", "source") == expected
     connection.close()
+
+
+
+def test_verifier_detects_missing_required_trigger():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute("DROP TRIGGER model_run_completion_guard")
+    report = verify_database(connection)
+    finding = next(
+        item for item in report.findings
+        if item.code == "SCHEMA_TRIGGER_MISSING"
+    )
+    assert finding.subject_id == "model_run_completion_guard"
+    connection.close()
+
+
+def test_verifier_detects_missing_required_explicit_index():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute("DROP INDEX one_current_source_location")
+    report = verify_database(connection)
+    finding = next(
+        item for item in report.findings
+        if item.code == "SCHEMA_INDEX_MISSING"
+    )
+    assert finding.subject_id == "one_current_source_location"
+    connection.close()
+
+
+def test_verifier_detects_missing_critical_schema_column():
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute("ALTER TABLE project DROP COLUMN settings_json")
+    report = verify_database(connection)
+    finding = next(
+        item for item in report.findings
+        if item.code == "SCHEMA_COLUMN_MISSING"
+    )
+    assert finding.subject_id == "project.settings_json"
+    connection.close()
