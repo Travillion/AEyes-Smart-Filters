@@ -89,6 +89,10 @@ def _validate_reconstruction_checkpoint(
     if (
         posix.is_absolute() or windows.is_absolute() or windows.drive
         or "\\" in relative or any(part in {"", ".", ".."} for part in relative.split("/"))
+        or any(
+            ":" in part or part.endswith((".", " ")) or PureWindowsPath(part).is_reserved()
+            for part in relative.split("/")
+        )
         or ".staging" in posix.parts
     ):
         raise ValueError("checkpoint output path must be a safe asset-root-relative path")
@@ -100,6 +104,7 @@ def _validate_reconstruction_checkpoint(
         or PureWindowsPath(staging).drive or "\\" in staging
         or len(staging_parts) != 4 or staging_parts[0] != ".staging"
         or staging_parts[1] != operation_id or staging_parts[3] != "payload.tmp"
+        or any(part in {"", ".", ".."} for part in staging_parts)
         or not staging_parts[2].isdigit()
         or str(int(staging_parts[2])) != staging_parts[2]
         or int(staging_parts[2]) < 1 or int(staging_parts[2]) > attempt_number
@@ -132,8 +137,11 @@ def advance_reconstruction_checkpoint(
     The helper deliberately handles only artifact_reconstruction.v1 operations.
     It preserves a caller-owned transaction through a savepoint.
     """
-    if not operation_id or not operation_id.strip():
-        raise ValueError("operation_id must be non-empty")
+    if (
+        not operation_id or not operation_id.strip() or operation_id in {".", ".."}
+        or "/" in operation_id or "\\" in operation_id or ":" in operation_id
+    ):
+        raise ValueError("operation_id must be a safe non-empty path component")
     if not worker_id or not worker_id.strip():
         raise ValueError("worker_id must be non-empty")
     timestamp = _format_timestamp(_utc_timestamp(now))
