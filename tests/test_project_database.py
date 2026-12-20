@@ -15,6 +15,7 @@ from aeyes.project import (
     initialize_path,
     pass2_config_hash,
     pass2_result_hash,
+    plan_reconstruction,
 )
 
 
@@ -806,7 +807,7 @@ def test_pass1_scan_is_pinned_to_model_run_and_status_stays_synchronized():
     connection.close()
 
 
-def test_pass2_cut_interval_export_is_canonical_exact_and_read_only():
+def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
     connection = sqlite3.connect(":memory:")
     initialize_database(connection)
     _insert_pass2_fixture(connection)
@@ -877,6 +878,42 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only():
     assert decoded["schema"] == "aeyes.pass2-cut-intervals"
     assert decoded["schema_version"] == 1
     assert decoded["result_hash"] == result_hash
+    connection.execute(
+        """INSERT INTO artifact(
+               artifact_id,project_id,role,relative_path,media_type,availability_status
+           ) VALUES (
+               'export','p','pass2.cut_intervals.export',
+               'exports/pass2/cuts.json','application/json','missing'
+           )"""
+    )
+    connection.execute(
+        """INSERT INTO reconstruction_recipe(
+               recipe_id,output_artifact_id,recipe_type,configuration_json
+           ) VALUES ('recipe','export',?,?)""",
+        (
+            PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE,
+            json.dumps({
+                "schema_version": 1,
+                "database_inputs": [{
+                    "kind": "pass2_run",
+                    "id": "p2",
+                    "semantic_hash": result_hash,
+                }],
+                "parameters": {},
+            }),
+        ),
+    )
+    plan = plan_reconstruction(
+        connection,
+        "p",
+        asset_root=tmp_path,
+        handlers={
+            PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE:
+                PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC,
+        },
+    )
+    assert plan.items[0].status == "ready"
+    assert plan.items[0].database_dependencies == ("pass2_run:p2",)
     assert interval["start_time_seconds"] == {"numerator": 0, "denominator": 1}
     assert interval["end_time_seconds"] == {"numerator": 1, "denominator": 1000}
     assert interval["time_base"] == {"numerator": 1, "denominator": 1000}
