@@ -821,7 +821,7 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
                boundary_task_id,pass2_run_id,boundary_type,keep_frame_id,cut_frame_id,ordinal
            ) VALUES
                ('task-start','p2','start','f','f',0),
-               ('task-end','p2','end','f','f',1)"""
+               ('task-end','p2','end','f','f-end',1)"""
     )
     connection.execute(
         "UPDATE pass2_run SET status='running',started_at='2026-12-19T12:00:00Z' WHERE pass2_run_id='p2'"
