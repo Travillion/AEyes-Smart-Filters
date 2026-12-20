@@ -94,17 +94,16 @@ The schema rejects dependency cycles on insert, and the current verifier indepen
 - canonical JSON configuration containing exact parameters, stream/PTS/time-base data, normalization settings and deterministic ordering;
 - whether output is expected to be byte-deterministic or only semantically equivalent.
 
-The current `reconstruction_recipe` table does not have dedicated columns or foreign keys for source revisions and other database-native inputs. Do not hide this gap by treating every input as an artifact. Before implementing the executor, decide whether recipe configuration will carry validated typed database references or whether a small typed recipe-input relation is warranted. Keep this deliberately narrow; avoid a generic workflow engine.
+The current `reconstruction_recipe` table does not have dedicated columns or foreign keys for source revisions and other database-native inputs. The chosen v1 approach is validated typed references in versioned recipe configuration JSON, with artifact bytes continuing to use `artifact_dependency`. The planner validates a small allowlist of database-native input kinds and their semantic pins. Keep this deliberately narrow; avoid a generic workflow engine.
 
 ### Planner outcomes
 
 A read-only reconstruction planner should return one of:
 
-- **ready** — every declared input is present and verified, source identity is available, and the recipe implementation is supported;
-- **blocked** — a required input/source is missing, corrupt, mismatched or unavailable;
-- **unsupported** — recipe type/version or required toolchain is unavailable;
-- **already available** — a valid output artifact already exists;
-- **invalid** — dependency cycle, malformed recipe, unsafe path or contradictory provenance.
+- **ready** — every declared input is present and verified, source identity is available, and an allowlisted handler capability is registered;
+- **blocked** — a required input/source is missing, corrupt, mismatched, unverified or unavailable;
+- **unsupported** — recipe type/version or handler is unavailable, the output path is unsafe, or the dependency graph is ambiguous/cyclic;
+- **already available** — a valid output artifact already exists.
 
 The plan should include the missing/corrupt output, selected recipe, all dependencies, blockers, expected output role/path policy, and the exact operation that would be needed. Planning must not write files or database rows.
 
@@ -149,12 +148,12 @@ The planner currently accepts handler capability specifications from trusted cal
 
 ## 6. Important schema/service gaps discovered
 
-1. No versioned required-artifact-role policy exists yet. The verifier currently checks registered paths, sizes and (in deep mode) recorded SHA-256 values, but does not decide whether a missing role makes a workflow incomplete.
-2. The verifier now detects dependency cycles, validates recipe type/JSON shape, checks artifact input project ownership, and reports whether declared artifact inputs are available. It does not validate database-native recipe references or handler/tool availability.
-3. Recipe inputs can currently reference only other artifact rows through `artifact_dependency`. Source revisions and immutable database records need explicit, validated recipe provenance.
-4. There is no recipe registry/dispatcher or reconstruction planner/executor yet. Do not execute arbitrary code or shell commands from recipe JSON.
+1. No versioned required-artifact-role policy exists yet. The verifier checks registered paths, sizes and (in deep mode) recorded SHA-256 values, but does not decide whether a missing role makes a workflow incomplete.
+2. The verifier checks persisted recipe graph and configuration integrity. The planner additionally validates allowlisted database-native references, semantic pins, handler capabilities and required tools.
+3. Schema-level artifact dependencies remain binary artifact-to-artifact edges; immutable database-native inputs are separately pinned in recipe configuration JSON.
+4. The planner exists, but no production recipe handler, dispatcher or executor exists yet. Never execute arbitrary code or shell commands from recipe JSON.
 5. Manifests are still needed by current runners for resume. Database integration must replace their checkpoint semantics before treating them as disposable exports.
-6. Current source-revision registration (including changed-encode supersession) is implemented in `register_source_media()` and covered by `tests/test_project_source.py`; the older handoff's claim that this remains outstanding is stale.
+5. Current source-revision registration (including changed-encode supersession) is implemented in `register_source_media()` and covered by `tests/test_project_source.py`; the older handoff's claim that this remains outstanding is stale.
 
 ## 7. Safe implementation sequence
 
