@@ -1,0 +1,149 @@
+"""Trusted, deterministic handlers for reconstructable project artifacts."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from fractions import Fraction
+from typing import Any
+
+from .hashing import canonical_json_bytes
+from .semantics import pass2_result_hash
+
+
+PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE = "pass2.cut_intervals.json.v1"
+
+
+def _rows(
+    connection: sqlite3.Connection,
+    query: str,
+    parameters: tuple[Any, ...],
+) -> list[sqlite3.Row]:
+    cursor = connection.cursor()
+    cursor.row_factory = sqlite3.Row
+    return cursor.execute(query, parameters).fetchall()
+
+
+def build_pass2_cut_interval_export(
+    connection: sqlite3.Connection,
+    pass2_run_id: str,
+) -> bytes:
+    """Build canonical JSON bytes from a completed, hash-verified Pass 2 run.
+
+    No filesystem or database writes occur. PTS and time-base values remain
+    integers, and exact seconds are represented as reduced rational numbers.
+    """
+    if not isinstance(pass2_run_id, str) or not pass2_run_id.strip():
+        raise ValueError("pass2_run_id must be a non-empty string")
+
+    cursor = connection.cursor()
+    cursor.row_factory = sqlite3.Row
+    run = cursor.execute(
+        """SELECT pass2_run_id, project_id, source_revision_id,
+                  handoff_hash, block_builder_hash, result_hash, status
+           FROM pass2_run WHERE pass2_run_id=?""",
+        (pass2_run_id,),
+    ).fetchone()
+    if run is None:
+        raise ValueError(f"Pass 2 run {pass2_run_id!r} does not exist")
+    if run["status"] != "completed":
+        raise ValueError("Pass 2 cut interval export requires a completed run")
+    if not isinstance(run["result_hash"], str) or not run["result_hash"]:
+        raise ValueError("completed Pass 2 run has no result hash")
+
+    boundary_rows = _rows(
+        connection,
+        """SELECT t.ordinal, t.boundary_type, t.keep_frame_id, t.cut_frame_id,
+                  r.selected_frame_id, f.pts AS selected_pts, r.method,
+                  r.invocation_id
+           FROM pass2_boundary_task t
+           JOIN pass2_boundary_result r ON r.boundary_task_id=t.boundary_task_id
+           JOIN canonical_frame f ON f.frame_id=r.selected_frame_id
+           WHERE t.pass2_run_id=?
+           ORDER BY t.ordinal""",
+        (pass2_run_id,),
+    )
+    interval_rows = _rows(
+        connection,
+        """SELECT ci.ordinal, ci.cut_interval_id,
+                  ci.start_result_id, ci.end_result_id,
+                  ci.start_time_num AS start_pts, ci.end_time_num AS end_pts,
+                  ci.time_base_num, ci.time_base_den,
+                  sf.stream_id
+           FROM pass2_cut_interval ci
+           JOIN pass2_boundary_result sr ON sr.boundary_result_id=ci.start_result_id
+           JOIN canonical_frame sf ON sf.frame_id=sr.selected_frame_id
+           WHERE ci.pass2_run_id=?
+           ORDER BY ci.ordinal""",
+        (pass2_run_id,),
+    )
+
+    boundaries = [
+        {
+            "ordinal": row["ordinal"],
+            "boundary_type": row["boundary_type"],
+            "keep_frame_id": row["keep_frame_id"],
+            "cut_frame_id": row["cut_frame_id"],
+            "selected_frame_id": row["selected_frame_id"],
+            "selected_pts": row["selected_pts"],
+            "method": row["method"],
+            "invocation_id": row["invocation_id"],
+        }
+        for row in boundary_rows
+    ]
+    semantic_intervals = [
+        {
+            "ordinal": row["ordinal"],
+            "start_pts": row["start_pts"],
+            "end_pts": row["end_pts"],
+            "time_base_num": row["time_base_num"],
+            "time_base_den": row["time_base_den"],
+        }
+        for row in interval_rows
+    ]
+    actual_hash = pass2_result_hash(
+        run["handoff_hash"],
+        run["block_builder_hash"],
+        boundaries,
+        semantic_intervals,
+    )
+    if actual_hash != run["result_hash"]:
+        raise ValueError("Pass 2 result hash does not match its stored boundary and interval records")
+
+    intervals = []
+    for row in interval_rows:
+        time_base_num = row["time_base_num"]
+        time_base_den = row["time_base_den"]
+        start_seconds = Fraction(row["start_pts"] * time_base_num, time_base_den)
+        end_seconds = Fraction(row["end_pts"] * time_base_num, time_base_den)
+        intervals.append({
+            "ordinal": row["ordinal"],
+            "cut_interval_id": row["cut_interval_id"],
+            "start_boundary_result_id": row["start_result_id"],
+            "end_boundary_result_id": row["end_result_id"],
+            "stream_id": row["stream_id"],
+            "start_pts": row["start_pts"],
+            "end_pts": row["end_pts"],
+            "time_base": {
+                "numerator": time_base_num,
+                "denominator": time_base_den,
+            },
+            "start_time_seconds": {
+                "numerator": start_seconds.numerator,
+                "denominator": start_seconds.denominator,
+            },
+            "end_time_seconds": {
+                "numerator": end_seconds.numerator,
+                "denominator": end_seconds.denominator,
+            },
+        })
+
+    payload = {
+        "schema": "aeyes.pass2-cut-intervals",
+        "schema_version": 1,
+        "project_id": run["project_id"],
+        "source_revision_id": run["source_revision_id"],
+        "pass2_run_id": run["pass2_run_id"],
+        "result_hash": run["result_hash"],
+        "intervals": intervals,
+    }
+    return canonical_json_bytes(payload) + b"\n"
