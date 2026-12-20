@@ -1,0 +1,121 @@
+# AEyes Project Database v1 — Reconstruction Execution Contract
+
+**Status:** implementation contract for the first reconstruction executor; not yet implemented.  
+**Branch:** `feature/project-database-foundation`
+
+This contract follows the read-only planner. It defines how an allowlisted handler may turn a `ready` plan into one immutable registered artifact without allowing recipe data to execute code, overwrite evidence, or silently repair project state.
+
+## 1. Scope and safety boundary
+
+The first executor is intentionally narrow:
+
+- It executes one registered recipe at a time.
+- The recipe type resolves only through a Python handler registry owned by trusted application code.
+- Recipe JSON is data only. It cannot name imports, functions, shell commands, executables, output paths, or arbitrary filesystem locations.
+- The handler receives a validated, typed context and returns bytes plus a declared output description. It does not write to the final destination or mutate SQLite directly.
+- The executor owns the operation lease, staging, verification, publication, artifact/recipe registration, and operation completion.
+- The executor revalidates every input immediately before generation. A read-only plan is advisory and can become stale.
+
+No existing DSA, Pass 1, Handoff, Block Builder, or Pass 2 workflow is invoked or migrated by this executor.
+
+## 2. First vertical-slice handler
+
+Start with a deterministic database-derived Pass 2 cut-interval JSON export:
+
+- Input: one completed `pass2_run`, pinned by its existing result hash.
+- Payload: ordered cut intervals and their exact rational stream-time-base values, with stable identifiers and a versioned export schema.
+- Output: UTF-8 JSON with canonical key ordering, compact separators, no NaN/Infinity, and a final newline policy fixed by the export schema.
+- Classification: derived/export output, not required for analytical completion and not canonical evidence.
+- No video decode, model call, external executable, or source-movie copy is required.
+
+This is a deliberate plumbing test: it exercises database-native semantic pins, a trusted handler, deterministic output bytes, staging, digest verification, immutable publication, and artifact registration without risking historical analytical evidence. A Kodi EDL writer or frame reacquisition handler can follow only after this vertical slice proves the executor lifecycle.
+
+## 3. Operation checkpoint envelope
+
+The existing `project_operation.state_json` is the durable checkpoint location for this executor. Define a strict, versioned envelope for operation type `artifact_reconstruction.v1`:
+
+```json
+{
+  "schema_version": 1,
+  "kind": "artifact_reconstruction",
+  "phase": "prepared",
+  "recipe_id": "…",
+  "output_artifact_id": "…",
+  "relative_path": "exports/pass2/…json",
+  "role": "pass2.cut_intervals.export",
+  "media_type": "application/json",
+  "byte_length": null,
+  "sha256": null,
+  "staging_path": ".staging/<operation-id>/<attempt>/payload.tmp"
+}
+```
+
+Allowed phases:
+
+1. `prepared`: operation, recipe/output identities, final relative path, role, media type, and staging path are fixed before bytes are written.
+2. `staged`: handler bytes have been written to a newly created staging file and flushed.
+3. `verified`: byte length and SHA-256 have been calculated and validated; those values are now pinned in the checkpoint.
+4. `published`: the final path exists and its bytes match the pinned size and digest.
+5. `registered`: artifact and recipe provenance are committed and the operation is completed in the same SQLite transaction.
+
+Checkpoint updates must be compare-and-swap transitions under the active operation lease. Unknown keys, unknown phases, wrong operation types, absolute paths, traversal components, or paths outside the operation's dedicated staging namespace are rejected. The checkpoint contains no executable instructions.
+
+## 4. Execution and publication sequence
+
+1. Re-run the planner against the current database and asset root. Require the exact recipe/output item to remain `ready`; validate its handler and configuration again.
+2. Create a queued operation with a fresh operation ID and the strict `prepared` checkpoint. Claim its lease.
+3. Resolve all pinned database inputs again and compare semantic hashes. Resolve artifact dependencies and verify their recorded size/digest. Snapshot the relevant source/recipe identities.
+4. Ask the trusted handler for bytes. Enforce output size limits and media-type/role contract before writing.
+5. Create the staging file exclusively under `.staging/<operation-id>/<attempt>/`. Never follow symlinks or reparse points. Write, flush, and fsync the file; then checkpoint `staged`.
+6. Reopen the staged file, calculate byte length and SHA-256, validate the output schema/content, and checkpoint `verified`.
+7. Publish without replacing an existing file. Use an atomic same-filesystem no-overwrite primitive (for example, an exclusive hard-link publication where supported). If the platform/filesystem cannot provide the required no-overwrite guarantee, fail closed rather than falling back to a racy existence-check-plus-rename. Reopen the published path and verify size and digest; then checkpoint `published`.
+8. In one short SQLite transaction, revalidate the active lease and all pinned identities, insert the immutable artifact record with `availability_status='available'`, insert immutable recipe provenance and dependency edges, set checkpoint phase to `registered`, and finish the operation as `completed`.
+9. Remove only the operation's own staging file/directory after the registration transaction succeeds. Cleanup failure is reported but does not invalidate the registered artifact.
+
+The final path is selected by trusted role/path policy and generated artifact identity, not by recipe JSON. A new rebuild receives a new artifact ID and a new immutable destination; it never updates or replaces an older artifact record or payload.
+
+## 5. Crash recovery and orphan policy
+
+The filesystem and SQLite cannot participate in one atomic transaction. The order above deliberately makes the remaining crash window recoverable:
+
+- Crash before publication: the registered operation checkpoint identifies its private staging path. Recovery may resume only after validating the checkpoint, current inputs, lease expiry, and staged bytes.
+- Crash after publication but before artifact registration: the checkpoint is `published`; recovery verifies the exact final path, byte length, and digest, then completes the registration transaction. It does not regenerate or overwrite the file.
+- Crash after registration commit: the artifact row and completed operation are authoritative. A leftover staging file is disposable only after the registry confirms the final artifact.
+- Unregistered files that cannot be tied to a valid operation checkpoint are orphans. Verification reports them when an explicit staging/orphan scan is requested; it never deletes or adopts them automatically.
+
+Recovery is an explicit command/service operation. The verifier remains read-only. An interrupted operation is never resumed merely because its lease expired; the checkpoint and staged/published output must be validated before `claim_operation(..., resume_validated=True)`.
+
+## 6. Required invariants
+
+- No handler writes outside the provided in-memory/output contract.
+- No recipe-supplied path, command, import, or callable is executed.
+- Input hashes and artifact dependencies are rechecked at execution time.
+- Every staging and final path is contained within the configured asset root and rejects symlinks/reparse points.
+- Staging files are created exclusively and final publication is atomic and no-overwrite.
+- Output bytes are checked against the handler's declared schema and pinned digest before registration.
+- Artifact identity/content metadata, recipe rows, and dependency edges remain append-only.
+- Availability observations may change; artifact identity, relative path, role, size, and digest do not.
+- Operation checkpoints are versioned and validated; opaque, ad hoc `state_json` is not accepted for reconstruction operations.
+- A failed operation preserves diagnostic state and never marks an output available unless registration committed.
+- The executor never deletes prior artifacts, source media, or unknown files.
+
+## 7. Tests required before enabling execution
+
+- Handler allowlist rejects unknown recipe types and malicious configuration fields.
+- Planner-ready input changed after planning is rejected before generation or publication.
+- Missing/corrupt dependencies, source revision mismatch, and semantic-pin mismatch block execution.
+- Staging path traversal, absolute/UNC paths, symlinks, reparse points, and path swaps are rejected.
+- Exclusive staging prevents collisions between operation IDs/attempts.
+- Output schema, byte length, digest, and media type are checked before publication.
+- Existing final destination is never overwritten, including a concurrent collision.
+- Injected crashes at every phase recover only from validated checkpoint state.
+- Crash after publish/before DB commit is reconciled without regeneration or overwrite.
+- Crash after DB commit leaves a valid artifact and a completed operation.
+- SQLite registration failure leaves no artifact row marked available.
+- Concurrent workers cannot publish/register the same operation twice.
+- Windows and Linux CI exercise the actual no-overwrite publication primitive.
+- Verifier remains read-only and reports interrupted operations/orphans without changing them.
+
+## 8. Deliberate exclusions
+
+This contract does not define required-artifact-role completion policy, generic workflow orchestration, legacy manifest migration, automatic orphan cleanup, arbitrary command execution, model reruns, or the first source-frame reacquisition handler. Those require separate evidence and policy decisions.
