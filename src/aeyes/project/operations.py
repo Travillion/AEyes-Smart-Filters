@@ -89,7 +89,7 @@ def _validate_reconstruction_checkpoint(
     windows = PureWindowsPath(relative)
     if (
         posix.is_absolute() or windows.is_absolute() or windows.drive
-        or "\\" in relative or any(part in {"", ".", ".."} for part in posix.parts)
+        or "\\" in relative or any(part in {"", ".", ".."} for part in relative.split("/"))
         or relative.startswith(".staging/")
     ):
         raise ValueError("checkpoint output path must be a safe asset-root-relative path")
