@@ -18,7 +18,6 @@ from .operations import (
     interrupt_expired_operation,
 )
 from .paths import asset_root_for_project
-from .report import report_database
 from .reconstruction import (
     RecipeHandlerSpec,
     ReconstructionItem,
@@ -26,6 +25,7 @@ from .reconstruction import (
     database_input_hash,
     plan_reconstruction,
 )
+from .report import report_database
 from .semantics import (
     block_builder_hash,
     frame_set_hash,
