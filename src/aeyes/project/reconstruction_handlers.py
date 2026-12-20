@@ -9,7 +9,6 @@ from .hashing import canonical_json_bytes
 from .reconstruction import RecipeHandlerSpec
 from .semantics import pass2_result_hash
 
-
 PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE = "pass2.cut_intervals.json.v1"
 PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC = RecipeHandlerSpec(
     database_input_kinds=("pass2_run",),
