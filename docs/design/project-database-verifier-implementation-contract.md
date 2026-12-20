@@ -22,11 +22,11 @@ Use two explicit profiles rather than making a default command unexpectedly hash
 
 ### Standard (default)
 - SQLite integrity and foreign-key checks.
-- Schema/migration compatibility and required-object checks.
+- Required table names and migration-history compatibility. Required trigger/index/column checks are not yet complete.
 - All database-resident semantic counts, ownership relationships, and canonical hashes.
 - Source existence, readability, size, and sampled fingerprint when the source is available.
 - Artifact path containment, existence, regular-file type, and recorded byte length.
-- Reconstruction dependency graph and recipe-input availability.
+- Reconstruction dependency graph cycles, recipe JSON/type validity, and availability of declared artifact inputs. Database-native recipe references and handler/tool availability are not yet validated.
 - Lifecycle and coverage consistency.
 
 ### Deep
@@ -60,11 +60,13 @@ Findings should be sorted deterministically by severity, subject type, subject I
 ## 4. Source verification
 
 A source path is a locator, not identity. For each candidate current location:
-1. Open the file and capture stable file metadata from the open handle where the platform supports it.
+1. Resolve the recorded current path and capture a filesystem metadata snapshot.
 2. Compare its size with the immutable source revision size.
-3. Recompute the configured sampled fingerprint from that same handle.
-4. Re-check handle metadata after sampling; abort the check if the file changed during the read.
+3. Recompute the configured sampled fingerprint using `fingerprint_file()`.
+4. Re-check the path's metadata snapshot after sampling; report the source as unstable if the file changed during the read.
 5. Compare the result with the stored fingerprint.
+
+The current implementation uses path-based snapshots around the fingerprint operation. Holding one open file handle across metadata checks and reads, where supported, remains a hardening item; do not claim TOCTOU-proof source verification.
 
 Classify outcomes distinctly:
 - verified_sampled: size and sampled fingerprint match.
@@ -88,7 +90,7 @@ Artifact paths stored in the database should be relative to the project asset ro
 - compare byte length with recorded size;
 - never trust a stored path merely because it begins with the asset-root text.
 
-Path containment should be checked against resolved filesystem paths, not string prefixes. Where the platform allows it, inspect reparse-point metadata and open/verify the final file handle to reduce time-of-check/time-of-use exposure. Tests must cover Windows drive letters, UNC paths, junctions/symlinks, mixed separators, parent traversal, and case-insensitive path comparisons.
+Path containment should be checked against resolved filesystem paths, not string prefixes. Current code inspects symlinks and Windows reparse-point metadata and verifies resolved containment, but does not yet hold the final file open while checking metadata and hashing. This leaves a residual time-of-check/time-of-use race. Tests must cover Windows drive letters, UNC paths, junctions/symlinks, mixed separators, parent traversal, and case-insensitive path comparisons.
 
 In standard mode, existence and size are checked for all available artifacts. In deep mode, hash every available artifact with a recorded digest. Missing assets do not invalidate the historical database record; they affect artifact availability and reconstruction readiness.
 
@@ -109,11 +111,14 @@ The verifier must also validate cardinality and coverage independently of hashes
 
 The verifier should cross-check:
 - parent request/scan completion against child run and coverage outcomes;
-- model-run completion against the declared per-frame completion policy;
-- skipped/unsupported outcomes against a persisted reason and explicit policy;
-- Pass 1 clear interpretations against complete applicable taxonomy coverage;
+- model-run completion against declared per-frame coverage, including invocation-frame ownership and completed-assessment provenance;
+- frame acquisitions against canonical frame/source identity, and invocation frames against the model run's source/project;
+- DSA Boolean assessments and Pass 1 category/subcategory assessments against workflow type and the pinned taxonomy revision;
+- DSA assessed frames against the presence of one Boolean visibility assessment;
+- Pass 1 clear interpretations against complete applicable taxonomy coverage (not yet implemented);
+- skipped/unsupported outcomes against a persisted reason and explicit policy (not yet implemented);
 - Pass 2 completion against terminal boundary tasks and valid cut intervals;
-- operation state, lease/heartbeat, checkpoint, and staging artifacts.
+- operation state, lease/heartbeat, checkpoint, and staging artifacts (lease/lifecycle checks exist; checkpoint/staging cross-checks remain incomplete).
 
 An expired lease is evidence that an operation may be abandoned; it is not proof that the worker is dead. Standard verification reports stale leases and does not change operation state. A separate recovery command must acquire a new lease/generation before resuming and must validate the last committed checkpoint.
 
@@ -160,10 +165,24 @@ At minimum, test:
 
 ## Initial reconstruction coverage
 
-The first implementation of `verify_database()` checks SQLite integrity and foreign keys, required tables and migration version, sealed frame-set hashes/counts, range-selection/Handoff/Block Builder hashes, Pass 2 input pins and boundary results, assessed-frame acquisition provenance, completed coverage ownership, active source revision consistency, sampled source fingerprints, artifact containment/size (and digest in deep mode), and artifact dependency cycles.
+The current `verify_database()` implementation checks:
 
-Not yet complete: remaining edge-case lifecycle consistency, all taxonomy/review supersession invariants, every possible trigger invariant's read-side equivalent, required-artifact policy, and reconstruction recipe input availability. The verifier remains read-only and should not be described as production-complete. The focused foundation suite contains 80 tests and passes on Ubuntu and Windows with Python 3.12; Ruff, wheel/resource smoke checks, and the full Ubuntu repository suite (791 passed) also pass.
+- SQLite integrity, foreign keys, required table names and migration version;
+- sealed frame-set member counts and semantic hashes;
+- range-selection, Handoff, Block Builder, and Pass 2 configuration/result hashes;
+- Handoff provenance, finalized Block Builder decision coverage, and Pass 2 input pins, boundary-task completion, invocation provenance, and interval integrity;
+- DSA/Pass 1 parent-to-model-run identity and status linkage;
+- operation leases, terminal timestamps, model-run coverage, and unsupported/skipped coverage warnings;
+- active source revision ownership/verification, current source location state, sampled fingerprints, and optional deep source digests;
+- canonical-frame acquisition source identity, invocation-frame source/acquisition provenance, model-assessment workflow/taxonomy provenance, DSA assessment presence, and run-coverage ownership/outcome consistency;
+- artifact path containment, existence, regular-file type, byte length, stored-versus-observed availability state, and deep digests;
+- reconstruction recipe type/JSON shape, artifact dependency project ownership, dependency cycles, and availability of declared artifact inputs when an asset root is available.
 
+The reconstruction checks are deliberately bounded: recipe input availability covers only `artifact_dependency` edges. Source revisions and other immutable database-native inputs embedded in recipe configuration, recipe handler/tool availability, required artifact roles, and a full reconstruction planner are not implemented yet.
+
+Remaining gaps include required trigger/index/column checks, Pass 1 clear/coverage policy, policy-versioned exclusions, model-invocation terminal-state consistency, operation checkpoint/staging verification, taxonomy/review edge cases, and path/open-handle TOCTOU hardening. Verification remains read-only and should not be described as production-complete.
+
+The focused foundation suite now contains **89 tests** and passes on Ubuntu and Windows with Python 3.12; Ruff, wheel/resource smoke checks, and the full Ubuntu repository suite (**800 passed, 84 existing PyAV deprecation warnings**) also pass. The full repository suite has not been run on Windows.
 
 ## CLI adapter status
 
