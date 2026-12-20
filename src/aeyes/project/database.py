@@ -78,6 +78,19 @@ def initialize_database(connection: sqlite3.Connection) -> None:
 
     _configure(connection)
 
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        install_schema(connection)
+        connection.commit()
+    except BaseException:
+        connection.rollback()
+        raise
+
+
+def install_schema(connection: sqlite3.Connection) -> None:
+    """Install the schema inside the caller's reserved creation transaction."""
+    if not connection.in_transaction:
+        raise sqlite3.ProgrammingError("schema installation requires a transaction")
     existing = connection.execute(
         """SELECT name FROM sqlite_master
            WHERE type IN ('table','view','trigger')
@@ -89,20 +102,14 @@ def initialize_database(connection: sqlite3.Connection) -> None:
         )
 
     schema = schema_text()
-    connection.execute("BEGIN IMMEDIATE")
-    try:
-        for statement in _statements(schema):
-            if statement.upper().startswith("PRAGMA"):
-                continue
-            connection.execute(statement)
-        connection.execute(
-            "INSERT INTO schema_migration(version, description) VALUES (?, ?)",
-            (SCHEMA_VERSION, "Initial AEyes project schema"),
-        )
-        connection.commit()
-    except BaseException:
-        connection.rollback()
-        raise
+    for statement in _statements(schema):
+        if statement.upper().startswith("PRAGMA"):
+            continue
+        connection.execute(statement)
+    connection.execute(
+        "INSERT INTO schema_migration(version, description) VALUES (?, ?)",
+        (SCHEMA_VERSION, "Initial AEyes project schema"),
+    )
 
 
 def initialize_path(path: str | Path) -> None:

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .hashing import canonical_json_bytes
+from .hashing import canonical_json_bytes, unique_object
 from .operations import (
     OperationConflictError,
     OperationLease,
@@ -19,11 +19,11 @@ from .operations import (
     _utc_timestamp,
     _validate_reconstruction_checkpoint,
     advance_reconstruction_checkpoint,
-    claim_operation,
     interrupt_expired_operation,
 )
+from .operations import _claim_operation as claim_operation
 from .reconstruction import plan_reconstruction
-from .reconstruction_dispatch import TRUSTED_HANDLER_SPECS, ReconstructionContext, _unique_object
+from .reconstruction_dispatch import TRUSTED_HANDLER_SPECS, ReconstructionContext
 from .reconstruction_evidence import file_pin, origin_pin, validated_inputs
 from .reconstruction_publication import PublishedCheckpoint, _reopen, _verify
 from .reconstruction_registration import _register_locked
@@ -139,7 +139,7 @@ def _validated_operation(
     if row is None or type(row["attempt_number"]) is not int or not row["started_at"]:
         raise OperationConflictError("unknown or invalid reconstruction attempt")
     state = _validate_reconstruction_checkpoint(
-        json.loads(row["state_json"], object_pairs_hook=_unique_object),
+        json.loads(row["state_json"], object_pairs_hook=unique_object),
         operation_id=operation_id, attempt_number=row["attempt_number"],
     )
     version = state["schema_version"]

@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath, PureWindowsPath
 
+from .hashing import unique_object
+
 
 class OperationConflictError(RuntimeError):
     """Raised when an operation cannot make the requested compare-and-swap transition."""
@@ -42,6 +44,9 @@ def _savepoint(connection: sqlite3.Connection) -> Iterator[None]:
     name = "aeyes_operation_service"
     connection.execute(f"SAVEPOINT {name}")
     try:
+        # Acquire the SQLite writer reservation before sampling wall time.
+        # Unlike BEGIN IMMEDIATE this also works inside an outer transaction.
+        connection.execute("UPDATE project_operation SET status=status WHERE 0")
         yield
     except BaseException:
         connection.execute(f"ROLLBACK TO SAVEPOINT {name}")
@@ -166,6 +171,21 @@ def advance_reconstruction_checkpoint(
     *,
     now: datetime | None = None,
 ) -> None:
+    """Advance nonterminal phases. Registration owns the final transition."""
+    if isinstance(new_checkpoint, Mapping) and new_checkpoint.get("phase") == "registered":
+        raise OperationConflictError("registered checkpoint requires registration")
+    _advance_reconstruction_checkpoint(connection, operation_id, worker_id, expected_checkpoint, new_checkpoint, now=now)
+
+
+def _advance_reconstruction_checkpoint(
+    connection: sqlite3.Connection,
+    operation_id: str,
+    worker_id: str,
+    expected_checkpoint: Mapping[str, object],
+    new_checkpoint: Mapping[str, object],
+    *,
+    now: datetime | None = None,
+) -> None:
     """Compare-and-swap one validated reconstruction checkpoint phase under its lease.
 
     The operation type fixes the checkpoint version for its entire lifetime.
@@ -178,9 +198,8 @@ def advance_reconstruction_checkpoint(
         raise ValueError("operation_id must be a safe non-empty path component")
     if not worker_id or not worker_id.strip():
         raise ValueError("worker_id must be non-empty")
-    timestamp = _format_timestamp(_utc_timestamp(now))
-
     with _savepoint(connection):
+        timestamp = _format_timestamp(_utc_timestamp(now))
         row = connection.execute(
             """SELECT operation_type,status,lease_owner,lease_expires_at,
                       heartbeat_at,attempt_number,state_json
@@ -203,7 +222,10 @@ def advance_reconstruction_checkpoint(
             raise OperationConflictError("checkpoint update rejected: worker lease is expired or invalid")
 
         try:
-            stored = json.loads(row[6])
+            stored = _validate_reconstruction_checkpoint(
+                json.loads(row[6], object_pairs_hook=unique_object),
+                operation_id=operation_id, attempt_number=row[5],
+            )
         except (TypeError, ValueError, json.JSONDecodeError) as exc:
             raise OperationConflictError("stored reconstruction checkpoint is invalid JSON") from exc
         expected = _validate_reconstruction_checkpoint(
@@ -251,7 +273,31 @@ def advance_reconstruction_checkpoint(
             raise OperationConflictError("checkpoint update rejected: lease or checkpoint changed concurrently")
 
 
+def _require_generic(connection: sqlite3.Connection, operation_id: str) -> None:
+    row = connection.execute(
+        "SELECT operation_type FROM project_operation WHERE operation_id=?", (operation_id,)
+    ).fetchone()
+    if row and row[0].startswith("artifact_reconstruction."):
+        raise OperationConflictError("reconstruction requires explicit recovery or registration")
+
+
 def claim_operation(
+    connection: sqlite3.Connection,
+    operation_id: str,
+    worker_id: str,
+    *,
+    lease_seconds: int = 60,
+    now: datetime | None = None,
+    resume_validated: bool = False,
+) -> OperationLease:
+    """Apply generic operation policy before dispatching a lease mutation."""
+    if resume_validated:
+        _require_generic(connection, operation_id)
+    return _claim_operation(connection, operation_id, worker_id, now=now,
+                            lease_seconds=lease_seconds, resume_validated=resume_validated)
+
+
+def _claim_operation(
     connection: sqlite3.Connection,
     operation_id: str,
     worker_id: str,
@@ -268,11 +314,10 @@ def claim_operation(
     if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or lease_seconds <= 0:
         raise ValueError("lease_seconds must be a positive integer")
 
-    current = _utc_timestamp(now)
-    heartbeat = _format_timestamp(current)
-    expires = _format_timestamp(current + timedelta(seconds=lease_seconds))
-
     with _savepoint(connection):
+        current = _utc_timestamp(now)
+        heartbeat = _format_timestamp(current)
+        expires = _format_timestamp(current + timedelta(seconds=lease_seconds))
         cursor = connection.execute(
             """UPDATE project_operation
                SET status='running', lease_owner=?, lease_expires_at=?, heartbeat_at=?,
@@ -310,26 +355,28 @@ def heartbeat_operation(
     worker_id: str,
     *,
     lease_seconds: int = 60,
+    attempt_number: int = 1,
     now: datetime | None = None,
 ) -> OperationLease:
     """Renew a worker lease only while the same owner holds an unexpired lease."""
+    if type(attempt_number) is not int or attempt_number < 1:
+        raise ValueError("invalid lease attempt")
     if not worker_id or not worker_id.strip():
         raise ValueError("worker_id must be non-empty")
     if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or lease_seconds <= 0:
         raise ValueError("lease_seconds must be a positive integer")
 
-    current = _utc_timestamp(now)
-    heartbeat = _format_timestamp(current)
-    expires = _format_timestamp(current + timedelta(seconds=lease_seconds))
-
     with _savepoint(connection):
+        current = _utc_timestamp(now)
+        heartbeat = _format_timestamp(current)
+        expires = _format_timestamp(current + timedelta(seconds=lease_seconds))
         cursor = connection.execute(
             """UPDATE project_operation
                SET heartbeat_at=?, lease_expires_at=?
-               WHERE operation_id=? AND status='running' AND lease_owner=?
+               WHERE operation_id=? AND status='running' AND lease_owner=? AND attempt_number=?
                  AND julianday(lease_expires_at)>julianday(?)
                  AND julianday(heartbeat_at)<=julianday(?)""",
-            (heartbeat, expires, operation_id, worker_id, heartbeat, heartbeat),
+            (heartbeat, expires, operation_id, worker_id, attempt_number, heartbeat, heartbeat),
         )
         if cursor.rowcount != 1:
             raise OperationConflictError(
@@ -349,26 +396,43 @@ def finish_operation(
     worker_id: str,
     outcome: str,
     *,
+    attempt_number: int = 1,
+    now: datetime | None = None,
+) -> None:
+    """Apply generic operation policy before dispatching a lease mutation."""
+    if outcome == "completed":
+        _require_generic(connection, operation_id)
+    return _finish_operation(connection, operation_id, worker_id, outcome, now=now, attempt_number=attempt_number)
+
+
+def _finish_operation(
+    connection: sqlite3.Connection,
+    operation_id: str,
+    worker_id: str,
+    outcome: str,
+    *,
+    attempt_number: int = 1,
     now: datetime | None = None,
 ) -> None:
     """Finish or interrupt an operation held by the calling worker."""
     if outcome not in {"completed", "failed", "cancelled", "interrupted"}:
         raise ValueError("outcome must be completed, failed, cancelled, or interrupted")
+    if type(attempt_number) is not int or attempt_number < 1:
+        raise ValueError("invalid lease attempt")
     if not worker_id or not worker_id.strip():
         raise ValueError("worker_id must be non-empty")
 
-    timestamp = _format_timestamp(_utc_timestamp(now))
-    completed_at = None if outcome == "interrupted" else timestamp
-
     with _savepoint(connection):
+        timestamp = _format_timestamp(_utc_timestamp(now))
+        completed_at = None if outcome == "interrupted" else timestamp
         cursor = connection.execute(
             """UPDATE project_operation
                SET status=?, lease_owner=NULL, lease_expires_at=NULL, heartbeat_at=NULL,
                    completed_at=?
-               WHERE operation_id=? AND status='running' AND lease_owner=?
+               WHERE operation_id=? AND status='running' AND lease_owner=? AND attempt_number=?
                  AND julianday(lease_expires_at)>julianday(?)
                  AND julianday(heartbeat_at)<=julianday(?)""",
-            (outcome, completed_at, operation_id, worker_id, timestamp, timestamp),
+            (outcome, completed_at, operation_id, worker_id, attempt_number, timestamp, timestamp),
         )
         if cursor.rowcount != 1:
             raise OperationConflictError(
@@ -383,8 +447,8 @@ def interrupt_expired_operation(
     now: datetime | None = None,
 ) -> bool:
     """Explicitly mark an expired running operation interrupted; never resumes it."""
-    timestamp = _format_timestamp(_utc_timestamp(now))
     with _savepoint(connection):
+        timestamp = _format_timestamp(_utc_timestamp(now))
         cursor = connection.execute(
             """UPDATE project_operation
                SET status='interrupted', lease_owner=NULL, lease_expires_at=NULL,

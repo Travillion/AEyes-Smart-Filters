@@ -11,9 +11,9 @@ from uuid import uuid4
 from .operations import (
     OperationConflictError,
     OperationLease,
-    advance_reconstruction_checkpoint,
-    finish_operation,
 )
+from .operations import _advance_reconstruction_checkpoint as advance_reconstruction_checkpoint
+from .operations import _finish_operation as finish_operation
 from .reconstruction_evidence import file_pin, origin_pin, validated_inputs
 from .reconstruction_handlers import PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE
 from .reconstruction_publication import PublishedCheckpoint, _reopen, _verify
@@ -122,7 +122,8 @@ def _register_locked(
     advance_reconstruction_checkpoint(
         connection, lease.operation_id, lease.worker_id, state, registered,
     )
-    finish_operation(connection, lease.operation_id, lease.worker_id, "completed")
+    finish_operation(connection, lease.operation_id, lease.worker_id, "completed",
+                     attempt_number=lease.attempt_number)
     # The operation is still uncommitted. An edit during either service call
     # must roll back the terminal transition as well as both insertions.
     checked_bytes()

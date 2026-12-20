@@ -11,7 +11,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from aeyes.project.database import connect_database, initialize_database
+from aeyes.project.database import connect_database, install_schema
 from aeyes.project.fingerprint import SourceChangedError, SourceFingerprint, fingerprint_file
 from aeyes.project.source import _write_scope, relocate_source_location
 from aeyes.video.probe import MediaInfo, VideoStreamInfo, probe_media
@@ -75,6 +75,24 @@ def _stream_metadata(stream: VideoStreamInfo) -> str:
     )
 
 
+def _validate_streams(media_info: MediaInfo) -> None:
+    if not media_info.video_streams:
+        raise ProjectCreationError("source media does not contain a video stream")
+    seen = set()
+    for stream in media_info.video_streams:
+        if not stream.index_reported or type(stream.index) is not int or stream.index in seen:
+            raise ProjectCreationError("video stream indices must be explicit and unique")
+        seen.add(stream.index)
+        for dimension in (stream.width, stream.height):
+            if dimension is not None and (type(dimension) is not int or dimension <= 0):
+                raise ProjectCreationError("invalid video stream dimensions")
+        if stream.index < 0 or stream.time_base is None:
+            raise ProjectCreationError(
+                f"video stream {stream.index} must have a non-negative index and valid time base"
+            )
+        _fraction_pair(stream.time_base, f"video stream {stream.index} time base")
+
+
 def create_project_database(
     database_path: str | Path,
     media_path: str | Path,
@@ -103,14 +121,7 @@ def create_project_database(
 
     before = _file_snapshot(media)
     media_info: MediaInfo = probe_media(media, ffprobe_path=ffprobe_path)
-    if not media_info.video_streams:
-        raise ProjectCreationError("source media does not contain a video stream")
-    for stream in media_info.video_streams:
-        if stream.index < 0 or stream.time_base is None:
-            raise ProjectCreationError(
-                f"video stream {stream.index} must have a non-negative index and valid time base"
-            )
-        _fraction_pair(stream.time_base, f"video stream {stream.index} time base")
+    _validate_streams(media_info)
 
     fingerprint = fingerprint_file(media, include_full_sha256=include_full_sha256)
     after = _file_snapshot(media)
@@ -134,73 +145,16 @@ def create_project_database(
     database.parent.mkdir(parents=True, exist_ok=True)
     connection = connect_database(database)
     try:
-        initialize_database(connection)
         connection.execute("BEGIN IMMEDIATE")
         try:
+            install_schema(connection)
             connection.execute(
                 "INSERT INTO project(project_id,format_version,name) VALUES (?,?,?)",
                 (project_id, 1, project_name),
             )
-            connection.execute(
-                """INSERT INTO source_media_revision(
-                       source_revision_id,project_id,revision_number,original_path,file_size,
-                       sampled_fingerprint,fingerprint_algorithm,full_sha256,
-                       duration_num,duration_den,verification_status
-                   ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    source_revision_id,
-                    project_id,
-                    1,
-                    str(media),
-                    fingerprint.file_size,
-                    fingerprint.sampled_sha256,
-                    fingerprint.algorithm,
-                    fingerprint.full_sha256,
-                    duration_num,
-                    duration_den,
-                    "verified",
-                ),
-            )
-            connection.execute(
-                """INSERT INTO source_media_location(
-                       location_id,source_revision_id,path,is_current,verified_at
-                   ) VALUES (?,?,?,?,?)""",
-                (location_id, source_revision_id, str(media), 1, verified_at),
-            )
-            for stream_id, stream in zip(stream_ids, media_info.video_streams, strict=True):
-                time_base_num, time_base_den = _fraction_pair(
-                    stream.time_base, f"video stream {stream.index} time base"
-                )
-                frame_rate = (
-                    stream.frame_rate
-                    if stream.frame_rate is not None and stream.frame_rate.numerator > 0
-                    else None
-                )
-                rate_num, rate_den = _fraction_pair(frame_rate, "average frame rate")
-                connection.execute(
-                    """INSERT INTO video_stream(
-                           stream_id,source_revision_id,stream_index,codec_name,width,height,
-                           time_base_num,time_base_den,avg_rate_num,avg_rate_den,color_metadata_json
-                       ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                    (
-                        stream_id,
-                        source_revision_id,
-                        stream.index,
-                        stream.codec,
-                        stream.width,
-                        stream.height,
-                        time_base_num,
-                        time_base_den,
-                        rate_num,
-                        rate_den,
-                        _stream_metadata(stream),
-                    ),
-                )
-            connection.execute(
-                """UPDATE project SET active_source_revision_id=?
-                   WHERE project_id=?""",
-                (source_revision_id, project_id),
-            )
+            _insert_revision(connection, project_id, source_revision_id, 1, None,
+                             media, fingerprint, duration_num, duration_den, location_id, verified_at,
+                             stream_ids, media_info)
             if not _same_file_snapshot(before, _file_snapshot(media)):
                 raise SourceChangedError("Source media changed before project creation committed")
             connection.commit()
@@ -286,14 +240,7 @@ def register_source_media(
 
     before = _file_snapshot(media)
     media_info: MediaInfo = probe_media(media, ffprobe_path=ffprobe_path)
-    if not media_info.video_streams:
-        raise ProjectCreationError("source media does not contain a video stream")
-    for stream in media_info.video_streams:
-        if stream.index < 0 or stream.time_base is None:
-            raise ProjectCreationError(
-                f"video stream {stream.index} must have a non-negative index and valid time base"
-            )
-        _fraction_pair(stream.time_base, f"video stream {stream.index} time base")
+    _validate_streams(media_info)
 
     fingerprint = fingerprint_file(
         media,
@@ -312,13 +259,15 @@ def register_source_media(
         and (not active[5] or fingerprint.full_sha256 == active[5])
     )
     if matches_active:
-        relocated = relocate_source_location(
-            connection,
-            media,
-            source_revision_id=active_revision_id,
-            _fingerprint=fingerprint,
-            _snapshot_before=before,
-        )
+        with _write_scope(connection):
+            if not connection.execute(
+                "SELECT 1 FROM project WHERE project_id=? AND active_source_revision_id=?",
+                (project_id, active_revision_id),
+            ).fetchone():
+                raise ProjectCreationError("active source revision changed during relocation")
+            relocated = relocate_source_location(connection, media, source_revision_id=active_revision_id)
+            if not _same_file_snapshot(before, _file_snapshot(media)):
+                raise SourceChangedError("Source media changed before relocation committed")
         stream_ids = tuple(
             row[0]
             for row in connection.execute(
@@ -375,67 +324,9 @@ def register_source_media(
                 (active_revision_id, str(media)),
             )
 
-        connection.execute(
-            """INSERT INTO source_media_revision(
-                   source_revision_id,project_id,revision_number,original_path,file_size,
-                   sampled_fingerprint,fingerprint_algorithm,full_sha256,
-                   duration_num,duration_den,verification_status,supersedes_revision_id
-               ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (
-                source_revision_id,
-                project_id,
-                revision_number,
-                str(media),
-                fingerprint.file_size,
-                fingerprint.sampled_sha256,
-                fingerprint.algorithm,
-                fingerprint.full_sha256,
-                duration_num,
-                duration_den,
-                "verified",
-                active_revision_id,
-            ),
-        )
-        connection.execute(
-            """INSERT INTO source_media_location(
-                   location_id,source_revision_id,path,is_current,verified_at
-               ) VALUES (?,?,?,?,?)""",
-            (location_id, source_revision_id, str(media), 1, verified_at),
-        )
-        for stream_id, stream in zip(stream_ids, media_info.video_streams, strict=True):
-            time_base_num, time_base_den = _fraction_pair(
-                stream.time_base, f"video stream {stream.index} time base"
-            )
-            frame_rate = (
-                stream.frame_rate
-                if stream.frame_rate is not None and stream.frame_rate.numerator > 0
-                else None
-            )
-            rate_num, rate_den = _fraction_pair(frame_rate, "average frame rate")
-            connection.execute(
-                """INSERT INTO video_stream(
-                       stream_id,source_revision_id,stream_index,codec_name,width,height,
-                       time_base_num,time_base_den,avg_rate_num,avg_rate_den,color_metadata_json
-                   ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    stream_id,
-                    source_revision_id,
-                    stream.index,
-                    stream.codec,
-                    stream.width,
-                    stream.height,
-                    time_base_num,
-                    time_base_den,
-                    rate_num,
-                    rate_den,
-                    _stream_metadata(stream),
-                ),
-            )
-        connection.execute(
-            """UPDATE project SET active_source_revision_id=?
-               WHERE project_id=?""",
-            (source_revision_id, project_id),
-        )
+        _insert_revision(connection, project_id, source_revision_id, revision_number, active_revision_id,
+                         media, fingerprint, duration_num, duration_den, location_id, verified_at,
+                         stream_ids, media_info)
         if not _same_file_snapshot(before, _file_snapshot(media)):
             raise SourceChangedError("Source media changed before new revision committed")
 
@@ -448,4 +339,72 @@ def register_source_media(
         path=media,
         fingerprint=fingerprint,
         video_stream_ids=stream_ids,
+    )
+
+
+
+def _insert_revision(connection, project_id, source_revision_id, revision_number, active_revision_id,
+                     media, fingerprint, duration_num, duration_den, location_id, verified_at,
+                     stream_ids, media_info):
+    """Persist the same immutable projection for initial and successor sources."""
+    connection.execute(
+        """INSERT INTO source_media_revision(
+               source_revision_id,project_id,revision_number,original_path,file_size,
+               sampled_fingerprint,fingerprint_algorithm,full_sha256,
+               duration_num,duration_den,verification_status,supersedes_revision_id
+           ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            source_revision_id,
+            project_id,
+            revision_number,
+            str(media),
+            fingerprint.file_size,
+            fingerprint.sampled_sha256,
+            fingerprint.algorithm,
+            fingerprint.full_sha256,
+            duration_num,
+            duration_den,
+            "verified",
+            active_revision_id,
+        ),
+    )
+    connection.execute(
+        """INSERT INTO source_media_location(
+               location_id,source_revision_id,path,is_current,verified_at
+           ) VALUES (?,?,?,?,?)""",
+        (location_id, source_revision_id, str(media), 1, verified_at),
+    )
+    for stream_id, stream in zip(stream_ids, media_info.video_streams, strict=True):
+        time_base_num, time_base_den = _fraction_pair(
+            stream.time_base, f"video stream {stream.index} time base"
+        )
+        frame_rate = (
+            stream.frame_rate
+            if stream.frame_rate is not None and stream.frame_rate.numerator > 0
+            else None
+        )
+        rate_num, rate_den = _fraction_pair(frame_rate, "average frame rate")
+        connection.execute(
+            """INSERT INTO video_stream(
+                   stream_id,source_revision_id,stream_index,codec_name,width,height,
+                   time_base_num,time_base_den,avg_rate_num,avg_rate_den,color_metadata_json
+               ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                stream_id,
+                source_revision_id,
+                stream.index,
+                stream.codec,
+                stream.width,
+                stream.height,
+                time_base_num,
+                time_base_den,
+                rate_num,
+                rate_den,
+                _stream_metadata(stream),
+            ),
+        )
+    connection.execute(
+        """UPDATE project SET active_source_revision_id=?
+           WHERE project_id=?""",
+        (source_revision_id, project_id),
     )

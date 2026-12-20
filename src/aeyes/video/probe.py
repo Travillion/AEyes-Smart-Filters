@@ -57,6 +57,7 @@ class VideoStreamInfo:
     time_base: Fraction | None = None
     duration_ts: int | None = None
     start_pts: int | None = None
+    index_reported: bool = True
 
     @property
     def is_hdr(self) -> bool:
@@ -120,6 +121,7 @@ def parse_probe_data(path: Path, data: dict[str, Any]) -> MediaInfo:
             video_streams.append(
                 VideoStreamInfo(
                     index=int(stream.get("index", 0)),
+                    index_reported=type(stream.get("index")) is int,
                     codec=stream.get("codec_name"),
                     width=stream.get("width"),
                     height=stream.get("height"),
@@ -212,3 +214,4 @@ def probe_media(
         raise FFprobeError("FFprobe returned invalid JSON.") from exc
 
     return parse_probe_data(media_path, data)
+

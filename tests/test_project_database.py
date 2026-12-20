@@ -1178,7 +1178,8 @@ def test_stage_requires_live_initial_lease(tmp_path, monkeypatch, case):
     else:
         finish_operation(connection, lease.operation_id, lease.worker_id, "interrupted")
         if case == "resumed":
-            lease = claim_operation(connection, lease.operation_id, "worker", resume_validated=True)
+            with pytest.raises(OperationConflictError):
+                claim_operation(connection, lease.operation_id, "worker", resume_validated=True)
     monkeypatch.setattr(staging, "_dispatch", lambda *a, **kw: pytest.fail("unexpected dispatch"))
     with pytest.raises(OperationConflictError):
         stage_reconstruction(connection, lease, asset_root=tmp_path)
@@ -1936,8 +1937,8 @@ def test_registration_tamper_during_finish_rolls_back(tmp_path, monkeypatch):
     before = _registration_rows(db)
     finish = registration.finish_operation
 
-    def tamper(*args):
-        finish(*args)
+    def tamper(*args, **kwargs):
+        finish(*args, **kwargs)
         path.write_bytes(b"!" * published["byte_length"])
 
     monkeypatch.setattr(registration, "finish_operation", tamper)
@@ -2286,7 +2287,9 @@ def test_reconciliation_of_completed_v1_ignores_cache_loss(tmp_path):
 def test_repeat_recovery_preserves_stage_namespace_and_fences_previous_attempt(tmp_path):
     db, operation, initial = _interrupt_at(tmp_path, "verified")
     first = recover_reconstruction(db, "p", operation, "same-worker", asset_root=tmp_path)
-    finish_operation(db, operation, "same-worker", "interrupted")
+    with pytest.raises(OperationConflictError):
+        finish_operation(db, operation, "same-worker", "failed")
+    finish_operation(db, operation, "same-worker", "interrupted", attempt_number=first.lease.attempt_number)
     second = recover_reconstruction(db, "p", operation, "same-worker", asset_root=tmp_path)
     assert second.lease.attempt_number == 3
     assert second.checkpoint["staging_path"] == initial["staging_path"]

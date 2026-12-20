@@ -27,3 +27,11 @@ def semantic_sha256(domain: str, value: Any) -> str:
         raise ValueError("domain must be a non-empty, trimmed string without NUL")
     prefix = f"aeyes:{domain}\0".encode()
     return hashlib.sha256(prefix + canonical_json_bytes(value)).hexdigest()
+
+
+
+def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate JSON key")
+    return result

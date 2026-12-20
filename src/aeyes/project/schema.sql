@@ -1966,3 +1966,23 @@ WHEN NOT EXISTS (
             AND a.assessment_type='dsa'))))
 )
 BEGIN SELECT RAISE(ABORT,'coverage requires open run and completed assessment evidence'); END;
+
+CREATE TRIGGER reconstruction_completion BEFORE UPDATE OF status ON project_operation
+WHEN NEW.operation_type GLOB 'artifact_reconstruction.*' AND NEW.status='completed'
+BEGIN
+  SELECT CASE WHEN NOT json_valid(NEW.state_json)
+    THEN RAISE(ABORT,'invalid reconstruction checkpoint') END;
+  SELECT CASE WHEN json_extract(NEW.state_json,'$.phase') IS NOT 'registered'
+    OR NOT EXISTS (
+      SELECT 1 FROM artifact a JOIN reconstruction_recipe r ON r.output_artifact_id=a.artifact_id
+      JOIN reconstruction_recipe original ON original.recipe_id=json_extract(NEW.state_json,'$.recipe_id')
+      WHERE a.project_id=NEW.project_id AND a.artifact_id=json_extract(NEW.state_json,'$.output_artifact_id')
+        AND a.role=json_extract(NEW.state_json,'$.role')
+        AND a.relative_path=json_extract(NEW.state_json,'$.relative_path')
+        AND a.media_type=json_extract(NEW.state_json,'$.media_type')
+        AND a.byte_length=json_extract(NEW.state_json,'$.byte_length')
+        AND a.sha256=json_extract(NEW.state_json,'$.sha256')
+        AND r.recipe_id<>original.recipe_id AND r.recipe_type=original.recipe_type
+        AND r.configuration_json=original.configuration_json
+    ) THEN RAISE(ABORT,'reconstruction completion requires registration') END;
+END;

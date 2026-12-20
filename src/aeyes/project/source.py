@@ -70,15 +70,14 @@ def relocate_source_location(
     new_path: str | Path,
     *,
     source_revision_id: str | None = None,
-    _fingerprint: SourceFingerprint | None = None,
-    _snapshot_before: os.stat_result | None = None,
 ) -> SourceRelocationResult:
     """Register a verified new locator for the same immutable source revision."""
     path = Path(new_path).expanduser().resolve(strict=True)
     if not path.is_file():
         raise FileNotFoundError(f"Source media path is not a regular file: {path}")
 
-    if source_revision_id is None:
+    implicit = source_revision_id is None
+    if implicit:
         active = connection.execute(
             """SELECT active_source_revision_id FROM project
                WHERE active_source_revision_id IS NOT NULL"""
@@ -100,8 +99,8 @@ def relocate_source_location(
     if source[3] != "sampled-sha256-v1" or not source[2]:
         raise ValueError("source revision does not have a supported sampled fingerprint")
 
-    before = _snapshot_before or _snapshot(path)
-    fingerprint = _fingerprint or fingerprint_file(
+    before = _snapshot(path)
+    fingerprint = fingerprint_file(
         path, include_full_sha256=bool(source[4])
     )
     after = _snapshot(path)
@@ -126,6 +125,11 @@ def relocate_source_location(
                FROM source_media_revision WHERE source_revision_id=?""",
             (source_revision_id,),
         ).fetchone()
+        if implicit and not connection.execute(
+            "SELECT 1 FROM project WHERE project_id=? AND active_source_revision_id=?",
+            (source[0], source_revision_id),
+        ).fetchone():
+            raise SourceIdentityMismatchError("Active source changed during relocation")
         if current_source != source:
             raise SourceIdentityMismatchError("Source revision changed during relocation")
 
@@ -176,3 +180,4 @@ def relocate_source_location(
         previous_current_path=previous_current_path,
         fingerprint=fingerprint,
     )
+

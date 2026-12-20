@@ -1147,6 +1147,18 @@ def verify_database(
     if "project_operation" in tables:
         for operation in _rows(connection, "SELECT * FROM project_operation"):
             operation_id = operation["operation_id"]
+            if operation["operation_type"].startswith("artifact_reconstruction."):
+                from .reconstruction_recovery import _completed_inputs, _validated_operation
+
+                try:
+                    row, state = _validated_operation(connection, operation["project_id"], operation_id)
+                    if (row["status"] == "completed") != (state["phase"] == "registered"):
+                        raise ValueError("checkpoint and completion disagree")
+                    if state["phase"] == "registered":
+                        _completed_inputs(connection, row, state)
+                except (ValueError, TypeError, KeyError, RuntimeError, RecursionError) as exc:
+                    _finding(findings, "RECONSTRUCTION_CHECKPOINT_INVALID", "error", "operation",
+                             operation_id, str(exc))
             if operation["status"] == "running":
                 if (
                     not operation["lease_owner"] or not operation["lease_expires_at"]

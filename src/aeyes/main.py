@@ -138,6 +138,8 @@ def _add_source(args: argparse.Namespace) -> int:
     print(f"Current source location: {result.path}")
     print(f"Video streams registered: {len(result.video_stream_ids)}")
     print(f"Source fingerprint: {result.fingerprint.algorithm}")
+    if not result.fingerprint.full_sha256:
+        print("Sampled evidence only. Full byte identity has not been verified.")
     if result.fingerprint.full_sha256:
         print(f"Full SHA-256: {result.fingerprint.full_sha256}")
     return 0
@@ -168,6 +170,8 @@ def _relocate_project(args: argparse.Namespace) -> int:
     if result.previous_current_path and result.previous_current_path != str(result.path):
         print(f"Previous location retained in history: {result.previous_current_path}")
     print(f"Fingerprint verified: {result.fingerprint.algorithm}")
+    if not result.fingerprint.full_sha256:
+        print("Sampled evidence only. Full byte identity has not been verified.")
     if result.fingerprint.full_sha256:
         print("Stored full SHA-256 verified.")
     return 0
@@ -192,6 +196,8 @@ def _create_project(args: argparse.Namespace) -> int:
     print(f"Source revision: {result.source_revision_id}")
     print(f"Video streams registered: {len(result.video_stream_ids)}")
     print(f"Source fingerprint: {result.fingerprint.algorithm}")
+    if not result.fingerprint.full_sha256:
+        print("Sampled evidence only. Full byte identity has not been verified.")
     if result.fingerprint.full_sha256:
         print(f"Full SHA-256: {result.fingerprint.full_sha256}")
     return 0

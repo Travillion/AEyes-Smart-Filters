@@ -6,9 +6,9 @@ import os
 import sqlite3
 from pathlib import Path
 
-from .hashing import canonical_json_bytes, semantic_sha256
+from .hashing import canonical_json_bytes, semantic_sha256, unique_object
 from .reconstruction import database_input_hash
-from .reconstruction_dispatch import ReconstructionContext, _unique_object
+from .reconstruction_dispatch import ReconstructionContext
 from .reconstruction_handlers import PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE, _validated_pass2_result
 from .staging_files import StagingTree
 
@@ -28,7 +28,7 @@ def validated_inputs(
     ).fetchone()
     if recipe is None:
         raise ValueError("published Pass 2 provenance or dependencies changed")
-    config = json.loads(recipe[2], object_pairs_hook=_unique_object)
+    config = json.loads(recipe[2], object_pairs_hook=unique_object)
     inputs = config.get("database_inputs") if isinstance(config, dict) else None
     if not isinstance(inputs, list) or len(inputs) != 1 or not isinstance(inputs[0], dict):
         raise ValueError("invalid registered recipe inputs")

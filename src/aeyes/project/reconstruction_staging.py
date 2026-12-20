@@ -13,7 +13,7 @@ from fractions import Fraction
 from pathlib import Path
 from uuid import uuid4
 
-from .hashing import canonical_json_bytes
+from .hashing import canonical_json_bytes, unique_object
 from .operations import (
     OperationConflictError,
     OperationLease,
@@ -28,7 +28,6 @@ from .reconstruction_dispatch import (
     TRUSTED_HANDLER_SPECS,
     ReconstructionContext,
     _dispatch,
-    _unique_object,
 )
 from .reconstruction_evidence import file_pin, origin_pin, validated_inputs
 from .reconstruction_handlers import PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE
@@ -139,7 +138,7 @@ def _active(
     if row is None:
         raise OperationConflictError("staging requires a valid active worker lease")
     state = _validate_reconstruction_checkpoint(
-        json.loads(row[1], object_pairs_hook=_unique_object),
+        json.loads(row[1], object_pairs_hook=unique_object),
         operation_id=lease.operation_id, attempt_number=lease.attempt_number,
     )
     if row[2] != f"artifact_reconstruction.v{state['schema_version']}" or (
@@ -175,7 +174,7 @@ def _verify_export(
     connection: sqlite3.Connection, context: ReconstructionContext, data: bytes,
 ) -> None:
     """Check the exact v1 schema and every exported value independently of dispatch."""
-    decoded = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object)
+    decoded = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)
     if not isinstance(decoded, dict) or not isinstance(decoded.get("intervals"), list):
         raise TypeError("invalid Pass 2 export schema")
     intervals = decoded.pop("intervals")

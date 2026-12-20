@@ -243,3 +243,30 @@ def test_source_registration_creates_new_revision_for_changed_encode(tmp_path, m
         assert verify_database(connection).ok
     finally:
         connection.close()
+
+
+def test_relocation_rejects_unbound_fingerprint_and_changed_selection(tmp_path, monkeypatch):
+    from aeyes.project import source
+
+    database, media, initial = _create_initial_project(tmp_path, monkeypatch, full_hash=True)
+    db = connect_database(database)
+    candidate = tmp_path / "new.mkv"
+    candidate.write_bytes(b"x" * media.stat().st_size)
+    with pytest.raises(TypeError):
+        relocate_source_location(db, candidate, _fingerprint=initial.fingerprint)
+    with pytest.raises(SourceIdentityMismatchError):
+        relocate_source_location(db, candidate)
+    candidate.write_bytes(media.read_bytes())
+    observe = source.fingerprint_file
+
+    def change(*args, **kwargs):
+        result = observe(*args, **kwargs)
+        db.execute("UPDATE project SET active_source_revision_id=NULL")
+        return result
+
+    monkeypatch.setattr(source, "fingerprint_file", change)
+    with pytest.raises(SourceIdentityMismatchError, match="Active source changed"):
+        relocate_source_location(db, candidate)
+    db.rollback()
+    assert db.execute("SELECT path FROM source_media_location WHERE is_current=1").fetchone()[0] == str(media)
+    db.close()

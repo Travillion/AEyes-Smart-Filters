@@ -228,3 +228,67 @@ def test_reconstruction_checkpoint_update_preserves_outer_transaction():
     assert json.loads(row[0]) == prepared
     assert row[1] == "running"
     connection.close()
+
+
+
+def test_same_worker_cannot_use_prior_attempt():
+    db = _database_with_operation()
+    claim_operation(db, "op", "same")
+    finish_operation(db, "op", "same", "interrupted")
+    new = claim_operation(db, "op", "same", resume_validated=True)
+    with pytest.raises(OperationConflictError):
+        heartbeat_operation(db, "op", "same")
+    with pytest.raises(OperationConflictError):
+        finish_operation(db, "op", "same", "completed")
+    heartbeat_operation(db, "op", "same", attempt_number=new.attempt_number)
+    finish_operation(db, "op", "same", "completed", attempt_number=new.attempt_number)
+
+
+def test_reconstruction_requires_registration_and_unique_json():
+    db = _database_with_reconstruction_operation()
+    claim_operation(db, "op", "worker")
+    with pytest.raises(OperationConflictError, match="registration"):
+        finish_operation(db, "op", "worker", "completed")
+    db.execute("""UPDATE project_operation SET state_json='{"phase":"prepared",' || substr(state_json,2)""")
+    with pytest.raises(OperationConflictError):
+        advance_reconstruction_checkpoint(
+            db, "op", "worker", _reconstruction_checkpoint("prepared"), _reconstruction_checkpoint("staged")
+        )
+    assert db.execute("SELECT status FROM project_operation").fetchone()[0] == "running"
+
+
+def test_heartbeat_clock_sampled_after_writer_lock(tmp_path):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from aeyes.project import connect_database
+
+    path = tmp_path / "lease.aeyes"
+    db = connect_database(path)
+    source = _database_with_operation()
+    source.commit()
+    source.backup(db)
+    source.close()
+    started = threading.Event()
+
+    def renew():
+        other = connect_database(path)
+        try:
+            other.set_trace_callback(lambda s: started.set() if "SAVEPOINT" in s else None)
+            heartbeat_operation(other, "op", "same")
+        finally:
+            other.close()
+
+    with ThreadPoolExecutor() as pool:
+        claim_operation(db, "op", "same", lease_seconds=1)
+        db.execute("BEGIN IMMEDIATE")
+        future = pool.submit(renew)
+        try:
+            assert started.wait(5)
+            time.sleep(1.1)
+        finally:
+            db.commit()
+        with pytest.raises(OperationConflictError):
+            future.result()
+    db.close()

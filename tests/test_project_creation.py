@@ -187,3 +187,41 @@ def test_project_creation_refuses_to_overwrite_existing_database(tmp_path, monke
 def test_project_asset_root_is_a_sibling_of_the_database(tmp_path):
     database = tmp_path / "Movie.aeyes"
     assert asset_root_for_project(database) == tmp_path / "Movie.assets"
+
+
+def test_creation_failure_rolls_back_schema_and_can_retry(tmp_path, monkeypatch):
+    from aeyes.project import creation
+
+    media = tmp_path / "synthetic.mkv"
+    media.write_bytes(b"test")
+    path = tmp_path / "movie.aeyes"
+    monkeypatch.setattr(creation, "probe_media", lambda *a, **kw: _media_info(media))
+    original = creation._insert_revision
+
+    def fail(*args):
+        original(*args)
+        raise RuntimeError("before commit")
+
+    monkeypatch.setattr(creation, "_insert_revision", fail)
+    with pytest.raises(RuntimeError, match="before commit"):
+        create_project_database(path, media)
+    db = connect_database(path)
+    assert not db.execute("SELECT name FROM sqlite_master").fetchall()
+    db.close()
+    monkeypatch.setattr(creation, "_insert_revision", original)
+    create_project_database(path, media)
+
+
+def test_duplicate_and_unreported_indices_rejected_before_creation(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    media = tmp_path / "synthetic.mkv"
+    media.write_bytes(b"test")
+    path = tmp_path / "movie.aeyes"
+    stream = _media_info(media).video_streams[0]
+    for streams in ((stream, stream), (replace(stream, index_reported=False),)):
+        info = _media_info(media, video_streams=streams)
+        monkeypatch.setattr("aeyes.project.creation.probe_media", lambda *a, info=info, **kw: info)
+        with pytest.raises(ProjectCreationError, match="explicit and unique"):
+            create_project_database(path, media)
+        assert not path.exists()

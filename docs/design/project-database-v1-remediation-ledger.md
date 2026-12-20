@@ -14,3 +14,9 @@ disposable fixtures and code review. No user database or media was used.
 | 6 | L1, L2 | Duplicated projections and stale contract status confirmed. | Simplify, reconcile, audit again |
 
 The implementation record follows the dependency order above. No migration is part of this work.
+
+## Implementation log
+
+- 634e3a5 · C1, C2, H1–H4. History, ownership and evidence guards, real
+  KEEP–CUT–KEEP fixture and independent ancestor checks. Focused CI passed
+  on both systems in run 50681534251. Historical v1 tables and hashes retained.

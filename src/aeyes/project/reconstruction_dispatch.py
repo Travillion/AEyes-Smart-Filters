@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
+from .hashing import unique_object
 from .reconstruction import RecipeHandlerSpec, database_input_hash, plan_reconstruction
 from .reconstruction_handlers import (
     PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC,
@@ -56,13 +57,6 @@ _HANDLERS = MappingProxyType({
     ),
 })
 TRUSTED_HANDLER_SPECS = MappingProxyType({key: value.spec for key, value in _HANDLERS.items()})
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("duplicate recipe configuration key")
-    return result
 
 
 def build_reconstruction_output(
@@ -141,7 +135,7 @@ def _dispatch_in_transaction(
         raise ValueError("output role or media type does not match handler")
 
     # The planner checked v1 keys, types and parameters in this same snapshot.
-    config = json.loads(row["configuration_json"], object_pairs_hook=_unique_object)
+    config = json.loads(row["configuration_json"], object_pairs_hook=unique_object)
     inputs = config.get("database_inputs", [])
     if len(inputs) != 1 or inputs[0]["kind"] != "pass2_run":
         raise ValueError("expected exactly one Pass 2 run")
