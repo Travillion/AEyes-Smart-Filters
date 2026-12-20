@@ -3,7 +3,7 @@
 **Updated:** 2026-12-20 (current branch head is tracked separately from the last fully green validation checkpoint below)  
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
-**Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Recovery and cleanup remain open. Existing analysis workflows and project data remain untouched.
+**Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery is explicit. Cleanup remains open. Existing analysis workflows and project data remain untouched.
 
 ## Scratch prototype recovery
 
@@ -35,6 +35,8 @@ The schema contains **42 tables, 143 triggers, and 6 explicit indexes**.
 | `staging_files.py`, `windows_staging.py` | Directory and file identity checks, private staging and Win32 handle operations |
 | `reconstruction_publication.py` | Explicit atomic no-replace install and verification before committing `published` |
 | `reconstruction_registration.py` | Recheck the publication, append artifact and recipe provenance, and complete the operation atomically |
+| `reconstruction_evidence.py` | Database-native provenance validation and versioned filesystem evidence |
+| `reconstruction_recovery.py` | Explicit lease reclamation and reconciliation of one reconstruction |
 | `verification.py` | Read-only integrity, semantic, provenance, lifecycle, source, artifact, Pass 2, and reconstruction checks |
 | `report.py` | Read-only inventory summary of sources, frames, workflows, reviews, editorial work, and artifacts |
 | `main.py` | Project create, verify, report, relocate, and add-source CLI commands |
@@ -92,12 +94,12 @@ The implementation is in `register_source_media()` and is covered by `tests/test
 
 ## Validation
 
-Last fully green baseline: [Project database foundation — run 50638905094](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50638905094), on commit `edc56a17198b5f16597abb5794f2a9a764d1d3ab`:
-- **210 focused project-database tests passed on Ubuntu and Windows**, Python 3.12.
-- **921 full-repository tests passed on each of Ubuntu and Windows**, with 84 warnings per platform.
+Last fully green baseline: [Project database foundation — run 50641566996](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50641566996), on commit `b0b35f960ad513846b39bf44c32e7cb2b8cdcaef`:
+- **249 focused project-database tests passed on Ubuntu and Windows**, Python 3.12.
+- **960 full-repository tests passed on each of Ubuntu and Windows**, with 84 warnings per platform.
 - Project database Ruff checks passed on both platforms.
 - Wheel build and installed-wheel schema-resource smoke test passed.
-- The separate [Windows full-suite run 50638905173](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50638905173) runs on pushes to this feature branch.
+- The separate [Windows full-suite run 50641567027](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50641567027) runs on pushes to this feature branch.
 
 Validation on the user's own Windows/Python 3.12.2 machine remains outstanding.
 
@@ -150,15 +152,15 @@ The application supplies the root. Neither recipe JSON nor the checkpoint can se
 1. Call `prepare_reconstruction(connection, project_id, recipe_id, worker_id, asset_root=root)`.
    It checks readiness, allocates fresh operation and output IDs, records a prepared
    checkpoint, and calls `claim_operation` in one transaction. The default lease is
-   60 seconds. The recipe still refers to the original artifact. The checkpoint
+   60 seconds. Pass `recoverable=True` to opt into the v2 evidence format. The recipe still refers to the original artifact. The checkpoint
    records the new output ID and intended path `exports/pass2/<id>.json`.
 2. Pass the returned lease to `stage_reconstruction(connection, lease, asset_root=root)`.
-   Only a running first attempt with a current matching owner and prepared checkpoint
+   Only a running initial or validated recovered attempt with a current matching owner and prepared checkpoint
    qualifies. The service replans and checks the live lease immediately before
    generation and again before filesystem writes. It rejects empty output and
    payloads over 16 MiB before creating directories. The cap applies to generated
    bytes and bounded reads. The pure builder still constructs the export in memory.
-3. The service creates `.staging/<operation-id>/1/payload.tmp` exclusively.
+3. The service creates `.staging/<operation-id>/<attempt>/payload.tmp` exclusively.
    POSIX uses private permissions and directory-relative opens without following
    links. Windows requires persistent ACLs, pins directories against replacement,
    and rejects reparse points. Existing operation directories are collisions.
@@ -205,8 +207,8 @@ later edits to the retained `payload.tmp`.
 `verified` if installation succeeded but reopening, lease validation, checkpoint
 advancement or commit failed. A competing writer may also own that path.
 Preserve the checkpoint and all files for explicit investigation. Even matching
-bytes do not authorize adoption, overwriting or removal. A restart requires
-future explicit recovery. No automatic recovery or cleanup runs.
+bytes do not authorize adoption, overwriting or removal. This case requires
+manual investigation even with v2 evidence. No automatic recovery or cleanup runs.
 
 Success leaves a running operation at `published`, an unregistered export and
 the original staged payload. SQLite and the filesystem cannot commit together.
@@ -218,7 +220,7 @@ recipe configuration in memory. The persisted v1 checkpoint remains unchanged.
 
 Call `register_reconstruction(connection, lease, published, asset_root=root)`
 with the original publication result and the latest lease returned by claim or
-heartbeat. Registration requires an idle connection and the running initial
+heartbeat. Registration requires an idle connection and the current validated
 attempt. A JSON checkpoint alone cannot authorize registration after restart.
 
 Within one `BEGIN IMMEDIATE` transaction the service checks the worker, lease,
@@ -242,12 +244,29 @@ Tests terminate child processes immediately before and after commit and reopen
 the on-disk database. They also inject SQL failures at all four writes and race
 two independent connections. Staging remains in place in both crash cases.
 
+### Explicit recovery
+
+Read the [checkpoint matrix](project-database-v1-reconstruction-recovery.md)
+before attempting reconciliation. The SQLite schema is unchanged. The default
+v1 operation format remains live-process only. Use `recoverable=True` during
+preparation to record native identities for a new v2 operation. The evidence
+pins bind the operation and source, trusted root, staging file and destination
+as each becomes known. They cannot be backfilled safely after a restart.
+
+Call `recover_reconstruction(connection, project_id, operation_id, worker_id,
+asset_root=root)` explicitly. An expired or interrupted v2 operation can return
+a lease for staging or a verified result for explicit publication. A proven
+published artifact can be registered within the recovery transaction. A
+completed operation is reconciled against the registry without requiring
+the files. No recovery is invoked by planning, verification or analysis.
+Ambiguous evidence leaves the original state and files for investigation.
+
 ## Remaining work
 
-1. Design and validate explicit crash recovery and scoped staging cleanup. Never adopt an occupied destination based on matching bytes alone.
+1. Design and validate explicit, narrowly scoped cleanup of confirmed staging leftovers. Never adopt an occupied destination based on matching bytes alone.
 2. Finalize the versioned required-artifact-role policy and stable role vocabulary based on the artifact inventory; distinguish analytical completion from optional previews/exports.
 3. Add a read-only CLI adapter for reconstruction plans; do not add implicit rebuild execution.
-4. Finish verifier edge cases: Pass 1 v3 clear semantics are now documented as an assessed invocation frame with no positive category rows (the parser-accepted original response is the evidence); review whether this is sufficiently auditable for v1. Check reconstruction checkpoints against the v1 envelope and reserve staging scans for explicit requests. Probe remaining taxonomy/review lifecycle and filesystem TOCTOU edge cases. Required schema objects, invocation terminal consistency, review provenance, and human correction-chain checks are implemented.
+4. Finish verifier edge cases: Pass 1 v3 clear semantics are now documented as an assessed invocation frame with no positive category rows (the parser-accepted original response is the evidence); review whether this is sufficiently auditable for v1. Check reconstruction checkpoints against both versioned envelopes and reserve staging scans for explicit requests. Probe remaining taxonomy/review lifecycle and filesystem TOCTOU edge cases. Required schema objects, invocation terminal consistency, review provenance, and human correction-chain checks are implemented.
 5. Review minimum SQLite version and Windows path/URI behavior on the user's own Python 3.12.2 machine; hosted CI does not establish behavior on that machine.
 6. Complete a branch-wide API/schema contract review before planning any workflow migration.
 

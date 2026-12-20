@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Reconstruction Execution Contract
 
-**Status:** execution contract. Explicit Pass 2 reconstruction is implemented through the `registered` checkpoint and `completed` operation status. Cleanup and explicit recovery remain future work.  
+**Status:** execution contract. Explicit Pass 2 reconstruction is implemented through the `registered` checkpoint and `completed` operation status. Explicit recovery is available for new opt-in v2 operations. Cleanup remains future work.  
 **Branch:** `feature/project-database-foundation`
 
 This contract follows the read-only planner. It defines how an allowlisted handler may turn a `ready` plan into one immutable registered artifact without allowing recipe data to execute code, overwrite evidence, or silently repair project state.
@@ -62,6 +62,22 @@ Allowed phases:
 
 Checkpoint updates must be compare-and-swap transitions under the active operation lease. Unknown keys, unknown phases, wrong operation types, absolute paths, traversal components, or paths outside the operation's dedicated staging namespace are rejected. The checkpoint contains no executable instructions.
 
+### Opt-in v2 envelope
+
+See the [recovery matrix and evidence contract](project-database-v1-reconstruction-recovery.md).
+The default v1 format is unchanged. With `recoverable=True`, the operation type
+is `artifact_reconstruction.v2` and `schema_version` is 2. The envelope adds
+`attempt_number`, `origin_pin`, `stage_pin` and `publication_pin`. The origin
+is required from preparation. The other pins are null until the staged and
+published transitions respectively. Each pin is a lowercase 64-character
+hex digest. A recorded pin is immutable. The verified length and digest
+remain separate fields first set at verification.
+
+A validated recovery claim increments both attempt counters under the same
+writer lock. Only an empty prepared operation may receive a fresh staging
+namespace. Once a payload is staged, the original staging path remains fixed
+regardless of which later attempt owns the lease.
+
 ## 4. Execution and publication sequence
 
 1. Re-run the planner against the current database and asset root. Require the exact recipe/output item to remain `ready`; validate its handler and configuration again.
@@ -84,7 +100,7 @@ observed during publication. These are process-local checks. They do not extend
 the v1 checkpoint or authorize recovery from a serialized checkpoint.
 
 Registration acquires a SQLite writer lock before reading current state. It requires
-the original running attempt, a matching unexpired lease, the exact published
+the current validated attempt, a matching unexpired lease, the exact published
 checkpoint, and an unused output ID and path. It opens the existing destination
 under pinned ancestors, validates the file identity, size, digest, role, media type
 and schema, and independently checks Pass 2 provenance and the pinned result hash.
@@ -104,15 +120,17 @@ The service leaves both the final and staged files in place.
 
 ## 5. Crash recovery and orphan policy
 
-The filesystem and SQLite cannot participate in one atomic transaction. The order above deliberately makes the remaining crash window recoverable:
+Recovery is an explicit service call. Incomplete v1 operations lack durable
+ownership evidence and remain blocked. Completed registration is authoritative
+for both versions. For v2 the following rules apply.
 
 - Crash before publication: the registered operation checkpoint identifies its private staging path. Recovery may resume only after validating the checkpoint, current inputs, lease expiry, and staged bytes.
 - Crash after the filesystem install but before checkpoint commit: the checkpoint can still be `verified` with a file at the intended destination. Preserve both paths for explicit investigation. An occupied destination alone does not prove this operation created it.
 - Crash after the `published` checkpoint but before artifact registration: the checkpoint is `published`; recovery verifies the exact final path, byte length, and digest, then completes the registration transaction. It does not regenerate or overwrite the file.
 - Crash after registration commit: the artifact row and completed operation are authoritative. A leftover staging file is disposable only after the registry confirms the final artifact.
-- Unregistered files that cannot be tied to a valid operation checkpoint are orphans. Verification reports them when an explicit staging/orphan scan is requested; it never deletes or adopts them automatically.
+- Unregistered files that cannot be tied to a valid operation checkpoint are orphans. Orphan scanning remains future work. The service never deletes or adopts these files.
 
-The recovery behavior described here is reserved for a future explicit command or service. The verifier remains read-only. An interrupted operation is never resumed merely because its lease expired; the checkpoint and staged/published output must be validated before `claim_operation(..., resume_validated=True)`.
+The recovery service never runs on opening a project, verifying, planning or running analysis. The verifier remains read-only. An interrupted operation is never resumed merely because its lease expired; the checkpoint and staged/published output must be validated before `claim_operation(..., resume_validated=True)`.
 
 ## 6. Required invariants
 
@@ -138,7 +156,7 @@ The recovery behavior described here is reserved for a future explicit command o
 - Output schema, byte length, digest, and media type are checked before publication.
 - Existing final destination is never overwritten, including a concurrent collision.
 - Injected crashes at every phase recover only from validated checkpoint state.
-- Crash after publish/before DB commit is reconciled without regeneration or overwrite.
+- A file installed before checkpoint commit remains blocked. A proven published checkpoint can be registered without regeneration or overwrite.
 - Crash after DB commit leaves a valid artifact and a completed operation.
 - SQLite registration failure leaves no artifact row marked available.
 - Concurrent workers cannot publish/register the same operation twice.

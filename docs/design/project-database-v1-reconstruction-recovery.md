@@ -24,11 +24,11 @@ Reject unsafe links, substitutions, changed bytes, extra dependencies and
 registry conflicts. Active leases and malformed or unsupported states block
 the call. Preserve all files. Roll back the entire recovery transaction on error.
 
-## Minimal extension proposal
+## Versioned evidence design and validation
 
-Use a separate opt-in operation type `artifact_reconstruction.v2` in the existing
-SQLite table. Retain v1 as the default. No DDL, migration, new executable recipe
-parameters or automatic behavior. Add four fields to the strict envelope.
+The opt-in operation type `artifact_reconstruction.v2` uses the existing
+`project_operation.state_json` column. New operations default to v1. The v2
+envelope adds four fields without changing the SQLite schema or recipe format.
 
 - `attempt_number` must match the operation row. Only a validated re-claim can
   change it. Only an empty prepared attempt can change its staging namespace.
@@ -38,8 +38,8 @@ parameters or automatic behavior. Add four fields to the strict envelope.
   Bind the origin, original staging path and parent identities, native file
   identity and intended content. Preserve it across subsequent phases.
 - `publication_pin` is first recorded at published, after exclusive install
-  and reopen. Bind the origin, destination, parent identities, native file
-  identity and verified content. Never synthesize this evidence from a path
+  and reopen. It binds the original staging evidence, destination, parent
+  identities, native file identity and verified content. Never synthesize this evidence from a path
   found after restart.
 
 The pins use versioned, domain-separated hashes of independently observed
@@ -60,3 +60,52 @@ overwrite a destination.
    injected failure must preserve the previous checkpoint, lease and files.
 4. Reconciliation of completed operations must be idempotent and independent
    of staged or published cache availability.
+
+## Calling the service
+
+Choose `recoverable=True` on `prepare_reconstruction` before starting a new
+operation. This records evidence only. It never schedules recovery. Ordinary
+v1 operations and existing project files require no changes.
+
+After a process restart, explicitly call
+`recover_reconstruction(connection, project_id, operation_id, worker_id, asset_root=root)`
+on an idle connection. Supply the same trusted root. The return value is a
+`RecoveryResult` with `action`, `checkpoint` and optional `lease`.
+
+- `resume_staging` returns the renewed prepared checkpoint and a new lease.
+  Pass that lease to `stage_reconstruction` when ready to proceed.
+- `resume_publication` returns the new lease and a live `VerifiedCheckpoint`.
+  Pass both to `publish_reconstruction` explicitly. Publication still uses
+  exclusive native installation and revalidates its inputs.
+- `registered` reports that the service validated the prior publication and
+  committed registration and completion. It did not regenerate or republish.
+- `already_registered` reports matching durable history. It makes no claim
+  about current cache availability. Use the read-only verifier for that.
+
+A single `BEGIN IMMEDIATE` serializes validation, interruption of an expired
+worker, validated re-claim, attempt compare-and-swap and any phase transition.
+An interruption with cleared lease fields is also eligible. Incomplete work
+cannot be reclaimed from a queued, terminal or actively leased operation.
+A prior lease cannot advance the new attempt, even for the same worker ID.
+Claims can repeat if the new process also stops. Failures raise an exception
+and leave the previous durable state available to inspect. Do not retry by
+editing a checkpoint, moving a file or trusting an occupied name.
+
+### Evidence limits
+
+The root and parent pins include the normalized absolute path components and
+native device and file IDs inside the hash. The file pins additionally bind
+the native file ID, change time on Linux or creation time on Windows Python
+3.12, length and content digest. Capture and recheck timestamps with open
+handles. A relocated project, changed mount or different identity reporting
+can therefore require investigation even for unchanged bytes. No claims
+are made about recovering a maliciously rewritten database, cloned filesystem
+identifiers or unsupported filesystems.
+
+The initial proposal was tested with independent Python processes on Ubuntu
+and Windows before enabling the opt-in format. Regression tests also terminate
+a writer immediately after each checkpoint commit and before the publication
+commit, wait for actual lease expiry and reopen the on-disk database. Further
+cases exercise concurrent connections, interruption during registration,
+stale plans, directory replacement, hard links, junctions, changed pins and
+duplicate JSON keys.
