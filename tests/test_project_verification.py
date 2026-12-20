@@ -515,3 +515,84 @@ def test_reconstruction_planner_rejects_unapproved_configuration_keys():
     assert plan.items[0].status == "unsupported"
     assert any("unknown top-level keys" in reason for reason in plan.items[0].reasons)
     connection.close()
+
+
+
+def test_reconstruction_planner_blocks_unknown_output_availability():
+    from aeyes.project import RecipeHandlerSpec, plan_reconstruction
+
+    connection = _database_with_recipe(output_status="unknown")
+    plan = plan_reconstruction(
+        connection, "p",
+        handlers={"json_export": RecipeHandlerSpec()},
+    )
+    assert plan.items[0].status == "blocked"
+    assert any("provide asset_root" in reason for reason in plan.items[0].reasons)
+    connection.close()
+
+
+def test_reconstruction_planner_resolves_missing_dependencies_recursively():
+    from aeyes.project import RecipeHandlerSpec, plan_reconstruction
+
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
+    connection.executemany(
+        """INSERT INTO artifact(
+               artifact_id,project_id,role,relative_path,availability_status
+           ) VALUES (?, 'p','report',?,'missing')""",
+        (("outer", "outer.json"), ("inner", "inner.json")),
+    )
+    connection.executemany(
+        """INSERT INTO reconstruction_recipe(
+               recipe_id,output_artifact_id,recipe_type,configuration_json
+           ) VALUES (?, ?, 'json_export', '{"schema_version":1,"parameters":{}}')""",
+        (("outer-recipe", "outer"), ("inner-recipe", "inner")),
+    )
+    connection.execute(
+        "INSERT INTO artifact_dependency(recipe_id,input_artifact_id) VALUES ('outer-recipe','inner')"
+    )
+    plan = plan_reconstruction(
+        connection, "p",
+        handlers={"json_export": RecipeHandlerSpec()},
+    )
+    assert {item.recipe_id: item.status for item in plan.items} == {
+        "inner-recipe": "ready",
+        "outer-recipe": "ready",
+    }
+    connection.close()
+
+
+def test_reconstruction_planner_marks_all_cycle_members_unsupported():
+    from aeyes.project import RecipeHandlerSpec, plan_reconstruction
+
+    connection = sqlite3.connect(":memory:")
+    initialize_database(connection)
+    connection.execute(
+        "INSERT INTO project(project_id,format_version,name) VALUES ('p',1,'Movie')"
+    )
+    connection.executemany(
+        """INSERT INTO artifact(
+               artifact_id,project_id,role,relative_path,availability_status
+           ) VALUES (?, 'p','report',?,'missing')""",
+        (("a", "a.json"), ("b", "b.json")),
+    )
+    connection.executemany(
+        """INSERT INTO reconstruction_recipe(
+               recipe_id,output_artifact_id,recipe_type,configuration_json
+           ) VALUES (?, ?, 'json_export', '{"schema_version":1,"parameters":{}}')""",
+        (("recipe-a", "a"), ("recipe-b", "b")),
+    )
+    connection.execute("DROP TRIGGER artifact_dependency_cycle_guard")
+    connection.executemany(
+        "INSERT INTO artifact_dependency(recipe_id,input_artifact_id) VALUES (?, ?)",
+        (("recipe-a", "b"), ("recipe-b", "a")),
+    )
+    plan = plan_reconstruction(
+        connection, "p",
+        handlers={"json_export": RecipeHandlerSpec()},
+    )
+    assert {item.status for item in plan.items} == {"unsupported"}
+    connection.close()
