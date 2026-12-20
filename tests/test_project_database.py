@@ -812,6 +812,11 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
     initialize_database(connection)
     _insert_pass2_fixture(connection)
     connection.execute(
+        """INSERT INTO canonical_frame(
+               frame_id,project_id,source_revision_id,stream_id,pts
+           ) VALUES ('f-end','p','s','v',1)"""
+    )
+    connection.execute(
         """INSERT INTO pass2_boundary_task(
                boundary_task_id,pass2_run_id,boundary_type,keep_frame_id,cut_frame_id,ordinal
            ) VALUES
@@ -829,7 +834,7 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
     connection.execute(
         """INSERT INTO pass2_boundary_result(
                boundary_result_id,boundary_task_id,method,selected_frame_id
-           ) VALUES ('result-end','task-end','scdet','f')"""
+           ) VALUES ('result-end','task-end','scdet','f-end')"""
     )
     connection.execute(
         """INSERT INTO pass2_cut_interval(
@@ -850,7 +855,7 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
             {
                 "ordinal": 1, "boundary_type": "end",
                 "keep_frame_id": "f", "cut_frame_id": "f",
-                "selected_frame_id": "f", "selected_pts": 0,
+                "selected_frame_id": "f-end", "selected_pts": 1,
                 "method": "scdet", "invocation_id": None,
             },
         ],
