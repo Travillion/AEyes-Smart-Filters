@@ -12,6 +12,26 @@ from .hashing import semantic_sha256
 from .verification import _verify_artifact_path
 
 
+def _query_one(
+    connection: sqlite3.Connection,
+    query: str,
+    parameters: tuple[Any, ...] = (),
+) -> sqlite3.Row | None:
+    cursor = connection.cursor()
+    cursor.row_factory = sqlite3.Row
+    return cursor.execute(query, parameters).fetchone()
+
+
+def _query_all(
+    connection: sqlite3.Connection,
+    query: str,
+    parameters: tuple[Any, ...] = (),
+) -> list[sqlite3.Row]:
+    cursor = connection.cursor()
+    cursor.row_factory = sqlite3.Row
+    return cursor.execute(query, parameters).fetchall()
+
+
 @dataclass(frozen=True, slots=True)
 class RecipeHandlerSpec:
     """Capabilities declared by an explicitly registered, allowlisted handler."""
@@ -160,7 +180,7 @@ def database_input_hash(
     if not isinstance(record_id, str) or not record_id:
         raise ValueError("record_id must be a non-empty string")
     query, _, _, required_status = _DATABASE_INPUT_QUERIES[kind]
-    row = connection.execute(query, (record_id, project_id)).fetchone()
+    row = _query_one(connection, query, (record_id, project_id))
     if row is None:
         raise ValueError(f"database input {kind}:{record_id} does not exist in this project")
     if row["status"] != required_status:
@@ -268,9 +288,7 @@ def plan_reconstruction(
         raise ValueError("project_id must be a non-empty string")
     handler_map = dict(handlers or {})
     tools = set(available_tools)
-    project = connection.execute(
-        "SELECT project_id FROM project WHERE project_id=?", (project_id,)
-    ).fetchone()
+    project = _query_one(connection, "SELECT project_id FROM project WHERE project_id=?", (project_id,))
     if project is None:
         raise ValueError(f"unknown project_id: {project_id}")
 
@@ -281,24 +299,26 @@ def plan_reconstruction(
     artifact_ids = {row["artifact_id"] for row in artifact_rows}
     states = _artifact_states(connection, project_id, asset_root, deep)
 
-    recipes = connection.execute(
+    recipes = _query_all(
+        connection,
         """SELECT r.recipe_id, r.output_artifact_id, r.recipe_type,
                   r.configuration_json
            FROM reconstruction_recipe r
            JOIN artifact a ON a.artifact_id=r.output_artifact_id
            WHERE a.project_id=? ORDER BY r.recipe_id""",
         (project_id,),
-    ).fetchall()
+    )
     by_output: dict[str, list[sqlite3.Row]] = {}
     for recipe in recipes:
         by_output.setdefault(recipe["output_artifact_id"], []).append(recipe)
     dependencies: dict[str, tuple[str, ...]] = {}
     for recipe in recipes:
-        rows = connection.execute(
+        rows = _query_all(
+            connection,
             """SELECT d.input_artifact_id FROM artifact_dependency d
                WHERE d.recipe_id=? ORDER BY d.input_artifact_id""",
             (recipe["recipe_id"],),
-        ).fetchall()
+        )
         dependencies[recipe["recipe_id"]] = tuple(row["input_artifact_id"] for row in rows)
 
     memo: dict[str, ReconstructionItem] = {}
