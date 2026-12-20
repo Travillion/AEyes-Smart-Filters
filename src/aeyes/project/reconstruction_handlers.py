@@ -1,8 +1,8 @@
 """Trusted, deterministic handlers for reconstructable project artifacts."""
 from __future__ import annotations
 
-from fractions import Fraction
 import sqlite3
+from fractions import Fraction
 from typing import Any
 
 from .hashing import canonical_json_bytes
