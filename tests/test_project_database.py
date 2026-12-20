@@ -871,7 +871,7 @@ def test_pass2_cut_interval_export_is_canonical_exact_and_read_only(tmp_path):
     payload = build_pass2_cut_interval_export(connection, "p2", result_hash)
     decoded = json.loads(payload)
     interval = decoded["intervals"][0]
-    assert payload.endswith(b"\\n")
+    assert payload.endswith(b"\n")
     assert build_pass2_cut_interval_export(connection, "p2", result_hash) == payload
     assert PASS2_CUT_INTERVAL_EXPORT_RECIPE_TYPE == "pass2.cut_intervals.json.v1"
     assert PASS2_CUT_INTERVAL_EXPORT_HANDLER_SPEC.database_input_kinds == ("pass2_run",)
