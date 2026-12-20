@@ -242,6 +242,8 @@ def stage_reconstruction(
                     raise OSError("short staging write")
                 handle.flush()
                 os.fsync(handle.fileno())
+            if directory.fd is not None:
+                os.fsync(directory.fd)
             tree.check()
             directory.check_file(original)
             advance_reconstruction_checkpoint(

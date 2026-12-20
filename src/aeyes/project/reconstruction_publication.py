@@ -7,7 +7,8 @@ import os
 import sqlite3
 import stat
 import sys
-from contextlib import ExitStack
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
@@ -21,6 +22,19 @@ from .reconstruction_staging import (
     _transaction,
 )
 from .staging_files import _Directory, pinned_root
+
+
+@contextmanager
+def _diagnostics(lease: OperationLease, name: str) -> Iterator[None]:
+    try:
+        yield
+    except BaseException as error:
+        error.add_note(
+            f"Operation {lease.operation_id} attempted publication of exports/pass2/{name}. "
+            "Inspect the checkpoint, staging and destination before explicit recovery. "
+            "An existing destination may belong to another writer."
+        )
+        raise
 
 
 def _candidate(attempt: _Directory) -> BinaryIO:
@@ -148,6 +162,7 @@ def publish_reconstruction(
         _verify(candidate, identity, length, digest, links=1 if os.name == "nt" else 0)
         check_source()
         guard()
+        handles.enter_context(_diagnostics(lease, name))
         _install(candidate, target, name)
 
         tree.check()
@@ -161,4 +176,10 @@ def publish_reconstruction(
         advance_reconstruction_checkpoint(
             connection, lease.operation_id, lease.worker_id, state, result,
         )
+        # The CAS remains uncommitted. Catch changes during the database write
+        # while a rollback can still preserve the verified checkpoint.
+        _verify(published, identity, length, digest)
+        tree.check()
+        target.check_file(identity, name)
+        _active(connection, lease, result)
         return result

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import stat
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -1343,8 +1344,12 @@ def test_stage_rejects_symlink_or_junction(tmp_path, root_link):
 def test_failed_fsync_leaves_prepared_attempt(tmp_path, monkeypatch):
     connection, lease = _prepare_stage(tmp_path)
 
-    def fail(_fd):
-        raise OSError("flush failure")
+    flush = os.fsync
+
+    def fail(fd):
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("flush failure")
+        flush(fd)
 
     monkeypatch.setattr(os, "fsync", fail)
     with pytest.raises(OSError, match="flush failure"):
@@ -1403,6 +1408,8 @@ def test_stage_checkpoint_fails_if_lease_expires_during_flush(tmp_path, monkeypa
 
     def expire(fd):
         flush(fd)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return
         future = datetime.now(UTC) + timedelta(hours=1)
         monkeypatch.setattr(operations, "_utc_timestamp", lambda _: future)
 
@@ -1584,4 +1591,89 @@ def test_publication_failure_preserves_recovery_evidence(tmp_path, monkeypatch, 
         with pytest.raises(OSError):
             publish_reconstruction(db, lease, verified, asset_root=tmp_path)
         assert _phase(db) == verified
+    db.close()
+
+
+def test_two_native_publishers_compete_for_one_name(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from aeyes.project import reconstruction_publication as publication
+    from aeyes.project.staging_files import pinned_root
+
+    barrier = Barrier(2)
+    with pinned_root(tmp_path) as tree:
+        target = tree.exports()
+        attempts = [tree.attempt(key, 1, create=True) for key in ("first", "second")]
+
+        def compete(index):
+            data = bytes([index]) * 8192
+            with publication._candidate(attempts[index]) as candidate:
+                candidate.write(data)
+                candidate.flush()
+                os.fsync(candidate.fileno())
+                barrier.wait(timeout=10)
+                try:
+                    publication._install(candidate, target, "contest.json")
+                except OSError:
+                    return None
+                return data
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(compete, (0, 1)))
+        assert results.count(None) == 1
+        assert (target.path / "contest.json").read_bytes() == next(x for x in results if x)
+
+
+def test_publication_lost_lease_after_install_never_advances(tmp_path, monkeypatch):
+    from aeyes.project import reconstruction_publication as publication
+    from aeyes.project import reconstruction_staging as staging
+
+    db, lease, verified, source, destination = _verified_export(tmp_path)
+    install = publication._install
+
+    def expire(*args):
+        install(*args)
+        future = datetime.now(UTC) + timedelta(hours=1)
+        monkeypatch.setattr(staging, "_utc_timestamp", lambda _: future)
+
+    monkeypatch.setattr(publication, "_install", expire)
+    with pytest.raises(OperationConflictError):
+        publish_reconstruction(db, lease, verified, asset_root=tmp_path)
+    assert _phase(db) == verified
+    assert not db.in_transaction
+    assert destination.read_bytes() == source.read_bytes()
+    db.close()
+
+
+def test_publication_content_change_during_checkpoint_rolls_back(tmp_path, monkeypatch):
+    from aeyes.project import reconstruction_publication as publication
+
+    db, lease, verified, source, destination = _verified_export(tmp_path)
+    advance = publication.advance_reconstruction_checkpoint
+
+    def change(*args):
+        advance(*args)
+        assert _phase(db)["phase"] == "published"
+        destination.write_bytes(b"x" * verified["byte_length"])
+
+    monkeypatch.setattr(publication, "advance_reconstruction_checkpoint", change)
+    # The publishing handle denies the edit on Windows. Linux detects it before COMMIT.
+    with pytest.raises((ValueError, PermissionError)) as failure:
+        publish_reconstruction(db, lease, verified, asset_root=tmp_path)
+    assert lease.operation_id in failure.value.__notes__[0]
+    assert _phase(db) == verified
+    assert source.exists() and destination.exists()
+    db.close()
+
+
+def test_publication_rejects_checkpoint_without_live_identity(tmp_path):
+    db, lease, verified, source, destination = _verified_export(tmp_path)
+    with pytest.raises(TypeError, match="original staging result"):
+        publish_reconstruction(db, lease, _phase(db), asset_root=tmp_path)
+    verified["relative_path"] = "untrusted.json"
+    with pytest.raises(OperationConflictError):
+        publish_reconstruction(db, lease, verified, asset_root=tmp_path)
+    assert source.is_file() and not destination.exists()
+    assert not (tmp_path / "untrusted.json").exists()
     db.close()

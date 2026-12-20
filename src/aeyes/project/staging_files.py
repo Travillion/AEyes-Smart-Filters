@@ -45,8 +45,9 @@ class StagingTree:
         self._inside_root = False
         self._chain: list[tuple[Path, os.stat_result]] = []
 
-    def _open(self, path: Path, parent: _Directory | None, *, create: bool,
-              shared: bool = False) -> _Directory:
+    def _open(
+        self, path: Path, parent: _Directory | None, *, create: bool, shared: bool = False,
+    ) -> _Directory:
         if os.name == "nt":
             from .windows_staging import pin_directory
 
@@ -65,8 +66,12 @@ class StagingTree:
             fd = os.open(name, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
             self._stack.callback(os.close, fd)
             info = os.fstat(fd)
-            if (create or self._inside_root) and (info.st_uid != os.geteuid() or info.st_mode & (0o022 if shared and name != ".staging" else 0o077)):
-                raise ValueError("staging directory must be private to the current user")
+            if self._inside_root:
+                forbidden = 0o022 if shared and name != ".staging" else 0o077
+                if info.st_uid != os.geteuid() or info.st_mode & forbidden:
+                    raise ValueError("unsafe managed directory owner or permissions")
+                if create:
+                    os.fsync(parent_fd)
         if not info.st_ino or not stat.S_ISDIR(info.st_mode):
             raise ValueError("cannot establish staging directory identity")
         self._chain.append((path, info))
