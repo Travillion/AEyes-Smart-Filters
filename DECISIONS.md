@@ -158,7 +158,7 @@ can become canonical.
 
 ### D-016 — DSA review scope and withdrawal at the comparison boundary
 **Status:** Qualified interpretation of D-006 and D-013, 2026-12-21.
-**Status for combined editorial decisions and live writes:** Proposed — approval needed.
+**Status:** Accepted for the explicitly enabled qualification writer (D-018).
 
 The opt-in parity slice uses archive-local review scopes over exact source
 frames and target revisions. Explicit FLAG and CLEAR are active decisions.
@@ -170,7 +170,30 @@ edits and the origin of an absent entry remain unknown.
 Both sides of an overlapping-scene disagreement remain available in their
 original scope. A combined Handoff disposition, carrying reviews across
 revised archives, and any movie-wide override require editorial approval.
-The comparison has no winner or write path. See the [DSA parity contract](docs/design/project-database-dsa-parity.md).
+The comparison reports each scene independently. See the [DSA parity contract](docs/design/project-database-dsa-parity.md).
+
+### D-017 — Exact editorial records and approximate playback
+**Status:** Accepted by the user.
+
+The database preserves exact source frame identities, editorial decisions and
+intended half-open cut intervals. A transcoded preview provides a visual
+approximation for convenient editorial review. Kodi EDL export faithfully
+translates intended intervals at Kodi's supported timing resolution. Kodi's
+quantization and the player's playback behavior limit the rendered result.
+Frame-perfect equivalence across the source, preview and Kodi is outside the
+requirement. Avoid player-specific timing compensation and extra rendering
+complexity.
+
+### D-018 — First opt-in DSA database writer
+**Status:** Accepted by the user for qualification.
+
+Write alongside newly opted-in DSA runs. Existing DSA files remain authoritative.
+Keep the exact archive, response and review evidence and commit qualified
+projection changes transactionally. Reject ambiguous frame attribution. Preserve
+separate review histories for overlapping scenes and start a new scope for
+revised or resampled archives. Carrying review forward and resolving combined
+editorial disputes still require separate approval. Historical migration and
+database-native Block Builder and Pass 2 production remain outside this milestone.
 
 ## Recording future decisions
 

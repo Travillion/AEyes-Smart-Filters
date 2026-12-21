@@ -1037,7 +1037,8 @@ def create_directed_review_server(session, *, token=None):
                                 existing_path = persisted_manifest.resolve()
 
                             state["session"] = replace(
-                                validated_session, manifest_path=existing_path
+                                validated_session, manifest_path=existing_path,
+                                project_database=session.project_database
                             )
                         finally:
                             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -1298,8 +1299,10 @@ def serve_directed_review_session(
     *,
     manifest_path: str | Path | None = None,
     open_browser: bool = True,
+    project_database: Path | None = None,
 ) -> None:
     session = _resolve_initial_session(archive_directory, manifest_path)
+    session = replace(session, project_database=project_database)
     server = create_directed_review_server(session)
     url = f"http://127.0.0.1:{server.server_port}/?token={quote(server.review_token)}"
     decisions = load_human_decisions(session)
@@ -1334,9 +1337,11 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="Optional run-manifest.json for a model assessment to review.",
     )
+    parser.add_argument("--project-database", type=Path, help="Opt in to DSA review persistence.")
     args = parser.parse_args(argv)
     try:
-        serve_directed_review_session(args.archive_directory, manifest_path=args.manifest)
+        serve_directed_review_session(args.archive_directory, manifest_path=args.manifest,
+                                      project_database=args.project_database)
     except DirectedReviewError as exc:
         parser.error(str(exc))
     return 0

@@ -17,7 +17,7 @@ This qualification covers the current project schema and legacy code paths throu
 | Legacy Handoff through `pass2_handoff.load_pass2_input` reading the archive, selected run and saved Block Builder revision | Canonical ordered `range_selection_revision`/entries and `handoff`/frames/range memberships, plus immutable acquisition IDs and provenance. Verify revision fingerprints, selection membership and semantic hashes before comparison. | Legacy file digests and DB semantic hashes describe different data and cannot substitute for each other. Preserve scene timing, ordering, overlapping range membership and exact acquisition. Refuse any projection where frame coverage or requested range semantics is ambiguous. |
 | Block Builder saved `review/block-configurations/revision-NNN.json`, `directed_blocks.build_block_draft` | Canonical final per-frame KEEP/CUT and each finalized order as `block_builder_revision` and `block_builder_decision`. Derived maximal CUT runs and gap grouping from the decision sequence. Preserve original overrides, draft fingerprint, run and review bindings as evidence. | Can represent explicit gap inclusion or exclusion in final decisions. v1 has no typed origin for inherited versus explicit decisions, group-level gap intent or per-block threshold. Current legacy `scdet_threshold` is run-level; no per-block threshold was found in the saved revision. Preserve any future or external per-block setting without flattening it. |
 | Pass 2 `pass2-manifest.json`, per-block JSON, detector/vision logs and run summary | Keep original exact artifacts, request envelopes, candidates, attempts, and fallback reasons. Historical v1 rows retain their original meaning. | The [opt-in editorial result](project-database-pass2-editorial-contract.md) pins a sequential decode and finalized decisions and stores selected references separately from executable boundaries. A legacy start-on-KEEP result remains historical evidence. |
-| Pass 2 preview, diagnostic images, Kodi EDL, cutsheets and JSON interval export | Preview and consumer exports are derived. Optional contact sheets and preview files can be caches if they are outside the submitted or required audit evidence. Exact interval truth is in the completed database run. Supported reconstruction is the trusted Pass 2 interval JSON recipe only. | `pass2_cut_preview` merges intervals, adds preview padding, and re-encodes retained spans. Kodi EDL rounds to milliseconds and merges intervals. Neither can recover exact input decisions. Preview audio, encoding, EDL player behavior and other export formats need separate qualification. A recipe description alone does not grant handler support. |
+| Pass 2 preview, diagnostic images, Kodi EDL, cutsheets and JSON interval export | Preview and consumer exports are derived. Optional contact sheets and preview files can be caches if they are outside the submitted or required audit evidence. Exact interval truth is in the completed database run. Supported reconstruction is the trusted Pass 2 interval JSON recipe only. | `pass2_cut_preview` merges intervals, adds preview padding, and re-encodes retained spans. Kodi EDL rounds to milliseconds and merges intervals. Neither can recover exact input decisions. Preview is a transcoded approximation for editorial review. Kodi export translates intended intervals within its timing resolution. Playback timing is consumer-dependent. A recipe description alone does not grant handler support. |
 
 Receipt of any legacy manifest is distinct from qualification of its contents. Preserve original manifests and bytes linked to review or model provenance while establishing equivalence. Use the [artifact inventory](project-database-v1-artifact-inventory-and-reconstruction-policy.md) for required roles. A missing required evidence file affects auditability. Missing optional export bytes do not invalidate human or model history. The project verifier and reconstruction planner remain read-only.
 
@@ -52,8 +52,8 @@ qualification from one invocation to a complete run and its archive review.
 It binds the original attempt files by digest, checks ordered frame
 acquisitions and completed coverage, and compares independent scene-local
 review chains. The generated fixture retains legacy files byte-for-byte and
-rejects known duplicate PTS and mutant attempt bytes. Combined Handoff
-dispositions and live writes remain approval gates.
+rejects known duplicate PTS and mutant attempt bytes. The opt-in DSA writer now persists newly opted-in runs and live scene-local
+review. Combined Handoff dispositions remain an approval gate.
 
 ### Duplicate PTS and exact output qualification
 
@@ -72,11 +72,11 @@ VAAPI probe could not initialize one. No cross-decoder canonical key was enabled
 The exact JSON exposes half-open integer PTS and a rational time base. Legacy
 preview uses decimal FFmpeg trim, input seeking, timestamp resets, concatenation
 and encoding. Kodi EDL rounds to milliseconds and merges after rounding.
-Those paths are separate compatibility surfaces. A protected frame between
-exact cuts can fall within a merged rounded interval. Real consumer playback
-remains unqualified for the opt-in result.
+A protected frame between exact cuts can fall within a merged rounded interval.
+D-017 preserves exact database intent and treats preview and Kodi playback as
+approximate consumer output. Player-specific compensation is outside the contract.
 
-### Decisions for review before a writer
+### Decisions for broader workflow integration
 
 1. **Occurrence qualification.** Quarantine multiple decoded occurrences at a PTS in the opt-in database and retain original acquisition, submission and model bytes per evidence ID. Verified repeated use of one occurrence can use the existing unambiguous frame key. Cross-decoder occurrence identity remains open.
 2. **Withdrawals and review scope.** If the model flags frame A and the user explicitly clears it, withdrawing that clear exposes the model flag again. Recommend recording future withdrawals against the exact prior decision or observation. When scene B clears A while scene A flags it, retain both and require an explicit resolution for a combined Handoff. Alternatives are to keep combined Handoffs unsupported for disputed scopes or deliberately adopt a movie-wide decision with an explicit reviewer action. File order and edit timestamps should carry provenance only.
@@ -91,13 +91,13 @@ The prior full Ubuntu and Windows runs each reported 84 warnings. All came from 
 
 ## Readiness and integration order
 
-Ready for read-only comparisons of exactly identified fixtures. The user accepted physical Windows qualification for ordinary files and directories. Live writers remain behind the evidence and editorial gates below.
+The first explicitly enabled DSA writer qualifies newly prepared software archives. The user accepted prior physical Windows qualification for ordinary files and directories. The new DSA writer has a separate physical Windows check.
 
 1. Carry forward the accepted physical result. The two file-symlink cases remain recorded as unsupported. Ordinary directories and files require no workstation policy change.
-2. Use the read-only DSA and Pass 1 comparison for proven one-to-one target slots. Before any writer, bind exact raw evidence and retry hierarchy to invocation records and restrict unknown taxonomy, repeated decoded occurrences and unattributed requests. Expand timestamp-origin and decoder qualification for source types in scope.
-3. Compare review and Handoff separately. Define withdrawal, observation-scoped review, category corrections and overlapping scene conflicts before any writer. Require exact range semantics and ordered membership. Leave ambiguous history explicit.
+2. Use the read-only DSA and Pass 1 comparison for proven one-to-one target slots. The DSA writer binds exact raw evidence and retry hierarchy to invocation records and rejects ambiguous or unattributed frames. Expand timestamp-origin and decoder qualification before accepting additional source configurations.
+3. Compare review and Handoff separately. The DSA writer preserves scoped withdrawals and opposing scene decisions. Observation-scoped Pass 1 review and combined editorial disposition require further definition. Require exact range semantics and ordered membership. Leave ambiguous history explicit.
 4. Use the explicit database APIs for scratch finalized decisions and exact interval export. Qualify production input adapters and per-block policy separately.
-5. Qualify preview and consumer exports against exact intervals, including Kodi rounding and real playback. Plan a separately reviewed opt-in writer slice only after physical, provenance and editorial gates pass. Retain legacy evidence and stage each workflow change independently.
+5. Verify the intended interval translation and documented Kodi rounding when adding an export adapter. Use the transcoded preview for visual review. Retain legacy evidence and stage each workflow change independently.
 
 See the [physical Windows procedure](project-database-v1-windows-qualification.md) and the [handoff](project-database-v1-current-handoff.md) for the execution and CI record.
 

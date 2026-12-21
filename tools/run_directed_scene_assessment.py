@@ -52,6 +52,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=10,
         help="Stop after this many batches exhaust their attempts in this session (default: 10).",
     )
+    parser.add_argument(
+        "--project-database", type=Path, help="Opt in to writing a companion .aeyes database.",
+    )
     return parser
 
 
@@ -71,6 +74,7 @@ def main(argv: list[str] | None = None) -> int:
         resume=args.resume,
         max_consecutive_unresolved=args.max_consecutive_unresolved,
         max_total_unresolved=args.max_total_unresolved,
+        project_database=args.project_database,
     )
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     print(f"Directed assessment: {manifest_path}")

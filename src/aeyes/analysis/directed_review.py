@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import tempfile
 import threading
@@ -18,6 +19,7 @@ MODEL_CLASSIFICATIONS = frozenset({"flagged", "cleared", "unassessed"})
 HUMAN_CLASSIFICATIONS = frozenset({"flagged", "cleared"})
 DEFAULT_REVIEW_GROUP_SIZE = 12
 _DECISIONS_LOCK = threading.RLock()
+_LOG = logging.getLogger(__name__)
 
 
 class DirectedReviewError(ValueError):
@@ -59,6 +61,7 @@ class DirectedReviewSession:
     frames: tuple[DirectedFrame, ...]
     archive_directory: Path | None = None
     manifest_path: Path | None = None
+    project_database: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -602,8 +605,17 @@ def _migrate_legacy_run_decisions(session: DirectedReviewSession) -> dict[str, H
 def _write_decisions(
     session: DirectedReviewSession,
     decisions: Mapping[str, HumanFrameDecision],
+    changed_keys: set[str] | None = None,
 ) -> None:
     path = archive_decisions_path(session)
+    before = None
+    capture_failed = False
+    if session.project_database is not None and changed_keys is not None:
+        try:
+            before = path.read_bytes() if path.exists() else None
+        except OSError as exc:
+            _LOG.warning("DSA database review projection incomplete: %s", exc)
+            capture_failed = True
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "schema_version": DIRECTED_REVIEW_SCHEMA_VERSION,
@@ -620,19 +632,27 @@ def _write_decisions(
             for key, value in sorted(decisions.items())
         },
     }
+    text = json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=".decisions.", suffix=".tmp", dir=path.parent
     )
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
-            json.dump(payload, stream, indent=2, ensure_ascii=False, allow_nan=False)
-            stream.write("\n")
+            stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary_name, path)
     finally:
         if os.path.exists(temporary_name):
             os.unlink(temporary_name)
+    if session.project_database is not None and changed_keys is not None and not capture_failed:
+        from aeyes.project.dsa_writer import write_dsa_review
+
+        try:
+            write_dsa_review(session.project_database, session, before, text.encode(),
+                             changed_keys)
+        except Exception as exc:  # noqa: BLE001 - preserve the already-committed legacy review action.
+            _LOG.warning("DSA database review projection incomplete or divergent: %s", exc)
 
 
 def save_human_classification(
@@ -649,7 +669,7 @@ def save_human_classification(
         decisions = load_human_decisions(session)
         decision = HumanFrameDecision(frame_key, classification, _now())
         decisions[frame_key] = decision
-        _write_decisions(session, decisions)
+        _write_decisions(session, decisions, {frame_key})
         return decision
 
 
@@ -659,7 +679,7 @@ def clear_human_classification(session: DirectedReviewSession, frame_key: str) -
         if frame_key not in decisions:
             raise DirectedReviewError(f"Frame {frame_key!r} has no human classification to clear.")
         del decisions[frame_key]
-        _write_decisions(session, decisions)
+        _write_decisions(session, decisions, {frame_key})
 
 
 def effective_classification(
@@ -748,7 +768,7 @@ def save_human_classifications(
             key: HumanFrameDecision(key, value, _now()) for key, value in classifications.items()
         }
         decisions.update(updated)
-        _write_decisions(session, decisions)
+        _write_decisions(session, decisions, set(classifications))
         return updated
 
 
@@ -837,5 +857,5 @@ def apply_human_reference(
                 for key, classification in classifications.items()
             }
         )
-        _write_decisions(session, decisions)
+        _write_decisions(session, decisions, set(classifications))
     return len(classifications)

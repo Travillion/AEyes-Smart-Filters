@@ -70,10 +70,12 @@ results, manifests, reconstruction recipes, and v1 JSON remain in their
 original format. The new exact JSON is a separate explicit API.
 
 The legacy preview renders complementary KEEP segments through FFmpeg
-`trim`/`atrim`, resets their timestamps, concatenates, and re-encodes. Its
-decimal-time and encoded output clocks require separate verification against
-the source stream, especially for nonzero origins and audio alignment. Kodi
-EDL uses millisecond half-up rounding before merging. Rounding can move a
-boundary across a frame, collapse a cut, or erase the gap between cuts. Neither
-consumer path presently reads the opt-in exact result, and the database
-specification makes no frame-by-frame playback claim for those consumers.
+`trim`/`atrim`, resets their timestamps, concatenates, and re-encodes. It
+provides an approximate visual check for editorial review. Kodi EDL translates
+the intended intervals to the consumer format with millisecond half-up rounding
+before merging. Rounding can move a boundary across a frame, collapse a cut, or
+erase the gap between cuts. Kodi playback has additional player timing limits.
+Preserve the exact PTS and rational time base in the database and exact JSON.
+D-017 sets the consumer contract. Frame-perfect comparison and player-specific
+timing compensation are outside it. Both legacy consumer paths still use their
+existing inputs.

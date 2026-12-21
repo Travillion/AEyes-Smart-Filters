@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import shutil
 import tempfile
@@ -10,7 +11,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PIL import Image
 
@@ -25,6 +26,11 @@ from aeyes.video.probe import probe_media
 from aeyes.video.sampler import iter_scheduled_frames
 from aeyes.video.sampling import UniformFpsPolicy
 from aeyes.video.timestamps import TimeRange
+
+if TYPE_CHECKING:
+    from aeyes.project.dsa_writer import DsaWriter
+
+_LOG = logging.getLogger(__name__)
 
 DIRECTED_PROMPT_VERSION = "directed-scene-frame-assessment-v1"
 MAX_REASON_LENGTH = 300
@@ -140,6 +146,12 @@ def _verify_archive_image_hash(frame: Mapping[str, Any], image_path: Path) -> No
         )
 
 
+def _archive_image(pixels, max_side):
+    image = Image.fromarray(pixels).convert("RGB")
+    image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    return image
+
+
 def prepare_directed_scene_archive(
     media_path: str | Path,
     scene_spec_path: str | Path,
@@ -149,6 +161,7 @@ def prepare_directed_scene_archive(
     decoder: str = "d3d11va",
     image_max_side: int = DEFAULT_IMAGE_MAX_SIDE,
     jpeg_quality: int = DEFAULT_JPEG_QUALITY,
+    qualify_database: bool = False,
 ) -> Path:
     """Decode the explicit scene sampling schedule once and save its canonical JPEG archive."""
     media = Path(media_path).expanduser().resolve()
@@ -180,6 +193,14 @@ def prepare_directed_scene_archive(
             f"Canonical frame archive already exists at {experiment}; choose a new directory."
         )
 
+    source_pin = None
+    if qualify_database:
+        from aeyes.project.fingerprint import fingerprint_file
+
+        if decoder != "software":
+            raise DirectedSceneError("Database qualification requires the software decoder.")
+        source_pin = fingerprint_file(media, include_full_sha256=True)
+
     spec = load_scene_specification(scene_spec_path)
     scene = spec["scene"]
     media_info = probe_media(media)
@@ -201,8 +222,7 @@ def prepare_directed_scene_archive(
             frame_id = f"frame_{frame.index + 1:06d}"
             image_name = f"{frame_id}.jpg"
             image_path = temporary_archive / image_name
-            image = Image.fromarray(frame.image).convert("RGB")
-            image.thumbnail((image_max_side, image_max_side), Image.Resampling.LANCZOS)
+            image = _archive_image(frame.image, image_max_side)
             descriptor, temporary_name = tempfile.mkstemp(
                 prefix=f".{frame_id}.", suffix=".jpg", dir=temporary_archive
             )
@@ -246,6 +266,8 @@ def prepare_directed_scene_archive(
             raise DirectedSceneError(
                 f"Decoder returned {len(frames)} frames for {len(schedule.targets)} requested timestamps."
             )
+        if source_pin is not None and fingerprint_file(media, include_full_sha256=True) != source_pin:
+            raise DirectedSceneError("Source fingerprint changed during database-qualified sampling.")
         os.replace(temporary_archive, archive_directory)
     except Exception:
         shutil.rmtree(temporary_archive, ignore_errors=True)
@@ -273,6 +295,8 @@ def prepare_directed_scene_archive(
         },
         "frames": frames,
     }
+    if source_pin is not None:
+        archive_manifest["database_source_sha256"] = source_pin.full_sha256
     _atomic_json(manifest_path, archive_manifest)
     _atomic_json(experiment / "scene-specification.json", spec)
     return manifest_path
@@ -415,6 +439,7 @@ def run_directed_scene_assessment(
     resume: bool = False,
     max_consecutive_unresolved: int = 3,
     max_total_unresolved: int = 10,
+    project_database: str | Path | None = None,
 ) -> Path:
     """Run or resume a deterministic directed-scene batch plan using one local model.
 
@@ -613,6 +638,20 @@ def run_directed_scene_assessment(
             "sessions": [],
         }
 
+    writer: DsaWriter | None = None
+    if project_database is not None:
+        from aeyes.project.dsa_writer import DsaWriter
+
+        if not resume:
+            manifest["database_writer_version"] = 1
+        if manifest.get("database_writer_version") == 1:
+            writer = DsaWriter(project_database, archive_path, output)
+        else:
+            _LOG.warning("DSA database projection unavailable: run predates writer opt-in")
+    if resume and writer is not None and manifest["status"] == "completed":
+        writer.checkpoint()
+        return manifest_path
+
     # Validate every image before opening the model connection. A resumed run
     # always reads the same canonical JPEG bytes; no movie decoding is involved.
     analyzer = LocalOllamaAnalyzer(
@@ -644,6 +683,9 @@ def run_directed_scene_assessment(
     _update_run_counts(manifest)
     _atomic_json(manifest_path, manifest)
 
+    if writer is not None:
+        writer.checkpoint()
+
     consecutive_unresolved = 0
     total_unresolved_this_session = 0
     circuit_breaker_triggered = False
@@ -656,10 +698,11 @@ def run_directed_scene_assessment(
         offset = batch_index * batch_size
         batch = frames[offset : offset + batch_size]
         system_prompt, user_prompt = _build_prompt(scene, batch)
-        image_payloads = [
-            base64.b64encode((experiment / frame["image_path"]).read_bytes()).decode("ascii")
-            for frame in batch
-        ]
+        images = [(experiment / frame["image_path"]).read_bytes() for frame in batch]
+        image_payloads = [base64.b64encode(image).decode("ascii") for image in images]
+        submitted_hashes = (
+            [hashlib.sha256(image).hexdigest() for image in images] if writer is not None else None
+        )
         succeeded = False
         last_error = None
 
@@ -691,6 +734,8 @@ def run_directed_scene_assessment(
                 "system_prompt": system_prompt,
                 "user_prompt": user_prompt,
             }
+            if submitted_hashes is not None:
+                response_record["submitted_image_sha256"] = submitted_hashes
             failure_kind = None
             try:
                 response = analyzer._request_json(
@@ -776,6 +821,8 @@ def run_directed_scene_assessment(
                 batch_result["successful_attempt_number"] = attempt_number
             _update_run_counts(manifest)
             _atomic_json(manifest_path, manifest)
+            if writer is not None:
+                writer.checkpoint()
             if succeeded:
                 break
 
@@ -816,4 +863,6 @@ def run_directed_scene_assessment(
         manifest["circuit_breaker_triggered"] = False
     manifest["last_session_ended_at"] = session_record["ended_at"]
     _atomic_json(manifest_path, manifest)
+    if writer is not None:
+        writer.checkpoint()
     return manifest_path

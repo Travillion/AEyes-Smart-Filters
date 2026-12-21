@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** 2026-12-21 (current branch head is tracked separately from the last fully green validation checkpoint below)
+**Updated:** DSA writer qualification (see branch workflows for the current commit)
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
@@ -65,35 +65,38 @@ software fixture. The deployed hardware sampler has no qualified occurrence
 key. See the [compatibility report](project-database-v1-workflow-compatibility.md)
 for the remaining review, per-block settings and consumer playback limits.
 
-## DSA review and read-only comparison
+## Opt-in DSA writer and read-only comparison
 
-The [DSA parity contract](project-database-dsa-parity.md) records the current
-review endpoint behavior and the first explicitly invoked comparison. The
-reader checks a completed run against a disposable database projection with
-a registered source, observed stream, exact frame acquisitions, ordered
-input, attempt artifacts, response evidence, model coverage and archive-local
-review. It returns original evidence bytes in memory and can use a read-only
-SQLite connection. The isolated fixture exercises the actual DSA archive,
-runner and review paths with generated video and a local stub.
+The [DSA parity contract](project-database-dsa-parity.md) covers the first
+opt-in writer and comparison. The analysis runner mirrors newly opted-in
+software archives and durable checkpoints into the project database. It
+registers or checks the full source revision, qualifies acquisitions by a
+sequential software observation and JPEG replay, and links exact attempt
+evidence to canonical submissions, retries, assessments and coverage.
+The review server can append scene-local decisions, corrections and
+withdrawals. Revised and overlapping archives have separate scopes.
 
-V1 review scopes and immutable predecessor links support FLAG, CLEAR and
-WITHDRAW in this slice. Withdrawal restores the selected model verdict.
-Overlapping archives retain opposing labels without precedence. Legacy
-snapshots do not establish overwritten events or the history behind missing
-entries. The regression checks also preserve saved Block Builder bytes and
-exercise the existing Pass 2 stale-review rejection.
+The generated FFV1 and reordered H.264 tests use a local model stub. They
+cover invalid text, transport failure, interrupted response publication,
+idempotent resume, SQLite rollback, review divergence and ambiguous selected
+PTS. A CLI run through a loopback HTTP model stub matched two frames after one
+invalid response and a successful retry, with SQLite integrity OK and zero
+foreign key violations. The legacy run still owns decisions about completed batches and the
+legacy archive holds the JPEGs. Compare each completed run with the read-only
+JSON CLI. Use the [Windows DSA runbook](project-database-dsa-windows-run.md)
+for physical qualification. The [branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
+run the full Ubuntu and Windows suites.
 
-The [Ubuntu and Windows branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
-run the complete test suites on this feature branch. Live DSA writes and
-combined Handoff resolution still require approval.
+D-017 specifies exact database intervals, an approximate transcoded preview
+and faithful Kodi EDL translation at the supported format precision.
 
 ## Audit remediation and second review
 
 Read the [remediation ledger and second audit](project-database-v1-remediation-ledger.md)
 alongside the [original findings](project-database-v1-foundation-audit.md).
 All 19 findings have a disposition, regression evidence or a documented limit.
-The project layer is ready for isolated read-only comparison with synthetic
-workflow fixtures. Keep live writers and migrations on hold.
+The project layer supports the initial opt-in DSA writer alongside synthetic
+comparison fixtures. Historical migrations remain on hold.
 
 - Supported writers enable foreign keys and recursive triggers. Original v1
   files receive connection-local guards without a persistent upgrade. Use
@@ -428,14 +431,11 @@ connections, and process termination immediately before and after disposition.
 1. Carry the physical Windows result forward for the regular-file configuration.
    Repeat the qualification when relevant filesystem behavior or the target
    environment changes. Linux cleanup remains gated on equivalent handle-based deletion.
-2. Review the decisions and supported subset in the
-   [workflow compatibility report](project-database-v1-workflow-compatibility.md).
-   Extend the narrow DSA parity evidence to the approved write scope before
-   writer work. Obtain an editorial disposition for combined Handoffs with
-   conflicting reviews. Carry the approved Pass 2 boundaries forward.
-3. Qualify multi-stream input, timestamp origins, acquisition equivalence,
-   realistic contention and lease headroom. Review an opt-in writer increment
-   separately once the physical and editorial gates are satisfied.
+2. Run the [physical Windows DSA procedure](project-database-dsa-windows-run.md)
+   and retain the JSON diagnostics. Obtain an editorial disposition before
+   combining Handoffs with conflicting reviews.
+3. Qualify more source types and decode configurations before accepting them
+   in the writer. Hardware decoder equivalence remains open.
 
 ## Explicitly not done
 

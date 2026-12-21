@@ -1,4 +1,4 @@
-# Read-only DSA database comparison
+# DSA database writer and read-only comparison
 
 ## What the review UI records
 
@@ -25,6 +25,54 @@ order of edits. Preserve original files, even when their evidence is incomplete.
 An absent entry in an existing archive snapshot means there is no current
 override in that snapshot.
 
+## Opt-in writer
+
+Prepare a new archive with `--decoder software --qualify-database`. This pins
+the full source SHA-256 at acquisition. Start a new analysis with
+`--project-database PATH.aeyes` and use the same flag on resume. Use the review
+server's separate `--project-database` flag to record review actions. See the
+[Windows procedure](project-database-dsa-windows-run.md) for exact commands and
+the read-only JSON report.
+
+The initial scope admits one target and one video stream at index zero with a
+zero origin. The writer pins the registered full source revision, observes the
+whole stream sequentially in software, and replays the archive schedule through
+the DSA software sampler. Selected integer PTS, exact time base, requested and
+actual time, and regenerated JPEG bytes must agree. Repeated selected PTS,
+ambiguous observations, non-terminating legacy decimal time representations
+that cannot match the rational exactly, and hardware decoding are outside the
+qualified projection. The regression suite exercises FFV1 and H.264 with
+reordered frames. These fixtures neither qualify all media types nor establish
+hardware/software equivalence.
+
+SQLite stores original archive and scene JSON, run checkpoints, attempt files,
+and authored review snapshots as append-only bytes. A successful invocation's
+typed v1 response uses canonical IDs for the existing completion guards.
+Its original model text remains verbatim in the attempt bytes, together with
+legacy submission labels, prompts and SHA-256 hashes of the image payloads
+prepared for the call. Failed invocations retain their ordered acquisition
+mapping and error. The caller can examine both the literal model content and
+its typed projection. The legacy archive owns the JPEGs. Artifact rows record
+their digests and describe the absent managed asset copies.
+
+Legacy files are committed first. Each database checkpoint uses a single guarded
+SQLite transaction for the canonical changes and their evidence. A batch
+recorded as complete by the legacy runner is reused on resume. The writer
+validates previously committed attempt identities and exact bytes. A response
+file ahead of the manifest after a crash remains uncommitted evidence and
+does not provide authoritative coverage. An interrupted call without a saved
+response record has unknown outcome. Coverage stays pending for unassessed
+frames until a committed success. A completed legacy run can retry a missed
+database checkpoint with `--resume --project-database` without resubmitting
+model requests. Database errors leave the legacy operation intact and surface
+in the console and parity report.
+
+Review mutations append the original snapshot and the affected scoped events
+in one transaction. The writer checks the exact previous snapshot and active
+predecessors. A missed or external review edit leaves parity divergent. The
+writer never reconstructs missing history from the current snapshot. No older
+run can be opted in by resuming it.
+
 ## Comparison setup
 
 Use `aeyes.project.dsa_parity.compare_dsa_run` with an explicitly selected
@@ -34,7 +82,7 @@ sides in place and returns frame-level results, the IDs of current review events
 and original manifest, response artifact and review snapshot bytes. It works
 with a read-only SQLite connection. The generated-media fixture in
 `tests/analysis/test_project_dsa_parity.py` builds the disposable projection
-using the guarded v1 tables. The comparator has no production caller.
+using the guarded v1 tables. The writer uses the comparator after a completed checkpoint. A separate CLI runs it read-only.
 
 1. Register the generated source with `create_project_database` and a full
    SHA-256. Reuse the software decode observer and its ambiguity index in the
@@ -52,7 +100,8 @@ using the guarded v1 tables. The comparator has no production caller.
 3. Use the existing request, run, invocation, assessment and coverage records.
    The supported legacy run is complete, uses the current prompt and has one
    filter. The run configuration pins `legacy_run_id`, `archive_sha256`,
-   `run_manifest_sha256` and `prompt_version`. Each invocation's request
+   `run_manifest_sha256` and `prompt_version` for the scratch projection. The writer pins the final
+   manifest as the latest immutable run snapshot. Each invocation's request
    metadata binds the legacy tuple `batch_index`, `session_number`,
    `attempt_number` and `legacy_artifact_sha256`. Compare original prompts,
    ordered slots, attempts, verdicts and reasons. Invalid response text must
@@ -80,7 +129,8 @@ supersession and prohibit cross-scope links and branches. The parity reader
 also validates scene frame membership, decision vocabulary, chain structure
 and valid withdrawal predecessors. This requires no v1 schema change.
 
-The comparison rejects unattributed attempts, legacy run-only review fallback,
+The comparison rejects unattributed attempts other than retained uncommitted files,
+legacy run-only review fallback,
 multistream and hardware samples, unsupported timestamp origins and ambiguous
 frame identity. It does not establish historical decode pixel equivalence,
 transport completeness or model-binary identity. Use settled inputs when
@@ -96,10 +146,6 @@ running the reader. The fixture uses generated video and a local model stub.
 - Approve how a resampled or revised scene can explicitly carry forward prior
   review, and whether any movie-wide override should exist. The qualified
   scope is the exact archive and target revision.
-- Approve any writer separately. A writer must preserve trigger-protected
-  review history and the original attempt and review evidence, validate
-  current predecessors within the write transaction, and test atomic behavior
-  on both platforms. Existing DSA outputs remain authoritative during parity
-  testing. Historical migration and production Handoff or Block Builder
-  projection are outside this slice. Saved legacy Block Builder revisions
-  retain their bytes and existing Pass 2 freshness checks.
+- Historical migration and production Handoff or Block Builder projection
+  remain outside this slice. Saved legacy Block Builder revisions retain their
+  bytes and existing Pass 2 freshness checks.

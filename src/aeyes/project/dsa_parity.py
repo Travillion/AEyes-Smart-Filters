@@ -18,6 +18,7 @@ from aeyes.analysis.directed_review import (
 from aeyes.analysis.directed_scene import DIRECTED_PROMPT_VERSION, _build_prompt, _movie_fingerprint
 
 from .database import read_snapshot
+from .dsa_evidence import latest_original, verify_original
 from .fingerprint import fingerprint_file
 from .hashing import semantic_sha256, unique_object
 from .pass2_evidence import _decode_pts, _read_decode, _stream, check_pass2_editorial_schema
@@ -209,7 +210,9 @@ def _review_heads(db, scope_id, target_revision_id, frame_ids):
     return heads
 
 
-def _compare_attempts(db, run, run_id, run_root, session, archive, stream_id, base, source_id):
+def _compare_attempts(
+    db, run, run_id, run_root, session, archive, stream_id, base, source_id, writer
+):
     invocation_rows = _rows(
         db,
         """
@@ -276,6 +279,12 @@ def _compare_attempts(db, run, run_id, run_root, session, archive, stream_id, ba
                 or record["response_received"] is not summary["response_received"]
             ):
                 raise ValueError("DSA attempt artifact or submission differs")
+            if writer:
+                verify_original(db, run_id, "attempt", relative, raw)
+                if record["submitted_image_sha256"] != [f["image_sha256"] for f in originals]:
+                    raise ValueError("DSA submitted JPEG hashes differ from the archive")
+                if not _submission_matches(db, row["invocation_id"], originals, stream_id):
+                    raise ValueError("DSA recorded submission slots differ from the archive")
             evidence.append((relative, raw))
             response = record.get("raw_response_content")
             if summary["status"] == "completed":
@@ -306,6 +315,7 @@ def _compare_attempts(db, run, run_id, run_root, session, archive, stream_id, ba
                     or row["status"] != expected
                     or record["failure_kind"] != summary["failure_kind"]
                     or row["response_text"] != response
+                    or (writer and row["error_text"] != record["error"])
                 ):
                     raise ValueError("DSA failed attempt evidence differs")
         if (
@@ -319,9 +329,43 @@ def _compare_attempts(db, run, run_id, run_root, session, archive, stream_id, ba
         path.relative_to(run_root).as_posix()
         for path in (run_root / "responses").glob("batch-*.json")
     }
+    if writer:
+        uncommitted = {
+            row[0] for row in db.execute(
+                "SELECT name FROM dsa_original_evidence WHERE owner_id=? AND kind='uncommitted'",
+                (run_id,),
+            )
+        }
+        if uncommitted != file_paths - attempt_paths:
+            raise ValueError("DSA uncommitted attempt files differ from the retained evidence")
+        for relative in sorted(uncommitted):
+            raw = _evidence_file(run_root, relative)
+            verify_original(db, run_id, "uncommitted", relative, raw)
+            evidence.append((relative, raw))
+        file_paths -= uncommitted
     if invocations or attempt_paths != file_paths:
         raise ValueError("unattributed attempts exist for the selected DSA run")
     return covered, evidence
+
+
+def _submission_matches(db, invocation, originals, stream_id):
+    rows = db.execute(
+        """
+        SELECT f.stream_id,f.pts,a.requested_time_num,a.requested_time_den,a.actual_pts,a.decoder,
+               image.sha256
+        FROM invocation_frame i JOIN canonical_frame f USING(frame_id)
+        JOIN frame_acquisition a USING(acquisition_id) JOIN artifact image USING(artifact_id)
+        JOIN model_invocation v USING(invocation_id) JOIN model_run r USING(model_run_id)
+        JOIN frame_set_member m ON m.frame_id=f.frame_id AND m.frame_set_id=r.input_frame_set_id
+        WHERE i.invocation_id=? ORDER BY m.ordinal
+        """, (invocation,)
+    ).fetchall()
+    expected = []
+    for frame in originals:
+        requested = Fraction(frame["requested_timestamp"])
+        expected.append((stream_id, frame["pts"], requested.numerator, requested.denominator,
+                         frame["pts"], "software", frame["image_sha256"]))
+    return list(map(tuple, rows)) == expected
 
 
 def _compare_completed_batch(
@@ -413,9 +457,10 @@ def compare_dsa_run(db, archive_directory, run_directory, *, model_run_id, strea
     runs = _rows(
         db,
         """
-        SELECT r.*, t.prompt, t.exclusions_json
+        SELECT r.*, t.prompt, t.exclusions_json, target.name AS target_name
         FROM model_run r JOIN dsa_target_revision t USING(target_revision_id)
         JOIN dsa_request d USING(dsa_request_id)
+        JOIN dsa_target target USING(target_id)
         WHERE r.model_run_id=? AND r.workflow_type='dsa' AND r.status='completed'
               AND d.status='completed' AND r.source_revision_id=?
     """,
@@ -426,18 +471,35 @@ def compare_dsa_run(db, archive_directory, run_directory, *, model_run_id, strea
     [selected] = runs
     target = archive["scene"]["filters"][0]
     config = _object(selected["configuration_json"].encode())
+    writer = config.get("writer_version") == 1
+    if writer:
+        verify_original(db, model_run_id, "run", sha256(run_raw).hexdigest(), run_raw)
+        pinned_run = latest_original(db, model_run_id, "run") == run_raw
+    else:
+        pinned_run = config["run_manifest_sha256"] == sha256(run_raw).hexdigest()
     if (
         selected["model_name"] != session.model_id
         or selected["prompt"] != target["instructions"]
         or json.loads(selected["exclusions_json"]) != target.get("exclusions", [])
         or config["legacy_run_id"] != session.run_id
         or config["archive_sha256"] != sha256(archive_raw).hexdigest()
-        or config["run_manifest_sha256"] != sha256(run_raw).hexdigest()
+        or not pinned_run
+        or (writer and selected["target_name"] != target["category"])
         or config["prompt_version"] != DIRECTED_PROMPT_VERSION
     ):
         raise ValueError("DSA model run or target differs from the selected archive evidence")
     target_revision_id = selected["target_revision_id"]
     scope = dsa_scene_scope_id(source_id, stream_id, target_revision_id, archive_raw)
+    if writer:
+        if (config["review_scope_id"], config["stream_id"], config["decode_id"]) != (
+            scope, stream_id, decode_id
+        ):
+            raise ValueError("DSA writer registration differs from the selected evidence")
+        if archive["database_source_sha256"] != stream["full_sha256"]:
+            raise ValueError("DSA acquisition source pin differs")
+        verify_original(db, scope, "archive", "archive-manifest.json", archive_raw)
+        scene_raw = _evidence_file(archive_root, "scene-specification.json")
+        verify_original(db, scope, "scene", "scene-specification.json", scene_raw)
     covered, attempt_evidence = _compare_attempts(
         db,
         run,
@@ -448,6 +510,7 @@ def compare_dsa_run(db, archive_directory, run_directory, *, model_run_id, strea
         stream_id,
         base,
         source_id,
+        writer,
     )
     members = [
         row[0]
@@ -465,12 +528,16 @@ def compare_dsa_run(db, archive_directory, run_directory, *, model_run_id, strea
     decision_path = archive_root / "review/decisions.json"
     evidence = [("archive-manifest.json", archive_raw), ("run-manifest.json", run_raw)]
     decisions = {}
+    review_raw = None
     if decision_path.exists() or decision_path.is_symlink():
         review_raw = _evidence_file(archive_root, "review/decisions.json")
         decisions = parse_archive_human_decisions(session, _object(review_raw))
         evidence.append(("review/decisions.json", review_raw))
     elif list((archive_root / "runs").glob("*/review/decisions.json")):
         raise ValueError("DSA run-local review requires independent qualification")
+
+    if writer and latest_original(db, scope, "review") != review_raw:
+        raise ValueError("DSA legacy review snapshot differs from the recorded event history")
 
     result = []
     for frame, frame_id in zip(session.frames, members, strict=True):
