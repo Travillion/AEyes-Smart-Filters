@@ -14,6 +14,8 @@ from .database import SCHEMA_VERSION, read_snapshot, reference_schema, supplemen
 from .editorial import validate_editorial_chain
 from .fingerprint import SourceChangedError, fingerprint_file
 from .hashing import unique_object
+from .pass2_editorial import AmbiguousPass2Error, _validate_stored_result
+from .pass2_evidence import check_pass2_editorial_schema, decode_evidence_issues
 from .reconstruction import dependency_order
 from .semantics import (
     block_builder_hash,
@@ -1354,9 +1356,38 @@ def verify_database(
                          "All declared artifact inputs are present and size-valid; database-native inputs and handler/tool availability are not evaluated",
                          profile_dependent=True)
 
+    _verify_pass2_editorial(connection, findings)
+
     findings.sort(key=lambda item: (
         _SEVERITY_ORDER[item.severity], item.subject_type, item.subject_id, item.code
     ))
     return VerificationReport(profile, tuple(findings))
 
 
+
+def _verify_pass2_editorial(connection, findings):
+    try:
+        installed = check_pass2_editorial_schema(connection)
+    except sqlite3.DatabaseError as exc:
+        _finding(findings, "PASS2_EDITORIAL_SCHEMA_INVALID", "error", "schema", "pass2", str(exc))
+        return
+    if not installed:
+        return
+    for identity, message in decode_evidence_issues(connection):
+        _finding(findings, "PASS2_DECODE_EVIDENCE_INVALID", "error", "pass2_decode", identity, message)
+    for (identity,) in connection.execute("SELECT result_id FROM pass2_editorial_result"):
+        try:
+            _validate_stored_result(connection, identity)
+        except AmbiguousPass2Error as exc:
+            # Later observations can block a previously recorded result.
+            try:
+                _validate_stored_result(connection, identity, check_known_ambiguity=False)
+            except (ValueError, TypeError, KeyError, OverflowError, ZeroDivisionError) as invalid:
+                _finding(findings, "PASS2_EDITORIAL_RESULT_INVALID", "error",
+                         "pass2_editorial_result", identity, str(invalid))
+            else:
+                _finding(findings, "PASS2_EDITORIAL_AMBIGUOUS_PTS", "warning",
+                         "pass2_editorial_result", identity, str(exc))
+        except (ValueError, TypeError, KeyError, OverflowError, ZeroDivisionError) as exc:
+            _finding(findings, "PASS2_EDITORIAL_RESULT_INVALID", "error",
+                     "pass2_editorial_result", identity, str(exc))

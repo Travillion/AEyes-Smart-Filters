@@ -83,14 +83,22 @@ carryover between frames. Changes to model prompts or taxonomy that alter
 behavior require review.
 
 ### D-010 — Block Builder decisions constrain Pass 2
-**Status:** Accepted
+**Status:** Accepted. The clarification on 2026-12-21 supersedes the earlier
+instruction to use the Block Builder KEEP frame on both fallback sides.
 
 Block Builder converts reviewed frames into editable keep/cut sequences with
-per-block gap handling. Pass 2 first looks for eligible shot boundaries and,
-if none are found, may use iterative vision search bounded by the selected
-keep/cut frames. It must not cross a protected Keep decision. If vision cannot
-resolve a boundary, use the Block Builder Keep frame. No automatic vision retries
-in this stage.
+per-block gap handling. Pass 2 can use eligible shot boundaries and bounded
+vision refinement. Vision has no automatic retry in this stage.
+
+Finalized Block Builder decisions govern new executable half-open intervals.
+For a start fallback, record the preceding KEEP as the reference and begin at
+the immediately following actual decoded frame. For an end fallback, record
+the following KEEP as the reference and use its exact PTS as the exclusive
+end. With no preceding KEEP, begin at the first supplied CUT. With no following
+KEEP, end at the decoded successor of the last supplied CUT or a verified
+stream-end boundary. With neither KEEP, cover the supplied CUT span. Preserve
+the requested scene range and historical results as evidence. Adjacency comes
+from sequential decoding and may differ from adjacency among sampled frames.
 
 ### D-011 — Read-only verification and reconstruction planning
 **Status:** Accepted
@@ -129,6 +137,17 @@ before destructive user-data changes, altering accepted architecture or
 classification behavior, enabling automatic migration/reconstruction, merging
 to main, releases, paid/cloud media processing, or other irreversible actions.
 A passing CI run is required before reporting a completed validated milestone.
+
+### D-015 — Retain ambiguous decoded occurrences as evidence
+**Status:** Accepted on 2026-12-21.
+
+The canonical frame key stays the same for unambiguous frames. Distinct
+decoded occurrences that share a PTS require separate retained acquisition,
+submission, and model evidence. Block their canonical projection while
+attribution is ambiguous. A decode-local occurrence ordinal can document an
+observation. A cross-decoder occurrence key requires qualification before it
+can become canonical.
+
 
 ## Pending work, not yet decisions
 

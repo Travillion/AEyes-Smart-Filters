@@ -809,7 +809,7 @@ def test_pass1_scan_is_pinned_to_model_run_and_status_stays_synchronized():
     connection.close()
 
 
-def _completed_export_run(interval_id="cut"):
+def _completed_export_run(interval_id="cut", *, end_method="scdet"):
     connection = sqlite3.connect(":memory:")
     initialize_database(connection)
     _insert_pass2_fixture(connection)
@@ -831,7 +831,7 @@ def _completed_export_run(interval_id="cut"):
     connection.execute(
         """INSERT INTO pass2_boundary_result(
                boundary_result_id,boundary_task_id,method,selected_frame_id
-           ) VALUES ('result-end','task-end','scdet','f-end')"""
+           ) VALUES ('result-end','task-end',?,'f-end')""", (end_method,)
     )
     connection.execute(
         """INSERT INTO pass2_cut_interval(
@@ -852,7 +852,7 @@ def _completed_export_run(interval_id="cut"):
                 "ordinal": 1, "boundary_type": "end",
                 "keep_frame_id": "f-end", "cut_frame_id": "f",
                 "selected_frame_id": "f-end", "selected_pts": 1,
-                "method": "scdet", "invocation_id": None,
+                "method": end_method, "invocation_id": None,
             },
         ],
         [{

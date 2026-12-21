@@ -40,11 +40,11 @@ export role and media type. Recompute ordered range membership, Handoff links,
 builder decisions, configuration and result. Each CUT block needs a start and
 end task bounded by adjacent KEEP frames. Pairs follow editorial order. Require
 the selected PTS to match interval endpoints and never include KEEP in a cut.
-An actual fallback must select the specified KEEP. A missing outer limit or a
-start fallback that includes KEEP cannot be represented safely by this v1
-half-open export. Block those cases without modifying editorial decisions.
-The original semantic hash domain is unchanged. Export bytes include local
-record IDs and have their own length and SHA-256. The upper bound is 16 MiB.
+The original handler reads historical v1 tasks and intervals. The separately
+opted-in [editorial contract](project-database-pass2-editorial-contract.md)
+defines the new selected reference and executable boundary fields. Its exact
+JSON is available through a separate read API. This reconstruction recipe
+continues to target its original schema and hashes.
 
 ## 3. Operation checkpoint envelope
 

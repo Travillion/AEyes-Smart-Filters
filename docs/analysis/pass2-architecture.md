@@ -3,6 +3,18 @@
 **Status:** Implemented runtime and edited-preview review integration  
 **Scope:** Runtime and behavioral contract for temporal boundary refinement after Directed Scene Review and Block Builder.
 
+## Executable boundary policy
+
+New opt-in database results follow the [exact editorial
+contract](../design/project-database-pass2-editorial-contract.md). A preceding
+KEEP remains a fallback reference and its immediate decoded successor begins
+the cut. A following KEEP supplies the exact exclusive end. A missing outer
+KEEP means the first CUT supplies the start or the last CUT's decoded successor
+or verified EOS supplies the end. The original requested scene range is
+provenance. The manifest workflow below describes the existing historical
+format and behavior.
+
+
 ## 1. Purpose
 
 Pass 2 converts an immutable Block Builder revision into precise, reviewable cut intervals. It refines the temporal boundaries of editorial CUT blocks without changing Pass 1 content assessments, human content decisions, or Block Builder CUT/KEEP decisions.

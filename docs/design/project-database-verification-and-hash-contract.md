@@ -94,6 +94,11 @@ The verifier must never repair data. It should emit structured findings with a s
 - boundary tasks belong to that Handoff;
 - vision results originate from the vision model run attached to that Pass 2 run;
 - cut intervals reference matching start/end results and satisfy half-open interval ordering.
+- When installed, the [opt-in editorial extension](project-database-pass2-editorial-contract.md)
+  has separate decode and result pins. It verifies the ambiguity index, decode
+  links, actual successor or EOS evidence, finalized decisions, and persisted
+  executable intervals. Later ambiguity can make an existing result ineligible
+  for export while preserving its recorded provenance.
 
 ### Artifacts and recovery
 - required artifacts pass containment, size, and digest checks;

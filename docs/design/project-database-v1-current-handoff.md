@@ -48,12 +48,22 @@ cannot distinguish them. This fixture qualifies software decoding and metadata
 selection for that case. It excludes duplicate-PTS normalization and hardware
 decoder equivalence.
 
-The [compatibility report](project-database-v1-workflow-compatibility.md#decisions-for-review-before-a-writer)
-has concrete examples and recommended choices for repeated occurrences,
-withdrawal and observation scope, overlapping scene conflicts, per-block
-settings, scene edges, and the start-on-KEEP fallback. Those decisions gate
-production integration. The current slice uses generated fixtures and scratch
-databases.
+The clarified fallback rules are implemented in the [opt-in editorial
+contract](project-database-pass2-editorial-contract.md). Use the explicit
+project API to install the isolated tables, observe a verified source stream,
+record a result for a finalized Block Builder revision and export exact JSON.
+The start fallback uses the decoded successor of KEEP. The end excludes the
+following KEEP. Missing references use the supplied CUT edges plus a decoded
+successor or verified stream end. The selected reference, executable boundary
+and requested range are individually preserved. Legacy paths and their
+historical results remain available.
+
+The ambiguity index fences new canonical projection at detected repeated PTS.
+The evidence API retains original input and response bytes and supports
+unknown occurrence attribution. PyAV and FFprobe agreed on the generated
+software fixture. The deployed hardware sampler has no qualified occurrence
+key. See the [compatibility report](project-database-v1-workflow-compatibility.md)
+for the remaining review, per-block settings and consumer playback limits.
 
 ## Audit remediation and second review
 
@@ -67,7 +77,9 @@ workflow fixtures. Keep live writers and migrations on hold.
   files receive connection-local guards without a persistent upgrade. Use
   `connect_database`. Independent SQLite clients can bypass application safeguards.
 - Recompute editorial ancestry and exact KEEP/CUT transitions before trusting
-  any export. Missing outer KEEP limits and unsafe start fallback remain blocked.
+  any export. The historical v1 handler validates its original task format.
+  The opt-in writer and exporter validate actual decoded successors, an exact
+  exclusive end, and protection of all supplied KEEP frames.
 - Operation ownership includes the attempt. Pass `attempt_number=lease.attempt_number`
   to heartbeat and finish. Generic completion cannot register a reconstruction.
 - Verification, inventory and planning use a consistent read snapshot. The
@@ -87,13 +99,15 @@ The current `src/aeyes/project/` package is a fresh reconstruction from the comm
 
 ## Current implementation
 
-The schema contains **42 tables, 188 persistent triggers, and 6 explicit indexes**.
+The core v1 schema contains **42 tables, 188 persistent triggers, and 6 explicit indexes**. The opt-in editorial extension adds four tables and associated guards.
 
 | Module | Responsibility |
 |---|---|
 | `schema.sql` | Project, source, frames, DSA, Pass 1, model runs, review, Handoff, Block Builder, Pass 2, artifacts, reconstruction |
 | `database.py` | Guarded connections, schema catalog, atomic initialization and read snapshots |
-| `editorial.py` | Collection recomputation, ordered CUT blocks and KEEP protection |
+| `editorial.py` | Collection recomputation and historical v1 interval validation |
+| `pass2_evidence.py` | Sequential software decode, verified EOS evidence, and duplicate-PTS retention |
+| `pass2_editorial.py` | Opt-in exact boundaries, result pins, and JSON export |
 | `artifact_policy.py` | Export role, locator and single-handle observation policy |
 | `creation.py` | Atomic `.aeyes` creation, initial source registration, and subsequent same-source relocation / changed-encode revision registration using FFprobe and sampled fingerprints |
 | `fingerprint.py` | Deterministic `sampled-sha256-v1` (10 × 64 KiB samples), optional full SHA-256, file stability checks |
@@ -179,7 +193,7 @@ The accepted physical qualification record at `69103c1` also passed
 [focused CI and full Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50738781123)
 and [full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50738781182).
 The [branch checks](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
-track the workflow compatibility commit's full Ubuntu and Windows runs.
+track full Ubuntu and Windows runs for the opt-in editorial commit.
 
 | Hosted Python 3.12 | Focused | Full repository |
 |---|---|---|
