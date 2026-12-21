@@ -1,7 +1,7 @@
 # AEyes Project Database v1 — Workflow Input Semantics
 
 **Branch:** `feature/project-database-foundation`  
-**Status:** isolated prototype validated; repository source integration remains pending.
+**Status:** constraints are implemented in the project schema. Live workflow integration is pending.
 
 ## Workflow-specific frame-set purpose
 
@@ -15,6 +15,9 @@ The existing source-revision and sealed-set constraints remain in force. This pr
 
 ## Validation
 
-Two new negative tests verify that DSA cannot consume a Pass 1 window set and Pass 1 cannot consume a DSA input set. The isolated prototype suite now passes **38 tests**. The broader test suite also covers subsequent provenance, Handoff, Pass 2, artifact, and source-integrity safeguards.
-
-This remains scratch-only validation. No repository runtime code or existing workflow persistence has been modified.
+The repository project tests reject mismatched workflow purposes, enforce
+source and sealed-set identity, and check exact invocation response coverage.
+The [workflow compatibility report](project-database-v1-workflow-compatibility.md)
+documents how each legacy input maps to the project layer, including
+request-local image IDs and ordered context versus target evidence.
+Live workflows continue to use their existing manifests.

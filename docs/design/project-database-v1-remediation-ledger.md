@@ -167,3 +167,14 @@ with 11 Windows skips. Windows focused passed 325. Full Ubuntu passed 1,025
 with 11 skips and 84 warnings. Full Windows passed 1,036 with 84 warnings.
 See [current branch runs](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
 for subsequent documentation-only checks.
+
+## Integration qualification follow-up
+
+The [read-only compatibility report](project-database-v1-workflow-compatibility.md)
+records evidence and dispositions for the editorial and provenance limits
+identified in the second audit. The [Windows 11 runbook](project-database-v1-windows-qualification.md)
+covers the physical machine check. Hosted CI and an isolated Linux smoke
+run passed the generated-media and compatibility fixtures. See the
+[handoff validation record](project-database-v1-current-handoff.md#validation)
+for exact counts. Physical qualification and the writer integration gates
+remain open.

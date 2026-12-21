@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** 2026-12-20 (current branch head is tracked separately from the last fully green validation checkpoint below)  
+**Updated:** 2026-12-21 (current branch head is tracked separately from the last fully green validation checkpoint below)
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
@@ -119,21 +119,24 @@ The implementation is in `register_source_media()` and is covered by `tests/test
 
 ## Validation
 
-The final implementation commit is `f671ddb8bd180fadd999955495d6a20f4961db23`.
-See [focused CI and full Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50683327280)
-and [full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50683327282).
+Qualification tests and runner are at `074776eb5bed337aa2368955304d25014bdde21d`.
+See [focused CI and full Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50702325365)
+and [full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50702325375).
 Later documentation commits have their own [branch checks](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation).
 
 | Hosted Python 3.12 | Focused | Full repository |
 |---|---|---|
-| Ubuntu | 314 passed, 11 skipped | 1,025 passed, 11 skipped, 84 warnings |
-| Windows | 325 passed | 1,036 passed, 84 warnings |
+| Ubuntu | 314 passed, 11 skipped | 1,034 passed, 11 skipped, 84 warnings |
+| Windows | 325 passed | 1,045 passed, 84 warnings |
 
-Both focused jobs passed the configured Ruff checks, wheel build, installation
-without dependencies and packaged schema smoke test. The 11 skipped tests
-exercise Windows-only behavior. Real-machine Windows 11 qualification remains
-outstanding. The [ledger](project-database-v1-remediation-ledger.md) records
-the failed CI controls, follow-up changes, independent probes and scope limits.
+Both focused jobs passed configured Ruff, wheel build, wheel install and
+packaged schema smoke. Ruff also passed locally on the qualification additions.
+The isolated qualification runner on Linux passed 323 tests with 11
+Windows-only skips using Python 3.12.14, SQLite 3.53.1, FFmpeg 7.1.5 and
+PyAV 19.1.0. Its Windows 11 standard-user mode still needs a physical run.
+All 84 warnings were reproduced in 56 shared video tests and trace to
+deprecated PyAV video stream setters. See the compatibility report for
+the forward-compatibility implications.
 
 ## Artifact and reconstruction audit
 
@@ -329,15 +332,19 @@ connections, and process termination immediately before and after disposition.
 
 ## Remaining work
 
-1. Qualify local Windows 11 NTFS, ACL inheritance, aliases, antivirus sharing,
-   storage durability and Python 3.12.2 with disposable files. Keep Linux
-   deletion blocked until equivalent handle-only disposition exists.
-2. Compare synthetic DSA and Pass 1 target/context mappings, parser behavior,
-   evidence roles and coverage. Preserve review independence and existing
-   manifests. No migration or live adapters are authorized.
-3. Validate edge-limit representation for Pass 2, explicit stream selection,
-   acquisition specifications and real-size lease headroom before expanding
-   the supported slice. A read-only planner CLI remains optional future work.
+1. Run the [Windows 11 qualification](project-database-v1-windows-qualification.md)
+   on the intended PC and return the JSON report. Use synthetic fixtures to
+   investigate ACL, sharing, unusually long paths, aliases or storage issues.
+   Linux cleanup remains gated on equivalent handle-based deletion.
+2. The [workflow compatibility report](project-database-v1-workflow-compatibility.md)
+   maps actual legacy artifacts to project records, records the scratch
+   fixture results, and sequences the integration gates. Read-only
+   comparison is qualified for the tested slice. Resolve request-local IDs,
+   exact legacy taxonomy and provenance, human withdrawal and corrections,
+   and incompatible scene-edge/fallback semantics before writer work.
+3. Qualify multi-stream input, timestamp origins, acquisition equivalence,
+   realistic contention and lease headroom. Review an opt-in writer increment
+   separately once the physical and editorial gates are satisfied.
 
 ## Explicitly not done
 
