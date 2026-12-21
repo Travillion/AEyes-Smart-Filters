@@ -65,6 +65,28 @@ software fixture. The deployed hardware sampler has no qualified occurrence
 key. See the [compatibility report](project-database-v1-workflow-compatibility.md)
 for the remaining review, per-block settings and consumer playback limits.
 
+## DSA review and read-only comparison
+
+The [DSA parity contract](project-database-dsa-parity.md) records the current
+review endpoint behavior and the first explicitly invoked comparison. The
+reader checks a completed run against a disposable database projection with
+a registered source, observed stream, exact frame acquisitions, ordered
+input, attempt artifacts, response evidence, model coverage and archive-local
+review. It returns original evidence bytes in memory and can use a read-only
+SQLite connection. The isolated fixture exercises the actual DSA archive,
+runner and review paths with generated video and a local stub.
+
+V1 review scopes and immutable predecessor links support FLAG, CLEAR and
+WITHDRAW in this slice. Withdrawal restores the selected model verdict.
+Overlapping archives retain opposing labels without precedence. Legacy
+snapshots do not establish overwritten events or the history behind missing
+entries. The regression checks also preserve saved Block Builder bytes and
+exercise the existing Pass 2 stale-review rejection.
+
+The [Ubuntu and Windows branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
+run the complete test suites on this feature branch. Live DSA writes and
+combined Handoff resolution still require approval.
+
 ## Audit remediation and second review
 
 Read the [remediation ledger and second audit](project-database-v1-remediation-ledger.md)
@@ -408,9 +430,9 @@ connections, and process termination immediately before and after disposition.
    environment changes. Linux cleanup remains gated on equivalent handle-based deletion.
 2. Review the decisions and supported subset in the
    [workflow compatibility report](project-database-v1-workflow-compatibility.md).
-   Before writer work, bind the original model evidence and submission
-   mapping to invocation provenance. Resolve conflicting review scopes and
-   boundary semantics before projecting the affected cases.
+   Extend the narrow DSA parity evidence to the approved write scope before
+   writer work. Obtain an editorial disposition for combined Handoffs with
+   conflicting reviews. Carry the approved Pass 2 boundaries forward.
 3. Qualify multi-stream input, timestamp origins, acquisition equivalence,
    realistic contention and lease headroom. Review an opt-in writer increment
    separately once the physical and editorial gates are satisfied.

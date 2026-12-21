@@ -156,6 +156,22 @@ can become canonical.
 - Integration/migration strategy for existing DSA and Pass 1 workflows.
 - Real-machine validation on the user's Windows environment.
 
+### D-016 — DSA review scope and withdrawal at the comparison boundary
+**Status:** Qualified interpretation of D-006 and D-013, 2026-12-21.
+**Status for combined editorial decisions and live writes:** Proposed — approval needed.
+
+The opt-in parity slice uses archive-local review scopes over exact source
+frames and target revisions. Explicit FLAG and CLEAR are active decisions.
+Corrections and withdrawals name the predecessor in the existing append-only
+chain. A withdrawal exposes the verdict from the caller-selected run. The
+original archive snapshot can establish a current explicit label. Overwritten
+edits and the origin of an absent entry remain unknown.
+
+Both sides of an overlapping-scene disagreement remain available in their
+original scope. A combined Handoff disposition, carrying reviews across
+revised archives, and any movie-wide override require editorial approval.
+The comparison has no winner or write path. See the [DSA parity contract](docs/design/project-database-dsa-parity.md).
+
 ## Recording future decisions
 
 For each material new choice, append an entry with an ID, date, status,

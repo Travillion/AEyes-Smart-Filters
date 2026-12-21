@@ -487,6 +487,13 @@ def load_human_decisions(session: DirectedReviewSession) -> dict[str, HumanFrame
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise DirectedReviewError(f"Unable to read human review decisions: {exc}") from exc
+    return parse_archive_human_decisions(session, payload)
+
+
+def parse_archive_human_decisions(
+    session: DirectedReviewSession, payload: object
+) -> dict[str, HumanFrameDecision]:
+    """Validate an archive snapshot already read by the caller."""
     if not isinstance(payload, Mapping):
         raise DirectedReviewError("Human review decisions root must be an object.")
     if payload.get("schema_version") != DIRECTED_REVIEW_SCHEMA_VERSION:

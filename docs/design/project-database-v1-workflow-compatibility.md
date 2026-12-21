@@ -47,6 +47,14 @@ Receipt of any legacy manifest is distinct from qualification of its contents. P
 - Saved Block Builder revisions with identical geometry retain different override maps. The scratch database admits explicit gap inclusion/exclusion as final decisions. Two KEEP-bounded blocks validate with exact task references and half-open intervals. An all-CUT scene edge has no v1 KEEP reference. Start fallback onto KEEP is rejected, while an end at the exact KEEP PTS validates. A requested/decoded timing fixture independently checks both time axes.
 - The comparisons use generated fixtures and scratch databases. The tested legacy readers and planners preserve manifest bytes. The existing reconstruction tests cover a missing optional export with intact editorial records. Kodi EDL rounding and merging can turn two distinct exact interval sets into identical output.
 
+The [opt-in DSA comparison](project-database-dsa-parity.md) extends this
+qualification from one invocation to a complete run and its archive review.
+It binds the original attempt files by digest, checks ordered frame
+acquisitions and completed coverage, and compares independent scene-local
+review chains. The generated fixture retains legacy files byte-for-byte and
+rejects known duplicate PTS and mutant attempt bytes. Combined Handoff
+dispositions and live writes remain approval gates.
+
 ### Duplicate PTS and exact output qualification
 
 Generated FFV1 with repeated PTS produced `0, 0, 100, 100` in PyAV and
