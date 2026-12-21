@@ -67,6 +67,13 @@ the movie. A matching sample cannot prove whole-file equality.
   from junction coverage. Return the result without changing policy or
   elevating. Preserve normal antivirus and sharing policies.
 
+The supported managed reconstruction layout uses regular files and directories.
+It requires no symlink creation privilege. The workstation owner may accept an
+unverified file-symlink rejection case when the account cannot create that test
+fixture. Record the exact case names alongside the original result, and keep
+the overall harness status unchanged. Junction checks remain separate, and
+reconstruction still rejects links and reparse points within managed paths.
+
 ## Test evidence
 
 | Area | Expected observations in the selected pytest suites |

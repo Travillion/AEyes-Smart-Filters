@@ -205,6 +205,7 @@ registering and recovering never invoke cleanup.
 - No recipe-supplied path, command, import, or callable is executed.
 - Input hashes and artifact dependencies are rechecked at execution time.
 - Every staging and final path is contained within the configured asset root and rejects symlinks/reparse points.
+- The managed layout uses regular files and directories. Execution must work without symlink creation privileges or elevation.
 - Staging files are created exclusively and final publication is atomic and no-overwrite.
 - Output bytes are checked against the handler's declared schema and pinned digest before registration.
 - Artifact identity/content metadata, recipe rows, and dependency edges remain append-only.

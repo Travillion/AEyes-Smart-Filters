@@ -5,21 +5,27 @@
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
 
-## Physical Windows qualification prepared
+## Physical Windows qualification
 
-Run [the standard-user PowerShell harness](project-database-v1-windows-qualification.md)
-from an activated editable development environment. Full mode includes preflight.
-Return the matching format 2 JSON and text summary. Keep raw logs, databases,
-fixtures and JUnit XML local. The runner retains the evidence tree. Optional
-movie sampling is read-only. No migration or production changes are enabled.
+The standard-user Windows 11 run used full mode at `dfb7e7a` on fixed NTFS
+with Python 3.12.2 and SQLite 3.43.1. The JSON recorded 352 passing checks and
+test cases, zero failures, and two unsupported cases. All selected suites ran.
+The two `test_cleanup_rejects_file_symlinks` variants could not create
+a file symlink under that account. The separate junction cases passed.
+The harness correctly reported overall status `unsupported`.
 
-The selected suites now cover two FFV1 streams with irregular PTS and distinct
-origins, plus native Windows exclusive sharing. These fixtures do not establish
-repeat-PTS or hardware decoder equivalence. Both hosted full-suite jobs also
-exercise the runner in smoke mode. Windows runs both PowerShell modes.
-Check the [latest feature CI](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
-for the exact checkout before physical execution. Hosted results cannot
-qualify the target account, endpoint protection or disk.
+The user accepted leaving the two file-symlink cases unverified on this
+workstation. Continue development for the supported configuration of regular
+files and directories. Managed reconstruction paths must work without symlinks,
+junctions, Developer Mode, or elevation. Keep the existing link and reparse-point
+rejection checks and their tests. No policy change or rerun is required for
+this workstation to continue read-only integration work.
+
+The synthetic fixtures cover distinct stream origins and irregular PTS,
+native Windows exclusive sharing, and process restarts. They do not establish
+repeat-PTS or hardware decoder equivalence. See the
+[qualification procedure](project-database-v1-windows-qualification.md) for
+future runs and the [validation record](#validation) for hosted coverage.
 
 ## Audit remediation and second review
 
@@ -135,7 +141,10 @@ The implementation is in `register_source_media()` and is covered by `tests/test
 
 ## Validation
 
-Previous qualification baseline was at `074776eb5bed337aa2368955304d25014bdde21d`.
+The format 2 runner baseline at `dfb7e7a` passed
+[focused CI and full Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50707396620)
+and [full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50707396644).
+Earlier qualification baseline was at `074776eb5bed337aa2368955304d25014bdde21d`.
 See [focused CI and full Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50702325365)
 and [full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50702325375).
 Later documentation commits have their own [branch checks](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation).
@@ -149,7 +158,7 @@ Both focused jobs passed configured Ruff, wheel build, wheel install and
 packaged schema smoke. Ruff also passed locally on the qualification additions.
 The isolated qualification runner on Linux passed 323 tests with 11
 Windows-only skips using Python 3.12.14, SQLite 3.53.1, FFmpeg 7.1.5 and
-PyAV 19.1.0. Its Windows 11 standard-user mode still needs a physical run.
+PyAV 19.1.0. See the physical Windows result above.
 All 84 warnings were reproduced in 56 shared video tests and trace to
 deprecated PyAV video stream setters. See the compatibility report for
 the forward-compatibility implications.
@@ -348,10 +357,9 @@ connections, and process termination immediately before and after disposition.
 
 ## Remaining work
 
-1. Run the [Windows 11 qualification](project-database-v1-windows-qualification.md)
-   on the intended PC and return the JSON and text reports. Use synthetic fixtures to
-   investigate ACL, sharing, unusually long paths, aliases or storage issues.
-   Linux cleanup remains gated on equivalent handle-based deletion.
+1. Carry the physical Windows result forward for the regular-file configuration.
+   Repeat the qualification when relevant filesystem behavior or the target
+   environment changes. Linux cleanup remains gated on equivalent handle-based deletion.
 2. The [workflow compatibility report](project-database-v1-workflow-compatibility.md)
    maps actual legacy artifacts to project records, records the scratch
    fixture results, and sequences the integration gates. Read-only
