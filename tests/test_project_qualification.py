@@ -5,6 +5,7 @@ import shutil
 import sqlite3
 import subprocess
 from contextlib import closing
+from decimal import Decimal
 from fractions import Fraction
 
 import pytest
@@ -13,6 +14,9 @@ from aeyes.project.creation import create_project_database
 from aeyes.project.database import connect_database
 from aeyes.project.source import relocate_source_location
 from aeyes.project.verification import verify_database
+from aeyes.video.sampler import iter_scheduled_frame_metadata
+from aeyes.video.sampling import ExplicitTimestampPolicy
+from aeyes.video.timestamps import TimeRange
 
 
 def test_probe_relocate_and_reopen_exact_frame_on_special_paths(tmp_path):
@@ -148,3 +152,41 @@ def test_multistream_irregular_pts_and_origin(tmp_path):
                 ticks = [10, 11, 13, 14] if index == 0 else [0, 1, 2, 3]
                 assert [frame.pts * base for frame in frames] == [Fraction(t, 10) for t in ticks]
         assert verify_database(db).ok
+
+
+def test_distinct_decoded_images_at_repeated_pts_cannot_share_canonical_identity(tmp_path):
+    av = pytest.importorskip("av")
+    if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        pytest.skip("requires media tools")
+    movie = tmp_path / "repeated pts.mkv"
+    subprocess.run(
+        [
+            "ffmpeg", "-nostdin", "-v", "error", "-n",
+            "-f", "lavfi", "-i", "testsrc2=size=64x64:rate=10",
+            "-frames:v", "4", "-vf", "setpts=floor(N/2)",
+            "-fps_mode", "passthrough", "-c:v", "ffv1", str(movie),
+        ],
+        check=True,
+        timeout=60,
+    )
+    with av.open(str(movie)) as container:
+        decoded = list(container.decode(video=0))
+    requested = [Decimal("0.01"), Decimal("0.02")]
+    schedule = ExplicitTimestampPolicy(requested).build_schedule(TimeRange(Decimal(0), Decimal(1)))
+    first, second = iter_scheduled_frame_metadata(movie, schedule, decoder="software")
+    assert [first.requested_timestamp, second.requested_timestamp] == requested
+    assert first.pts == second.pts == decoded[2].pts == decoded[3].pts
+    assert first.time_base == second.time_base
+    assert decoded[2].to_ndarray().tobytes() != decoded[3].to_ndarray().tobytes()
+
+    database = tmp_path / "repeated.aeyes"
+    create_project_database(database, movie, name="repeated")
+    with closing(connect_database(database)) as db:
+        stream = db.execute(
+            "SELECT project_id, source_revision_id, stream_id FROM video_stream "
+            "JOIN source_media_revision USING(source_revision_id)"
+        ).fetchone()
+        params = (*stream, first.pts)
+        db.execute("INSERT INTO canonical_frame VALUES ('first',?,?,?,?)", params)
+        with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+            db.execute("INSERT INTO canonical_frame VALUES ('second',?,?,?,?)", params)

@@ -22,10 +22,38 @@ rejection checks and their tests. No policy change or rerun is required for
 this workstation to continue read-only integration work.
 
 The synthetic fixtures cover distinct stream origins and irregular PTS,
-native Windows exclusive sharing, and process restarts. They do not establish
-repeat-PTS or hardware decoder equivalence. See the
+native Windows exclusive sharing, and process restarts. The accepted physical
+run predates the generated repeat-PTS characterization below. Hardware decoder
+equivalence remains unverified. See the
 [qualification procedure](project-database-v1-windows-qualification.md) for
 future runs and the [validation record](#validation) for hosted coverage.
+
+## Workflow evidence and editorial compatibility
+
+`compare_legacy_response` checks exact DSA or Pass 1 v3 response content
+against a completed v1 invocation using explicit ordered target and
+acquisition evidence. It checks stream, PTS, time base and rational requested
+time, as well as original verdicts, taxonomy labels and reasons. The
+comparison uses a read snapshot and leaves the existing completion contract
+intact. Source identity, taxonomy definition equivalence and submitted image
+bytes require independent evidence.
+
+Scratch tests cover separate acquisitions and conflicting model runs, invalid
+response retention, Pass 1 empty targets and suspicious findings, legacy
+observation corrections and withdrawals, archive-local review conflicts,
+identical CUT geometry with different override histories, and Pass 2
+requested versus decoded timing. The generated FFV1 fixture demonstrates
+that distinct decoded images can share a PTS and that v1's canonical key
+cannot distinguish them. This fixture qualifies software decoding and metadata
+selection for that case. It excludes duplicate-PTS normalization and hardware
+decoder equivalence.
+
+The [compatibility report](project-database-v1-workflow-compatibility.md#decisions-for-review-before-a-writer)
+has concrete examples and recommended choices for repeated occurrences,
+withdrawal and observation scope, overlapping scene conflicts, per-block
+settings, scene edges, and the start-on-KEEP fallback. Those decisions gate
+production integration. The current slice uses generated fixtures and scratch
+databases.
 
 ## Audit remediation and second review
 
@@ -147,7 +175,11 @@ and [full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/run
 Earlier qualification baseline was at `074776eb5bed337aa2368955304d25014bdde21d`.
 See [focused CI and full Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50702325365)
 and [full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50702325375).
-Later documentation commits have their own [branch checks](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation).
+The accepted physical qualification record at `69103c1` also passed
+[focused CI and full Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50738781123)
+and [full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50738781182).
+The [branch checks](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
+track the workflow compatibility commit's full Ubuntu and Windows runs.
 
 | Hosted Python 3.12 | Focused | Full repository |
 |---|---|---|
@@ -360,12 +392,11 @@ connections, and process termination immediately before and after disposition.
 1. Carry the physical Windows result forward for the regular-file configuration.
    Repeat the qualification when relevant filesystem behavior or the target
    environment changes. Linux cleanup remains gated on equivalent handle-based deletion.
-2. The [workflow compatibility report](project-database-v1-workflow-compatibility.md)
-   maps actual legacy artifacts to project records, records the scratch
-   fixture results, and sequences the integration gates. Read-only
-   comparison is qualified for the tested slice. Resolve request-local IDs,
-   exact legacy taxonomy and provenance, human withdrawal and corrections,
-   and incompatible scene-edge/fallback semantics before writer work.
+2. Review the decisions and supported subset in the
+   [workflow compatibility report](project-database-v1-workflow-compatibility.md).
+   Before writer work, bind the original model evidence and submission
+   mapping to invocation provenance. Resolve conflicting review scopes and
+   boundary semantics before projecting the affected cases.
 3. Qualify multi-stream input, timestamp origins, acquisition equivalence,
    realistic contention and lease headroom. Review an opt-in writer increment
    separately once the physical and editorial gates are satisfied.

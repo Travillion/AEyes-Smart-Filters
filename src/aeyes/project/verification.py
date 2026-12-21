@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -89,18 +91,36 @@ def _valid_reason(reason):
     return isinstance(reason, str) and bool(reason.strip()) and len(reason) <= 300
 
 
-def _check_response(connection, attempt):
-    payload = json.loads(attempt["response_text"], object_pairs_hook=unique_object)
+def _response_items(text):
+    payload = json.loads(text, object_pairs_hook=unique_object)
     if not isinstance(payload, dict) or set(payload) != {"frame_assessments"}:
         raise ValueError("response must contain only frame_assessments")
     items = payload["frame_assessments"]
-    frames = _rows(connection, """
-        SELECT f.* FROM invocation_frame f JOIN model_invocation i USING(invocation_id)
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise ValueError("frame_assessments must be an array of objects")
+    return items
+
+
+def _invocation_targets(connection, invocation_id):
+    return _rows(connection, """
+        SELECT f.*, c.source_revision_id, c.stream_id, c.pts,
+               v.time_base_num, v.time_base_den, a.requested_time_num, a.requested_time_den,
+               a.actual_pts, a.status AS acquisition_status, a.frame_id AS acquired_frame_id,
+               a.source_revision_id AS acquired_source_revision_id
+        FROM invocation_frame f JOIN model_invocation i USING(invocation_id)
         JOIN model_run r USING(model_run_id)
         JOIN frame_set_member m ON m.frame_set_id=r.input_frame_set_id AND m.frame_id=f.frame_id
+        JOIN canonical_frame c ON c.frame_id=f.frame_id
+        JOIN video_stream v ON v.stream_id=c.stream_id
+        LEFT JOIN frame_acquisition a ON a.acquisition_id=f.acquisition_id
         WHERE f.invocation_id=? ORDER BY m.ordinal
-    """, (attempt["invocation_id"],))
-    if not isinstance(items, list) or not frames or len(items) != len(frames):
+    """, (invocation_id,))
+
+
+def _check_response(connection, attempt):
+    items = _response_items(attempt["response_text"])
+    frames = _invocation_targets(connection, attempt["invocation_id"])
+    if not frames or len(items) != len(frames):
         raise ValueError("frame count")
     targets = {item["frame_id"]: item for item in items}
     if list(targets) != [f["frame_id"] for f in frames]:
@@ -117,7 +137,8 @@ def _check_response(connection, attempt):
             raise ValueError("workflow or assessment state")
         if attempt["workflow_type"] == "dsa":
             if (set(item) != {"frame_id", "visible", "reason"} or not _valid_reason(item["reason"])
-                    or len(rows) != 1 or item["visible"] is not bool(rows[0]["visible"])):
+                    or len(rows) != 1 or rows[0]["visible"] not in (0, 1)
+                    or item["visible"] is not bool(rows[0]["visible"])):
                 raise ValueError("visibility")
         else:
             categories = item["category_assessments"]
@@ -128,6 +149,79 @@ def _check_response(connection, attempt):
                     or any(c["assessment"] not in ("qualifying", "suspicious") for c in categories)
                     or sorted(c["category"] for c in categories) != sorted(r["name"] for r in rows)):
                 raise ValueError("taxonomy findings")
+    return items, frames
+
+
+@dataclass(frozen=True, slots=True)
+class LegacyResponseTarget:
+    """One ordered target from a matched legacy submission and acquisition."""
+
+    submitted_id: str
+    acquisition_id: str
+    pts: int
+    time_base: Fraction
+    requested_time: Fraction
+
+
+@read_snapshot
+def compare_legacy_response(
+    connection: sqlite3.Connection,
+    invocation_id: str,
+    *,
+    source_revision_id: str,
+    stream_id: str,
+    response_text: str,
+    targets: Sequence[LegacyResponseTarget],
+) -> None:
+    """Check one DSA or Pass 1 v3 response against a completed v1 invocation.
+
+    Supply source, stream and acquisition IDs established independently from the
+    submitted evidence, with targets in original submission order. This checks
+    response attribution and content. File identity, decoder equivalence and
+    taxonomy revision equivalence need independent evidence.
+    """
+    attempts = _rows(connection, """
+        SELECT i.*, r.workflow_type FROM model_invocation i JOIN model_run r USING(model_run_id)
+        WHERE i.invocation_id=? AND i.status='completed' AND r.workflow_type IN ('dsa','pass1')
+    """, (invocation_id,))
+    if not attempts:
+        raise ValueError("comparison requires a completed DSA or Pass 1 invocation")
+    [attempt] = attempts
+    canonical, frames = _check_response(connection, attempt)
+    legacy = _response_items(response_text)
+    labels = [target.submitted_id for target in targets]
+    if (len(targets) != len(frames)
+            or not all(isinstance(label, str) and label.strip() for label in labels)
+            or len(set(labels)) != len(labels)
+            or [item.get("frame_id") for item in legacy] != labels):
+        raise ValueError("legacy targets are missing, duplicated or out of submission order")
+    if attempt["workflow_type"] == "pass1":
+        from aeyes.analysis.pass1_assessment_v3 import parse_pass1_assessment_response
+
+        parse_pass1_assessment_response(response_text, labels)
+        if _rows(connection, """
+            SELECT 1 FROM model_assessment a JOIN invocation_frame f USING(invocation_frame_id)
+            WHERE f.invocation_id=? AND a.subcategory_id IS NOT NULL LIMIT 1
+        """, (invocation_id,)):
+            raise ValueError("Pass 1 v3 response cannot establish a subcategory")
+    for target, frame, original, stored in zip(targets, frames, legacy, canonical, strict=True):
+        if (type(target.pts) is not int or not isinstance(target.time_base, Fraction)
+                or not isinstance(target.requested_time, Fraction)):
+            raise ValueError("legacy target requires integer PTS and exact rational timing")
+        if (frame["source_revision_id"] != source_revision_id or frame["stream_id"] != stream_id
+                or frame["acquired_source_revision_id"] != source_revision_id
+                or frame["acquired_frame_id"] != frame["frame_id"]
+                or frame["acquisition_id"] != target.acquisition_id
+                or frame["acquisition_status"] != "acquired"
+                or frame["pts"] != target.pts or frame["actual_pts"] != target.pts
+                or Fraction(frame["time_base_num"], frame["time_base_den"]) != target.time_base
+                or frame["requested_time_num"] is None
+                or Fraction(frame["requested_time_num"], frame["requested_time_den"])
+                != target.requested_time):
+            raise ValueError(f"legacy target {target.submitted_id!r} does not match the acquisition")
+        if (original != {**stored, "frame_id": target.submitted_id}
+                or ("visible" in original and type(original["visible"]) is not bool)):
+            raise ValueError(f"legacy target {target.submitted_id!r} differs from the stored response")
 
 
 @read_snapshot
