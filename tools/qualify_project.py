@@ -6,12 +6,16 @@ import importlib.metadata
 import json
 import os
 import platform
+import re
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
-import uuid
+import threading
+import time
+import traceback
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from xml.etree import ElementTree
@@ -47,127 +51,380 @@ def checkout_commit():
     return None
 
 
+def diagnostic(exc):
+    return {
+        key: value
+        for key, value in {
+            "exception": type(exc).__name__,
+            "errno": getattr(exc, "errno", None),
+            "winerror": getattr(exc, "winerror", None),
+            "exit": getattr(exc, "returncode", None),
+        }.items()
+        if value is not None
+    }
+
+
+def check(report, name, probe, *, required=True):
+    row = {"case": name, "required": required}
+    start = time.monotonic()
+    try:
+        detail, supported = probe()
+        row.update(detail=detail, status="passed" if supported else "unsupported")
+    except Exception as exc:  # noqa: BLE001 - preserve diagnostics at runner boundary
+        row.update(
+            status="inconclusive"
+            if isinstance(exc, subprocess.TimeoutExpired) or not required
+            else "failed",
+            detail=diagnostic(exc),
+        )
+        print(name, type(exc).__name__, exc, file=sys.stderr)
+    row["seconds"] = round(time.monotonic() - start, 4)
+    report["checks"].append(row)
+    print(name, row["status"], flush=True)
+    return row["status"] == "passed"
+
+
+def windows_volume(root):
+    from ctypes import wintypes as wt
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    mount = ctypes.create_unicode_buffer(32768)
+    filesystem = ctypes.create_unicode_buffer(64)
+    flags = wt.DWORD()
+    if not kernel.GetVolumePathNameW(str(root), mount, len(mount)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if not kernel.GetVolumeInformationW(
+        mount, None, 0, None, None, ctypes.byref(flags), filesystem, len(filesystem)
+    ):
+        raise ctypes.WinError(ctypes.get_last_error())
+    details = {
+        "filesystem": filesystem.value,
+        "fixed": kernel.GetDriveTypeW(mount) == 3,
+        "drive_root": mount.value.casefold() == root.anchor.casefold(),
+        "persistent_acl": bool(flags.value & 8),
+        "reparse": bool(flags.value & 128),
+        "streams": bool(flags.value & 0x40000),
+        "hard_links": bool(flags.value & 0x400000),
+        "flags": hex(flags.value),
+    }
+    return details, filesystem.value == "NTFS" and all(details.values())
+
+
+def path_info(root):
+    folder = root / "Média space"
+    folder.mkdir()
+    sample = folder / "Case.txt"
+    sample.write_bytes(b"abc")
+    alias = folder / "case.txt"
+    normalized = (folder / ".." / folder.name / sample.name).samefile(sample)
+    return {
+        "case_sensitive": not alias.exists(),
+        "normalized": normalized,
+        "file_id": bool(sample.stat().st_ino),
+        "directory_id": bool(folder.stat().st_ino),
+        "root_length": len(str(root)),
+    }, normalized and sample.read_bytes() == b"abc"
+
+
+def sqlite_probe():
+    from aeyes.project.database import initialize_database
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        initialize_database(db)
+        capabilities = {
+            "foreign_keys": db.execute("pragma foreign_keys").fetchone()[0],
+            "recursive_triggers": db.execute("pragma recursive_triggers").fetchone()[0],
+            "json": db.execute("select json_valid('{}')").fetchone()[0],
+            "integrity": db.execute("pragma integrity_check").fetchone()[0] == "ok",
+            "triggers": db.execute(
+                "select count(*) from sqlite_master where type='trigger'"
+            ).fetchone()[0],
+        }
+        return capabilities, all(capabilities.values())
+
+
+def command(*args):
+    return subprocess.run(
+        args, capture_output=True, check=True, timeout=30, stdin=subprocess.DEVNULL
+    ).stdout.decode(errors="replace")
+
+
+def probe_media(movie, optional=False):
+    streams = json.loads(
+        command(
+            "ffprobe",
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file",
+            "-probesize",
+            "5000000",
+            "-analyzeduration",
+            "5000000",
+            "-select_streams",
+            "v",
+            "-show_entries",
+            "stream=index,codec_name,width,height,time_base",
+            "-of",
+            "json",
+            str(movie),
+        )
+    )["streams"]
+    return streams, bool(streams) and (optional or streams[0]["codec_name"] == "ffv1")
+
+
+def movie_check(movie):
+    from aeyes.project.fingerprint import fingerprint_file
+
+    movie = movie.resolve(strict=True)
+    if not movie.is_file():
+        return {}, False
+    before = fingerprint_file(movie)
+    streams, ok = probe_media(movie, optional=True)
+    stable = before == fingerprint_file(movie)
+    return {"video": streams, "stable_sample": stable}, ok and stable
+
+
+def generate(movie):
+    command(
+        "ffmpeg",
+        "-nostdin",
+        "-v",
+        "error",
+        "-n",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=64x48:rate=24",
+        "-frames:v",
+        "2",
+        "-c:v",
+        "ffv1",
+        str(movie),
+    )
+    return {"lavfi_testsrc2_ffv1_matroska": movie.stat().st_size}, movie.stat().st_size > 0
+
+
+def prerequisites(args, report, root):
+    def test(name, probe, **kwargs):
+        return check(report, name, probe, **kwargs)
+
+    if sys.platform == "win32":
+        win = sys.getwindowsversion()
+        elevated = bool(ctypes.windll.shell32.IsUserAnAdmin())
+        test(
+            "Windows 11 standard user",
+            lambda: (
+                {"build": win.build, "product": win.product_type, "elevated": elevated},
+                win.build >= 22000 and win.product_type == 1 and not elevated,
+            ),
+            required=not args.smoke,
+        )
+        test("local NTFS", lambda: windows_volume(root))
+    elif not args.smoke:
+        test("Windows 11", lambda: (platform.system(), False))
+    test("Python 3.12+", lambda: (platform.python_version(), sys.version_info[:2] >= (3, 12)))
+    test(
+        "virtual environment",
+        lambda: (
+            {
+                "active": sys.prefix != sys.base_prefix,
+                "VIRTUAL_ENV_matches": Path(os.environ.get("VIRTUAL_ENV", "")).resolve()
+                == Path(sys.prefix).resolve(),
+            },
+            sys.prefix != sys.base_prefix,
+        ),
+        required=not args.smoke,
+    )
+    test("checkout", lambda: ((commit := checkout_commit()), bool(commit)))
+    for package, module in (
+        ("aeyes-smart-filters", "aeyes"),
+        ("pytest", "pytest"),
+        ("av", "av"),
+        ("numpy", "numpy"),
+        ("Pillow", "PIL"),
+    ):
+
+        def installed(package=package, module=module):
+            version = importlib.metadata.version(package)
+            loaded = importlib.import_module(module)
+            valid = (
+                module != "aeyes" or Path(loaded.__file__).resolve().parent == ROOT / "src/aeyes"
+            )
+            return version, valid
+
+        test(package, installed)
+    with closing(sqlite3.connect(":memory:")) as db:
+        report["sqlite_compile_options"] = [r[0] for r in db.execute("pragma compile_options")]
+    test("SQLite schema", sqlite_probe)
+    free = shutil.disk_usage(root).free
+    test("free bytes", lambda: (free, free >= 512 * 1024**2))
+    test("paths", lambda: path_info(root))
+    for exe in ("ffmpeg", "ffprobe"):
+        test(exe, lambda exe=exe: (command(exe, "-version").splitlines()[0], True))
+    if any(c["required"] and c["status"] != "passed" for c in report["checks"]):
+        return False
+    clip = root / "probe.mkv"
+    return test("encode", lambda: generate(clip)) and test("probe", lambda: probe_media(clip))
+
+
 def read_cases(xml):
     cases = []
     for case in ElementTree.parse(xml).iter("testcase"):
-        status = next(
-            (tag for tag in ("error", "failure", "skipped") if case.find(tag) is not None),
-            "passed",
-        )
-        cases.append({"suite": case.get("classname"), "case": case.get("name"), "status": status})
+        row = {
+            "suite": case.get("classname"),
+            "case": case.get("name"),
+            "seconds": float(case.get("time", "0")),
+            "status": "passed",
+        }
+        for tag in ("error", "failure", "skipped"):
+            element = case.find(tag)
+            if element is None:
+                continue
+            message = element.get("message", "")
+            if tag == "skipped":
+                privilege = "symlink privilege" in message
+                row.update(status="unsupported" if privilege else "skipped", reason=message[:250])
+            else:
+                row.update(
+                    status="failed",
+                    stage=tag,
+                    diagnostic=re.findall(
+                        r"\b(?:WinError \d+|\w+Error|Errno \d+|assert)\b", message
+                    )[:8],
+                )
+            break
+        cases.append(row)
     return cases
 
 
-def qualify(args, report):
-    is_windows = sys.platform == "win32"
-    if not args.smoke and (
-        not is_windows
-        or sys.getwindowsversion().build < 22000
-        or sys.getwindowsversion().product_type != 1
+def run_tests(report, root):
+    env = os.environ.copy()
+    for key in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH", "PYTEST_DEBUG_TEMPROOT"):
+        env.pop(key, None)
+    env.update(
+        PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
+        TMP=str(root),
+        TEMP=str(root),
+        TMPDIR=str(root),
+        PYTHONIOENCODING="utf-8",
+        PYTHONDONTWRITEBYTECODE="1",
+    )
+    junit = root / "cases.xml"
+    cmd = [
+        sys.executable,
+        "-u",
+        "-m",
+        "pytest",
+        "-v",
+        "-p",
+        "no:cacheprovider",
+        "--basetemp",
+        str(root / "tests"),
+        "--junitxml",
+        str(junit),
+        *SUITES,
+    ]
+    with (
+        (root / "pytest.log").open("xb") as log,
+        subprocess.Popen(
+            cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        ) as child,
     ):
-        return "windows_11_required"
-    if is_windows:
-        report["elevated"] = bool(ctypes.windll.shell32.IsUserAnAdmin())
-        if report["elevated"] and not args.smoke:
-            return "standard_user_required"
-    if sys.version_info < (3, 12):  # noqa: UP036 -- report unsupported interpreters
-        return "python_3_12_or_later_required"
-    for package in ("aeyes-smart-filters", "pytest", "av", "numpy", "Pillow"):
-        try:
-            report["packages"][package] = importlib.metadata.version(package)
-        except importlib.metadata.PackageNotFoundError:
-            return f"missing_package_{package}"
-    for executable in ("ffmpeg", "ffprobe"):
-        if not shutil.which(executable):
-            return f"missing_{executable}"
-        proc = subprocess.run([executable, "-version"], capture_output=True, timeout=10, check=True)
-        # Build configuration may contain private installation paths.
-        report[executable] = proc.stdout.decode("utf-8", errors="replace").splitlines()[0]
-    with tempfile.TemporaryDirectory(
-        prefix="aeyes-qualification-", dir=args.scratch_parent
-    ) as temp:
-        scratch = Path(temp).resolve()
-        if is_windows:
-            from aeyes.project.windows_staging import require_local_ntfs
 
-            require_local_ntfs(scratch)
-            report["local_ntfs"] = True
-        env = os.environ.copy()
-        for key in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH"):
-            env.pop(key, None)
-        env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
-        junit = scratch / "cases.xml"
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "-q",
-                "-p",
-                "no:cacheprovider",
-                "--basetemp",
-                str(scratch / "tests"),
-                "--junitxml",
-                str(junit),
-                *SUITES,
-            ],
-            cwd=ROOT,
-            env=env,
-            timeout=1200,
-            check=False,
-        )
-        report["pytest_exit"] = result.returncode
-        cases = read_cases(junit) if junit.exists() else []
-        report["counts"] = {
-            status: sum(case["status"] == status for case in cases)
-            for status in ("passed", "failure", "error", "skipped")
-        }
-        report["cases"] = cases
-        if result.returncode or not cases:
-            return "tests_failed"
-        if args.smoke:
-            return "smoke_passed"
-        if report["counts"]["skipped"]:
-            return "qualification_incomplete_skipped_tests"
-        return "windows_suite_passed"
+        def relay():
+            for line in child.stdout:
+                log.write(line)
+                log.flush()
+                print(line.decode(errors="replace").rstrip(), flush=True)
+
+        thread = threading.Thread(target=relay, daemon=True)
+        thread.start()
+        try:
+            report["pytest_exit"] = child.wait(timeout=1200)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+            report["pytest_exit"] = None
+        thread.join(timeout=10)
+    report["cases"] = read_cases(junit) if junit.exists() else []
+
+
+def verdict(report):
+    cases = report["cases"]
+    rows = report["checks"] + cases
+    report["counts"] = {
+        s: sum(r["status"] == s for r in rows)
+        for s in ("passed", "failed", "skipped", "unsupported", "inconclusive")
+    }
+    required = {r["status"] for r in rows if r.get("required", True)}
+    if "failed" in required or report.get("pytest_exit") == 1:
+        return "failed", 1
+    if "exception" in report or "inconclusive" in required:
+        return "inconclusive", 2
+    if "unsupported" in required:
+        return "unsupported", 2
+    if report["mode"] == "full" and (
+        report.get("pytest_exit") != 0
+        or not cases
+        or ("skipped" in required and not report["smoke"])
+    ):
+        return "inconclusive", 2
+    return "passed", 0
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--smoke", action="store_true", help="Run without claiming Windows qualification"
-    )
-    parser.add_argument(
-        "--scratch-parent", type=Path, help="Existing local directory for disposable tests"
-    )
-    parser.add_argument(
-        "--report-dir", type=Path, default=Path.cwd(), help="Existing output directory"
-    )
+    parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--preflight", action="store_true")
+    parser.add_argument("--movie", type=Path)
+    parser.add_argument("--scratch-parent", type=Path, default=Path(tempfile.gettempdir()))
+    parser.add_argument("--report-dir", type=Path)
     args = parser.parse_args()
+    start = time.monotonic()
+    root = Path(tempfile.mkdtemp(prefix="AEyes-", dir=args.scratch_parent)).resolve()
+    print("Evidence", root, flush=True)
     report = {
-        "format": 1,
-        "mode": "smoke" if args.smoke else "windows",
+        "format": 2,
+        "run": root.name,
+        "mode": "preflight" if args.preflight else "full",
+        "smoke": args.smoke,
         "utc": datetime.now(UTC).isoformat(),
         "platform": platform.system(),
         "platform_version": platform.version(),
         "machine": platform.machine(),
-        "python": platform.python_version(),
         "sqlite": sqlite3.sqlite_version,
-        "packages": {},
+        "checks": [],
+        "cases": [],
     }
+    os.environ.pop("FFREPORT", None)
     try:
-        report["commit"] = checkout_commit()
-        report["status"] = qualify(args, report)
-    except (OSError, ValueError, ElementTree.ParseError, subprocess.SubprocessError) as exc:
-        report["status"] = "qualification_error"
-        report["exception_type"] = type(exc).__name__
-        print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
-    path = args.report_dir / f"aeyes-qualification-{uuid.uuid4().hex[:12]}.json"
-    with path.open("x", encoding="utf-8") as output:
-        json.dump(report, output, indent=2)
-        output.write("\n")
-    print(f"{report['status']} | {path}")
-    return 0 if report["status"] in {"windows_suite_passed", "smoke_passed"} else 1
+        if prerequisites(args, report, root) and not args.preflight:
+            if args.movie:
+                check(report, "optional movie", lambda: movie_check(args.movie))
+            run_tests(report, root)
+    except Exception as exc:  # noqa: BLE001 - preserve diagnostics at runner boundary
+        report["exception"] = diagnostic(exc)
+        traceback.print_exc()
+    report["seconds"] = round(time.monotonic() - start, 3)
+    report["status"], code = verdict(report)
+    base = (args.report_dir or root) / root.name
+    summary = [
+        f"{root.name} {report['mode']} smoke={args.smoke} {report['status']} ({report['seconds']}s)",
+        str(report["counts"]),
+    ]
+    for row in report["checks"] + report["cases"]:
+        if "required" in row or row["status"] != "passed":
+            summary.append(
+                f"{row['status']} {row['case']} {row['seconds']}s {row.get('detail', row.get('reason', row.get('diagnostic', '')))}"
+            )
+    for ext, body in ((".json", json.dumps(report, indent=2)), (".txt", "\n".join(summary))):
+        path = base.with_suffix(ext)
+        with path.open("x", encoding="utf-8") as output:
+            output.write(body + "\n")
+        print(path)
+    print(summary[0])
+    return code
 
 
 if __name__ == "__main__":

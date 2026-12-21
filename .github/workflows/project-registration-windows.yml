@@ -27,3 +27,9 @@ jobs:
         run: python -m pip install -e ".[dev]"
       - name: Run full AEyes test suite
         run: python -m pytest -q
+      - name: Exercise PowerShell qualification on hosted NTFS
+        shell: pwsh
+        run: |
+          ./tools/Qualify-Project.ps1 -Smoke -Preflight -ScratchParent $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tools/Qualify-Project.ps1 -Smoke -ScratchParent $env:RUNNER_TEMP

@@ -72,3 +72,5 @@ jobs:
         run: python -m pip install -e ".[dev]"
       - name: Run full AEyes test suite
         run: python -m pytest -q
+      - name: Exercise qualification harness
+        run: python -I -B tools/qualify_project.py --smoke
