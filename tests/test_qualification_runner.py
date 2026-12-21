@@ -73,3 +73,44 @@ def test_optional_movie_read_only(tmp_path):
     assert ok and "private" not in json.dumps(detail)
     assert movie.stat().st_mtime_ns == before[0].st_mtime_ns and movie.read_bytes() == before[1]
     assert list(tmp_path.iterdir()) == [movie]
+
+
+def test_never_reuse_pytest_workspace(tmp_path):
+    occupied = tmp_path / "tests"
+    occupied.mkdir()
+    marker = occupied / "retain.txt"
+    marker.write_text("retain")
+    with pytest.raises(FileExistsError):
+        runner.run_tests({}, tmp_path)
+    assert marker.read_text() == "retain"
+
+
+def test_preflight_skips_suite_and_movie(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "prerequisites", lambda *_: True)
+    monkeypatch.setattr(runner, "run_tests", lambda *_: pytest.fail("suite ran"))
+    monkeypatch.setattr(runner, "movie_check", lambda *_: pytest.fail("movie read"))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [str(SCRIPT), "--preflight", "--movie", "unused", "--scratch-parent", str(tmp_path)],
+    )
+    assert runner.main() == 0
+    report = json.loads(next(tmp_path.glob("*/*.json")).read_text())
+    assert report["mode"] == "preflight" and not report["cases"]
+
+
+def test_partial_smoke_cannot_pass():
+    report = {
+        "mode": "full",
+        "smoke": True,
+        "cases": [{"status": "passed"}],
+        "checks": [],
+        "pytest_exit": 0,
+        "missing_suites": ["test_project_creation"],
+    }
+    assert runner.verdict(report) == ("inconclusive", 2)
+    report["missing_suites"] = []
+    report["cases"].append({"status": "skipped"})
+    assert runner.verdict(report) == ("inconclusive", 2)
+    report["cases"][-1]["required"] = False
+    assert runner.verdict(report) == ("passed", 0)

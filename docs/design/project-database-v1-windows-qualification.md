@@ -1,40 +1,113 @@
 # Physical Windows 11 project database qualification
 
-Run from a checkout of `feature/project-database-foundation` on the Windows 11 development PC. Use your normal Windows account and a writable directory on a local fixed NTFS drive. Start with CPython 3.12 (record the exact patch, including 3.12.2 if that is your installed version), Git, and FFmpeg and FFprobe on PATH. Use an existing local FFmpeg build that includes the FFV1 encoder and Matroska support. Package installation below uses the configured package index. The qualification itself uses synthetic media and no model services.
+Use an ordinary, unelevated PowerShell session on your Windows 11 workstation.
+From the clean, up-to-date `feature/project-database-foundation` repository root,
+activate your existing editable AEyes development environment. Then run
 
 ```powershell
-git switch feature/project-database-foundation
-git pull --ff-only
-git status --short
-git rev-parse HEAD
-py -3.12 -m venv .venv-project-qualification
-$qualificationPython = Join-Path $PWD '.venv-project-qualification\Scripts\python.exe'
-& $qualificationPython -m pip install -e '.[dev]'
-if ($LASTEXITCODE -ne 0) { throw 'Qualification dependency installation failed' }
-Get-Command ffmpeg, ffprobe
-$qualificationRoot = Join-Path $env:LOCALAPPDATA 'AEyesQualification'
-New-Item -ItemType Directory -Force -Path $qualificationRoot | Out-Null
-& $qualificationPython tools/qualify_project.py --scratch-parent $qualificationRoot --report-dir $qualificationRoot
-$qualificationExitCode = $LASTEXITCODE
-Get-ChildItem -Path $qualificationRoot -Filter 'aeyes-qualification-*.json' |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-$qualificationExitCode
+.\tools\Qualify-Project.ps1
 ```
 
-Check that the source checkout is clean before running. If `LOCALAPPDATA` is redirected, set `$qualificationRoot` to a short writable local NTFS path. The runner creates a unique temporary subtree and a separate, exclusively created JSON report. Temporary trees are disposable and contain generated fixtures exclusively. The runner accepts no project or movie file arguments.
+Full mode includes preflight. Allow roughly **1–5 minutes** on a local SSD.
+Reserve 512 MiB free per run. Linux used about 30 MiB in a smoke run.
+Expect short bursts of CPU use for software FFV1 encoding and decoding,
+many small synchronous SQLite and filesystem writes, and child Python
+processes. Endpoint scanning can increase elapsed time. No model calls,
+GPU tests, full movie scans, downloads, package installs or settings changes
+are part of qualification.
 
-| Suite area | Expected evidence |
+## Options
+
+```powershell
+# Environment and tiny encode/probe only, usually 5–15 seconds
+.\tools\Qualify-Project.ps1 -Preflight
+
+# Full suite plus a read-only sample of one trusted local movie
+.\tools\Qualify-Project.ps1 -Movie 'D:\Movies\Example Movie.mkv'
+
+# Select an existing, private writable folder on the intended volume
+.\tools\Qualify-Project.ps1 -ScratchParent 'D:\Scratch'
+```
+
+Use a short local path. The default parent is LOCALAPPDATA. Each invocation
+creates a fresh AEyes-* subdirectory and prints its absolute path. Keep this
+directory private and outside project data, shared folders and synced drives.
+The harness never reuses or removes prior evidence. Tests deliberately replace,
+move and remove their own disposable synthetic objects to exercise safeguards.
+There is no input for a real project or manifest.
+
+The optional movie is only read by the project sampled fingerprint API
+(up to ten 64 KiB samples twice) and FFprobe (file protocol, 5 MB probe
+setting, 5 second analysis setting, 30 second process timeout). Container
+index reads and seeks can exceed the probe setting. No full hash, decode,
+registration or relocation. Only video stream descriptors and sample stability
+are reported. A requested movie check counts toward success. Preflight ignores
+the movie. A matching sample cannot prove whole-file equality.
+
+## Prerequisites and interpretation
+
+- Required for a physical pass are Windows workstation build 22000 or later,
+  standard user, active Python 3.12+ virtual environment, this checkout installed
+  editable with its development dependencies, Git HEAD, and FFmpeg and FFprobe
+  on PATH. Use the Python 3.12 line for direct CI comparison. The tiny
+  testsrc2 / FFV1 / Matroska round trip checks tools in practice. The larger
+  fixture also needs FFmpeg stream mapping, setpts and -fps_mode passthrough.
+- SQLite must install the real schema with JSON, recursive triggers and
+  foreign keys enabled and pass integrity checking. Runtime version and
+  compile options are diagnostic. Disk tests use real independent connections.
+- Use a local fixed NTFS drive with persistent ACLs, named streams, reparse
+  support and hard links. The runner rejects mounted subvolumes because
+  production staging checks the drive root. Unicode, spaces and dot segment
+  normalization are exercised. Case behavior, interpreter activation variable,
+  tracked changes and a path over 260 characters are diagnostic. A long-path
+  limitation alone does not block execution. Review changes before attributing
+  results to a commit.
+- No administrator-only test is requested. Windows may deny creation of
+  file symlinks with error 1314. Those cases report unsupported separately
+  from junction coverage. Return the result without changing policy or
+  elevating. Preserve normal antivirus and sharing policies.
+
+## Test evidence
+
+| Area | Expected observations in the selected pytest suites |
 |---|---|
-| Python and SQLite | Exact interpreter and SQLite versions in the report. Schema installation exercises JSON, foreign keys and triggers. Writer protection, verification, integrity and read-only URI checks pass. |
-| Paths and NTFS | Real app reparse, junction, hard-link, alternate stream, alias, DACL and no-overwrite checks. The generated-media test uses Unicode, spaces, `#` and `%` in the same path. |
-| Project media and frames | FFmpeg writes a tiny FFV1 clip. Real FFprobe creates the source and video stream. PyAV supplies decoded PTS and time base. Two requested sampling positions can refer to one canonical frame. A rename of the generated source preserves the revision and retains the former location. |
-| Transactions and restart | Competing leases, expired leases, rollback and child process exits at creation and registration commit boundaries. Recovery needs durable evidence. Cleanup uses actual NTFS handles and is tested after a process exit. |
-| Compatibility | Actual DSA, Pass 1, Block Builder, Pass 2 and export fixtures, with assessment history and editorial checks against separate scratch databases. |
+| Creation and identity | Atomic initialization, sampled and full fingerprints, real probe and relocation, wrong-source rejection, exact PyAV frame PTS and rational time bases on reopen, distinct streams with irregular timing and a nonzero origin |
+| Integrity | Immutable records, canonical assessment and editorial ancestry, rollback, competing writers, deep verification and retained canonical results when optional exports disappear |
+| Reconstruction | Read-only planning, fenced leases, exclusive staging, verified bytes, no-replace publication, transactional registration, v2 recovery, completed reconciliation and read-only assessment before explicit cleanup |
+| Windows | Pinned file and directory identities, DACL checks, real handle rename, sharing violation 32 and handle disposition, junctions, hard links, alternate streams, aliases and replacement attempts |
+| Restart | Test-owned children exit at creation, registration, recovery and cleanup boundaries. Reopened databases and files must agree with committed state. Only the runner's own pytest child is killed on its 20 minute timeout. |
+| Integration | Synthetic DSA, Pass 1, Block Builder, Pass 2 and export comparisons. No live workflow or migration is enabled. |
 
-Expected exit code is **0** with `windows_suite_passed` and zero skipped cases. Every case has a name and outcome. A failed, skipped or incomplete run returns **1** and writes its status. Review pytest’s console output locally for the first failure. In particular, a standard account can lack permission to create test symlinks. A skip for those cases records incomplete coverage. If Developer Mode or equivalent policy is already approved on the PC, rerun as the same standard user with that capability available. Junction checks are separate. If FFmpeg, the interpreter or SQLite differs, include the reported versions when comparing results.
+The runner selects the suites in `tools/qualify_project.py`, disables external
+pytest plugin autoload and cache, and directs temporary files to the new run.
+The suite combines actual operating system tests with deliberate fault injections.
+It cannot simulate power loss, verify physical disk caches or establish hardware
+decoder equivalence, repeat-PTS semantics or production-scale lease headroom.
 
-Return the JSON report. It contains environment versions, commit, test counts and test identifiers. Raw pytest traces, input paths and media are omitted. For a failed case, optionally include a short locally reviewed console excerpt with personal paths removed. On Linux or hosted Windows, `--smoke` runs the same tests and labels the report `smoke_passed` when pytest succeeds.
+## Return files and report format
 
-## Physical follow-up
+Return the printed **AEyes-*.json** and **AEyes-*.txt** from the same run,
+including on failure. JSON alone contains the consolidated evidence. Review
+before sharing. Keep `pytest.log`, `cases.xml` and test fixtures local. They
+may contain paths, host information and full tracebacks. If Python cannot
+start or the workspace cannot be created, return the console error instead.
 
-Run on the intended volume with normal antivirus and file-sharing policies. Review unexpected sharing, access or timeout errors against the exact case names. Preserve normal endpoint protection. On a synthetic project, a restart of the PC followed by a second run distinguishes repeatable environment issues from transient locks. The suite covers child-process exits and committed SQLite persistence. Power loss, physical disk/write-cache behavior, very long paths, 8.3 alias availability and real-size multistream decode or hardware decoder equivalence require separate evidence. A generated single-stream clip does not establish identity for an arbitrary historical encode. Keep unsupported filesystems and ambiguous legacy evidence gated.
+Format 2 JSON records run ID, UTC start, platform, SQLite, mode, smoke flag,
+elapsed seconds, status, counts, checks and cases. Checks include requirement
+flag, elapsed seconds and diagnostic values or exception codes. Cases include
+suite, case, seconds, status and applicable reason or diagnostic tokens and
+source locations. Cases default to required. Counts combine checks and cases,
+including informational observations. The text summary lists checks and
+non-passing cases. Inspect `$LASTEXITCODE` immediately after execution.
+
+| Exit | Interpretation |
+|---|---|
+| 0 | Passed all required checks for the indicated mode |
+| 1 | Required check or test failed |
+| 2 | Unsupported environment or privilege, required skip, missing suite, timeout or inconclusive completion |
+
+Preflight alone never establishes physical qualification. Hosted CI uses
+`-Smoke` on Windows and `python -I -B tools/qualify_project.py --smoke` on Ubuntu.
+Smoke allows hosted OS/account and interpreter differences and known
+Windows-only skips on Linux. A physical result must have smoke false, mode
+full, passed status and the expected checkout commit.

@@ -6,7 +6,7 @@ param(
     [switch]$Smoke
 )
 $ErrorActionPreference = 'Stop'
-$python = (Get-Command python -CommandType Application -ErrorAction Stop).Source
+$python = (Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $arguments = @('-I', '-B', (Join-Path $PSScriptRoot 'qualify_project.py'))
 if ($ScratchParent) {
     $arguments += @('--scratch-parent', (Resolve-Path -LiteralPath $ScratchParent).ProviderPath)

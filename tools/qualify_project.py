@@ -36,7 +36,7 @@ SUITES = (
 )
 
 
-def checkout_commit():
+def checkout_info():
     if shutil.which("git"):
         result = subprocess.run(
             ["git", "rev-parse", "HEAD"],
@@ -47,8 +47,15 @@ def checkout_commit():
             check=False,
         )
         if result.returncode == 0:
-            return result.stdout.strip()
-    return None
+            dirty = subprocess.run(
+                ["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=no"],
+                cwd=ROOT,
+                capture_output=True,
+                timeout=10,
+                check=True,
+            )
+            return {"commit": result.stdout.strip(), "tracked_changes": bool(dirty.stdout)}, True
+    return {}, False
 
 
 def diagnostic(exc):
@@ -124,6 +131,17 @@ def path_info(root):
         "directory_id": bool(folder.stat().st_ino),
         "root_length": len(str(root)),
     }, normalized and sample.read_bytes() == b"abc"
+
+
+def long_path(root):
+    folder = root
+    while len(str(folder)) < 265:
+        folder /= "segment-" + "x" * 30
+        folder.mkdir()
+    probe = folder / "test.txt"
+    with probe.open("xb") as stream:
+        stream.write(b"long")
+    return {"characters": len(str(probe))}, probe.read_bytes() == b"long"
 
 
 def sqlite_probe():
@@ -236,7 +254,7 @@ def prerequisites(args, report, root):
         ),
         required=not args.smoke,
     )
-    test("checkout", lambda: ((commit := checkout_commit()), bool(commit)))
+    test("checkout", checkout_info)
     for package, module in (
         ("aeyes-smart-filters", "aeyes"),
         ("pytest", "pytest"),
@@ -251,7 +269,11 @@ def prerequisites(args, report, root):
             valid = (
                 module != "aeyes" or Path(loaded.__file__).resolve().parent == ROOT / "src/aeyes"
             )
-            return version, valid
+            minimum = {"pytest": 8, "av": 18, "numpy": 2, "Pillow": 10}
+            major = int(version.split(".")[0])
+            return version, valid and major >= minimum.get(package, 0) and (
+                package != "av" or major < 20
+            )
 
         test(package, installed)
     with closing(sqlite3.connect(":memory:")) as db:
@@ -260,6 +282,7 @@ def prerequisites(args, report, root):
     free = shutil.disk_usage(root).free
     test("free bytes", lambda: (free, free >= 512 * 1024**2))
     test("paths", lambda: path_info(root))
+    test("long path", lambda: long_path(root), required=False)
     for exe in ("ffmpeg", "ffprobe"):
         test(exe, lambda exe=exe: (command(exe, "-version").splitlines()[0], True))
     if any(c["required"] and c["status"] != "passed" for c in report["checks"]):
@@ -289,6 +312,7 @@ def read_cases(xml):
                 row.update(
                     status="failed",
                     stage=tag,
+                    locations=re.findall(r"(?:test_\w+|\w+)\.py:\d+", element.text or "")[-4:],
                     diagnostic=re.findall(
                         r"\b(?:WinError \d+|\w+Error|Errno \d+|assert)\b", message
                     )[:8],
@@ -310,6 +334,9 @@ def run_tests(report, root):
         PYTHONIOENCODING="utf-8",
         PYTHONDONTWRITEBYTECODE="1",
     )
+    # pytest removes any existing basetemp. Never hand it a reused directory.
+    if os.path.lexists(root / "tests"):
+        raise FileExistsError("occupied test workspace")
     junit = root / "cases.xml"
     cmd = [
         sys.executable,
@@ -348,6 +375,24 @@ def run_tests(report, root):
             report["pytest_exit"] = None
         thread.join(timeout=10)
     report["cases"] = read_cases(junit) if junit.exists() else []
+    observed = {case["suite"].split(".")[-1] for case in report["cases"] if case["suite"]}
+    report["missing_suites"] = sorted(
+        Path(path).stem for path in SUITES if Path(path).stem not in observed
+    )
+    for case in report["cases"]:
+        if case["status"] == "skipped":
+            case["required"] = not (
+                report["smoke"]
+                and sys.platform != "win32"
+                and case["reason"]
+                in {
+                    "NTFS disposition and stream checks",
+                    "actual NTFS handle deletion",
+                    "Win32 path normalization",
+                    "Win32 DACL and junction checks",
+                    "Windows handle sharing",
+                }
+            )
 
 
 def verdict(report):
@@ -367,7 +412,8 @@ def verdict(report):
     if report["mode"] == "full" and (
         report.get("pytest_exit") != 0
         or not cases
-        or ("skipped" in required and not report["smoke"])
+        or "skipped" in required
+        or report.get("missing_suites")
     ):
         return "inconclusive", 2
     return "passed", 0
@@ -413,11 +459,14 @@ def main():
         f"{root.name} {report['mode']} smoke={args.smoke} {report['status']} ({report['seconds']}s)",
         str(report["counts"]),
     ]
+    for key in ("exception", "pytest_exit", "missing_suites"):
+        if key in report:
+            summary.append(f"{key} {report[key]}")
     for row in report["checks"] + report["cases"]:
         if "required" in row or row["status"] != "passed":
-            summary.append(
-                f"{row['status']} {row['case']} {row['seconds']}s {row.get('detail', row.get('reason', row.get('diagnostic', '')))}"
-            )
+            detail = row.get("detail", row.get("reason", row.get("diagnostic", "")))
+            scope = "required" if row.get("required", True) else "info"
+            summary.append(f"{scope} {row['status']} {row['case']} {row['seconds']}s {detail}")
     for ext, body in ((".json", json.dumps(report, indent=2)), (".txt", "\n".join(summary))):
         path = base.with_suffix(ext)
         with path.open("x", encoding="utf-8") as output:

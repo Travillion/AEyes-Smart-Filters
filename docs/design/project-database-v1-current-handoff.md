@@ -5,6 +5,22 @@
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
 
+## Physical Windows qualification prepared
+
+Run [the standard-user PowerShell harness](project-database-v1-windows-qualification.md)
+from an activated editable development environment. Full mode includes preflight.
+Return the matching format 2 JSON and text summary. Keep raw logs, databases,
+fixtures and JUnit XML local. The runner retains the evidence tree. Optional
+movie sampling is read-only. No migration or production changes are enabled.
+
+The selected suites now cover two FFV1 streams with irregular PTS and distinct
+origins, plus native Windows exclusive sharing. These fixtures do not establish
+repeat-PTS or hardware decoder equivalence. Both hosted full-suite jobs also
+exercise the runner in smoke mode. Windows runs both PowerShell modes.
+Check the [latest feature CI](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
+for the exact checkout before physical execution. Hosted results cannot
+qualify the target account, endpoint protection or disk.
+
 ## Audit remediation and second review
 
 Read the [remediation ledger and second audit](project-database-v1-remediation-ledger.md)
@@ -119,7 +135,7 @@ The implementation is in `register_source_media()` and is covered by `tests/test
 
 ## Validation
 
-Qualification tests and runner are at `074776eb5bed337aa2368955304d25014bdde21d`.
+Previous qualification baseline was at `074776eb5bed337aa2368955304d25014bdde21d`.
 See [focused CI and full Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50702325365)
 and [full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50702325375).
 Later documentation commits have their own [branch checks](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation).
@@ -333,7 +349,7 @@ connections, and process termination immediately before and after disposition.
 ## Remaining work
 
 1. Run the [Windows 11 qualification](project-database-v1-windows-qualification.md)
-   on the intended PC and return the JSON report. Use synthetic fixtures to
+   on the intended PC and return the JSON and text reports. Use synthetic fixtures to
    investigate ACL, sharing, unusually long paths, aliases or storage issues.
    Linux cleanup remains gated on equivalent handle-based deletion.
 2. The [workflow compatibility report](project-database-v1-workflow-compatibility.md)
