@@ -406,14 +406,16 @@ def test_model_invocation_is_one_terminal_attempt():
     connection.close()
 
 
-def _insert_pass2_fixture(connection, *, middle="CUT", extra=()):
+def _insert_pass2_fixture(connection, *, middle="CUT", extra=(), frames=None):
     _insert_minimal_source(connection)
-    frames = [("before", -1, "KEEP"), ("f", 0, middle), *extra, ("f-end", len(extra) + 1, "KEEP")]
+    if frames is None:
+        frames = [("before", -1, "KEEP"), ("f", 0, middle), *extra, ("f-end", len(extra) + 1, "KEEP")]
+    start, end = frames[0][0], frames[-1][0]
     connection.execute(
         "INSERT INTO range_selection(range_selection_id,project_id,source_revision_id) VALUES ('rs','p','s')"
     )
     rh = range_selection_hash("p", "s", "inclusive-pts-v1", [
-        {"ordinal": 0, "stream_id": "v", "start_frame_id": "before", "end_frame_id": "f-end",
+        {"ordinal": 0, "stream_id": "v", "start_frame_id": start, "end_frame_id": end,
              "leading_padding": 0, "trailing_padding": 0},
     ])
     connection.execute("INSERT INTO range_selection_revision VALUES ('rr','rs',1,'inclusive-pts-v1',?)", (rh,))
@@ -423,7 +425,7 @@ def _insert_pass2_fixture(connection, *, middle="CUT", extra=()):
             """INSERT INTO frame_acquisition(acquisition_id,frame_id,source_revision_id,status,actual_pts)
                VALUES (?,?,'s','acquired',?)""", ("acq-" + key, key, pts),
         )
-    connection.execute("INSERT INTO range_selection_entry VALUES ('re','rr',0,'v','before','f-end',0,0)")
+    connection.execute("INSERT INTO range_selection_entry VALUES ('re','rr',0,'v',?,?,0,0)", (start, end))
     connection.execute(
         "INSERT INTO handoff(handoff_id,project_id,source_revision_id,range_revision_id) VALUES ('h','p','s','rr')"
     )
