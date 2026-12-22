@@ -207,6 +207,18 @@ def record_pass2_editorial_result(
 def _validate_stored_result(db, identity, *, check_known_ambiguity=True):
     row, = _rows(db, "SELECT * FROM pass2_editorial_result WHERE result_id=?", identity)
     stored = json.loads(row["result_json"], object_pairs_hook=unique_object)
+    if stored.get("schema_version") == 2:
+        from .pass2_workflow import _result_id, rebuild_qualified_result
+
+        actual = rebuild_qualified_result(
+            db, row["block_builder_revision_id"], stored["workflow"],
+            check_known_ambiguity=check_known_ambiguity,
+        )
+        if (actual["decode_id"] != row["decode_id"]
+                or canonical_json_bytes(actual) != canonical_json_bytes(stored)
+                or _result_id(actual) != identity):
+            raise ValueError("Qualified Pass 2 result differs from its evidence or content pin")
+        return actual
     requested = tuple(Fraction(*value) for value in stored["requested_scene_range"])
     selections = [tuple(ResolvedBoundary(**item) if item is not None else None for item in pair)
                   for pair in stored["selections"]]

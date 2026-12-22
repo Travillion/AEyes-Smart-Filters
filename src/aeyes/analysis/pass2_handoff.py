@@ -163,6 +163,7 @@ def load_pass2_input(
     revision: int,
     *,
     manifest_path: str | Path | None = None,
+    allow_keep_only: bool = False,
 ) -> Pass2Input:
     """Load and validate one exact immutable Block Builder revision."""
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
@@ -202,7 +203,7 @@ def load_pass2_input(
         session=session,
         current_draft=current_draft,
     )
-    if not draft.blocks:
+    if not draft.blocks and not allow_keep_only:
         raise Pass2Error("The selected Block Builder revision contains no CUT blocks.")
     return Pass2Input(
         archive_directory=root,

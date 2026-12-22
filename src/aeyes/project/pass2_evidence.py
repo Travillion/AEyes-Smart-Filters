@@ -151,8 +151,6 @@ def _store_decode(db, stream_id, evidence):
 
 def observe_pass2_decode(db: sqlite3.Connection, stream_id: str, path: str | Path) -> str:
     """Read one verified source stream to EOF in software and store ordered PTS."""
-    import av
-
     _require_extension(db)
     _require_write_guards(db)
     stream = _stream(db, stream_id)
@@ -166,35 +164,49 @@ def observe_pass2_decode(db: sqlite3.Connection, stream_id: str, path: str | Pat
                                         stream["sampled_fingerprint"], stream["full_sha256"]):
         raise ValueError("Pass 2 decode source differs from the recorded revision")
     base = Fraction(stream["time_base_num"], stream["time_base_den"])
+    evidence = _software_decode_timing(path, stream["stream_index"], base)
+    if not _same_snapshot(before, path.stat()):
+        raise SourceChangedError("source changed during the Pass 2 observation")
+    return _store_decode(db, stream_id, {
+        **evidence,
+        "source_sampled_sha256": fingerprint.sampled_sha256,
+        "source_full_sha256": fingerprint.full_sha256,
+    })
+
+
+def _software_decode_timing(path, stream_index, base, *, frame_limit=None):
+    """Read ordered PTS and EOF evidence, with an optional short-fixture ceiling."""
+    import av
+
     pts = []
     frame_duration = None
     with av.open(str(path)) as container:
-        video = next((s for s in container.streams.video if s.index == stream["stream_index"]), None)
+        video = next((s for s in container.streams.video if s.index == stream_index), None)
         if video is None or video.time_base != base:
             raise ValueError("Pass 2 decode stream or time base differs from the recorded stream")
         video.codec_context.options = {**video.codec_context.options, "err_detect": "explode"}
         start, duration = video.start_time, video.duration
         codec = video.codec_context.name
         for frame in container.decode(video):
+            if frame_limit is not None and len(pts) >= frame_limit:
+                raise ValueError("Software occurrence reference exceeded its fixture frame limit")
             if frame.is_corrupt or frame.time_base != base:
                 raise ValueError("corrupt frame or conflicting decoded time base")
             pts.append(_tick(frame.pts))
             frame_duration = frame.duration
-    if not _same_snapshot(before, path.stat()):
-        raise SourceChangedError("source changed during the Pass 2 observation")
-    return _store_decode(db, stream_id, {
+    evidence = {
         "decoder": "pyav-software",
         "pyav_version": av.__version__,
         "libraries": av.library_versions,
         "codec": codec,
-        "source_sampled_sha256": fingerprint.sampled_sha256,
-        "source_full_sha256": fingerprint.full_sha256,
         "time_base": [base.numerator, base.denominator],
         "stream_start": start,
         "stream_duration": duration,
         "last_frame_duration": frame_duration,
         "pts": pts,
-    })
+    }
+    _decode_pts(evidence)
+    return evidence
 
 
 def _read_decode(db, decode_id):

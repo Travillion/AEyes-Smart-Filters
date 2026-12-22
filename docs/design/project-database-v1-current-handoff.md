@@ -1,11 +1,17 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** Opt-in DSA Handoff and Block Builder (see branch workflows for the current commit)
+**Updated:** Opt-in Pass 2 qualification and D3D11VA occurrence census (see branch workflows)
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
 
 ## Physical Windows qualification
+
+The user confirmed that all latest physical Windows qualification checks in the
+handoff at `021b69d` passed. Carry forward the regular-file NTFS, DSA writer,
+editorial, and bounded D3D11VA diagnostic results below. The pending
+[Pass 2 and occurrence procedure](project-database-pass2-windows-run.md)
+covers newly added workstation checks.
 
 The standard-user Windows 11 run used full mode at `dfb7e7a` on fixed NTFS
 with Python 3.12.2 and SQLite 3.43.1. The JSON recorded 352 passing checks and
@@ -127,6 +133,26 @@ pending because both hardware routes select frames before reporting PTS.
 
 See the [editorial contract](project-database-dsa-editorial.md) and
 [physical Windows procedure](project-database-dsa-editorial-windows-run.md).
+
+## Opt-in Pass 2 qualification
+
+A new software Pass 2 run can pin its finalized database editorial revision
+and record resolution evidence alongside the authoritative legacy files.
+A separate read-only comparison replays the decisions against the stored
+decode sequence, distinguishes D-010 adjustments from parity, and returns
+a content ID. Explicit persistence rechecks that ID under a writer lock.
+Reopen the immutable result by ID after later DSA runs, reviews and
+Block Builder revisions. Rebuild exact JSON and Kodi EDL text from SQLite
+alone. Rendering an approximate preview uses the verified source and an
+explicit new destination. See the
+[Pass 2 contract](project-database-pass2-editorial-contract.md#qualified-workflow).
+
+The metadata-only D3D11VA census reads hardware surfaces before selection,
+leaves repeated PTS as distinct local ordinals, and compares multiplicity
+with FFprobe packet metadata without software image decoding. An optional
+short-fixture reference compares ordered PyAV decode PTS. A production
+hardware census remains diagnostic and canonical hardware writes remain
+gated. The physical occurrence check is the next qualification step.
 
 ## Audit remediation and second review
 
@@ -466,12 +492,10 @@ connections, and process termination immediately before and after disposition.
 
 ## Remaining work
 
-1. Carry the physical Windows result forward for the regular-file configuration.
-   Repeat the qualification when relevant filesystem behavior or the target
-   environment changes. Linux cleanup remains gated on equivalent handle-based deletion.
-2. Obtain approval before combining scenes.
-3. Qualify source-frame occurrence uniqueness before enabling hardware
-   persistence.
+1. Run the new physical Pass 2 and D3D11VA occurrence procedure on Windows.
+2. Evaluate the occurrence reports before enabling hardware persistence.
+3. Obtain approval before combining scenes. Linux cleanup remains gated on
+   equivalent handle-based deletion.
 
 ## Explicitly not done
 

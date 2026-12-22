@@ -1382,12 +1382,12 @@ def _verify_pass2_editorial(connection, findings):
             # Later observations can block a previously recorded result.
             try:
                 _validate_stored_result(connection, identity, check_known_ambiguity=False)
-            except (ValueError, TypeError, KeyError, OverflowError, ZeroDivisionError) as invalid:
+            except (ValueError, TypeError, LookupError, OverflowError, ZeroDivisionError) as invalid:
                 _finding(findings, "PASS2_EDITORIAL_RESULT_INVALID", "error",
                          "pass2_editorial_result", identity, str(invalid))
             else:
                 _finding(findings, "PASS2_EDITORIAL_AMBIGUOUS_PTS", "warning",
                          "pass2_editorial_result", identity, str(exc))
-        except (ValueError, TypeError, KeyError, OverflowError, ZeroDivisionError) as exc:
+        except (ValueError, TypeError, LookupError, OverflowError, ZeroDivisionError) as exc:
             _finding(findings, "PASS2_EDITORIAL_RESULT_INVALID", "error",
                      "pass2_editorial_result", identity, str(exc))

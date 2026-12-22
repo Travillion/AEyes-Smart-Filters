@@ -455,3 +455,160 @@ def test_writer_qualifies_selected_mkv_stream_and_reuses_decode(generated, monke
     assert status == 0, report
     with closing(connect_database(database)) as db:
         assert db.execute("SELECT count(*) FROM pass2_decode_evidence").fetchone()[0] == 1
+
+
+def test_pass2_qualification_replays_exact_intent_after_edits_and_archive_loss(generated):
+    from aeyes.analysis.directed_blocks import build_block_draft, save_block_draft
+    from aeyes.analysis.directed_review import load_human_decisions
+    from aeyes.analysis.pass2_orchestrator import Pass2RunConfig, run_pass2
+    from aeyes.analysis.pass2_scdet import ScdetBoundaryConfig
+    from aeyes.project.dsa_editorial import persist_dsa_editorial
+    from aeyes.project.pass2_editorial import export_pass2_editorial_result
+    from aeyes.project.pass2_outputs import reconstruct_pass2_edl, reconstruct_pass2_preview
+    from aeyes.project.pass2_workflow import (
+        compare_pass2_workflow,
+        open_pass2_readonly,
+        persist_pass2_workflow,
+    )
+
+    class BoundaryModel:
+        max_images = 3
+        model = "boundary-stub"
+
+        def _request_json(self, method, path, request):
+            assert (method, path) == ("POST", "/api/chat")
+            assert len(request["messages"][1]["images"]) == 3
+            return {"message": {"content": ' {"classification":"flagged"} '}}
+
+    database, prepare = generated
+    archive = prepare("pass2")
+    LocalModel.replies[:] = [False, True]
+    manifest = assess(archive, database)
+    session = replace(
+        load_directed_review_session_from_archive(archive.parent, manifest), project_database=database
+    )
+    movie = Path(session.movie_path)
+    path = save_block_draft(session, build_block_draft(session, {}))
+    with closing(connect_database(database)) as db:
+        revision_id = persist_dsa_editorial(db, archive.parent, manifest.parent, path)
+
+    before = database.read_bytes()
+    run = run_pass2(
+        archive.parent, 1, Pass2RunConfig(
+            run_id="qualify", decoder="software", scdet=ScdetBoundaryConfig(threshold=Decimal(100))
+        ), analyzer=BoundaryModel(), project_database=database, editorial_revision_id=revision_id,
+        source_manifest_path=manifest,
+    )
+    assert run.status == "completed"
+    legacy_edl = movie.with_suffix(".edl").read_bytes()
+    with closing(open_pass2_readonly(database)) as db:
+        identity, candidate = compare_pass2_workflow(db, run.output_directory)
+        assert identity
+        assert [item["status"] for item in candidate["parity"]] == [
+            "matched", "exact_contract_adjustment",
+        ]
+        interval, = candidate["intervals"]
+        assert (interval["start_pts"], interval["end_pts"]) == (250, 750)
+        assert interval["start_boundary"]["method"] == "vision"
+        evidence = candidate["workflow"]["blocks"][0]["boundaries"]["start"]["vision"]
+        attempt, = evidence["attempts"]
+        assert attempt["response"]["message"]["content"] == ' {"classification":"flagged"} '
+        assert all(len(value) == 64 for value in attempt["image_sha256"])
+        assert interval["end_boundary"]["fallback_reference_frame_id"]
+    assert database.read_bytes() == before
+
+    artifact = next((run.output_directory / "blocks").glob("*.json"))
+    original = artifact.read_bytes()
+    artifact.write_bytes(original + b" ")
+    with closing(open_pass2_readonly(database)) as db, pytest.raises(ValueError, match="changed"):
+        compare_pass2_workflow(db, run.output_directory)
+    artifact.write_bytes(original)
+    with closing(connect_database(database)) as db:
+        with pytest.raises(ValueError, match="comparison changed"):
+            persist_pass2_workflow(db, run.output_directory, "wrong")
+        assert not db.execute("SELECT 1 FROM pass2_editorial_result").fetchone()
+        assert persist_pass2_workflow(db, run.output_directory, identity) == identity
+        assert persist_pass2_workflow(db, run.output_directory, identity) == identity
+        assert db.execute("SELECT count(*) FROM pass2_editorial_result").fetchone()[0] == 1
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("DELETE FROM pass2_editorial_result")
+        db.rollback()
+
+    save_human_classification(session, session.frames[0].frame_key, "flagged")
+    LocalModel.replies[:] = [True, True]
+    later_manifest = assess(archive, database, "other-model-run")
+    later = load_directed_review_session_from_archive(archive.parent, later_manifest)
+    later_path = save_block_draft(later, build_block_draft(later, load_human_decisions(later)))
+    with closing(connect_database(database)) as db:
+        later_id = persist_dsa_editorial(db, archive.parent, later_manifest.parent, later_path)
+    assert later_id != revision_id
+
+    shutil.rmtree(archive.parent)
+    copy = database.with_name("recovered.aeyes")
+    shutil.copyfile(database, copy)
+    database.unlink()
+    with closing(open_pass2_readonly(copy)) as db:
+        exported = json.loads(export_pass2_editorial_result(db, identity))
+        assert exported == {**candidate, "result_id": identity}
+        assert reconstruct_pass2_edl(db, identity) == "00:00:00.250 00:00:00.750 0\n"
+        destination = copy.with_suffix(".mp4")
+        rendered = reconstruct_pass2_preview(db, identity, movie, destination)
+        assert rendered.path == destination and destination.stat().st_size > 0
+        with pytest.raises(FileExistsError):
+            reconstruct_pass2_preview(db, identity, movie, destination)
+        movie.unlink()
+        assert reconstruct_pass2_edl(db, identity).endswith("00:00:00.750 0\n")
+    assert movie.with_suffix(".edl").read_bytes() == legacy_edl
+
+
+def test_pass2_shot_evidence_and_keep_only_revision(generated):
+    from aeyes.analysis.directed_blocks import build_block_draft, save_block_draft
+    from aeyes.analysis.pass2_orchestrator import Pass2RunConfig, run_pass2
+    from aeyes.project.dsa_editorial import persist_dsa_editorial
+    from aeyes.project.pass2_outputs import reconstruct_pass2_edl
+    from aeyes.project.pass2_workflow import compare_pass2_workflow, persist_pass2_workflow
+
+    database, prepare = generated
+    movie = database.with_suffix(".mkv")
+    subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi",
+        "-i", "color=black:size=64x48:rate=4",
+        "-vf", "drawbox=color=white:t=fill:enable='gte(n,1)'",
+        "-frames:v", "8", "-c:v", "ffv1", str(movie),
+    ], check=True, timeout=60)
+    archive = prepare("shot", source=movie)
+    LocalModel.replies[:] = [False, True]
+    model_manifest = assess(archive, database)
+    session = load_directed_review_session_from_archive(archive.parent, model_manifest)
+    path = save_block_draft(session, build_block_draft(session, {}))
+    with closing(connect_database(database)) as db:
+        revision = persist_dsa_editorial(db, archive.parent, model_manifest.parent, path)
+
+    result = run_pass2(
+        archive.parent, 1, Pass2RunConfig(run_id="shot", decoder="software"),
+        project_database=database, editorial_revision_id=revision,
+        source_manifest_path=model_manifest,
+    )
+    assert result.status == "completed"
+    with closing(connect_database(database)) as db:
+        identity, exact = compare_pass2_workflow(db, result.output_directory)
+        start = exact["intervals"][0]["start_boundary"]
+        assert start["method"] == "scdet" and start["executable_pts"] == 250
+        assert exact["workflow"]["blocks"][0]["boundaries"]["start"]["vision"]["attempts"] == []
+        assert persist_pass2_workflow(db, result.output_directory, identity) == identity
+
+    keep = build_block_draft(session, {}, {frame.frame_key: "keep" for frame in session.frames})
+    path = save_block_draft(session, keep)
+    with closing(connect_database(database)) as db:
+        revision = persist_dsa_editorial(db, archive.parent, model_manifest.parent, path)
+    result = run_pass2(
+        archive.parent, 2, Pass2RunConfig(run_id="keep-only", decoder="software"),
+        project_database=database, editorial_revision_id=revision,
+        source_manifest_path=model_manifest,
+    )
+    assert result.status == "completed" and result.total_blocks == 0
+    with closing(connect_database(database)) as db:
+        identity, exact = compare_pass2_workflow(db, result.output_directory)
+        assert exact["intervals"] == []
+        assert persist_pass2_workflow(db, result.output_directory, identity) == identity
+        assert reconstruct_pass2_edl(db, identity) == ""

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 from dataclasses import dataclass
 from decimal import Decimal
@@ -127,6 +129,7 @@ class IterativeBoundaryVisionRefiner:
         *,
         config: BoundaryVisionConfig | None = None,
         analyzer: LocalOllamaAnalyzer | None = None,
+        retain_model_evidence: bool = False,
     ) -> None:
         self.task = task
         self.session = session
@@ -143,6 +146,8 @@ class IterativeBoundaryVisionRefiner:
         if self.analyzer.max_images < 3:
             raise ValueError("Pass 2 vision analyzer must support three attached images.")
 
+        self.retain_model_evidence = retain_model_evidence
+        self.model_evidence: list[dict[str, Any]] = []
         self.evaluations: list[CandidateEvaluation] = []
         self.model_requests_attempted = 0
         self.resolved_bracket: ResolvedBoundaryBracket | None = None
@@ -195,6 +200,7 @@ class IterativeBoundaryVisionRefiner:
         keep = self._keep_reference
         cut = self._cut_reference
         self.evaluations.clear()
+        self.model_evidence.clear()
         self.model_requests_attempted = 0
         self.resolved_bracket = None
         self.termination_reason = None
@@ -348,26 +354,47 @@ class IterativeBoundaryVisionRefiner:
             f"Image 3 is the only frame to classify: candidate timestamp {candidate.timestamp} seconds. "
             "Return only the candidate's classification."
         )
-        self.model_requests_attempted += 1
-        try:
-            response = self.analyzer._request_json(
-                "POST",
-                "/api/chat",
-                {
-                    "model": self.analyzer.model,
-                    "stream": False,
-                    "format": "json",
-                    "think": False,
-                    "keep_alive": "10m",
-                    "options": {"temperature": 0},
+        request = {
+            "model": self.analyzer.model,
+            "stream": False,
+            "format": "json",
+            "think": False,
+            "keep_alive": "10m",
+            "options": {"temperature": 0},
+            "messages": [
+                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt, "images": encoded},
+            ],
+        }
+        attempt = None
+        if self.retain_model_evidence:
+            attempt = {
+                "candidate": {
+                    "pts": candidate.pts,
+                    "time_base": [candidate.time_base.numerator, candidate.time_base.denominator],
+                    "requested_timestamp": str(candidate.requested_timestamp),
+                },
+                "request": {
+                    **request,
                     "messages": [
-                        {"role": "system", "content": _SYSTEM_PROMPT},
-                        {"role": "user", "content": user_prompt, "images": encoded},
+                        request["messages"][0],
+                        {"role": "user", "content": user_prompt},
                     ],
                 },
-            )
+                "image_sha256": [
+                    hashlib.sha256(base64.b64decode(image)).hexdigest() for image in encoded
+                ],
+            }
+            self.model_evidence.append(attempt)
+        self.model_requests_attempted += 1
+        try:
+            response = self.analyzer._request_json("POST", "/api/chat", request)
         except LocalOllamaError as exc:
+            if attempt is not None:
+                attempt["error"] = str(exc)
             raise BoundaryVisionError(f"Local vision request failed: {exc}") from exc
+        if attempt is not None:
+            attempt["response"] = response
 
         message = response.get("message")
         content = message.get("content") if isinstance(message, dict) else None

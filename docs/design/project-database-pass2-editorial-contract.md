@@ -77,5 +77,69 @@ before merging. Rounding can move a boundary across a frame, collapse a cut, or
 erase the gap between cuts. Kodi playback has additional player timing limits.
 Preserve the exact PTS and rational time base in the database and exact JSON.
 D-017 sets the consumer contract. Frame-perfect comparison and player-specific
-timing compensation are outside it. Both legacy consumer paths still use their
-existing inputs.
+timing compensation are outside it. The legacy consumer paths continue to publish their own outputs during qualification.
+
+## Qualified workflow
+
+Start a new software Pass 2 run with `--project-database` and
+`--editorial-revision-id`. Supply `--source-manifest` when the DSA run
+directory differs from its run ID. The qualification route opens SQLite
+read-only and verifies the saved Block Builder, archive and reference images
+against their pinned records. It verifies the full source fingerprint before
+using the existing bounded scdet and iterative vision paths. The legacy
+workflow still publishes its normal files and owns its completed-block
+checkpoints.
+
+Opted-in manifests and block files carry the exact source revision, stream,
+decode observation, Handoff, Block Builder, DSA run and scoped review event
+pins. Their boundary records include the original task and detection evidence,
+vision candidate PTS and classifications, prompt and model settings, response
+payloads or request errors, and ordered hashes of the JPEGs submitted to
+Ollama. Image bytes stay with their original assets. A resumed run checks the
+same input, configuration and completed evidence. An all-KEEP revision records
+zero tasks and zero cuts.
+
+Run `aeyes-project-pass2 --project-database PROJECT compare RUN_DIRECTORY`
+to compare the completed run under a read-only SQLite snapshot. The
+comparison uses the existing, qualified sequential decode. It projects each
+scdet or vision choice by exact source tick, checks the original task
+references and the resolved vision adjacency, and applies the approved
+fallback contract. The report shows each legacy boundary against the exact
+movie-relative rational boundary:
+
+- `matched` records equal times.
+- `decimal_representation` records equal source intent expressed using the
+  legacy decimal precision.
+- `exact_contract_adjustment` records a legacy fallback or a legacy candidate
+  whose role lacks a KEEP reference or would exclude the last CUT at the end
+  boundary. The report identifies the old and new methods and times.
+
+Unexplained differences, a changed artifact, ambiguous candidate attribution,
+or missing EOS evidence block the comparison. The command returns a
+content-addressed comparison ID. After review, run `persist RUN_DIRECTORY
+--comparison-id ID` on the same command to opt into database persistence. The
+writer repeats the comparison in one SQLite write transaction and commits
+only the reviewed content. It appends an immutable version 2 result in the
+existing opt-in table. The version 1 direct exact API and historical
+reconstruction format retain their existing behavior.
+
+The `export ID` and `edl ID` subcommands write deterministic exact JSON and
+Kodi EDL text to stdout using the database alone. The EDL adapter subtracts
+the pinned movie timeline origin in rational arithmetic and rounds to the
+nearest millisecond, half up. Cuts that collapse to a zero-length Kodi span
+are omitted from that derived output. The existing Kodi formatter merges
+rounded adjacent or overlapping cuts. The database retains the original
+intervals.
+
+The `preview ID --source MOVIE --output NEW.mp4` subcommand verifies the
+pinned source fingerprint and uses the existing approximate preview renderer.
+It reads relative cut geometry from the database and translates trim
+coordinates to the source timeline. It publishes to a new path. The
+renderer requires a usable KEEP span around the requested cuts. This
+qualification adapter supports the primary video stream used by legacy
+Pass 2. Rendering a preview needs the verified movie, while reopening the
+editorial result and rebuilding EDL text work without media, model, archive,
+or Block Builder files.
+
+See the [physical Windows procedure](project-database-pass2-windows-run.md)
+for the new qualification checks.

@@ -26,6 +26,7 @@ aeyes = "aeyes.main:main"
 aeyes-review = "aeyes.analysis.review_server:main"
 aeyes-directed-review = "aeyes.analysis.directed_review_server:main"
 aeyes-pass2 = "aeyes.analysis.pass2_cli:main"
+aeyes-project-pass2 = "aeyes.project.pass2_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

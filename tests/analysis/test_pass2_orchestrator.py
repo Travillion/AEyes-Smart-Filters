@@ -116,7 +116,9 @@ def test_orchestrator_runs_scdet_first_and_persists_both_boundary_results(
     monkeypatch.setattr(
         orchestrator,
         "IterativeBoundaryVisionRefiner",
-        lambda task, session, provider, *, config, analyzer: _FakeVisionRefiner(task, config, []),
+        lambda task, session, provider, *, config, analyzer, retain_model_evidence: (
+            _FakeVisionRefiner(task, config, [])
+        ),
     )
     calls = []
 

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import tempfile
 from collections.abc import Callable, Mapping
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -213,12 +215,15 @@ class _LazyVisionRefiner:
         provider: BoundaryFrameProvider,
         config: BoundaryVisionConfig,
         analyzer: LocalOllamaAnalyzer | None,
+        *,
+        retain_model_evidence: bool = False,
     ) -> None:
         self.task = task
         self.session = session
         self.provider = provider
         self.config = config
         self.analyzer = analyzer
+        self.retain_model_evidence = retain_model_evidence
         self.refiner: IterativeBoundaryVisionRefiner | None = None
 
     @property
@@ -233,6 +238,7 @@ class _LazyVisionRefiner:
                 self.provider,
                 config=self.config,
                 analyzer=self.analyzer,
+                retain_model_evidence=self.retain_model_evidence,
             )
         return self.refiner(task)
 
@@ -244,7 +250,7 @@ def _resolution_payload(
 ) -> dict[str, Any]:
     refiner = lazy_refiner.refiner
     bracket = refiner.resolved_bracket if refiner is not None else None
-    return {
+    payload = {
         "task_id": task.task_id,
         "side": task.side.value,
         "status": resolution.status.value,
@@ -297,6 +303,10 @@ def _resolution_payload(
             ),
         },
     }
+
+    if lazy_refiner.retain_model_evidence:
+        payload["vision"]["attempts"] = refiner.model_evidence if refiner else []
+    return payload
 
 
 def _block_payload(
@@ -456,6 +466,8 @@ def run_pass2(
     progress_callback: ProgressCallback | None = None,
     analyzer: LocalOllamaAnalyzer | None = None,
     source_manifest_path: str | Path | None = None,
+    project_database: str | Path | None = None,
+    editorial_revision_id: str | None = None,
 ) -> Pass2RunResult:
     """Run durable Pass 2 boundary resolution for every immutable Block Builder CUT block.
 
@@ -466,8 +478,24 @@ def run_pass2(
     """
     settings = config or Pass2RunConfig()
     run_id = settings.run_id or datetime.now(UTC).strftime("pass2-%Y%m%dT%H%M%S.%fZ")
-    pass2_input = load_pass2_input(archive_directory, revision, manifest_path=source_manifest_path)
+    if (project_database is None) != (editorial_revision_id is None):
+        raise Pass2Error("Pass 2 qualification requires both database and editorial revision ID.")
+    pass2_input = load_pass2_input(
+        archive_directory, revision, manifest_path=source_manifest_path,
+        allow_keep_only=project_database is not None,
+    )
     plan = plan_pass2_boundaries(pass2_input)
+    qualification = None
+    qualified_source = None
+    if project_database is not None:
+        if settings.decoder != "software":
+            raise Pass2Error("Pass 2 database qualification currently requires software decoding.")
+        from aeyes.project.pass2_workflow import open_pass2_readonly, qualify_pass2_input
+        from aeyes.project.source import _same_snapshot
+
+        qualified_source = Path(pass2_input.movie.source_path).stat()
+        with closing(open_pass2_readonly(project_database)) as db:
+            qualification = qualify_pass2_input(db, editorial_revision_id, pass2_input)
     output_directory = (pass2_input.archive_directory / "review" / "pass2" / run_id).resolve()
     output_directory.mkdir(parents=True, exist_ok=True)
     manifest_path = output_directory / "pass2-manifest.json"
@@ -481,6 +509,7 @@ def run_pass2(
             or manifest.get("run_id") != run_id
             or manifest.get("input") != input_identity
             or manifest.get("configuration") != configuration
+            or manifest.get("database_editorial") != qualification
         ):
             raise Pass2Error("Cannot resume: Pass 2 input identity or configuration changed.")
         block_records = manifest.get("blocks")
@@ -515,6 +544,8 @@ def run_pass2(
             "expected_boundary_tasks": plan.boundary_task_count,
             "blocks": block_records,
         }
+        if qualification is not None:
+            manifest["database_editorial"] = qualification
         _atomic_json(manifest_path, manifest)
 
     provider = BoundaryFrameProvider(pass2_input.movie, decoder=settings.decoder)
@@ -538,10 +569,21 @@ def run_pass2(
                 raise Pass2Error(f"Completed Pass 2 block artifact is missing: {artifact_path}")
             completed_artifact = _read_json(artifact_path)
             _validate_block_artifact(completed_artifact, pass2_input, block)
+            if qualification is not None and (
+                completed_artifact.get("database_editorial") != qualification
+                or completed_artifact.get("qualification_run_id") != run_id
+                or record.get("sha256") != hashlib.sha256(artifact_path.read_bytes()).hexdigest()
+            ):
+                raise Pass2Error("Completed qualification block evidence changed.")
             continue
         if artifact_path.is_file():
             recovered = _read_json(artifact_path)
             _validate_block_artifact(recovered, pass2_input, block)
+            if qualification is not None and (
+                recovered.get("database_editorial") != qualification
+                or recovered.get("qualification_run_id") != run_id
+            ):
+                raise Pass2Error("Orphan block evidence belongs to a different qualification run.")
             record.update(
                 {
                     "status": "completed",
@@ -551,6 +593,8 @@ def run_pass2(
                     "recovered_orphan_artifact": True,
                 }
             )
+            if qualification is not None:
+                record["sha256"] = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
             completed += 1
             manifest["blocks"] = block_records
             _atomic_json(manifest_path, manifest)
@@ -565,6 +609,7 @@ def run_pass2(
                 provider,
                 settings.vision,
                 analyzer,
+                retain_model_evidence=qualification is not None,
             )
             start = resolve_boundary(
                 block.start_task,
@@ -578,6 +623,7 @@ def run_pass2(
                 provider,
                 settings.vision,
                 analyzer,
+                retain_model_evidence=qualification is not None,
             )
             end = resolve_boundary(
                 block.end_task,
@@ -593,6 +639,11 @@ def run_pass2(
                 start_vision,
                 end_vision,
             )
+            if qualification is not None:
+                if not _same_snapshot(qualified_source, Path(pass2_input.movie.source_path).stat()):
+                    raise Pass2Error("Source changed during Pass 2 boundary resolution.")
+                payload["database_editorial"] = qualification
+                payload["qualification_run_id"] = run_id
             if artifact_path.exists():
                 existing = _read_json(artifact_path)
                 if existing != payload:
@@ -609,6 +660,8 @@ def run_pass2(
                     "final_cut_interval": payload["final_cut_interval"],
                 }
             )
+            if qualification is not None:
+                record["sha256"] = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
             completed += 1
             if progress_callback is not None:
                 progress_callback(completed, len(plan.blocks), block.block_id, "completed")
@@ -713,6 +766,10 @@ def run_pass2(
     failed = sum(record.get("status") == "failed" for record in block_records.values())
     status = "completed" if failed == 0 else "completed_with_failures"
     manifest["status"] = status
+    if qualified_source is not None and not _same_snapshot(
+        qualified_source, Path(pass2_input.movie.source_path).stat()
+    ):
+        raise Pass2Error("Source changed during Pass 2 qualification.")
     manifest["finished_at"] = datetime.now(UTC).isoformat()
     manifest["completed_blocks"] = completed
     manifest["failed_blocks"] = failed

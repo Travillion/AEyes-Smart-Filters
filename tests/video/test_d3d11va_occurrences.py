@@ -1,0 +1,78 @@
+from fractions import Fraction
+
+import pytest
+
+from aeyes.video.d3d11va_occurrences import compare_occurrences, parse_d3d11va_occurrences
+
+
+def metadata(*points):
+    return ["showinfo config in time_base: 1/1000, frame_rate: 4/1"] + [
+        f"[Parsed_showinfo_0] n: {ordinal} pts: {pts} pts_time:0 fmt:d3d11"
+        for ordinal, pts in enumerate(points)
+    ]
+
+
+def test_census_retains_repeated_decoded_occurrences_independently_of_packets():
+    ticks = parse_d3d11va_occurrences(metadata(0, 0, 250, 500), Fraction(1, 1000))
+    result = compare_occurrences(ticks, [0, 500, 250, 0])
+    assert result["status"] == "unsupported"
+    assert result["ambiguous_pts"] == [{"pts": 0, "decode_ordinals": [0, 1]}]
+    assert result["packet_census_differences"] == []
+
+
+def test_census_handles_reordered_packets_and_reports_missing_pts():
+    assert compare_occurrences([0, 250, 500], [0, 500, 250])["status"] == "compatible"
+    result = compare_occurrences([0, 250, 500], [0, 500, None])
+    assert result["status"] == "unsupported"
+    assert result["packet_census_differences"] == [
+        {"pts": 250, "hardware_occurrences": 1, "source_packets": 0},
+        {"pts": None, "hardware_occurrences": 0, "source_packets": 1},
+    ]
+
+
+@pytest.mark.parametrize("lines", [
+    metadata(0, "NOPTS"),
+    metadata(250, 0),
+    [line.replace("fmt:d3d11", "fmt:yuv420p") for line in metadata(0)],
+    [line.replace("1/1000", "1/90000") for line in metadata(0)],
+    [line.replace("n: 1", "n: 2") for line in metadata(0, 250)],
+])
+def test_census_fails_closed_on_unsupported_observations(lines):
+    with pytest.raises(ValueError, match="census"):
+        parse_d3d11va_occurrences(lines, Fraction(1, 1000))
+
+
+def test_occurrence_diagnostic_matches_packet_and_short_software_censuses(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+
+    from aeyes.video import d3d11va_occurrences
+
+    if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        pytest.skip("FFmpeg and FFprobe are required")
+    movie = tmp_path / "repeated.mkv"
+    run = subprocess.run
+    run([
+        "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi",
+        "-i", "testsrc2=size=96x64:rate=8", "-frames:v", "8",
+        "-vf", "setpts=floor(N/2)", "-fps_mode", "passthrough", "-c:v", "libx264",
+        "-bf", "0", str(movie),
+    ], check=True, timeout=30)
+
+    def stub_hardware(command, **kwargs):
+        if "showinfo=checksum=0" not in command:
+            return run(command, **kwargs)
+        assert "-ss" not in command and "-t" not in command
+        assert command[command.index("-vf") + 1] == "showinfo=checksum=0"
+        assert command[command.index("-hwaccel_output_format") + 1] == "d3d11"
+        for line in metadata(0, 0, 125, 125, 250, 250, 375, 375):
+            kwargs["stderr"].write((line + "\n").encode())
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(d3d11va_occurrences.subprocess, "run", stub_hardware)
+    report = d3d11va_occurrences.diagnose_d3d11va_occurrences(movie, short_software_reference=True)
+    assert report["status"] == "unsupported"
+    assert report["packet_census_differences"] == []
+    assert report["short_software_reference"]["ordinal_differences"] == []
+    assert report["ambiguous_pts"] == report["short_software_reference"]["ambiguous_pts"]
+    assert report["ambiguous_pts"][0] == {"pts": 0, "decode_ordinals": [0, 1]}
