@@ -15,11 +15,19 @@ interruption testing is unnecessary.
    ```powershell
    & $Python -m aeyes.analysis.directed_review_server $Archive --manifest (Join-Path $Run 'run-manifest.json') --project-database $Db
    $Legacy1 = Join-Path $Archive 'review\block-configurations\revision-001.json'
-   $Parity = & $Python tools/compare_directed_editorial_database.py --project-database $Db --archive $Archive --run $Run --legacy-revision $Legacy1
-   if ($LASTEXITCODE -ne 0) { throw 'Current Handoff or Block Builder parity failed' }
-   $Parity | Set-Content -LiteralPath (Join-Path $Root 'editorial-parity.json') -Encoding utf8
-   $Scope = ($Parity | Out-String | ConvertFrom-Json).editorial.review_scope_id
+   $EditorialReport = Join-Path $Root 'editorial-parity.json'
+   & $Python tools/compare_directed_editorial_database.py --project-database $Db --archive $Archive --run $Run --legacy-revision $Legacy1 | Tee-Object -FilePath $EditorialReport
+   $EditorialExit = $LASTEXITCODE
+   if ($EditorialExit -ne 0) { throw "Editorial parity exited $EditorialExit. See the diagnostic above and in $EditorialReport." }
+   $Scope = (Get-Content -LiteralPath $EditorialReport -Raw | ConvertFrom-Json).editorial.review_scope_id
    ```
+
+   The comparison runs after the review server stops. If it returns a
+   diagnostic, preserve the saved revision and report. On a retry, compare
+   the actual saved revision path against the same selected run and review
+   state. The server assigns a new number each time you save. To list the
+   existing files without making another save, run
+   `Get-ChildItem -LiteralPath (Join-Path $Archive 'review\block-configurations') -Filter 'revision-*.json'`.
 
 2. Start the same server with editorial persistence enabled. Save the same
    build as revision 002. Change one content review label, update the frame
