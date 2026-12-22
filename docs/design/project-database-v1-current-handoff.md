@@ -108,6 +108,13 @@ pins. Tests reopen revisions after changing the run and review, and after
 removing the test source and archive. Legacy saves and the existing UI still
 drive Pass 2.
 
+Physical Windows editorial qualification passed on the generated
+software-decoded scene. The current read-only comparison matched, and the
+user reported `matched` for the opt-in comparisons after saving before and
+after a review edit. The database-only copy reopened revision 002 with the
+original explicit KEEP at PTS 0 and the original inherited CUT at PTS 6144
+in a 1/12288 time base.
+
 Software DSA regression coverage now includes MKV with offset timestamps and
 explicit selection of a second video stream. The writer reuses the registered
 stream observation across scenes. The bounded D3D11VA diagnostic compares the
@@ -458,8 +465,7 @@ connections, and process termination immediately before and after disposition.
 1. Carry the physical Windows result forward for the regular-file configuration.
    Repeat the qualification when relevant filesystem behavior or the target
    environment changes. Linux cleanup remains gated on equivalent handle-based deletion.
-2. Run the [physical Windows editorial procedure](project-database-dsa-editorial-windows-run.md)
-   and retain the JSON diagnostics. Obtain approval before combining scenes.
+2. Obtain approval before combining scenes.
 3. Collect bounded D3D11VA evidence on the physical Windows workstation.
    Hardware canonical occurrence qualification remains open.
 

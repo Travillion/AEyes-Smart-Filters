@@ -219,6 +219,11 @@ excludes automatic reconciliation, movie-wide override, historical migration,
 and changes to the Pass 2 production path. See the
 [editorial contract](docs/design/project-database-dsa-editorial.md).
 
+Physical Windows qualification passed for the generated software-decoded
+scene. The read-only comparison matched, the user reported `matched` for
+the two mirrored saves, and the database-only copy reopened revision 002
+after the later review edit and save. D3D11VA source qualification is separate.
+
 ## Recording future decisions
 
 For each material new choice, append an entry with an ID, date, status,
