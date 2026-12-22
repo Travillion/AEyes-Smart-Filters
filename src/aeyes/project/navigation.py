@@ -24,16 +24,19 @@ def _present(path):
 
 def _pass1_manifest(db, key):
     rows = _rows(db, """
-        SELECT o.sha256,o.payload FROM pass1_v3_checkpoint c
-        JOIN pass1_v3_original o ON o.run_key=c.run_key
+        WITH latest AS (
+            SELECT run_key,evidence_json FROM pass1_v3_checkpoint
+            WHERE run_key=? ORDER BY sequence DESC LIMIT 1
+        )
+        SELECT o.sha256,o.payload FROM latest c
+        LEFT JOIN pass1_v3_original o ON o.run_key=c.run_key
          AND o.relative_path='run-manifest.json'
          AND o.sha256=json_extract(c.evidence_json,'$."run-manifest.json"')
-        WHERE c.run_key=? ORDER BY c.sequence DESC LIMIT 1
     """, key)
     if not rows:
         return {}
     row = rows[0]
-    if sha256(row["payload"]).hexdigest() != row["sha256"]:
+    if row["payload"] is None or sha256(row["payload"]).hexdigest() != row["sha256"]:
         raise ValueError("Stored Pass 1 manifest hash differs")
     return json.loads(row["payload"])
 
@@ -194,7 +197,12 @@ def list_project(db, asset_root, project_id=None):
             JOIN handoff h USING(handoff_id) WHERE h.project_id=? ORDER BY e.result_id
         """, key)
         for result in qualified:
-            result.update(intervals=json.loads(result["intervals"]), time_base=json.loads(result["time_base"]))
+            intervals = json.loads(result["intervals"])
+            for interval in intervals:
+                # The JSON export retains integers; the browser should display 64-bit ticks exactly.
+                for field in ("start_pts", "end_pts"):
+                    interval[field] = str(interval[field])
+            result.update(intervals=intervals, time_base=json.loads(result["time_base"]))
     states = _artifact_states(db, key, asset_root, False, None)
     artifacts = _rows(db, """
         SELECT a.*,f.acquisition_id FROM artifact a LEFT JOIN frame_acquisition f USING(artifact_id)
@@ -202,15 +210,53 @@ def list_project(db, asset_root, project_id=None):
     """, key)
     for artifact in artifacts:
         artifact["observed_status"], artifact["availability_reason"] = states[artifact["artifact_id"]]
-    recipes = plan_reconstruction(db, key, asset_root=asset_root, handlers=TRUSTED_HANDLER_SPECS)
+    recipes = []
+    if db.execute("""
+        SELECT 1 FROM reconstruction_recipe r JOIN artifact a ON a.artifact_id=r.output_artifact_id
+        WHERE a.project_id=? LIMIT 1
+    """, (key,)).fetchone():
+        plan = plan_reconstruction(db, key, asset_root=asset_root, handlers=TRUSTED_HANDLER_SPECS)
+        recipes = [asdict(item) for item in plan.items]
     return {
         "project": project, "asset_root": str(asset_root), "sources": sources,
         "directed_scenes": list(scenes.values()), "pass1_scans": scans,
         "ungrouped_pass1_windows": ungrouped, "handoffs": handoffs,
         "block_builder_revisions": revisions, "pass2_runs": results, "pass2_results": qualified,
-        "artifacts": artifacts, "reconstruction": [asdict(item) for item in recipes.items],
+        "artifacts": artifacts, "reconstruction": recipes,
         "operations": _rows(db, """
             SELECT operation_id,operation_type,status,attempt_number FROM project_operation
             WHERE project_id=? ORDER BY created_at,operation_id
         """, key),
     }
+
+
+@read_snapshot
+def open_block_revision(db, revision_id):
+    """Read a historical Block Builder revision and its sealed scope, when available."""
+    from .dsa_editorial import reopen_dsa_editorial
+    from .editorial import validate_collection_pin
+
+    revisions = _rows(db, """
+        SELECT b.*,h.project_id,h.source_revision_id,h.range_revision_id
+        FROM block_builder_revision b JOIN handoff h USING(handoff_id)
+        WHERE block_builder_revision_id=?
+    """, revision_id)
+    if not revisions:
+        raise ValueError("Unknown Block Builder revision")
+    [revision] = revisions
+    if revision["status"] == "finalized":
+        validate_collection_pin(db, "block_builder_revision", revision_id, revision["project_id"])
+    revision["frames"] = _rows(db, """
+        SELECT f.ordinal,f.frame_id,f.acquisition_id,CAST(c.pts AS TEXT) AS pts,
+               s.time_base_num,s.time_base_den,d.decision
+        FROM handoff_frame f JOIN canonical_frame c USING(frame_id) JOIN video_stream s USING(stream_id)
+        LEFT JOIN block_builder_decision d ON d.frame_id=f.frame_id AND d.block_builder_revision_id=?
+        WHERE f.handoff_id=? ORDER BY f.ordinal
+    """, revision_id, revision["handoff_id"])
+    if (
+        db.execute("SELECT 1 FROM sqlite_schema WHERE name='dsa_editorial_revision'").fetchone()
+        and db.execute("SELECT 1 FROM dsa_editorial_revision WHERE block_builder_revision_id=?",
+                       (revision_id,)).fetchone()
+    ):
+        revision["sealed_editorial"] = reopen_dsa_editorial(db, revision_id)
+    return revision

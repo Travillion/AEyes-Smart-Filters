@@ -155,9 +155,18 @@ async function render() {
   for (const window of data.ungrouped_pass1_windows) detail(scans, 'Legacy run unknown', window);
   const editorial = section('Editorial revisions', 'editorial');
   for (const row of data.handoffs) detail(editorial, 'Handoff · ' + row.status, row);
-  for (const row of data.block_builder_revisions)
-    detail(editorial, 'Block Builder revision ' + (row.legacy_revision || row.revision_number) +
+  for (const row of data.block_builder_revisions) {
+    const node = detail(editorial, 'Block Builder revision ' + (row.legacy_revision || row.revision_number) +
       ' · ' + (row.selection || row.status), row);
+    let loaded;
+    button(node, 'Show saved frame decisions', async () => {
+      if (loaded) { loaded.open = true; return; }
+      const query = new URLSearchParams({id:row.block_builder_revision_id});
+      const revision = await (await request('/api/editorial?' + query)).json();
+      loaded = detail(node, 'Pinned decisions', revision);
+      loaded.open = true;
+    });
+  }
   const results = section('Pass 2 results', 'results');
   for (const row of data.pass2_runs) detail(results, 'Pass 2 · ' + row.status, row);
   for (const row of data.pass2_results) {

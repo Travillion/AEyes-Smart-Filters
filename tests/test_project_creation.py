@@ -58,6 +58,7 @@ def test_create_project_registers_verified_source_and_video_stream(tmp_path, mon
         database, media, name="Alien", include_full_sha256=True
     )
 
+    assert asset_root_for_project(database).is_dir()
     connection = connect_database(database)
     try:
         project = connection.execute(

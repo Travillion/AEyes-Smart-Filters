@@ -256,6 +256,10 @@ def _exercise_project_dashboard(root, database, source, monkeypatch):
             with urlopen(Request(url._replace(path="/api/project", query="").geturl(),
                                  headers=headers), timeout=10) as response:
                 assert json.load(response) == snapshot
+            saved = snapshot["block_builder_revisions"][0]["block_builder_revision_id"]
+            with urlopen(Request(url._replace(path="/api/editorial", query="id=" + saved).geturl(),
+                                 headers=headers), timeout=10) as response:
+                assert json.load(response)["frames"][0]["decision"] in {"CUT", "KEEP"}
             data = json.dumps({"id": artifact["acquisition_id"]}).encode()
             with urlopen(Request(url._replace(path="/api/regenerate", query="").geturl(),
                                  data=data, headers=headers), timeout=30) as response:

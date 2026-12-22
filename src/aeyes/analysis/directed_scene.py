@@ -288,9 +288,9 @@ def prepare_directed_scene_archive(
             )
         if source_pin is not None and fingerprint_file(media, include_full_sha256=True) != source_pin:
             raise DirectedSceneError("Source fingerprint changed during database-qualified sampling.")
-        if decoder == "d3d11va" and database_sampling is not None:
-            if ffmpeg_build() != database_sampling["ffmpeg_build"]:
-                raise DirectedSceneError("FFmpeg build changed during database-qualified sampling.")
+        if (decoder == "d3d11va" and database_sampling is not None
+                and ffmpeg_build() != database_sampling["ffmpeg_build"]):
+            raise DirectedSceneError("FFmpeg build changed during database-qualified sampling.")
         os.replace(temporary_archive, archive_directory)
     except Exception:
         shutil.rmtree(temporary_archive, ignore_errors=True)

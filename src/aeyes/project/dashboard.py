@@ -21,7 +21,7 @@ from aeyes.video.sampler import MediaSamplingError
 from .database import connect_database
 from .dsa_parity import compare_dsa_run
 from .frame_recovery import regenerate_frame_image
-from .navigation import list_project
+from .navigation import list_project, open_block_revision
 from .pass1_v3 import compare_pass1_v3
 from .pass2_editorial import export_pass2_editorial_result
 from .pass2_outputs import reconstruct_pass2_edl, reconstruct_pass2_preview
@@ -109,6 +109,8 @@ def create_project_server(database, *, asset_root=None):
                         self.send_json(list_project(db, asset_root))
                     elif url.path == "/api/verify":
                         self.send_json(verify_database(db, asset_root=asset_root).to_dict())
+                    elif url.path == "/api/editorial":
+                        self.send_json(open_block_revision(db, args["id"][0]))
                     elif url.path == "/api/reconstruction":
                         result = build_reconstruction_output(
                             db, args["project"][0], args["recipe"][0], args["artifact"][0],
