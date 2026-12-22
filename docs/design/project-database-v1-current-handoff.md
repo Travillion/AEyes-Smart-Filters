@@ -138,7 +138,9 @@ See the [editorial contract](project-database-dsa-editorial.md) and
 
 A new software Pass 2 run can pin its finalized database editorial revision
 and record resolution evidence alongside the authoritative legacy files.
-A separate read-only comparison replays the decisions against the stored
+The qualified loader uses the original review decisions sealed in the
+database revision, so a later review edit does not prevent running the
+selected revision. A separate read-only comparison replays the decisions against the stored
 decode sequence, distinguishes D-010 adjustments from parity, and returns
 a content ID. Explicit persistence rechecks that ID under a writer lock.
 Reopen the immutable result by ID after later DSA runs, reviews and

@@ -19,9 +19,11 @@ $Python = Resolve-Path .\.venv\Scripts\python.exe
 
 Set `$Archive`, `$Run`, `$Db`, `$Movie`, `$Root`, and `$Scope` to the
 existing generated DSA qualification paths and review scope. Use a finalized
-mirrored revision that matches the current scene review and has a KEEP
-followed by a CUT, with an intervening decoded frame. If needed, save that
-layout once in the existing review UI with `--persist-editorial`. A KEEP
+mirrored revision with a KEEP followed by a CUT and an intervening decoded
+frame. Pass 2 uses the review sealed with that revision, even after
+later review edits. Set `$Run` to the original DSA run directory for that
+revision. If the layout has yet to be saved, save it once in the existing
+review UI with `--persist-editorial`. A KEEP
 followed by a CUT gives vision a bracket on the start side and exercises the
 missing-KEEP rule at the end. Use the actual revision number.
 
@@ -36,6 +38,7 @@ $RunId = 'pass2-qualification-' + [Guid]::NewGuid().ToString('N')
 if ($LASTEXITCODE -ne 0) { throw 'Qualifying Pass 2 run did not complete' }
 
 $Pass2Run = Join-Path $Archive "review\pass2\$RunId"
+if (-not (Test-Path -LiteralPath (Join-Path $Pass2Run 'pass2-manifest.json') -PathType Leaf)) { throw 'Run manifest missing. Complete the Pass 2 command before comparison.' }
 $Before = (Get-FileHash -LiteralPath $Db).Hash
 $Comparison = & $Python -m aeyes.project.pass2_cli --project-database $Db compare $Pass2Run
 if ($LASTEXITCODE -ne 0) { throw 'Pass 2 parity failed. Preserve the original evidence.' }

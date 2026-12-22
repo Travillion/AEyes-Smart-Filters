@@ -16,6 +16,7 @@ from aeyes.analysis.directed_blocks import (
 )
 from aeyes.analysis.directed_review import (
     DirectedReviewSession,
+    HumanFrameDecision,
     load_directed_review_session_from_archive,
     load_human_decisions,
 )
@@ -115,7 +116,7 @@ def _validate_revision_payload(
     *,
     revision: int,
     session: DirectedReviewSession,
-    current_draft: BlockDraft,
+    decisions: Mapping[str, HumanFrameDecision],
 ) -> BlockDraft:
     if payload.get("schema_version") != BLOCK_SCHEMA_VERSION:
         raise Pass2Error("Unsupported Block Builder revision schema.")
@@ -127,17 +128,15 @@ def _validate_revision_payload(
         or payload.get("scene_id") != session.scene_id
     ):
         raise Pass2Error("Saved Block Builder revision belongs to a different archive or run.")
-    if payload.get("decision_fingerprint") != current_draft.decision_fingerprint:
-        raise Pass2Error("Content decisions changed after this Block Builder revision was saved.")
-
     overrides = payload.get("editorial_overrides")
     if not isinstance(overrides, Mapping) or not all(
         isinstance(key, str) and isinstance(value, str) for key, value in overrides.items()
     ):
         raise Pass2Error("Saved Block Builder revision has invalid editorial overrides.")
 
-    decisions = load_human_decisions(session)
     draft = build_block_draft(session, decisions, overrides)
+    if payload.get("decision_fingerprint") != draft.decision_fingerprint:
+        raise Pass2Error("Content decisions changed after this Block Builder revision was saved.")
     expected = json.loads(json.dumps(block_draft_payload(draft), allow_nan=False))
     for key in (
         "schema_version",
@@ -164,6 +163,7 @@ def load_pass2_input(
     *,
     manifest_path: str | Path | None = None,
     allow_keep_only: bool = False,
+    pinned_review: Mapping[str, HumanFrameDecision] | None = None,
 ) -> Pass2Input:
     """Load and validate one exact immutable Block Builder revision."""
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
@@ -195,13 +195,12 @@ def load_pass2_input(
     if Path(session.movie_path).expanduser().resolve() != Path(movie.source_path):
         raise Pass2Error("Selected model run references a different source movie.")
 
-    decisions = load_human_decisions(session)
-    current_draft = build_block_draft(session, decisions)
+    decisions = load_human_decisions(session) if pinned_review is None else pinned_review
     draft = _validate_revision_payload(
         payload,
         revision=revision,
         session=session,
-        current_draft=current_draft,
+        decisions=decisions,
     )
     if not draft.blocks and not allow_keep_only:
         raise Pass2Error("The selected Block Builder revision contains no CUT blocks.")

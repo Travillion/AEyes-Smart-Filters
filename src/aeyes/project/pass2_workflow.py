@@ -9,6 +9,8 @@ from hashlib import sha256
 from pathlib import Path
 
 from aeyes.analysis.directed_blocks import block_draft_payload
+from aeyes.analysis.directed_review import HumanFrameDecision
+from aeyes.analysis.pass2_handoff import load_pass2_input
 from aeyes.video.sampler import movie_relative_timestamp
 
 from .database import read_snapshot
@@ -51,14 +53,25 @@ def _editorial(db, revision_id):
 
 
 @read_snapshot
-def qualify_pass2_input(db, revision_id, legacy_input):
-    """Pin the finalized database revision before any qualification artifacts are written."""
+def load_qualified_pass2_input(db, revision_id, archive_directory, revision, *, manifest_path):
+    """Load Pass 2 from the review decisions sealed with the finalized database revision."""
     handoff, legacy, _, pins = _editorial(db, revision_id)
+    if legacy["revision"] != revision:
+        raise ValueError("Requested Block Builder number differs from the pinned database revision")
+    decisions = {}
+    for frame in handoff["frames"]:
+        classification = {"FLAG": "flagged", "CLEAR": "cleared"}.get(frame["review_decision"])
+        if classification is not None:
+            key = frame["legacy_key"]
+            decisions[key] = HumanFrameDecision(key, classification, "")
+    legacy_input = load_pass2_input(
+        archive_directory, revision, manifest_path=manifest_path,
+        allow_keep_only=True, pinned_review=decisions,
+    )
     draft = block_draft_payload(legacy_input.draft)
     raw = legacy_input.revision_path.read_bytes()
     if (
-        legacy["revision"] != legacy_input.revision
-        or sha256(raw).hexdigest() != legacy_input.revision_sha256
+        sha256(raw).hexdigest() != legacy_input.revision_sha256
         or _object(raw) != legacy
         or canonical_json_bytes(_block_content(draft))
         != canonical_json_bytes(_block_content(legacy))
@@ -75,8 +88,11 @@ def qualify_pass2_input(db, revision_id, legacy_input):
     for original, frame in zip(original_frames, legacy_input.session.frames, strict=True):
         if sha256(frame.image_path.read_bytes()).hexdigest() != original["image_sha256"]:
             raise ValueError("Legacy reference image differs from the database acquisition evidence")
-    verify_pass2_source(db, pins["stream_id"], legacy_input.movie.source_path)
-    return {"schema_version": 1, "pins": pins, "legacy_revision_sha256": legacy_input.revision_sha256}
+    _, source_stat = verify_pass2_source(db, pins["stream_id"], legacy_input.movie.source_path)
+    qualification = {
+        "schema_version": 1, "pins": pins, "legacy_revision_sha256": legacy_input.revision_sha256,
+    }
+    return legacy_input, qualification, source_stat
 
 
 def _boundary_selection(boundary, side, keep, cut, decoded, base, stream_index, origin, edge):

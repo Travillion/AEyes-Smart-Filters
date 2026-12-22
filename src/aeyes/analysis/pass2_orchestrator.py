@@ -480,22 +480,24 @@ def run_pass2(
     run_id = settings.run_id or datetime.now(UTC).strftime("pass2-%Y%m%dT%H%M%S.%fZ")
     if (project_database is None) != (editorial_revision_id is None):
         raise Pass2Error("Pass 2 qualification requires both database and editorial revision ID.")
-    pass2_input = load_pass2_input(
-        archive_directory, revision, manifest_path=source_manifest_path,
-        allow_keep_only=project_database is not None,
-    )
-    plan = plan_pass2_boundaries(pass2_input)
     qualification = None
     qualified_source = None
-    if project_database is not None:
+    if project_database is None:
+        pass2_input = load_pass2_input(
+            archive_directory, revision, manifest_path=source_manifest_path,
+        )
+    else:
         if settings.decoder != "software":
             raise Pass2Error("Pass 2 database qualification currently requires software decoding.")
-        from aeyes.project.pass2_workflow import open_pass2_readonly, qualify_pass2_input
+        from aeyes.project.pass2_workflow import load_qualified_pass2_input, open_pass2_readonly
         from aeyes.project.source import _same_snapshot
 
-        qualified_source = Path(pass2_input.movie.source_path).stat()
         with closing(open_pass2_readonly(project_database)) as db:
-            qualification = qualify_pass2_input(db, editorial_revision_id, pass2_input)
+            pass2_input, qualification, qualified_source = load_qualified_pass2_input(
+                db, editorial_revision_id, archive_directory, revision,
+                manifest_path=source_manifest_path,
+            )
+    plan = plan_pass2_boundaries(pass2_input)
     output_directory = (pass2_input.archive_directory / "review" / "pass2" / run_id).resolve()
     output_directory.mkdir(parents=True, exist_ok=True)
     manifest_path = output_directory / "pass2-manifest.json"

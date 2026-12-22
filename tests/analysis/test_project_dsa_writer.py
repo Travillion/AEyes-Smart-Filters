@@ -460,6 +460,8 @@ def test_writer_qualifies_selected_mkv_stream_and_reuses_decode(generated, monke
 def test_pass2_qualification_replays_exact_intent_after_edits_and_archive_loss(generated):
     from aeyes.analysis.directed_blocks import build_block_draft, save_block_draft
     from aeyes.analysis.directed_review import load_human_decisions
+    from aeyes.analysis.pass2_handoff import load_pass2_input
+    from aeyes.analysis.pass2_models import Pass2Error
     from aeyes.analysis.pass2_orchestrator import Pass2RunConfig, run_pass2
     from aeyes.analysis.pass2_scdet import ScdetBoundaryConfig
     from aeyes.project.dsa_editorial import persist_dsa_editorial
@@ -488,10 +490,15 @@ def test_pass2_qualification_replays_exact_intent_after_edits_and_archive_loss(g
         load_directed_review_session_from_archive(archive.parent, manifest), project_database=database
     )
     movie = Path(session.movie_path)
-    path = save_block_draft(session, build_block_draft(session, {}))
+    first = session.frames[0].frame_key
+    save_human_classification(session, first, "cleared")
+    path = save_block_draft(session, build_block_draft(session, load_human_decisions(session)))
     with closing(connect_database(database)) as db:
         revision_id = persist_dsa_editorial(db, archive.parent, manifest.parent, path)
 
+    save_human_classification(session, first, "flagged")
+    with pytest.raises(Pass2Error, match="Content decisions changed"):
+        load_pass2_input(archive.parent, 1, manifest_path=manifest)
     before = database.read_bytes()
     run = run_pass2(
         archive.parent, 1, Pass2RunConfig(
@@ -504,6 +511,9 @@ def test_pass2_qualification_replays_exact_intent_after_edits_and_archive_loss(g
     with closing(open_pass2_readonly(database)) as db:
         identity, candidate = compare_pass2_workflow(db, run.output_directory)
         assert identity
+        stored = candidate["workflow"]["manifest"]["database_editorial"]["pins"]
+        assert stored["block_builder_revision_id"] == revision_id
+        assert stored["review_event_ids"][0]
         assert [item["status"] for item in candidate["parity"]] == [
             "matched", "exact_contract_adjustment",
         ]
@@ -534,7 +544,6 @@ def test_pass2_qualification_replays_exact_intent_after_edits_and_archive_loss(g
             db.execute("DELETE FROM pass2_editorial_result")
         db.rollback()
 
-    save_human_classification(session, session.frames[0].frame_key, "flagged")
     LocalModel.replies[:] = [True, True]
     later_manifest = assess(archive, database, "other-model-run")
     later = load_directed_review_session_from_archive(archive.parent, later_manifest)

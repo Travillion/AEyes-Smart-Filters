@@ -85,7 +85,9 @@ Start a new software Pass 2 run with `--project-database` and
 `--editorial-revision-id`. Supply `--source-manifest` when the DSA run
 directory differs from its run ID. The qualification route opens SQLite
 read-only and verifies the saved Block Builder, archive and reference images
-against their pinned records. It verifies the full source fingerprint before
+against their pinned records. It builds the tasks from the review decisions
+sealed with the selected revision, including when the live review has
+advanced. It verifies the full source fingerprint before
 using the existing bounded scdet and iterative vision paths. The legacy
 workflow still publishes its normal files and owns its completed-block
 checkpoints.
