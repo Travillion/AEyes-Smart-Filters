@@ -691,7 +691,7 @@ async function start(){try{data=await api('/api/session');init();setInterval(ref
     return page.replace("__TOKEN__", token_json).encode("utf-8")
 
 
-def create_review_server(session, *, token=None):
+def create_review_server(session, *, token=None, project_database=None):
     """Create a loopback-only server for one validated review session."""
     access_token = token or secrets.token_urlsafe(32)
     session_state = {"value": session}
@@ -920,6 +920,10 @@ def create_review_server(session, *, token=None):
                     note=body.get("note", ""),
                     corrected_category=category,
                 )
+                if project_database is not None:
+                    from aeyes.project.pass1_v3 import checkpoint_pass1_v3
+
+                    checkpoint_pass1_v3(project_database, active_session.run_directory)
                 if evidence_manager is not None:
                     evidence_manager.update_session(active_session)
                 self.send_json(
@@ -966,14 +970,14 @@ def create_review_server(session, *, token=None):
     return server
 
 
-def serve_review_session(run_directory, *, open_browser=True):
+def serve_review_session(run_directory, *, open_browser=True, project_database=None):
     """Launch the local browser review UI for a Pass 1 run."""
     session = load_review_session(run_directory)
     if not session.items and session.run_status == "completed":
         print("This Pass 1 run has no qualifying or suspicious observations to review.")
         return
     decisions = load_review_decisions(session)
-    server = create_review_server(session)
+    server = create_review_server(session, project_database=project_database)
     url = f"http://127.0.0.1:{server.server_port}/?token={quote(server.review_token)}"
     print(f"AEyes Pass 1 Review — {session.movie_path}")
     print(
@@ -1005,9 +1009,10 @@ def main():
     parser.add_argument(
         "run_directory", type=Path, help="Run directory containing run-manifest.json"
     )
+    parser.add_argument("--project-database", type=Path, help="Mirror review for an opted-in Pass 1 v3 run")
     args = parser.parse_args()
     try:
-        serve_review_session(args.run_directory)
+        serve_review_session(args.run_directory, project_database=args.project_database)
     except ReviewDataError as exc:
         parser.error(str(exc))
     return 0

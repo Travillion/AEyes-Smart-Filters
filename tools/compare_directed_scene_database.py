@@ -10,6 +10,7 @@ from pathlib import Path
 
 from aeyes.project.database import read_snapshot
 from aeyes.project.dsa_parity import _evidence_file, _object, compare_dsa_run, select_dsa_writer_run
+from aeyes.project.pass2_evidence import _read_decode
 
 
 @read_snapshot
@@ -20,8 +21,13 @@ def _report(db, archive, run_directory, report):
     run_id, status, config = select_dsa_writer_run(
         db, _evidence_file(archive, "archive-manifest.json"), legacy["run_id"]
     )
+    stream_id, observation = _read_decode(db, config["decode_id"])
     report.update({
         "model_run_id": run_id,
+        "stream_id": stream_id,
+        "decode_id": config["decode_id"],
+        "decoder": observation["decoder"],
+        "occurrence_census": observation.get("census"),
         "database_status": status,
         "sqlite_integrity": [row[0] for row in db.execute("PRAGMA integrity_check")],
         "foreign_key_violations": len(db.execute("PRAGMA foreign_key_check").fetchall()),

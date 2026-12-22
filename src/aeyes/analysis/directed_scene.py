@@ -204,8 +204,8 @@ def prepare_directed_scene_archive(
     if qualify_database:
         from aeyes.project.fingerprint import fingerprint_file
 
-        if decoder != "software":
-            raise DirectedSceneError("Database qualification requires the software decoder.")
+        if decoder == "d3d11va" and video_stream_index is not None:
+            raise DirectedSceneError("D3D11VA qualification requires the primary video stream.")
         source_pin = fingerprint_file(media, include_full_sha256=True)
         index, base, origin = scheduled_source_timing(media, video_stream_index)
         database_sampling = {
@@ -213,6 +213,10 @@ def prepare_directed_scene_archive(
             "movie_timeline_origin_seconds": str(origin),
             "explicit_stream_selection": video_stream_index is not None,
         }
+        if decoder == "d3d11va":
+            from aeyes.video.d3d11va_occurrences import ffmpeg_build
+
+            database_sampling["ffmpeg_build"] = ffmpeg_build()
 
     spec = load_scene_specification(scene_spec_path)
     scene = spec["scene"]
@@ -284,6 +288,9 @@ def prepare_directed_scene_archive(
             )
         if source_pin is not None and fingerprint_file(media, include_full_sha256=True) != source_pin:
             raise DirectedSceneError("Source fingerprint changed during database-qualified sampling.")
+        if decoder == "d3d11va" and database_sampling is not None:
+            if ffmpeg_build() != database_sampling["ffmpeg_build"]:
+                raise DirectedSceneError("FFmpeg build changed during database-qualified sampling.")
         os.replace(temporary_archive, archive_directory)
     except Exception:
         shutil.rmtree(temporary_archive, ignore_errors=True)

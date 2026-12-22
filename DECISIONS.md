@@ -224,6 +224,32 @@ scene. The read-only comparison matched, the user reported `matched` for
 the two mirrored saves, and the database-only copy reopened revision 002
 after the later review edit and save. D3D11VA source qualification is separate.
 
+### D-021 — Production hardware and Pass 1 v3 qualification
+
+**Status:** Accepted scope for opt-in implementation. Production hardware
+qualification on representative local sources is pending.
+
+Keep exact acquisition and decoder provenance. Hardware census and packet
+multiplicity evidence can be reused for the same fully verified source stream
+and FFmpeg build. Reject ambiguous identities and preserve legacy authority.
+Pass 1 v3 preserves its explicit plan, positive-only findings, original
+attempts and independent observation review. Use the shared project frame,
+model and review records. Keep missing coverage visible. The database write
+remains explicit. D-015, D-017 and the editorial scope rules still apply.
+See the [hardware procedure](docs/design/project-database-hardware-windows-run.md)
+and [Pass 1 contract](docs/design/project-database-pass1-v3-parity.md).
+
+### D-022 — Open one project for navigation
+
+**Status:** Proposed — approval needed.
+
+Start with read-only project navigation and existing editing interfaces.
+Retain legacy authority until the affected workflows and their checkpoints
+have a verified replacement. Review the
+[project-centric workflow proposal](docs/design/project-centric-workflow-proposal.md)
+before transferring authority, retiring dependencies, or combining review
+scopes.
+
 ## Recording future decisions
 
 For each material new choice, append an entry with an ID, date, status,

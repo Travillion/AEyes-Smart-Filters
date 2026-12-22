@@ -152,3 +152,25 @@ running the reader. The fixture uses generated video and a local model stub.
 - Historical migration and production cut changes remain outside this slice.
   A separate opt-in mirrors new independent DSA Block Builder saves. Saved legacy Block Builder revisions retain their
   bytes and existing Pass 2 freshness checks.
+
+## Production D3D11VA qualification path
+
+For an explicitly qualified primary-video archive, use `--decoder d3d11va
+--qualify-database` and then the existing assessment database flag. The
+source fingerprint, stream timing and FFmpeg build are pinned with the
+archive. Qualification stores an ordered hardware occurrence census
+and compressed packet multiplicity checks under the source stream. This
+uses hardware decode without downloading movie-length pixels. A previously
+stored compatible census is reused for the same source stream and build.
+Bounded metadata comparison and JPEG replay verify a new archive. The
+durable archive registration allows later writer checkpoints to reuse its
+qualification. Acquisition records preserve the hardware decoder and
+census reference. The parity tool also exposes the census ID and metadata.
+
+A census with repeated PTS records those ordinals and fences ambiguous
+canonical identities. Missing, mismatched, repeated or unsupported timestamps
+block the new hardware projection. Legacy analysis remains available. The
+census provides no exact stream-end duration. The Pass 2 software qualification
+and D-017 output contract retain their existing conditions. See the
+[production Windows procedure](project-database-hardware-windows-run.md)
+for the remaining local production qualification.

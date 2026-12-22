@@ -69,14 +69,23 @@ def compare_occurrences(decoded, packet_ticks):
     }
 
 
-def diagnose_d3d11va_occurrences(
+def ffmpeg_build(executable="ffmpeg"):
+    result = subprocess.run(
+        [executable, "-version"], capture_output=True, text=True, encoding="utf-8",
+        check=True, timeout=15,
+    )
+    return result.stdout.strip()
+
+
+def observe_d3d11va_occurrences(
     source_path, *, ffmpeg="ffmpeg", ffprobe="ffprobe", timeout=900, short_software_reference=False,
 ):
     """Use one hardware metadata pass and a compressed packet scan on primary video."""
     source = Path(source_path).resolve(strict=True)
     before = source.stat()
     fingerprint = fingerprint_file(source)
-    stream = probe_media(source).primary_video
+    media = probe_media(source, ffprobe_path=ffprobe)
+    stream = media.primary_video
     if stream is None:
         raise ValueError("Occurrence census requires a primary video stream")
 
@@ -99,6 +108,7 @@ def diagnose_d3d11va_occurrences(
     if short_software_reference and len(packets) > frame_limit:
         raise ValueError("Software occurrence reference is limited to short fixtures (1000 packets)")
 
+    build = ffmpeg_build(ffmpeg)
     command = [
         ffmpeg, "-hide_banner", "-nostdin", "-nostats", "-xerror", "-loglevel", "info",
         "-init_hw_device", "d3d11va=igpu:,vendor_id=0x8086", "-filter_hw_device", "igpu",
@@ -137,12 +147,27 @@ def diagnose_d3d11va_occurrences(
             report["status"] = "unsupported"
     if not _same_snapshot(before, source.stat()):
         raise ValueError("Source changed during D3D11VA occurrence qualification")
-    return {
-        "schema_version": 1,
+    return decoded, {
+        "schema_version": 2,
         "source_sampled_sha256": fingerprint.sampled_sha256,
         "source_size": fingerprint.file_size,
         "stream_index": stream.index,
         "codec": stream.codec,
+        "container": media.format_name,
+        "dimensions": [stream.width, stream.height],
+        "pixel_format": stream.pixel_format,
+        "color_transfer": stream.color_transfer,
+        "color_primaries": stream.color_primaries,
+        "color_space": stream.color_space,
+        "start_pts": stream.start_pts,
+        "variable_pts_spacing": len({b - a for a, b in pairwise(decoded)}) > 1,
+        "ffmpeg_build": build,
+        "device_selection": "d3d11va=igpu:,vendor_id=0x8086",
         "time_base": [base.numerator, base.denominator],
         **report,
     }
+
+
+def diagnose_d3d11va_occurrences(source_path, **options):
+    """Return a summary without publishing the full ordered occurrence list."""
+    return observe_d3d11va_occurrences(source_path, **options)[1]

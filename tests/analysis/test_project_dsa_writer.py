@@ -69,7 +69,7 @@ def generated(tmp_path, monkeypatch):
     monkeypatch.setattr(LocalModel, "replies", [])
     monkeypatch.setattr(LocalModel, "submitted", [])
 
-    def prepare(name, start="0", source=movie, qualify_database=True, fps=2, **options):
+    def prepare(name, start="0", source=movie, qualify_database=True, fps=2, decoder="software", **options):
         spec = tmp_path / f"{name}.json"
         spec.write_text(json.dumps({
             "schema_version": "1.0.0",
@@ -82,7 +82,7 @@ def generated(tmp_path, monkeypatch):
             },
         }), encoding="utf-8")
         return directed_scene.prepare_directed_scene_archive(
-            source, spec, tmp_path / name, fps=fps, decoder="software",
+            source, spec, tmp_path / name, fps=fps, decoder=decoder,
             qualify_database=qualify_database, **options,
         )
     return tmp_path / "fixture.aeyes", prepare
@@ -621,3 +621,56 @@ def test_pass2_shot_evidence_and_keep_only_revision(generated):
         assert exact["intervals"] == []
         assert persist_pass2_workflow(db, result.output_directory, identity) == identity
         assert reconstruct_pass2_edl(db, identity) == ""
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_hardware_writer_pins_census_and_preserves_legacy_on_rejection(generated, monkeypatch, ambiguous):
+    from aeyes.project import dsa_writer
+    from aeyes.video import d3d11va_occurrences, sampler
+
+    database, prepare = generated
+    builds = "fixture FFmpeg build"
+    calls = []
+
+    def census(movie):
+        calls.append(movie)
+        ticks = [0, 250, 500, 750, 1000, 1250, 1500, 1750]
+        if ambiguous:
+            ticks.insert(1, 0)
+        return ticks, {
+            "schema_version": 2,
+            "status": "unsupported" if ambiguous else "compatible",
+            "ffmpeg_build": builds,
+            "stream_index": 0,
+            "time_base": [1, 1000],
+            "source_sampled_sha256": d3d11va_occurrences.fingerprint_file(movie).sampled_sha256,
+            "start_pts": 0,
+        }
+
+    def frames(movie, schedule, decoder):
+        assert decoder == "d3d11va"
+        return sampler.iter_scheduled_frames(movie, schedule, "software")
+
+    def metadata(movie, schedule, decoder):
+        assert decoder == "d3d11va"
+        return sampler.iter_scheduled_frame_metadata(movie, schedule, "software")
+
+    monkeypatch.setattr(d3d11va_occurrences, "ffmpeg_build", lambda: builds)
+    monkeypatch.setattr(dsa_writer, "ffmpeg_build", lambda: builds)
+    monkeypatch.setattr(dsa_writer, "observe_d3d11va_occurrences", census)
+    monkeypatch.setattr(directed_scene, "iter_scheduled_frames", frames)
+    monkeypatch.setattr(dsa_writer, "iter_scheduled_frames", frames)
+    monkeypatch.setattr(dsa_writer, "iter_scheduled_frame_metadata", metadata)
+
+    for name, start in (("hw-first", "0"), ("hw-next", "0.5")):
+        archive = prepare(name, start, decoder="d3d11va")
+        run = assess(archive, database)
+        assert json.loads(run.read_bytes())["status"] == "completed"
+        if not ambiguous:
+            assert compare(database, archive, run).frames
+    assert len(calls) == 1
+    with closing(connect_database(database)) as db:
+        assert db.execute("SELECT count(*) FROM pass2_decode_evidence").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM pass2_ambiguous_pts").fetchone()[0] == int(ambiguous)
+        expected = [] if ambiguous else [("d3d11va",)]
+        assert [tuple(row) for row in db.execute("SELECT DISTINCT decoder FROM frame_acquisition")] == expected

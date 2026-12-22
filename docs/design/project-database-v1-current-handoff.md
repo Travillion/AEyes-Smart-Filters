@@ -1,9 +1,31 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** Physical Windows Pass 2 and D3D11VA fixture qualification
+**Updated:** Production D3D11VA projection, Pass 1 v3 parity and project workflow proposal
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
+
+## Development since `f554c0c`
+
+The baseline passed hosted [database CI and full Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50983006723)
+and [full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50983006780)
+before implementation began. The [branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
+show CI for the current tip.
+
+- DSA can project newly opted-in D3D11VA primary-stream archives. It reuses
+  a source-level hardware census when the source stream and FFmpeg build
+  match. Bounded hardware metadata and JPEG replay qualify a new archive.
+  Unknown, repeat or inconsistent PTS block projection. Follow the
+  [production Windows procedure](project-database-hardware-windows-run.md)
+  for local HEVC Main 10, 4K HDR, and irregular or offset MKV. The accepted
+  physical fixtures below do not need repeating.
+- Pass 1 v3 has a [read-only parity command and opt-in persistence contract](project-database-pass1-v3-parity.md).
+  Durable legacy checkpoints remain the resume authority. Completed windows
+  use shared model and coverage tables. Positive observations use independent
+  human decision chains, including category corrections and withdrawals.
+- The [project-centric workflow proposal](project-centric-workflow-proposal.md)
+  identifies the first read-only entry point and the files still needed for edits,
+  resume and artifact reconstruction. The authority change awaits review.
 
 ## Physical Windows qualification
 
@@ -179,7 +201,8 @@ frames and zero differences against the packet census or ordered software
 reference. The repeated report was `unsupported` with 24 decoded frames
 and 12 ambiguous PTS, each retaining two distinct ordinals. Hardware and
 software agreed on those ordinals, and the packet counts agreed. These
-results qualify the tested fixtures. Production hardware writes remain gated.
+results qualify the tested fixtures. The new opt-in production route uses
+the census as a gate and awaits physical qualification on local movie sources.
 
 ## Audit remediation and second review
 
@@ -523,9 +546,9 @@ connections, and process termination immediately before and after disposition.
 
 ## Remaining work
 
-1. Extend D3D11VA occurrence qualification beyond the generated H.264
-   fixtures before enabling hardware persistence.
-2. Obtain approval before combining scenes. Linux cleanup remains gated on
+1. Run the production hardware procedure on representative local sources.
+2. Review the proposed read-only project entry point and authority boundaries.
+3. Obtain approval before combining scenes. Linux cleanup remains gated on
    equivalent handle-based deletion.
 
 ## Explicitly not done

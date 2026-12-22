@@ -29,7 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--jpeg-quality", type=int, default=90)
     parser.add_argument(
         "--qualify-database", action="store_true",
-        help="Pin the full source fingerprint for an opt-in software database run.",
+        help="Pin the full source fingerprint for an opt-in database run.",
     )
     parser.add_argument("--video-stream-index", type=int, help="Absolute input stream index for database qualification.")
     return parser

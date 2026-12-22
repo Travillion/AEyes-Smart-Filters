@@ -76,3 +76,51 @@ def test_occurrence_diagnostic_matches_packet_and_short_software_censuses(tmp_pa
     assert report["short_software_reference"]["ordinal_differences"] == []
     assert report["ambiguous_pts"] == report["short_software_reference"]["ambiguous_pts"]
     assert report["ambiguous_pts"][0] == {"pts": 0, "decode_ordinals": [0, 1]}
+
+
+def test_production_hevc_main10_hdr_mkv_census_retains_offset_and_irregular_pts(tmp_path, monkeypatch):
+    import json
+    import shutil
+    import subprocess
+
+    from aeyes.video import d3d11va_occurrences
+
+    if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        pytest.skip("FFmpeg and FFprobe are required")
+    encoder = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True, check=True)
+    if "libx265" not in encoder.stdout:
+        pytest.skip("HEVC fixture requires libx265")
+    movie = tmp_path / "hdr-irregular-offset.mkv"
+    run = subprocess.run
+    run([
+        "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "1", "-f", "lavfi",
+        "-i", "testsrc2=size=96x64:rate=8", "-frames:v", "8",
+        "-vf", "format=yuv420p10le,setpts=N+floor(N/2)", "-fps_mode", "passthrough",
+        "-c:v", "libx265", "-x265-params", "pools=none:frame-threads=1:log-level=error:hdr10=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
+        "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc",
+        "-output_ts_offset", "3", str(movie),
+    ], check=True, timeout=30)
+    packet_report = run([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+        "packet=pts", "-of", "json", str(movie),
+    ], check=True, capture_output=True, text=True)
+    ticks = sorted(item["pts"] for item in json.loads(packet_report.stdout)["packets"])
+
+    def stub_hardware(command, **kwargs):
+        if "showinfo=checksum=0" not in command:
+            return run(command, **kwargs)
+        assert "-copyts" in command
+        for line in metadata(*ticks):
+            kwargs["stderr"].write((line + "\n").encode())
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(d3d11va_occurrences.subprocess, "run", stub_hardware)
+    observed, report = d3d11va_occurrences.observe_d3d11va_occurrences(movie)
+    assert observed == ticks and ticks[0] == 3000
+    assert report["status"] == "compatible"
+    assert report["variable_pts_spacing"] is True
+    assert report["start_pts"] == 3000
+    assert report["codec"] == "hevc"
+    assert report["pixel_format"] == "yuv420p10le"
+    assert report["color_transfer"] == "smpte2084"
+    assert "matroska" in report["container"]

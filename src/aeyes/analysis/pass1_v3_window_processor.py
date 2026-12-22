@@ -107,6 +107,12 @@ def _write_attempt_record(
             "error": validation_error,
         },
     }
+    if analyzer_result.system_prompt is not None:
+        record["submission"] = {
+            "system_prompt": analyzer_result.system_prompt,
+            "user_prompt": analyzer_result.user_prompt,
+            "image_sha256": list(analyzer_result.image_sha256),
+        }
     serialized = json.dumps(record, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".tmp", dir=attempts_dir
@@ -157,6 +163,7 @@ class Pass1V3WindowProcessor:
         budget: Pass1ImageBudget | None = None,
         frame_loader: FrameLoader = iter_scheduled_frames,
         fallback_analyzer: Pass1V3Analyzer | None = None,
+        retain_attempts: bool = False,
     ) -> None:
         if processing.stage != "pass1":
             raise ValueError("Pass 1 v3 window processing requires stage='pass1'.")
@@ -178,6 +185,7 @@ class Pass1V3WindowProcessor:
         self.decoder = decoder
         self.budget = budget
         self.frame_loader = frame_loader
+        self.retain_attempts = retain_attempts
 
     def process(
         self,
@@ -394,7 +402,7 @@ class Pass1V3WindowProcessor:
         # identity, attempt number, raw response, and input provenance are all
         # retained in the canonical artifact. Remove the temporary attempt file
         # only after the immutable artifact has been published successfully.
-        if attempt_number == 1:
+        if attempt_number == 1 and not self.retain_attempts:
             first_attempt_record = (
                 self.output_directory / "attempts" / f"window-{artifact_index:06d}-attempt-01.json"
             )

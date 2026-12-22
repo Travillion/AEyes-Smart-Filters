@@ -57,6 +57,11 @@ def _build_parser() -> argparse.ArgumentParser:
     add_source.add_argument("--project-id", help="project ID (defaults to the only project in the database)")
     add_source.add_argument("--full-source-hash", action="store_true", help="store full SHA-256 for a new revision")
     add_source.add_argument("--ffprobe", dest="ffprobe_path", help="path to the FFprobe executable")
+    parity = project_commands.add_parser(
+        "pass1-parity", help="compare a Pass 1 v3 run with its project projection read-only"
+    )
+    parity.add_argument("database", type=Path)
+    parity.add_argument("run_directory", type=Path)
     return parser
 
 
@@ -270,6 +275,22 @@ def _report_project(args: argparse.Namespace) -> int:
     return 0
 
 
+def _pass1_parity(args: argparse.Namespace) -> int:
+    from contextlib import closing
+
+    from aeyes.project.pass1_v3 import compare_pass1_v3
+
+    try:
+        uri = args.database.resolve(strict=True).as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            report = compare_pass1_v3(db, args.run_directory)
+        print(json.dumps(report, indent=2))
+        return 0 if report["status"] == "matched" else 1
+    except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as exc:
+        print(f"Pass 1 parity: {exc}", file=sys.stderr)
+        return 2
+
+
 def _format_status_counts(counts: dict[str, int]) -> str:
     if not counts:
         return "none"
@@ -291,6 +312,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _relocate_project(args)
     if args.command == "project" and args.project_command == "add-source":
         return _add_source(args)
+    if args.command == "project" and args.project_command == "pass1-parity":
+        return _pass1_parity(args)
     if args.command is not None:
         parser.error("unsupported command")
 

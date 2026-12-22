@@ -17,7 +17,13 @@ from aeyes.analysis.directed_review import (
     parse_archive_human_decisions,
 )
 from aeyes.analysis.directed_scene import DIRECTED_PROMPT_VERSION, _build_prompt, _movie_fingerprint
-from aeyes.video.sampler import movie_relative_timestamp, scheduled_source_timing
+from aeyes.video.sampler import (
+    _fraction_to_decimal,
+    movie_relative_timestamp,
+    scheduled_source_timing,
+)
+from aeyes.video.sampling import UniformFpsPolicy
+from aeyes.video.timestamps import TimeRange
 
 from .database import read_snapshot
 from .dsa_evidence import latest_original, verify_original
@@ -104,6 +110,15 @@ def _object(raw):
     return value
 
 
+def dsa_schedule(archive):
+    sampling = archive["sampling"]
+    rate = int(sampling["sampling_rate"].removesuffix("fps"))
+    bounds = sampling["time_range"]
+    return UniformFpsPolicy(rate).build_schedule(
+        TimeRange(Decimal(bounds["start_seconds"]), Decimal(bounds["end_seconds"]))
+    )
+
+
 def _check_source(db, stream_id, decode_id, source_path, archive):
     if not check_pass2_editorial_schema(db):
         raise ValueError("DSA comparison requires an existing sequential decode observation")
@@ -145,16 +160,34 @@ def _check_source(db, stream_id, decode_id, source_path, archive):
             and qualification["time_base"] == [base.numerator, base.denominator]
             and Decimal(qualification["movie_timeline_origin_seconds"]) == origin
         )
+    decoder = archive["sampling"]["decoder"]
+    decoder_matches = decoder == "software" and observation["decoder"] == "pyav-software"
+    if decoder == "d3d11va" and qualification:
+        census = observation.get("census", {})
+        decoder_matches = (
+            observation["decoder"] == "ffmpeg-d3d11va"
+            and census.get("schema_version") == 2
+            and census.get("status") == "compatible"
+            and census.get("ffmpeg_build") == qualification.get("ffmpeg_build")
+            and census.get("stream_index") == stream["stream_index"]
+            and census.get("time_base") == observation["time_base"]
+            and qualification.get("primary_video") is True
+            and qualification.get("explicit_stream_selection") is False
+        )
     if (
         not compatible
         or observed_stream != stream_id
         or observation["source_full_sha256"] != fingerprint.full_sha256
         or observation["source_sampled_sha256"] != fingerprint.sampled_sha256
         or observation["time_base"] != [base.numerator, base.denominator]
-        or observation["decoder"] != "pyav-software"
-        or archive["sampling"]["decoder"] != "software"
+        or not decoder_matches
     ):
         raise ValueError("DSA acquisition stream, timeline or decoder differs from its qualification")
+    if qualification and any(
+        Decimal(frame["requested_timestamp"]) != _fraction_to_decimal(target)
+        for frame, target in zip(archive["frames"], dsa_schedule(archive).targets, strict=True)
+    ):
+        raise ValueError("DSA archive requests differ from the sampling schedule")
     observed = Counter(_decode_pts(observation))
     requested_pts = [frame["pts"] for frame in archive["frames"]]
     ambiguous = {
@@ -228,6 +261,8 @@ def _review_heads(db, scope_id, target_revision_id, frame_ids):
 def _compare_attempts(
     db, run, run_id, run_root, session, archive, stream_id, base, origin, source_id, writer
 ):
+    decoder = archive["sampling"]["decoder"]
+    schedule = dsa_schedule(archive).targets if writer else ()
     invocation_rows = _rows(
         db,
         """
@@ -252,6 +287,9 @@ def _compare_attempts(
     for index, (batch, offset) in enumerate(zip(run["batch_results"], offsets, strict=True)):
         frames = session.frames[offset : offset + batch_size]
         originals = archive["frames"][offset : offset + batch_size]
+        requests = schedule[offset : offset + batch_size] if writer else [
+            Fraction(frame["requested_timestamp"]) for frame in originals
+        ]
         labels = [frame.frame_id for frame in frames]
         system, user = _build_prompt(archive["scene"], originals)
         if (
@@ -298,7 +336,9 @@ def _compare_attempts(
                 verify_original(db, run_id, "attempt", relative, raw)
                 if record["submitted_image_sha256"] != [f["image_sha256"] for f in originals]:
                     raise ValueError("DSA submitted JPEG hashes differ from the archive")
-                if not _submission_matches(db, row["invocation_id"], originals, stream_id):
+                if not _submission_matches(
+                    db, row["invocation_id"], originals, requests, stream_id, decoder
+                ):
                     raise ValueError("DSA recorded submission slots differ from the archive")
             evidence.append((relative, raw))
             response = record.get("raw_response_content")
@@ -318,6 +358,8 @@ def _compare_attempts(
                         response,
                         frames,
                         originals,
+                        requests,
+                        decoder,
                     )
                 )
             else:
@@ -364,7 +406,7 @@ def _compare_attempts(
     return covered, evidence
 
 
-def _submission_matches(db, invocation, originals, stream_id):
+def _submission_matches(db, invocation, originals, requests, stream_id, decoder):
     rows = db.execute(
         """
         SELECT f.stream_id,f.pts,a.requested_time_num,a.requested_time_den,a.actual_pts,a.decoder,
@@ -377,15 +419,14 @@ def _submission_matches(db, invocation, originals, stream_id):
         """, (invocation,)
     ).fetchall()
     expected = []
-    for frame in originals:
-        requested = Fraction(frame["requested_timestamp"])
+    for frame, requested in zip(originals, requests, strict=True):
         expected.append((stream_id, frame["pts"], requested.numerator, requested.denominator,
-                         frame["pts"], "software", frame["image_sha256"]))
+                         frame["pts"], decoder, frame["image_sha256"]))
     return list(map(tuple, rows)) == expected
 
 
 def _compare_completed_batch(
-    db, invocation, run_id, source_id, stream_id, base, origin, response, frames, originals
+    db, invocation, run_id, source_id, stream_id, base, origin, response, frames, originals, requests, decoder
 ):
     rows = _rows(
         db,
@@ -407,11 +448,11 @@ def _compare_completed_batch(
         (run_id, invocation),
     )
     targets = []
-    for row, frame, original in zip(rows, frames, originals, strict=True):
+    for row, frame, original, requested in zip(rows, frames, originals, requests, strict=True):
         image = frame.image_path.read_bytes()
         if (
             row["coverage_status"] != "completed"
-            or row["decoder"] != "software"
+            or row["decoder"] != decoder
             or row["sha256"] != original.get("image_sha256")
             or row["sha256"] != sha256(image).hexdigest()
             or row["byte_length"] != len(image)
@@ -426,7 +467,7 @@ def _compare_completed_batch(
                 row["acquisition_id"],
                 frame.pts,
                 base,
-                Fraction(frame.requested_timestamp),
+                requested,
             )
         )
     if not isinstance(response, str):

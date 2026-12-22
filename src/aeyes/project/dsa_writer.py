@@ -18,16 +18,27 @@ from aeyes.analysis.directed_scene import (
     _build_prompt,
     _parse_assessment,
 )
-from aeyes.video.sampler import iter_scheduled_frames
-from aeyes.video.sampling import UniformFpsPolicy
-from aeyes.video.timestamps import TimeRange
+from aeyes.video.d3d11va_occurrences import ffmpeg_build, observe_d3d11va_occurrences
+from aeyes.video.sampler import iter_scheduled_frame_metadata, iter_scheduled_frames
 
 from .creation import create_project_database
 from .database import connect_database
 from .dsa_evidence import install_dsa_evidence, latest_original, preserve
-from .dsa_parity import _check_source, _evidence_file, _object, compare_dsa_run, dsa_scene_scope_id
+from .dsa_parity import (
+    _check_source,
+    _evidence_file,
+    _object,
+    compare_dsa_run,
+    dsa_scene_scope_id,
+    dsa_schedule,
+)
 from .hashing import semantic_sha256
-from .pass2_evidence import install_pass2_editorial_schema, observe_pass2_decode
+from .pass2_evidence import (
+    _store_decode,
+    _stream,
+    install_pass2_editorial_schema,
+    observe_pass2_decode,
+)
 from .semantics import frame_set_hash
 from .source import _same_snapshot, _write_scope
 
@@ -40,15 +51,23 @@ def _id(kind, *values):
 
 def _qualified_images(movie, archive_root, archive, base):
     sampling = archive["sampling"]
-    rate = sampling["sampling_rate"]
-    window = sampling["time_range"]
-    schedule = UniformFpsPolicy(int(rate.removesuffix("fps"))).build_schedule(
-        TimeRange(Decimal(window["start_seconds"]), Decimal(window["end_seconds"]))
-    )
+    schedule = dsa_schedule(archive)
     originals = archive["frames"]
     qualification = archive.get("database_sampling")
-    options = {"stream_index": qualification["stream_index"]} if qualification else {}
-    with closing(iter_scheduled_frames(movie, schedule, "software", **options)) as samples:
+    decoder = sampling["decoder"]
+    options = {}
+    if decoder == "software" and qualification:
+        options["stream_index"] = qualification["stream_index"]
+    if decoder == "d3d11va":
+        metadata = iter_scheduled_frame_metadata(movie, schedule, decoder)
+        for frame, item in zip(originals, metadata, strict=True):
+            if (
+                item.pts != frame["pts"] or item.time_base != base
+                or item.requested_timestamp != Decimal(frame["requested_timestamp"])
+                or item.timestamp != Decimal(frame["actual_timestamp"])
+            ):
+                raise ValueError("D3D11VA metadata and image acquisition disagree")
+    with closing(iter_scheduled_frames(movie, schedule, decoder, **options)) as samples:
         for frame, sample in zip(originals, samples, strict=True):
             image = _archive_image(sample.image, sampling["image_max_side"])
             encoded = io.BytesIO()
@@ -120,7 +139,9 @@ def _register_scene(db, archive_root, archive_raw, archive, stream, decode):
         raise ValueError("DSA scene specification differs from the archive")
     preserve(db, scope, "scene", "scene-specification.json", scene_raw)
     members, frames = [], {}
-    for ordinal, frame in enumerate(archive["frames"]):
+    for ordinal, (frame, requested) in enumerate(
+        zip(archive["frames"], dsa_schedule(archive).targets, strict=True)
+    ):
         pts, label = frame["pts"], frame["frame_id"]
         existing = db.execute(
             "SELECT frame_id FROM canonical_frame WHERE stream_id=? AND pts=?", (stream_id, pts)
@@ -150,17 +171,18 @@ def _register_scene(db, archive_root, archive_raw, archive, stream, decode):
             (acquisition, owner, source, f"dsa/{acquisition.split(':')[1]}.jpg",
              len(image), frame["image_sha256"]),
         )
-        requested = Fraction(frame["requested_timestamp"])
         db.execute(
             """
             INSERT INTO frame_acquisition(acquisition_id,frame_id,source_revision_id,
                 requested_time_num,requested_time_den,actual_pts,decoder,normalization_json,
                 status,artifact_id)
-            VALUES (?,?,?,?,?,?,'software',?,'acquired',?)
+            VALUES (?,?,?,?,?,?,?,?,'acquired',?)
             """,
             (acquisition, frame_id, source, requested.numerator, requested.denominator, pts,
+             archive["sampling"]["decoder"],
              json.dumps({"decode_id": decode, "legacy_image_path": frame["image_path"],
-                         "sampling": archive["sampling"]}), acquisition),
+                         "sampling": archive["sampling"],
+                         "database_sampling": archive.get("database_sampling")}), acquisition),
         )
         db.execute("INSERT INTO frame_set_member VALUES (?,?,?)", (frame_set, ordinal, frame_id))
     if not already_registered:
@@ -298,6 +320,55 @@ def _append_invocation(db, run_id, ordinal, attempt, frames):
     return invocation
 
 
+def observe_hardware_decode(db, stream_id, movie, full_sha256, qualification):
+    """Reuse a source-level occurrence census for the same hardware route and FFmpeg build."""
+    if not qualification or not qualification.get("primary_video") or (
+        qualification.get("explicit_stream_selection")
+    ):
+        raise ValueError("D3D11VA qualification requires the primary video stream")
+    build = ffmpeg_build()
+    if build != qualification.get("ffmpeg_build"):
+        raise ValueError("D3D11VA acquisition used a different FFmpeg build")
+    prior = db.execute("""
+        SELECT decode_id FROM pass2_decode_evidence
+        WHERE stream_id=? AND json_extract(evidence_json,'$.decoder')='ffmpeg-d3d11va'
+        AND json_extract(evidence_json,'$.census.schema_version')=2
+        AND json_extract(evidence_json,'$.census.ffmpeg_build')=?
+        ORDER BY rowid LIMIT 1
+    """, (stream_id, build)).fetchone()
+    if prior:
+        return prior[0]
+    from .fingerprint import fingerprint_file
+
+    stream = _stream(db, stream_id)
+    fingerprint = fingerprint_file(movie, include_full_sha256=True)
+    if not (
+        stream["verification_status"] == "verified"
+        and stream["full_sha256"] == fingerprint.full_sha256
+        == full_sha256
+        and stream["sampled_fingerprint"] == fingerprint.sampled_sha256
+    ):
+        raise ValueError("D3D11VA source differs from the registered revision")
+    pts, census = observe_d3d11va_occurrences(movie)
+    if (
+        census["stream_index"] != stream["stream_index"]
+        or census["time_base"] != [stream["time_base_num"], stream["time_base_den"]]
+        or census["source_sampled_sha256"] != fingerprint.sampled_sha256
+        or census["ffmpeg_build"] != build
+    ):
+        raise ValueError("D3D11VA census does not belong to the acquisition")
+    return _store_decode(db, stream_id, {
+        "decoder": "ffmpeg-d3d11va",
+        "census": census,
+        "pts": pts,
+        "time_base": census["time_base"],
+        "source_full_sha256": fingerprint.full_sha256,
+        "source_sampled_sha256": fingerprint.sampled_sha256,
+        "stream_start": census["start_pts"],
+        "stream_duration": None,
+        "last_frame_duration": None,
+    })
+
 class DsaWriter:
     """Mirror one opted-in legacy run. Each checkpoint is independent and retryable."""
 
@@ -327,16 +398,29 @@ class DsaWriter:
         """, (qualification["stream_index"] if qualification else 0,)).fetchall()
         before = movie.stat()
         install_pass2_editorial_schema(db)
-        prior = db.execute("""
-            SELECT decode_id FROM pass2_decode_evidence
-            WHERE stream_id=? AND json_extract(evidence_json,'$.decoder')='pyav-software'
-            ORDER BY rowid LIMIT 1
-        """, (stream_id,)).fetchone()
-        decode = prior[0] if prior else observe_pass2_decode(db, stream_id, movie)
+        decoder = archive["sampling"]["decoder"]
+        if decoder == "software":
+            prior = db.execute("""
+                SELECT decode_id FROM pass2_decode_evidence
+                WHERE stream_id=? AND json_extract(evidence_json,'$.decoder')='pyav-software'
+                ORDER BY rowid LIMIT 1
+            """, (stream_id,)).fetchone()
+            decode = prior[0] if prior else observe_pass2_decode(db, stream_id, movie)
+        else:
+            decode = observe_hardware_decode(db, stream_id, movie, archive["database_source_sha256"], qualification)
         stream, base, _ = _check_source(db, stream_id, decode, movie, archive)
         if stream["full_sha256"] != archive["database_source_sha256"]:
             raise ValueError("DSA full source fingerprint differs from acquisition")
-        _qualified_images(movie, self.archive_path.parent, archive, base)
+        target, = archive["scene"]["filters"]
+        revision = _id("target-revision", stream["project_id"], target)
+        scope = dsa_scene_scope_id(stream["source_revision_id"], stream_id, revision, archive_raw)
+        with _write_scope(db):
+            install_dsa_evidence(db)
+            prior_archive = latest_original(db, scope, "archive")
+        if prior_archive != archive_raw:
+            _qualified_images(movie, self.archive_path.parent, archive, base)
+            if decoder == "d3d11va" and ffmpeg_build() != qualification["ffmpeg_build"]:
+                raise ValueError("FFmpeg build changed during D3D11VA acquisition qualification")
         if not _same_snapshot(before, movie.stat()):
             raise ValueError("DSA source changed during acquisition qualification")
         self.qualified = stream, decode, before, archive_raw
@@ -351,14 +435,14 @@ class DsaWriter:
         if (
             self.archive_path.name != "archive-manifest.json"
             or not archive.get("database_source_sha256")
-            or archive["sampling"]["decoder"] != "software"
+            or archive["sampling"]["decoder"] not in {"software", "d3d11va"}
             or len(archive["scene"]["filters"]) != 1
             or run["database_writer_version"] != 1
             or run["analysis"]["prompt_version"] != DIRECTED_PROMPT_VERSION
             or run["archive_id"] != archive["archive_id"]
             or run["scene"] != archive["scene"] or run["movie"] != archive["movie"]
         ):
-            raise ValueError("DSA writer requires a current single-filter software archive "
+            raise ValueError("DSA writer requires a current single-filter archive "
                              "prepared with --qualify-database")
         load_directed_review_session_from_archive(root, self.run_root)
         movie = Path(archive["movie"]["source_path"])
