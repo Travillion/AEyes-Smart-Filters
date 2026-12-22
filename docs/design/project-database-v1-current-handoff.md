@@ -117,9 +117,12 @@ in a 1/12288 time base.
 
 Software DSA regression coverage now includes MKV with offset timestamps and
 explicit selection of a second video stream. The writer reuses the registered
-stream observation across scenes. The bounded D3D11VA diagnostic compares the
-metadata and production image routes and checks same-decoder image replay.
-Physical D3D11VA evidence and occurrence qualification are pending.
+stream observation across scenes. The user reported exit code 0 for the
+bounded physical Windows D3D11VA diagnostic. The runbook command compares
+the metadata and production image routes and checks same-decoder image
+replay in the selected window. The JSON report has not been reviewed.
+Occurrence qualification remains pending because both routes select frames
+before reporting PTS.
 
 See the [editorial contract](project-database-dsa-editorial.md) and
 [physical Windows procedure](project-database-dsa-editorial-windows-run.md).
@@ -466,8 +469,8 @@ connections, and process termination immediately before and after disposition.
    Repeat the qualification when relevant filesystem behavior or the target
    environment changes. Linux cleanup remains gated on equivalent handle-based deletion.
 2. Obtain approval before combining scenes.
-3. Collect bounded D3D11VA evidence on the physical Windows workstation.
-   Hardware canonical occurrence qualification remains open.
+3. Retain the bounded physical D3D11VA report and qualify source-frame
+   occurrence uniqueness before enabling hardware persistence.
 
 ## Explicitly not done
 
