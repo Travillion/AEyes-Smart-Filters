@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** Production D3D11VA projection, Pass 1 v3 parity and project workflow proposal
+**Updated:** Physical Windows production D3D11VA qualification
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
@@ -9,16 +9,18 @@
 
 The baseline passed hosted [database CI and full Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50983006723)
 and [full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50983006780)
-before implementation began. The [branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
+before implementation began. Implementation commit `cc31cb1` passed
+[database CI and full Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50985544922)
+and [full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50985545012).
+The [branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
 show CI for the current tip.
 
 - DSA can project newly opted-in D3D11VA primary-stream archives. It reuses
   a source-level hardware census when the source stream and FFmpeg build
   match. Bounded hardware metadata and JPEG replay qualify a new archive.
-  Unknown, repeat or inconsistent PTS block projection. Follow the
-  [production Windows procedure](project-database-hardware-windows-run.md)
-  for local HEVC Main 10, 4K HDR, and irregular or offset MKV. The accepted
-  physical fixtures below do not need repeating.
+  Unknown, repeat or inconsistent PTS block projection. The production
+  Windows result below covers 4K HDR 10-bit HEVC MKV, irregular PTS, and
+  reuse across two scenes. A nonzero timestamp origin remains pending.
 - Pass 1 v3 has a [read-only parity command and opt-in persistence contract](project-database-pass1-v3-parity.md).
   Durable legacy checkpoints remain the resume authority. Completed windows
   use shared model and coverage tables. Positive observations use independent
@@ -201,8 +203,33 @@ frames and zero differences against the packet census or ordered software
 reference. The repeated report was `unsupported` with 24 decoded frames
 and 12 ambiguous PTS, each retaining two distinct ordinals. Hardware and
 software agreed on those ordinals, and the packet counts agreed. These
-results qualify the tested fixtures. The new opt-in production route uses
-the census as a gate and awaits physical qualification on local movie sources.
+results qualify the tested fixtures.
+
+### Production D3D11VA on a local movie
+
+Physical Windows qualification of the writer introduced in `cc31cb1` used
+a local 3840 × 2160 HEVC 10-bit MKV (`yuv420p10le`, BT.2020, SMPTE ST 2084/PQ). The source had irregular
+PTS spacing, a `1/1000` stream time base, and a first PTS of zero. The Intel
+D3D11VA census reported `compatible` with 167,760 decoded frames and 167,760
+source packets, zero packet census differences, and zero ambiguous PTS.
+
+Scene A completed and matched with two assessed frames at 2 fps, SQLite
+integrity `ok`, and zero foreign-key violations. Scene B initially matched in
+a separate database. The user then confirmed that scene B matched again
+against scene A's database and reused the same decode ID
+`8f997638543bdb35d760fc09f93355774c3c7b82e83dda10d4b3a0ae29d176ae`.
+Archived scenes and their review scopes remain independent.
+
+The initial project verification reported `ASSET_ROOT_UNAVAILABLE` because
+the sibling `qualification.assets` folder was absent. Create this folder
+before running project verification. The original JPEGs are in the scene
+archives. Missing managed JPEG copies may be reported as warnings.
+The source fingerprint check still reads the full movie during acquisition
+and parity, even when the occurrence census is reused.
+
+The remaining [production Windows procedure](project-database-hardware-windows-run.md)
+case is a representative source with a nonzero timestamp origin. Carry forward
+the two-scene reuse result and the prior accepted Pass 2 and hardware fixtures.
 
 ## Audit remediation and second review
 
@@ -546,7 +573,7 @@ connections, and process termination immediately before and after disposition.
 
 ## Remaining work
 
-1. Run the production hardware procedure on representative local sources.
+1. Qualify a production D3D11VA source with a nonzero timestamp origin.
 2. Review the proposed read-only project entry point and authority boundaries.
 3. Obtain approval before combining scenes. Linux cleanup remains gated on
    equivalent handle-based deletion.
