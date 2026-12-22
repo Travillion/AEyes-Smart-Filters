@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** DSA writer qualification (see branch workflows for the current commit)
+**Updated:** Opt-in DSA Handoff and Block Builder (see branch workflows for the current commit)
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
@@ -27,6 +27,13 @@ run predates the generated repeat-PTS characterization below. Hardware decoder
 equivalence remains unverified. See the
 [qualification procedure](project-database-v1-windows-qualification.md) for
 future runs and the [validation record](#validation) for hosted coverage.
+
+The user accepted physical DSA writer qualification with local Ollama and
+the review interface. Repeated legacy-to-database parity checks exited 0 and
+human review persisted. All physical runs completed successfully. The existing
+automated unsuccessful and interrupted-flow coverage remains in place, and
+no additional deliberate physical failure runs are required. See D-019 and
+the [DSA procedure](project-database-dsa-windows-run.md).
 
 ## Workflow evidence and editorial compatibility
 
@@ -70,8 +77,8 @@ for the remaining review, per-block settings and consumer playback limits.
 The [DSA parity contract](project-database-dsa-parity.md) covers the first
 opt-in writer and comparison. The analysis runner mirrors newly opted-in
 software archives and durable checkpoints into the project database. It
-registers or checks the full source revision, qualifies acquisitions by a
-sequential software observation and JPEG replay, and links exact attempt
+registers or checks the full source revision, reuses a sequential observation
+for the same verified video stream, and qualifies acquisitions by JPEG replay, and links exact attempt
 evidence to canonical submissions, retries, assessments and coverage.
 The review server can append scene-local decisions, corrections and
 withdrawals. Revised and overlapping archives have separate scopes.
@@ -89,6 +96,26 @@ run the full Ubuntu and Windows suites.
 
 D-017 specifies exact database intervals, an approximate transcoded preview
 and faithful Kodi EDL translation at the supported format precision.
+
+## Opt-in DSA Handoff and Block Builder
+
+Read-only editorial parity projects the selected run, exact source frames and
+effective scoped review, then compares frame status, overrides, gaps and block
+membership with a legacy Block Builder revision. The review server can mirror
+new saves with `--project-database` and `--persist-editorial`. Ready Handoffs
+and finalized Block Builder rows retain their source, run and human revision
+pins. Tests reopen revisions after changing the run and review, and after
+removing the test source and archive. Legacy saves and the existing UI still
+drive Pass 2.
+
+Software DSA regression coverage now includes MKV with offset timestamps and
+explicit selection of a second video stream. The writer reuses the registered
+stream observation across scenes. The bounded D3D11VA diagnostic compares the
+metadata and production image routes and checks same-decoder image replay.
+Physical D3D11VA evidence and occurrence qualification are pending.
+
+See the [editorial contract](project-database-dsa-editorial.md) and
+[physical Windows procedure](project-database-dsa-editorial-windows-run.md).
 
 ## Audit remediation and second review
 
@@ -431,11 +458,10 @@ connections, and process termination immediately before and after disposition.
 1. Carry the physical Windows result forward for the regular-file configuration.
    Repeat the qualification when relevant filesystem behavior or the target
    environment changes. Linux cleanup remains gated on equivalent handle-based deletion.
-2. Run the [physical Windows DSA procedure](project-database-dsa-windows-run.md)
-   and retain the JSON diagnostics. Obtain an editorial disposition before
-   combining Handoffs with conflicting reviews.
-3. Qualify more source types and decode configurations before accepting them
-   in the writer. Hardware decoder equivalence remains open.
+2. Run the [physical Windows editorial procedure](project-database-dsa-editorial-windows-run.md)
+   and retain the JSON diagnostics. Obtain approval before combining scenes.
+3. Collect bounded D3D11VA evidence on the physical Windows workstation.
+   Hardware canonical occurrence qualification remains open.
 
 ## Explicitly not done
 

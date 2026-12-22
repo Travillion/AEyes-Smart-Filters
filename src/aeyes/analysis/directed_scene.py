@@ -23,7 +23,7 @@ from aeyes.analysis.ollama import (
     LocalOllamaAnalyzer,
 )
 from aeyes.video.probe import probe_media
-from aeyes.video.sampler import iter_scheduled_frames
+from aeyes.video.sampler import iter_scheduled_frames, scheduled_source_timing
 from aeyes.video.sampling import UniformFpsPolicy
 from aeyes.video.timestamps import TimeRange
 
@@ -162,6 +162,7 @@ def prepare_directed_scene_archive(
     image_max_side: int = DEFAULT_IMAGE_MAX_SIDE,
     jpeg_quality: int = DEFAULT_JPEG_QUALITY,
     qualify_database: bool = False,
+    video_stream_index: int | None = None,
 ) -> Path:
     """Decode the explicit scene sampling schedule once and save its canonical JPEG archive."""
     media = Path(media_path).expanduser().resolve()
@@ -184,6 +185,11 @@ def prepare_directed_scene_archive(
     ):
         raise ValueError("jpeg_quality must be between 1 and 100.")
 
+    if video_stream_index is not None and (
+        type(video_stream_index) is not int or video_stream_index < 0 or not qualify_database
+    ):
+        raise DirectedSceneError("Explicit stream selection requires a database-qualified archive.")
+
     experiment = Path(experiment_directory).expanduser().resolve()
     archive_directory = experiment / "frame-archive"
     manifest_path = experiment / "archive-manifest.json"
@@ -194,18 +200,27 @@ def prepare_directed_scene_archive(
         )
 
     source_pin = None
+    database_sampling = None
     if qualify_database:
         from aeyes.project.fingerprint import fingerprint_file
 
         if decoder != "software":
             raise DirectedSceneError("Database qualification requires the software decoder.")
         source_pin = fingerprint_file(media, include_full_sha256=True)
+        index, base, origin = scheduled_source_timing(media, video_stream_index)
+        database_sampling = {
+            "stream_index": index, "time_base": [base.numerator, base.denominator],
+            "movie_timeline_origin_seconds": str(origin),
+            "explicit_stream_selection": video_stream_index is not None,
+        }
 
     spec = load_scene_specification(scene_spec_path)
     scene = spec["scene"]
     media_info = probe_media(media)
     if media_info.primary_video is None or media_info.duration is None:
         raise DirectedSceneError("Could not determine a video stream and duration.")
+    if database_sampling is not None:
+        database_sampling["primary_video"] = database_sampling["stream_index"] == media_info.primary_video.index
     start = Decimal(scene["start_seconds"])
     end = Decimal(scene["end_seconds"])
     if end > media_info.duration:
@@ -218,7 +233,8 @@ def prepare_directed_scene_archive(
         raise DirectedSceneError("Scene range produced no sampling timestamps.")
     frames = []
     try:
-        for frame in iter_scheduled_frames(media, schedule, decoder):
+        stream_options = {"stream_index": video_stream_index} if video_stream_index is not None else {}
+        for frame in iter_scheduled_frames(media, schedule, decoder, **stream_options):
             frame_id = f"frame_{frame.index + 1:06d}"
             image_name = f"{frame_id}.jpg"
             image_path = temporary_archive / image_name
@@ -297,6 +313,7 @@ def prepare_directed_scene_archive(
     }
     if source_pin is not None:
         archive_manifest["database_source_sha256"] = source_pin.full_sha256
+        archive_manifest["database_sampling"] = database_sampling
     _atomic_json(manifest_path, archive_manifest)
     _atomic_json(experiment / "scene-specification.json", spec)
     return manifest_path

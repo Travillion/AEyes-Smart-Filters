@@ -5,6 +5,7 @@ import subprocess
 import sys
 from contextlib import closing
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 from typing import ClassVar
 
@@ -68,7 +69,7 @@ def generated(tmp_path, monkeypatch):
     monkeypatch.setattr(LocalModel, "replies", [])
     monkeypatch.setattr(LocalModel, "submitted", [])
 
-    def prepare(name, start="0", source=movie, qualify_database=True):
+    def prepare(name, start="0", source=movie, qualify_database=True, fps=2, **options):
         spec = tmp_path / f"{name}.json"
         spec.write_text(json.dumps({
             "schema_version": "1.0.0",
@@ -81,8 +82,8 @@ def generated(tmp_path, monkeypatch):
             },
         }), encoding="utf-8")
         return directed_scene.prepare_directed_scene_archive(
-            source, spec, tmp_path / name, fps=2, decoder="software",
-            qualify_database=qualify_database,
+            source, spec, tmp_path / name, fps=fps, decoder="software",
+            qualify_database=qualify_database, **options,
         )
     return tmp_path / "fixture.aeyes", prepare
 
@@ -277,3 +278,180 @@ def test_writer_supports_generated_h264_with_reordered_frames(generated):
     status, report = diagnostic(database, archive, manifest)
     assert status == 0, report
     assert report["coverage"] == {"completed": 2}
+
+
+def test_editorial_parity_revisions_and_reopen_without_legacy_files(generated):
+    from aeyes.analysis.directed_blocks import build_block_draft, save_block_draft
+    from aeyes.analysis.directed_review import load_human_decisions
+    from aeyes.project.dsa_editorial import (
+        compare_dsa_editorial,
+        find_dsa_editorial,
+        persist_dsa_editorial,
+        reopen_dsa_editorial,
+    )
+
+    database, prepare = generated
+    archive = prepare("editorial", fps=4)
+    root = archive.parent
+    LocalModel.replies[:] = [True, False, True, False]
+    manifest = assess(archive, database)
+    session = replace(
+        load_directed_review_session_from_archive(root, manifest), project_database=database
+    )
+    first, gap, third, last = [frame.frame_key for frame in session.frames]
+    save_human_classification(session, gap, "cleared")
+    overrides = {gap: "cut", last: "keep"}
+    draft = build_block_draft(session, load_human_decisions(session), overrides)
+    path = save_block_draft(session, draft)
+    legacy = json.loads(path.read_bytes())
+    before = database.read_bytes()
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        handoff = compare_dsa_editorial(db, root, manifest.parent, legacy)
+        with pytest.raises(ValueError, match="differs"):
+            compare_dsa_editorial(db, root, manifest.parent, dict(legacy, cut_frame_keys=[]))
+        assert not db.execute("SELECT 1 FROM handoff").fetchone()
+    assert database.read_bytes() == before
+
+    with closing(connect_database(database)) as db:
+        block = legacy["blocks"][0]["block_id"]
+        save = persist_dsa_editorial(db, root, manifest.parent, path, block_thresholds={block: "2.75"})
+        assert persist_dsa_editorial(
+            db, root, manifest.parent, path, block_thresholds={block: "2.75"}
+        ) == save
+        original = reopen_dsa_editorial(db, save)
+        assert find_dsa_editorial(db, handoff["review_scope_id"], 1) == save
+        assert original["legacy_block"]["cut_frame_keys"] == [first, gap, third]
+        assert original["legacy_block"]["editorial_overrides"] == overrides
+        assert original["block_thresholds"] == {block: "2.75"}
+        assert original["handoff"]["frames"][1]["review_decision"] == "CLEAR"
+        assert original["handoff"]["frames"][1]["review_event_id"]
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute("UPDATE dsa_editorial_revision SET snapshot_json='{}'")
+        db.rollback()
+    first_legacy = path.read_bytes()
+
+    # Change the selected run and withdraw a review decision, then save new editorial intent.
+    clear_human_classification(session, gap)
+    LocalModel.replies[:] = [True, False, True, True]
+    later_manifest = assess(archive, database, "other-model-run")
+    later = load_directed_review_session_from_archive(root, later_manifest)
+    revised = save_block_draft(later, build_block_draft(later, {}, {gap: "keep"}))
+    with closing(connect_database(database)) as db:
+        later_save = persist_dsa_editorial(
+            db, root, later_manifest.parent, revised,
+            block_thresholds={"block-0001": "1.25", "block-0002": "4.5"},
+        )
+        second = reopen_dsa_editorial(db, later_save)
+        assert second["handoff"]["model_run_id"] != handoff["model_run_id"]
+        assert second["handoff"]["review_scope_id"] == handoff["review_scope_id"]
+        assert second["handoff"]["frames"][1]["review_decision"] == "WITHDRAW"
+        assert second["legacy_block"]["keep_frame_keys"] == [gap]
+        assert len(second["legacy_block"]["blocks"]) == 2
+        assert second["block_thresholds"] == {"block-0001": "1.25", "block-0002": "4.5"}
+        assert reopen_dsa_editorial(db, save) == original
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert path.read_bytes() == first_legacy
+
+    shutil.rmtree(root)
+    Path(session.movie_path).unlink()
+    before = database.read_bytes()
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        assert reopen_dsa_editorial(db, save) == original
+        assert reopen_dsa_editorial(db, later_save) == second
+    tool = Path(__file__).resolve().parents[2] / "tools/compare_directed_editorial_database.py"
+    reopened = subprocess.run([
+        sys.executable, str(tool), "--project-database", str(database), "--review-scope",
+        handoff["review_scope_id"], "--revision-number", "1",
+    ], check=True, capture_output=True, text=True, timeout=30)
+    report = json.loads(reopened.stdout)
+    assert report["status"] == "reopened"
+    assert report["database_revision_id"] == save
+    assert report["editorial"] == original
+    assert database.read_bytes() == before
+
+
+def test_editorial_opt_in_save_endpoint_and_rollback(generated, monkeypatch, caplog):
+    import threading
+
+    from aeyes.analysis.directed_review_server import create_directed_review_server
+    from aeyes.project import dsa_editorial
+    from tests.analysis.test_directed_review import _request
+
+    database, prepare = generated
+    archive = prepare("endpoint")
+    manifest = assess(archive, database)
+    session = replace(
+        load_directed_review_session_from_archive(archive.parent, manifest),
+        project_database=database, persist_editorial=True,
+    )
+    server = create_directed_review_server(session, token="test-secret")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    def save():
+        status, body = _request(
+            server, "/api/blocks", token="test-secret", method="POST", body={"save": True}
+        )
+        assert status == 200
+        return archive.parent / json.loads(body)["path"]
+
+    try:
+        saved = save()
+        with closing(connect_database(database)) as db:
+            assert db.execute("SELECT legacy_revision FROM dsa_editorial_revision").fetchone()[0] == 1
+        original = dsa_editorial.reopen_dsa_editorial
+
+        def fail_after_insert(*args):
+            original(*args)
+            raise sqlite3.OperationalError("simulated editorial rollback")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(dsa_editorial, "reopen_dsa_editorial", fail_after_insert)
+            failed = save()
+        assert "simulated editorial rollback" in caplog.text
+        assert saved.is_file() and failed.is_file()
+        with closing(connect_database(database)) as db:
+            assert db.execute("SELECT count(*) FROM block_builder_revision").fetchone()[0] == 1
+            assert db.execute("SELECT count(*) FROM dsa_editorial_revision").fetchone()[0] == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_writer_qualifies_selected_mkv_stream_and_reuses_decode(generated, monkeypatch):
+    from aeyes.analysis.pass2_handoff import load_pass2_input
+    from aeyes.analysis.pass2_models import Pass2Error
+    from aeyes.project import dsa_writer
+
+    database, prepare = generated
+    movie = database.parent / "two-offset-streams.mkv"
+    subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi",
+        "-i", "color=c=red:size=64x48:rate=4:duration=2", "-f", "lavfi",
+        "-i", "testsrc2=size=80x64:rate=4:duration=2", "-map", "0:v", "-map", "1:v",
+        "-c:v", "ffv1", "-output_ts_offset", "3", str(movie),
+    ], check=True, timeout=60)
+    archive = prepare("offset", source=movie, video_stream_index=1)
+    manifest = assess(archive, database)
+    status, report = diagnostic(database, archive, manifest)
+    assert status == 0, report
+    payload = json.loads(archive.read_bytes())
+    assert [frame["pts"] for frame in payload["frames"]] == [3000, 3500]
+    assert [frame["width"] for frame in payload["frames"]] == [80, 80]
+    assert payload["database_sampling"]["stream_index"] == 1
+    assert Decimal(payload["database_sampling"]["movie_timeline_origin_seconds"]) == 3
+    assert [Decimal(frame["actual_timestamp"]) for frame in payload["frames"]] == [0, Decimal("0.5")]
+    with pytest.raises(Pass2Error, match="primary-video"):
+        load_pass2_input(archive.parent, 1)
+
+    def no_full_decode(*args):
+        pytest.fail("A second scene on the verified stream must reuse the recorded observation")
+
+    monkeypatch.setattr(dsa_writer, "observe_pass2_decode", no_full_decode)
+    second_archive = prepare("later-offset", "0.5", source=movie, video_stream_index=1)
+    second_run = assess(second_archive, database)
+    status, report = diagnostic(database, second_archive, second_run)
+    assert status == 0, report
+    with closing(connect_database(database)) as db:
+        assert db.execute("SELECT count(*) FROM pass2_decode_evidence").fetchone()[0] == 1

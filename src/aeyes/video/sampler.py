@@ -77,9 +77,12 @@ def _frame_timestamp(
         return None
 
     time_base = Fraction(frame_time_base)
-    absolute_time = Decimal(frame.pts) * _fraction_to_decimal(time_base)
+    return movie_relative_timestamp(frame.pts, time_base, timeline_origin), time_base
 
-    return absolute_time - timeline_origin, time_base
+
+def movie_relative_timestamp(pts: int, time_base: Fraction, origin: Decimal) -> Decimal:
+    """Legacy scene timeline display time. Source identity remains integer PTS and time base."""
+    return Decimal(pts) * _fraction_to_decimal(time_base) - origin
 
 
 def _timeline_origin(
@@ -94,6 +97,22 @@ def _timeline_origin(
         return Decimal(stream.start_time) * _fraction_to_decimal(Fraction(stream.time_base))
 
     return Decimal(0)
+
+
+def _select_video_stream(container, stream_index):
+    for stream in container.streams.video:
+        if stream_index is None or stream.index == stream_index:
+            return stream
+    raise MediaSamplingError("The media file does not contain the selected video stream.")
+
+
+def scheduled_source_timing(media_path: str | Path, stream_index: int | None = None):
+    """Read the software sampler's stream, time base and movie origin without decoding."""
+    with av.open(str(media_path), mode="r") as container:
+        stream = _select_video_stream(container, stream_index)
+        if not stream.time_base:
+            raise MediaSamplingError("The video stream has no usable time base.")
+        return stream.index, Fraction(stream.time_base), _timeline_origin(container, stream)
 
 
 def _normalize_sample_batch(
@@ -123,6 +142,7 @@ def _normalize_sample_batch(
 def _iter_pyav_selected_source_frames(
     media_path: str | Path,
     schedule: SamplingSchedule,
+    stream_index: int | None = None,
 ) -> Iterator[tuple[int, Decimal, Decimal, av.VideoFrame, Fraction]]:
     """Yield selected source frames and timing without normalizing their pixels."""
     time_range = schedule.time_range
@@ -131,9 +151,7 @@ def _iter_pyav_selected_source_frames(
         raise FileNotFoundError(f"Media file not found: {source}")
 
     with av.open(str(source), mode="r") as container:
-        if not container.streams.video:
-            raise MediaSamplingError("The media file contains no video stream.")
-        stream = container.streams.video[0]
+        stream = _select_video_stream(container, stream_index)
         if not stream.time_base:
             raise MediaSamplingError("The video stream has no usable time base.")
 
@@ -219,6 +237,7 @@ def _iter_pyav_scheduled_frame_metadata(
 def _iter_pyav_scheduled_frames(
     media_path: str | Path,
     schedule: SamplingSchedule,
+    stream_index: int | None = None,
 ) -> Iterator[SampledFrame]:
     """
     Decode the requested schedule in movie-timestamp order.
@@ -229,7 +248,10 @@ def _iter_pyav_scheduled_frames(
     from aeyes.video.probe import probe_media
 
     media_info = probe_media(media_path)
-    video_info = media_info.primary_video
+    video_info = next((
+        video for video in media_info.video_streams
+        if stream_index is None or video.index == stream_index
+    ), None)
     if video_info is None:
         raise MediaSamplingError("The media file contains no video stream.")
     batch_frames: list[av.VideoFrame] = []
@@ -237,7 +259,7 @@ def _iter_pyav_scheduled_frames(
     sample_index = 0
 
     for index, requested, timestamp, frame, time_base in _iter_pyav_selected_source_frames(
-        media_path, schedule
+        media_path, schedule, stream_index
     ):
         if frame.pts is None:
             raise MediaSamplingError("Selected source frame has no presentation timestamp.")
@@ -725,6 +747,8 @@ def iter_scheduled_frames(
     media_path: str | Path,
     schedule: SamplingSchedule,
     decoder: str = "d3d11va",
+    *,
+    stream_index: int | None = None,
 ) -> Iterator[SampledFrame]:
     """Decode and normalize frames requested by a decoder-independent schedule."""
     if decoder not in {"d3d11va", "software"}:
@@ -735,9 +759,11 @@ def iter_scheduled_frames(
         raise FileNotFoundError(f"Media file not found: {source}")
 
     if decoder == "software":
-        yield from _iter_pyav_scheduled_frames(source, schedule)
+        yield from _iter_pyav_scheduled_frames(source, schedule, stream_index)
         return
 
+    if stream_index is not None:
+        raise MediaSamplingError("Explicit scheduled stream selection requires software decoding.")
     yield from _iter_d3d11va_scheduled_frames(source, schedule, "ffmpeg")
 
 

@@ -34,16 +34,19 @@ server's separate `--project-database` flag to record review actions. See the
 [Windows procedure](project-database-dsa-windows-run.md) for exact commands and
 the read-only JSON report.
 
-The initial scope admits one target and one video stream at index zero with a
-zero origin. The writer pins the registered full source revision, observes the
-whole stream sequentially in software, and replays the archive schedule through
-the DSA software sampler. Selected integer PTS, exact time base, requested and
-actual time, and regenerated JPEG bytes must agree. Repeated selected PTS,
-ambiguous observations, non-terminating legacy decimal time representations
-that cannot match the rational exactly, and hardware decoding are outside the
-qualified projection. The regression suite exercises FFV1 and H.264 with
-reordered frames. These fixtures neither qualify all media types nor establish
-hardware/software equivalence.
+The writer admits one target and one selected software-decoded video stream.
+New qualified manifests record the absolute input stream index, exact stream
+time base and movie-relative timeline origin. Use `--video-stream-index` to
+select a stream explicitly. Without it, DSA uses the first video stream.
+Original qualified manifests use the initial zero-origin, stream-zero rules.
+A full source fingerprint and sequential software observation qualify the
+canonical PTS and detect repeat occurrences. Reuse that observation for
+subsequent scenes on the same registered stream and replay only the requested
+schedule for the JPEG comparison. Canonical identity uses integer PTS and
+rational time bases. Actual display time follows the existing movie-relative
+sampler calculation. Regression fixtures exercise FFV1 and reordered H.264,
+including an offset Matroska movie with two video streams. Hardware decoding
+requires separate qualification.
 
 SQLite stores original archive and scene JSON, run checkpoints, attempt files,
 and authored review snapshots as append-only bytes. A successful invocation's
@@ -88,9 +91,9 @@ using the guarded v1 tables. The writer uses the comparator after a completed ch
    SHA-256. Reuse the software decode observer and its ambiguity index in the
    scratch project. The comparator checks the current source at the archived
    path against the registered full and sampled fingerprints and the archive's
-   original quick fingerprint. The supported case uses a single video stream
-   at index zero, a zero-origin software observation, exact timing and one
-   observed occurrence at each selected PTS. Reject repeated or unknown
+   original quick fingerprint. The selected software observation must agree
+   with the qualified stream and timeline and have one observed occurrence at
+   each selected PTS. Reject repeated or unknown
    selected PTS, including ambiguity found by another recorded observation.
 2. Use the existing canonical frame, acquisition, image artifact and sealed
    input frame set. Compare source, stream, PTS, time base, requested time and
@@ -131,7 +134,7 @@ and valid withdrawal predecessors. This requires no v1 schema change.
 
 The comparison rejects unattributed attempts other than retained uncommitted files,
 legacy run-only review fallback,
-multistream and hardware samples, unsupported timestamp origins and ambiguous
+unqualified stream or hardware samples, unverified timestamp origins and ambiguous
 frame identity. It does not establish historical decode pixel equivalence,
 transport completeness or model-binary identity. Use settled inputs when
 running the reader. The fixture uses generated video and a local model stub.
@@ -146,6 +149,6 @@ running the reader. The fixture uses generated video and a local model stub.
 - Approve how a resampled or revised scene can explicitly carry forward prior
   review, and whether any movie-wide override should exist. The qualified
   scope is the exact archive and target revision.
-- Historical migration and production Handoff or Block Builder projection
-  remain outside this slice. Saved legacy Block Builder revisions retain their
+- Historical migration and production cut changes remain outside this slice.
+  A separate opt-in mirrors new independent DSA Block Builder saves. Saved legacy Block Builder revisions retain their
   bytes and existing Pass 2 freshness checks.

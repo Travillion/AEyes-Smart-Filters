@@ -6,6 +6,7 @@ import json
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
@@ -16,6 +17,7 @@ from aeyes.analysis.directed_review import (
     parse_archive_human_decisions,
 )
 from aeyes.analysis.directed_scene import DIRECTED_PROMPT_VERSION, _build_prompt, _movie_fingerprint
+from aeyes.video.sampler import movie_relative_timestamp, scheduled_source_timing
 
 from .database import read_snapshot
 from .dsa_evidence import latest_original, verify_original
@@ -122,24 +124,37 @@ def _check_source(db, stream_id, decode_id, source_path, archive):
     ):
         raise ValueError("DSA source does not match the registered revision and archive")
     base = Fraction(stream["time_base_num"], stream["time_base_den"])
+    qualification = archive.get("database_sampling")
+    if qualification is None:
+        origin = Decimal(0)
+        compatible = stream["stream_index"] == 0 and observation["stream_start"] == 0 and (
+            db.execute(
+                "SELECT count(*) FROM video_stream WHERE source_revision_id=?",
+                (stream["source_revision_id"],),
+            ).fetchone()[0] == 1
+        )
+    else:
+        index, sampled_base, origin = scheduled_source_timing(
+            source_path, qualification["stream_index"]
+            if qualification["explicit_stream_selection"] else None,
+        )
+        compatible = (
+            type(qualification["stream_index"]) is int
+            and index == qualification["stream_index"] == stream["stream_index"]
+            and sampled_base == base
+            and qualification["time_base"] == [base.numerator, base.denominator]
+            and Decimal(qualification["movie_timeline_origin_seconds"]) == origin
+        )
     if (
-        observed_stream != stream_id
-        or stream["stream_index"] != 0
+        not compatible
+        or observed_stream != stream_id
         or observation["source_full_sha256"] != fingerprint.full_sha256
         or observation["source_sampled_sha256"] != fingerprint.sampled_sha256
         or observation["time_base"] != [base.numerator, base.denominator]
-        or observation["stream_start"] != 0
         or observation["decoder"] != "pyav-software"
         or archive["sampling"]["decoder"] != "software"
-        or db.execute(
-            """
-                SELECT count(*) FROM video_stream WHERE source_revision_id=?
-            """,
-            (stream["source_revision_id"],),
-        ).fetchone()[0]
-        != 1
     ):
-        raise ValueError("DSA comparison requires one zero-origin software-decoded video stream")
+        raise ValueError("DSA acquisition stream, timeline or decoder differs from its qualification")
     observed = Counter(_decode_pts(observation))
     requested_pts = [frame["pts"] for frame in archive["frames"]]
     ambiguous = {
@@ -154,7 +169,7 @@ def _check_source(db, stream_id, decode_id, source_path, archive):
         or ambiguous.intersection(requested_pts)
     ):
         raise ValueError("DSA frame PTS is missing, repeated or ambiguous")
-    return stream, base
+    return stream, base, origin
 
 
 def _review_heads(db, scope_id, target_revision_id, frame_ids):
@@ -211,7 +226,7 @@ def _review_heads(db, scope_id, target_revision_id, frame_ids):
 
 
 def _compare_attempts(
-    db, run, run_id, run_root, session, archive, stream_id, base, source_id, writer
+    db, run, run_id, run_root, session, archive, stream_id, base, origin, source_id, writer
 ):
     invocation_rows = _rows(
         db,
@@ -299,6 +314,7 @@ def _compare_attempts(
                         source_id,
                         stream_id,
                         base,
+                        origin,
                         response,
                         frames,
                         originals,
@@ -369,7 +385,7 @@ def _submission_matches(db, invocation, originals, stream_id):
 
 
 def _compare_completed_batch(
-    db, invocation, run_id, source_id, stream_id, base, response, frames, originals
+    db, invocation, run_id, source_id, stream_id, base, origin, response, frames, originals
 ):
     rows = _rows(
         db,
@@ -400,7 +416,7 @@ def _compare_completed_batch(
             or row["sha256"] != sha256(image).hexdigest()
             or row["byte_length"] != len(image)
             or Fraction(frame.time_base_numerator, frame.time_base_denominator) != base
-            or Fraction(frame.actual_timestamp) != frame.pts * base
+            or frame.actual_timestamp != movie_relative_timestamp(frame.pts, base, origin)
             or frame.model_classification != ("flagged" if row["visible"] else "cleared")
         ):
             raise ValueError("DSA frame acquisition or completed model coverage differs")
@@ -430,6 +446,22 @@ def _compare_completed_batch(
 
 
 @read_snapshot
+def select_dsa_writer_run(db, archive_raw, legacy_run_id):
+    """Resolve a legacy run only within its exact registered archive."""
+    rows = db.execute(
+        """
+        SELECT model_run_id,status,configuration_json FROM model_run
+        WHERE workflow_type='dsa' AND json_extract(configuration_json,'$.writer_version')=1
+          AND json_extract(configuration_json,'$.legacy_run_id')=?
+          AND json_extract(configuration_json,'$.archive_sha256')=?
+        """, (legacy_run_id, sha256(archive_raw).hexdigest()),
+    ).fetchall()
+    if len(rows) != 1:
+        raise ValueError("No unique database projection for this archive and legacy run")
+    run_id, status, configuration = rows[0]
+    return run_id, status, json.loads(configuration)
+
+
 def compare_dsa_run(db, archive_directory, run_directory, *, model_run_id, stream_id, decode_id):
     """Check a current-format completed run and one archive-local review snapshot.
 
@@ -452,7 +484,7 @@ def compare_dsa_run(db, archive_directory, run_directory, *, model_run_id, strea
         or len(archive["scene"]["filters"]) != 1
     ):
         raise ValueError("DSA comparison requires a completed current-format single-filter run")
-    stream, base = _check_source(db, stream_id, decode_id, Path(session.movie_path), archive)
+    stream, base, origin = _check_source(db, stream_id, decode_id, Path(session.movie_path), archive)
     source_id = stream["source_revision_id"]
     runs = _rows(
         db,
@@ -509,6 +541,7 @@ def compare_dsa_run(db, archive_directory, run_directory, *, model_run_id, strea
         archive,
         stream_id,
         base,
+        origin,
         source_id,
         writer,
     )
@@ -557,6 +590,12 @@ def compare_dsa_run(db, archive_directory, run_directory, *, model_run_id, strea
                 effective_classification(frame, decisions),
             )
         )
+    current_review = (
+        _evidence_file(archive_root, "review/decisions.json") if decision_path.exists()
+        or decision_path.is_symlink() else None
+    )
+    if current_review != review_raw:
+        raise ValueError("DSA human review changed during comparison")
     if archive_raw != _evidence_file(
         archive_root, "archive-manifest.json"
     ) or run_raw != _evidence_file(run_root, "run-manifest.json"):

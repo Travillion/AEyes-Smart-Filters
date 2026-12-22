@@ -6,11 +6,10 @@ import argparse
 import json
 import sqlite3
 from contextlib import closing
-from hashlib import sha256
 from pathlib import Path
 
 from aeyes.project.database import read_snapshot
-from aeyes.project.dsa_parity import _evidence_file, _object, compare_dsa_run
+from aeyes.project.dsa_parity import _evidence_file, _object, compare_dsa_run, select_dsa_writer_run
 
 
 @read_snapshot
@@ -18,19 +17,9 @@ def _report(db, archive, run_directory, report):
     legacy = _object(_evidence_file(run_directory, "run-manifest.json"))
     report["legacy_status"] = legacy["status"]
     report["legacy_run_id"] = legacy["run_id"]
-    digest = sha256(_evidence_file(archive, "archive-manifest.json")).hexdigest()
-    rows = db.execute(
-        """
-        SELECT model_run_id,status,configuration_json FROM model_run
-        WHERE workflow_type='dsa' AND json_extract(configuration_json,'$.writer_version')=1
-          AND json_extract(configuration_json,'$.legacy_run_id')=?
-          AND json_extract(configuration_json,'$.archive_sha256')=?
-        """, (legacy["run_id"], digest),
-    ).fetchall()
-    if len(rows) != 1:
-        raise ValueError("No unique database projection for this archive and legacy run")
-    [(run_id, status, config)] = rows
-    config = json.loads(config)
+    run_id, status, config = select_dsa_writer_run(
+        db, _evidence_file(archive, "archive-manifest.json"), legacy["run_id"]
+    )
     report.update({
         "model_run_id": run_id,
         "database_status": status,

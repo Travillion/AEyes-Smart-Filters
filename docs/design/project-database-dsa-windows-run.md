@@ -19,7 +19,7 @@ ffprobe -version | Select-Object -First 1
 & $Python -m pytest -q tests/analysis/test_project_dsa_writer.py
 ```
 
-Expect six passing tests when FFmpeg and FFprobe are present. The tests use
+Expect the DSA writer and editorial integration tests to pass when FFmpeg and FFprobe are present. The tests use
 generated media and a local in-process model stub and require no Ollama model.
 PyAV may report the existing normalization setter deprecation warnings.
 

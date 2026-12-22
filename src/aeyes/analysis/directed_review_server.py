@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import threading
 import webbrowser
+from contextlib import closing
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1038,7 +1039,8 @@ def create_directed_review_server(session, *, token=None):
 
                             state["session"] = replace(
                                 validated_session, manifest_path=existing_path,
-                                project_database=session.project_database
+                                project_database=session.project_database,
+                                persist_editorial=session.persist_editorial,
                             )
                         finally:
                             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -1098,6 +1100,8 @@ def create_directed_review_server(session, *, token=None):
                             overrides,
                         )
                         path = save_block_draft(active, draft) if body.get("save") is True else None
+                        if path is not None and active.persist_editorial:
+                            _mirror_editorial_save(active, path)
                     self.send_json(
                         200,
                         {
@@ -1294,15 +1298,33 @@ def _resolve_initial_session(archive_directory: str | Path, manifest_path: str |
     return load_directed_review_session_from_archive(supplied, manifest_path)
 
 
+def _mirror_editorial_save(session, path):
+    from aeyes.project.database import connect_database
+    from aeyes.project.dsa_editorial import persist_dsa_editorial
+
+    try:
+        if session.archive_directory is None or session.manifest_path is None:
+            raise ValueError("Editorial persistence requires a canonical DSA archive and model run")
+        database = session.project_database.resolve(strict=True)
+        with closing(connect_database(database, timeout=2)) as db:
+            revision = persist_dsa_editorial(
+                db, session.archive_directory, session.manifest_path.parent, path
+            )
+        LOGGER.info("DSA database editorial revision saved: %s", revision)
+    except Exception as exc:  # noqa: BLE001 - legacy saves remain authoritative.
+        LOGGER.warning("DSA database editorial projection incomplete or divergent: %s", exc)
+
+
 def serve_directed_review_session(
     archive_directory: str | Path,
     *,
     manifest_path: str | Path | None = None,
     open_browser: bool = True,
     project_database: Path | None = None,
+    persist_editorial: bool = False,
 ) -> None:
     session = _resolve_initial_session(archive_directory, manifest_path)
-    session = replace(session, project_database=project_database)
+    session = replace(session, project_database=project_database, persist_editorial=persist_editorial)
     server = create_directed_review_server(session)
     url = f"http://127.0.0.1:{server.server_port}/?token={quote(server.review_token)}"
     decisions = load_human_decisions(session)
@@ -1338,10 +1360,15 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional run-manifest.json for a model assessment to review.",
     )
     parser.add_argument("--project-database", type=Path, help="Opt in to DSA review persistence.")
+    parser.add_argument("--persist-editorial", action="store_true",
+                        help="Mirror new Block Builder saves to the opted-in project database.")
     args = parser.parse_args(argv)
+    if args.persist_editorial and args.project_database is None:
+        parser.error("--persist-editorial requires --project-database")
     try:
         serve_directed_review_session(args.archive_directory, manifest_path=args.manifest,
-                                      project_database=args.project_database)
+                                      project_database=args.project_database,
+                                      persist_editorial=args.persist_editorial)
     except DirectedReviewError as exc:
         parser.error(str(exc))
     return 0

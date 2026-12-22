@@ -62,6 +62,7 @@ class DirectedReviewSession:
     archive_directory: Path | None = None
     manifest_path: Path | None = None
     project_database: Path | None = None
+    persist_editorial: bool = False
 
 
 @dataclass(frozen=True)

@@ -195,6 +195,30 @@ revised or resampled archives. Carrying review forward and resolving combined
 editorial disputes still require separate approval. Historical migration and
 database-native Block Builder and Pass 2 production remain outside this milestone.
 
+### D-019 — Physical Windows DSA writer qualification
+
+**Status:** Accepted by the user.
+
+The user completed the [physical DSA procedure](docs/design/project-database-dsa-windows-run.md)
+with local Ollama and the human review interface. Repeated parity comparisons
+exited 0 and human review persisted. The physical runs all completed successfully.
+Unsuccessful and interrupted paths retain their automated failure and recovery
+coverage. No additional deliberate physical failure testing is required for
+this acceptance.
+
+### D-020 — Opt-in editorial persistence for independent DSA scenes
+
+**Status:** Accepted scope for implementation and physical qualification.
+
+A selected qualified DSA run and its effective archive-local review determine
+a Handoff. Each finalized Block Builder revision retains its exact source,
+run and review event pins, including withdrawals, and stays readable after
+later edits or runs. Legacy revisions remain authoritative during qualification.
+An overlapping scene retains its own review and editorial choices. This scope
+excludes automatic reconciliation, movie-wide override, historical migration,
+and changes to the Pass 2 production path. See the
+[editorial contract](docs/design/project-database-dsa-editorial.md).
+
 ## Recording future decisions
 
 For each material new choice, append an entry with an ID, date, status,

@@ -46,7 +46,9 @@ def _qualified_images(movie, archive_root, archive, base):
         TimeRange(Decimal(window["start_seconds"]), Decimal(window["end_seconds"]))
     )
     originals = archive["frames"]
-    with closing(iter_scheduled_frames(movie, schedule, "software")) as samples:
+    qualification = archive.get("database_sampling")
+    options = {"stream_index": qualification["stream_index"]} if qualification else {}
+    with closing(iter_scheduled_frames(movie, schedule, "software", **options)) as samples:
         for frame, sample in zip(originals, samples, strict=True):
             image = _archive_image(sample.image, sampling["image_max_side"])
             encoded = io.BytesIO()
@@ -57,7 +59,6 @@ def _qualified_images(movie, archive_root, archive, base):
                 or sample.pts != frame["pts"]
                 or sample.time_base != base
                 or Fraction(frame["time_base_numerator"], frame["time_base_denominator"]) != base
-                or Fraction(frame["actual_timestamp"]) != frame["pts"] * base
                 or sample.requested_timestamp != Fraction(frame["requested_timestamp"])
                 or sample.timestamp != Fraction(frame["actual_timestamp"])
                 or image.size != (frame["width"], frame["height"])
@@ -318,14 +319,21 @@ class DsaWriter:
             self.last_error = detail
 
     def _qualify(self, db, archive, archive_raw, movie):
+        qualification = archive.get("database_sampling")
         [stream_id], = db.execute("""
             SELECT s.stream_id FROM video_stream s
             JOIN project p ON p.active_source_revision_id=s.source_revision_id
-        """).fetchall()
+            WHERE s.stream_index=?
+        """, (qualification["stream_index"] if qualification else 0,)).fetchall()
         before = movie.stat()
         install_pass2_editorial_schema(db)
-        decode = observe_pass2_decode(db, stream_id, movie)
-        stream, base = _check_source(db, stream_id, decode, movie, archive)
+        prior = db.execute("""
+            SELECT decode_id FROM pass2_decode_evidence
+            WHERE stream_id=? AND json_extract(evidence_json,'$.decoder')='pyav-software'
+            ORDER BY rowid LIMIT 1
+        """, (stream_id,)).fetchone()
+        decode = prior[0] if prior else observe_pass2_decode(db, stream_id, movie)
+        stream, base, _ = _check_source(db, stream_id, decode, movie, archive)
         if stream["full_sha256"] != archive["database_source_sha256"]:
             raise ValueError("DSA full source fingerprint differs from acquisition")
         _qualified_images(movie, self.archive_path.parent, archive, base)

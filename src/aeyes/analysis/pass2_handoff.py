@@ -169,6 +169,8 @@ def load_pass2_input(
         raise Pass2Error("A positive Block Builder revision number is required.")
     root = Path(archive_directory).expanduser().resolve()
     archive = _read_object(root / "archive-manifest.json", "canonical archive manifest")
+    if archive.get("database_sampling", {}).get("primary_video") is False:
+        raise Pass2Error("Legacy Pass 2 requires a primary-video archive.")
     revision_path = root / "review" / "block-configurations" / f"revision-{revision:03d}.json"
     payload = _read_object(revision_path, f"Block Builder revision {revision:03d}")
     revision_hash = hashlib.sha256(revision_path.read_bytes()).hexdigest()

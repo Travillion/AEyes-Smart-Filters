@@ -16,6 +16,7 @@ import json
 import platform
 import time
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 
 from aeyes.video.d3d11va_metadata import iter_d3d11va_scheduled_frame_metadata
@@ -44,6 +45,10 @@ def main() -> int:
         "--output",
         type=Path,
         default=Path("artifacts/d3d11va-metadata-validation/report.json"),
+    )
+    parser.add_argument(
+        "--verify-image-route", action="store_true",
+        help="Compare two bounded production D3D11VA image extractions with the metadata route.",
     )
     args = parser.parse_args()
 
@@ -95,6 +100,27 @@ def main() -> int:
                 }
             )
 
+    hardware_image_route = None
+    if args.verify_image_route:
+        observations = []
+        for _ in range(2):
+            images = list(iter_scheduled_frames(media, schedule, decoder="d3d11va"))
+            observations.append([
+                (signature(frame), sha256(frame.image.tobytes()).hexdigest()) for frame in images
+            ])
+        first, second = observations
+        metadata_matches = [timing for timing, _ in first] == actual
+        replay_matches = first == second
+        hardware_image_route = {
+            "frames": len(first),
+            "metadata_matches": metadata_matches,
+            "same_decoder_rgb_replay_matches": replay_matches,
+        }
+        if not metadata_matches:
+            mismatches.append({"field": "d3d11va_image_vs_metadata_selection"})
+        if not replay_matches:
+            mismatches.append({"field": "d3d11va_image_route_replay"})
+
     report = {
         "status": "PASS" if not mismatches else "MISMATCH",
         "media": str(media),
@@ -124,6 +150,7 @@ def main() -> int:
             "rgb_downloads": 0,
             "normalization": False,
         },
+        "d3d11va_image_route": hardware_image_route,
         "source_frame_selection_matches": not mismatches,
         "mismatches": mismatches[:40],
     }
