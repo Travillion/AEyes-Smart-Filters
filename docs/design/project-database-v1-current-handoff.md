@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** Opt-in Pass 2 qualification and D3D11VA occurrence census (see branch workflows)
+**Updated:** Physical Windows Pass 2 and D3D11VA fixture qualification
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
@@ -9,9 +9,10 @@
 
 The user confirmed that all latest physical Windows qualification checks in the
 handoff at `021b69d` passed. Carry forward the regular-file NTFS, DSA writer,
-editorial, and bounded D3D11VA diagnostic results below. The pending
-[Pass 2 and occurrence procedure](project-database-pass2-windows-run.md)
-covers newly added workstation checks.
+editorial, and bounded D3D11VA diagnostic results below. The workstation
+also completed the [Pass 2 and occurrence procedure](project-database-pass2-windows-run.md)
+for the generated fixtures. Preserve that fixture coverage when extending
+decoder qualification.
 
 The standard-user Windows 11 run used full mode at `dfb7e7a` on fixed NTFS
 with Python 3.12.2 and SQLite 3.43.1. The JSON recorded 352 passing checks and
@@ -128,8 +129,9 @@ exit code 0 and JSON status `PASS` on the Intel D3D11VA adapter. On the
 generated H.264 MKV, both decoders selected the same four frames at 2 fps
 over movie time `[0, 2)`. The production D3D11VA image route matched its
 metadata route, and both hardware extraction runs produced identical RGB
-hashes. The report recorded zero mismatches. Occurrence qualification remains
-pending because both hardware routes select frames before reporting PTS.
+hashes. The report recorded zero mismatches. Both extraction routes select
+frames before reporting PTS. The later occurrence census below measures the
+hardware decode before selection.
 
 See the [editorial contract](project-database-dsa-editorial.md) and
 [physical Windows procedure](project-database-dsa-editorial-windows-run.md).
@@ -140,21 +142,44 @@ A new software Pass 2 run can pin its finalized database editorial revision
 and record resolution evidence alongside the authoritative legacy files.
 The qualified loader uses the original review decisions sealed in the
 database revision, so a later review edit does not prevent running the
-selected revision. A separate read-only comparison replays the decisions against the stored
-decode sequence, distinguishes D-010 adjustments from parity, and returns
-a content ID. Explicit persistence rechecks that ID under a writer lock.
+selected revision. A separate read-only comparison replays the decisions
+against the stored decode sequence, distinguishes D-010 adjustments from
+parity, and returns a content ID. Explicit persistence rechecks that ID
+under a writer lock.
 Reopen the immutable result by ID after later DSA runs, reviews and
 Block Builder revisions. Rebuild exact JSON and Kodi EDL text from SQLite
 alone. Rendering an approximate preview uses the verified source and an
 explicit new destination. See the
 [Pass 2 contract](project-database-pass2-editorial-contract.md#qualified-workflow).
 
+Physical Windows Pass 2 qualification passed on the generated 24 fps
+fixture after the pinned-review fix in `b62fb8c`. Run
+`pass2-qualification-971fa447f02342818a894a12e06d69c6` completed one block
+with zero failures. Ollama evaluated three start candidates. The
+`compatible` comparison, block and run manifest hashes, and recovered
+exact JSON agreed. The recovered result ID was
+`176cad7645098ab885684697d4f7b5e08661c135cad3b22b9870b9f7c2ae221c`.
+
+The vision start matched at PTS 6144. With no following KEEP, the exact
+fallback used the decoded successor at PTS 6656 as the exclusive end.
+The one-frame cut is `[6144, 6656)` at time base `1/12288`, or
+`[1/2, 13/24)` seconds. The legacy end at 1 second was reported as
+`exact_contract_adjustment`. The recovered Kodi EDL contains
+`00:00:00.500 00:00:00.542 0`. The user confirmed the recovered MP4
+played normally and reported no visible jump during playback. The JSON
+and EDL establish the intended interval. The visual check establishes
+playability under the approximate preview contract in D-017.
+
 The metadata-only D3D11VA census reads hardware surfaces before selection,
 leaves repeated PTS as distinct local ordinals, and compares multiplicity
 with FFprobe packet metadata without software image decoding. An optional
-short-fixture reference compares ordered PyAV decode PTS. A production
-hardware census remains diagnostic and canonical hardware writes remain
-gated. The physical occurrence check is the next qualification step.
+short-fixture reference compares ordered PyAV decode PTS. On the physical
+Windows H.264 fixtures, the unique report was `compatible` with 96 decoded
+frames and zero differences against the packet census or ordered software
+reference. The repeated report was `unsupported` with 24 decoded frames
+and 12 ambiguous PTS, each retaining two distinct ordinals. Hardware and
+software agreed on those ordinals, and the packet counts agreed. These
+results qualify the tested fixtures. Production hardware writes remain gated.
 
 ## Audit remediation and second review
 
@@ -283,8 +308,12 @@ and [full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/run
 The accepted physical qualification record at `69103c1` also passed
 [focused CI and full Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50738781123)
 and [full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50738781182).
+The pinned-review fix at `b62fb8c` passed [full Ubuntu and focused CI](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50980594942)
+and [full Windows CI with hosted NTFS smoke](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50980594968).
 The [branch checks](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
-track full Ubuntu and Windows runs for the opt-in editorial commit.
+track subsequent runs.
+
+Earlier hosted baseline counts are retained below.
 
 | Hosted Python 3.12 | Focused | Full repository |
 |---|---|---|
@@ -494,9 +523,9 @@ connections, and process termination immediately before and after disposition.
 
 ## Remaining work
 
-1. Run the new physical Pass 2 and D3D11VA occurrence procedure on Windows.
-2. Evaluate the occurrence reports before enabling hardware persistence.
-3. Obtain approval before combining scenes. Linux cleanup remains gated on
+1. Extend D3D11VA occurrence qualification beyond the generated H.264
+   fixtures before enabling hardware persistence.
+2. Obtain approval before combining scenes. Linux cleanup remains gated on
    equivalent handle-based deletion.
 
 ## Explicitly not done
