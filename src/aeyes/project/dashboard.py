@@ -1,0 +1,204 @@
+"""Local project dashboard and explicit bridges to the existing review servers."""
+
+import json
+import secrets
+import sqlite3
+import threading
+import webbrowser
+from contextlib import closing
+from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from aeyes.analysis.directed_review import load_directed_review_session_from_archive
+from aeyes.analysis.directed_review_server import create_directed_review_server
+from aeyes.analysis.review import load_review_session
+from aeyes.analysis.review_server import create_review_server
+from aeyes.video.sampler import MediaSamplingError
+
+from .database import connect_database
+from .dsa_parity import compare_dsa_run
+from .frame_recovery import regenerate_frame_image
+from .navigation import list_project
+from .pass1_v3 import compare_pass1_v3
+from .pass2_editorial import export_pass2_editorial_result
+from .pass2_outputs import reconstruct_pass2_edl, reconstruct_pass2_preview
+from .pass2_workflow import open_pass2_readonly
+from .paths import asset_root_for_project
+from .reconstruction import _query_one
+from .reconstruction_dispatch import build_reconstruction_output
+from .source import relocate_source_location
+from .verification import verify_database
+
+
+def check_review_target(db, workflow, identity, directory):
+    """Validate an explicitly selected legacy directory against the requested database ID."""
+    run = Path(directory).expanduser().resolve(strict=True)
+    if workflow == "pass1":
+        if not db.execute("SELECT 1 FROM pass1_v3_run WHERE run_key=?", (identity,)).fetchone():
+            raise ValueError("Unknown Pass 1 run")
+        report = compare_pass1_v3(db, run)
+        if report["run_key"] != identity or report["status"] != "matched":
+            raise ValueError("Selected directory does not match this Pass 1 checkpoint")
+        return load_review_session(run)
+    if workflow != "dsa":
+        raise ValueError("Unknown review workflow")
+    selected = _query_one(db, """
+        SELECT status,configuration_json FROM model_run WHERE model_run_id=? AND workflow_type='dsa'
+    """, (identity,))
+    if selected is None or selected["status"] != "completed":
+        raise ValueError("Select a completed directed analysis run")
+    config = json.loads(selected["configuration_json"])
+    if not config.get("stream_id") or not config.get("decode_id"):
+        raise ValueError("This run has no qualified legacy locator or decode pin")
+    archive = run.parent.parent
+    compare_dsa_run(db, archive, run, model_run_id=identity, stream_id=config["stream_id"],
+                    decode_id=config["decode_id"])
+    return load_directed_review_session_from_archive(archive, run)
+
+
+def create_project_server(database, *, asset_root=None):
+    database = Path(database).expanduser().resolve(strict=True)
+    asset_root = Path(asset_root).expanduser().absolute() if asset_root else asset_root_for_project(database)
+    token = secrets.token_urlsafe(32)
+    page = files("aeyes.project").joinpath("dashboard.html").read_bytes()
+    reviews = {}
+    lock = threading.Lock()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            # The initial URL includes a local access token.
+            pass
+
+        def send_payload(self, status, payload, media_type, **headers):
+            self.send_response(status)
+            self.send_header("Content-Type", media_type)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                             "connect-src 'self'; img-src blob:; base-uri 'none'; frame-ancestors 'none'")
+            for name, value in headers.items():
+                self.send_header(name.replace("_", "-"), value)
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def send_json(self, payload, status=200):
+            self.send_payload(status, json.dumps(payload).encode(), "application/json")
+
+        def authorized(self, supplied):
+            return (self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
+                    and secrets.compare_digest(supplied.encode(), token.encode()))
+
+        def do_GET(self):
+            url = urlsplit(self.path)
+            args = parse_qs(url.query)
+            if not self.authorized(self.headers.get("X-AEyes-Token", args.get("token", [""])[0])):
+                self.send_json({"error": "Project access token required"}, 403)
+                return
+            try:
+                if url.path == "/":
+                    self.send_payload(200, page, "text/html; charset=utf-8")
+                    return
+                with closing(open_pass2_readonly(database)) as db:
+                    if url.path == "/api/project":
+                        self.send_json(list_project(db, asset_root))
+                    elif url.path == "/api/verify":
+                        self.send_json(verify_database(db, asset_root=asset_root).to_dict())
+                    elif url.path == "/api/reconstruction":
+                        result = build_reconstruction_output(
+                            db, args["project"][0], args["recipe"][0], args["artifact"][0],
+                            asset_root=asset_root,
+                        )
+                        self.send_payload(200, result.payload, result.media_type,
+                                          Content_Disposition='attachment; filename="rebuilt-intervals.json"')
+                    elif url.path in {"/api/exact", "/api/edl"}:
+                        identity = args["id"][0]
+                        if url.path == "/api/exact":
+                            data = export_pass2_editorial_result(db, identity)
+                            name, kind = "cut-intervals.json", "application/json"
+                        else:
+                            data = reconstruct_pass2_edl(db, identity).encode()
+                            name, kind = "cuts.edl", "text/plain"
+                        self.send_payload(200, data, kind,
+                                          Content_Disposition=f'attachment; filename="{name}"')
+                    else:
+                        self.send_json({"error": "Unknown project route"}, 404)
+            except (ValueError, OSError, sqlite3.Error, TypeError, KeyError, MediaSamplingError) as exc:
+                self.send_json({"error": str(exc)}, 400)
+
+        def do_POST(self):
+            if not self.authorized(self.headers.get("X-AEyes-Token", "")):
+                self.send_json({"error": "Project access token required"}, 403)
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 16384 or self.headers.get_content_type() != "application/json":
+                    raise ValueError("Expected a local project action as JSON")
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict):
+                    raise TypeError("Expected a project action object")
+                path = urlsplit(self.path).path
+                if path == "/api/relocate":
+                    with closing(connect_database(database)) as db:
+                        result = relocate_source_location(db, body["path"], source_revision_id=body["id"])
+                    self.send_json({"source_revision_id": result.source_revision_id, "path": str(result.path)})
+                    return
+                with closing(open_pass2_readonly(database)) as db:
+                    if path == "/api/review":
+                        review_key = (body["workflow"], body["id"], str(Path(body["path"]).resolve()))
+                        with lock:
+                            if review_key not in reviews:
+                                session = check_review_target(db, *review_key)
+                                if body["workflow"] == "dsa":
+                                    review = create_directed_review_server(
+                                        replace(session, project_database=database, persist_editorial=True)
+                                    )
+                                else:
+                                    review = create_review_server(session, project_database=database)
+                                threading.Thread(target=review.serve_forever, daemon=True).start()
+                                reviews[review_key] = review
+                            review = reviews[review_key]
+                        self.send_json({"status": "matched at launch", "url":
+                                        f"http://127.0.0.1:{review.server_port}/?token={review.review_token}"})
+                    elif path == "/api/regenerate":
+                        result = regenerate_frame_image(db, body["id"], body.get("path"))
+                        self.send_payload(200, result.payload, "image/jpeg", X_AEyes_Image_SHA256=result.sha256,
+                                          X_AEyes_Original_Match=str(result.matches_original).lower())
+                    elif path == "/api/preview":
+                        result = reconstruct_pass2_preview(db, body["id"], body["source"], body["output"])
+                        self.send_json({"path": str(result.path)})
+                    else:
+                        self.send_json({"error": "Unknown project action"}, 404)
+            except (ValueError, OSError, sqlite3.Error, TypeError, KeyError, MediaSamplingError) as exc:
+                self.send_json({"error": str(exc)}, 400)
+
+    class ProjectServer(ThreadingHTTPServer):
+        def server_close(self):
+            super().server_close()
+            with lock:
+                for review in reviews.values():
+                    review.shutdown()
+                    review.server_close()
+                    manager = getattr(review, "evidence_manager", None)
+                    if manager is not None:
+                        manager.close()
+
+    server = ProjectServer(("127.0.0.1", 0), Handler)
+    server.dashboard_url = f"http://127.0.0.1:{server.server_port}/?token={token}"
+    return server
+
+
+def serve_project(database, *, asset_root=None, open_browser=True):
+    with create_project_server(database, asset_root=asset_root) as server:
+        print(f"Open AEyes project dashboard at {server.dashboard_url}", flush=True)
+        if open_browser:
+            threading.Timer(0.4, webbrowser.open, args=(server.dashboard_url,)).start()
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass

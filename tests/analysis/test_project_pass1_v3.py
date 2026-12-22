@@ -3,10 +3,16 @@ import shutil
 import subprocess
 from contextlib import closing
 from decimal import Decimal
+from threading import Thread
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
 
 import pytest
 
+from aeyes.analysis import directed_scene
 from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
+from aeyes.analysis.directed_blocks import build_block_draft, save_block_draft
+from aeyes.analysis.directed_review import load_directed_review_session_from_archive
 from aeyes.analysis.ollama_pass1_v3 import LocalOllamaPass1V3Analyzer
 from aeyes.analysis.pass1_v3_movie_orchestrator import run_pass1_v3_movie
 from aeyes.analysis.pass1_v3_window_processor import Pass1V3WindowProcessor
@@ -14,9 +20,14 @@ from aeyes.analysis.review import clear_review_decision, save_review_decision
 from aeyes.analysis.review_v3 import load_review_session_v3
 from aeyes.analysis.selection_planner import SelectionRate, SelectionSchedule
 from aeyes.analysis.window_budget import Pass1ImageBudget, derive_non_overlapping_pass1_window_plan
-from aeyes.project.creation import create_project_database
+from aeyes.project.creation import create_project_database, register_source_media
+from aeyes.project.dashboard import check_review_target, create_project_server
 from aeyes.project.database import connect_database
+from aeyes.project.dsa_editorial import persist_dsa_editorial
+from aeyes.project.navigation import list_project
+from aeyes.project.pass1_handoff import plan_pass1_handoff
 from aeyes.project.pass1_v3 import compare_pass1_v3, persist_pass1_v3, pin_pass1_source
+from aeyes.project.paths import asset_root_for_project
 from aeyes.project.verification import verify_database
 from aeyes.video.timestamps import TimeRange
 
@@ -142,6 +153,20 @@ def test_pass1_projection_resume_positive_only_and_independent_review(tmp_path, 
             == 3
         )
 
+        listing = list_project(db, asset_root_for_project(database))
+        [scan] = listing["pass1_scans"]
+        [projected] = scan["projected_windows"]
+        assert projected["assessed_clear_frames"] == 1
+        model_run = projected["model_run_id"]
+        frame_id = projected["findings"][0]["frame_id"]
+        plan = plan_pass1_handoff(db, model_run, {frame_id: "cut"})
+        assert plan["block_builder"]["cut_frame_keys"] == [frame_id]
+        [cut] = plan["pass2_plan"]["blocks"]
+        assert cut["end_task"]["keep_reference_frame_key"]
+        assert check_review_target(db, "pass1", scan["run_key"], output).run_id == "test-run"
+
+    _exercise_project_dashboard(tmp_path, database, source, monkeypatch)
+
     run_pass1_v3_movie(plan=None, resume=True, **arguments)
     session = load_review_session_v3(output)
     assert len(session.items) == 2
@@ -154,6 +179,8 @@ def test_pass1_projection_resume_positive_only_and_independent_review(tmp_path, 
         assert persist_pass1_v3(db, output)["status"] == "matched"
         before = database.read_bytes()
         assert compare_pass1_v3(db, output)["reviewed_observations"] == 2
+        with pytest.raises(ValueError, match="Opposing observation decisions"):
+            plan_pass1_handoff(db, model_run, {frame_id: "cut"})
         assert database.read_bytes() == before
         clear_review_decision(session, first.observation_id)
         assert persist_pass1_v3(db, output)["reviewed_observations"] == 1
@@ -164,6 +191,78 @@ def test_pass1_projection_resume_positive_only_and_independent_review(tmp_path, 
         assert len({row[0] for row in heads}) == 1
         assert len({row[1] for row in heads}) == 2
         assert json.loads(heads[0][3])["corrected_category"] == "gore"
-        assert db.execute("SELECT count(*) FROM run_frame_coverage").fetchone()[0] == 4
-        assert db.execute("SELECT count(*) FROM model_assessment").fetchone()[0] == 2
+        assert db.execute("SELECT count(*) FROM run_frame_coverage c JOIN model_run r USING(model_run_id) WHERE r.workflow_type='pass1'").fetchone()[0] == 4
+        assert db.execute("SELECT count(*) FROM model_assessment WHERE assessment_type='pass1'").fetchone()[0] == 2
         assert verify_database(db).ok
+
+
+def _exercise_project_dashboard(root, database, source, monkeypatch):
+    from tests.analysis.test_project_dsa_writer import LocalModel
+
+    monkeypatch.setattr(directed_scene, "LocalOllamaAnalyzer", LocalModel)
+    monkeypatch.setattr(LocalModel, "replies", [])
+    first_archive = None
+    with closing(connect_database(database)) as db:
+        for name in ("a", "b"):
+            spec = root / f"{name}.json"
+            spec.write_text(json.dumps({
+                "schema_version": "1.0.0",
+                "scene": {
+                    "id": name, "title": name, "description": "Generated fixture",
+                    "start_seconds": "0", "end_seconds": "1",
+                    "filters": [{"category": "fixture", "instructions": "Find test pattern"}],
+                },
+            }), encoding="utf-8")
+            archive = directed_scene.prepare_directed_scene_archive(
+                source, spec, root / name, decoder="software", fps=2, qualify_database=True,
+            )
+            first_archive = first_archive or archive
+            run = directed_scene.run_directed_scene_assessment(
+                archive, archive.parent / "runs" / "fixture", model="stub",
+                batch_size=1, project_database=database,
+            )
+            session = load_directed_review_session_from_archive(archive.parent, run)
+            for overrides in ({}, {session.frames[0].frame_key: "keep"}) if name == "a" else ({},):
+                saved = save_block_draft(session, build_block_draft(session, {}, overrides))
+                persist_dsa_editorial(db, archive.parent, run.parent, saved)
+
+        other = root / "other.mkv"
+        other.write_bytes(source.read_bytes() + bytes(16))
+        second = register_source_media(db, other, include_full_sha256=True)
+        other.unlink()
+        first_frame = json.loads(first_archive.read_bytes())["frames"][0]
+        (first_archive.parent / first_frame["image_path"]).unlink()
+        snapshot = list_project(db, asset_root_for_project(database))
+    [historical, active] = snapshot["sources"]
+    assert historical["selection"] == "historical"
+    assert active["source_revision_id"] == second.source_revision_id
+    assert active["locations"][0]["availability"] == "missing"
+    assert {scene["scene"]["id"] for scene in snapshot["directed_scenes"]} == {"a", "b"}
+    assert len(snapshot["pass1_scans"][0]["windows"]) == 2
+    assert {item["selection"] for item in snapshot["block_builder_revisions"]} == {
+        "historical", "latest saved",
+    }
+    artifact = next(row for row in snapshot["artifacts"] if row["sha256"] == first_frame["image_sha256"])
+    assert artifact["observed_status"] == "missing"
+    before = database.read_bytes()
+    with create_project_server(database) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            url = urlsplit(server.dashboard_url)
+            with urlopen(server.dashboard_url, timeout=10) as response:
+                assert b"Artifacts and recovery" in response.read()
+            headers = {"X-AEyes-Token": url.query.removeprefix("token="), "Content-Type": "application/json"}
+            with urlopen(Request(url._replace(path="/api/project", query="").geturl(),
+                                 headers=headers), timeout=10) as response:
+                assert json.load(response) == snapshot
+            data = json.dumps({"id": artifact["acquisition_id"]}).encode()
+            with urlopen(Request(url._replace(path="/api/regenerate", query="").geturl(),
+                                 data=data, headers=headers), timeout=30) as response:
+                assert response.headers["Content-Type"] == "image/jpeg"
+                assert response.read().startswith(bytes.fromhex("ffd8"))
+            assert database.read_bytes() == before
+            assert not (first_archive.parent / first_frame["image_path"]).exists()
+        finally:
+            server.shutdown()
+            worker.join(timeout=10)

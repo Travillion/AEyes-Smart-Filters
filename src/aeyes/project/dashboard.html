@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AEyes project</title>
+<style>
+:root { color-scheme: dark; font: 16px/1.5 system-ui; background:#121715; color:#e8eee9 }
+body { max-width: 74rem; margin: auto; padding: 2.5rem clamp(1rem,4vw,3rem) }
+header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:1rem }
+h1 { font-size:clamp(2rem,5vw,3.3rem); letter-spacing:-.04em; margin:.3rem 0 }
+h2 { font-size:1.32rem; margin-top:2rem; border-top:1px solid #39463e; padding-top:1.2rem }
+nav { display:flex; gap:1rem; flex-wrap:wrap; margin:1rem 0 2rem }
+a { color:#afebc4 } small, .meta { color:#b3c3b9; overflow-wrap:anywhere }
+details, .card { background:#1b241e; border:1px solid #34443a; padding:.9rem 1.1rem; border-radius:.65rem; margin:.65rem 0 }
+summary { cursor:pointer; font-weight:650 }
+button, .action { font:inherit; color:#e7f9eb; background:#284636; border:1px solid #527361; border-radius:.35rem; padding:.35rem .65rem; cursor:pointer; margin:.25rem .4rem .25rem 0 }
+pre { overflow:auto; padding:.5rem; white-space:pre-wrap; overflow-wrap:anywhere }
+img { display:block; max-width:100%; margin:.6rem 0 }
+#status { min-height:1.5rem; color:#ffe2ab }
+</style>
+<header><div><small>AEyes Smart Filters</small><h1 id="title">Project</h1><p id="identity" class="meta"></p></div>
+<div><button id="refresh">Refresh</button><button id="verify">Verify project</button></div></header>
+<nav id="navigation" aria-label="Project sections"></nav>
+<div id="status" role="status"></div>
+<main id="content"></main>
+<script>
+const token = new URLSearchParams(location.search).get('token');
+const content = document.querySelector('#content');
+const status = document.querySelector('#status');
+const headers = {'X-AEyes-Token': token, 'Content-Type': 'application/json'};
+async function request(path, body) {
+  const response = await fetch(path, body === undefined ? {headers} :
+    {headers, method:'POST', body:JSON.stringify(body)});
+  if (!response.ok) throw Error((await response.json()).error);
+  return response;
+}
+function el(tag, value, parent) {
+  const element = document.createElement(tag);
+  if (value !== undefined) element.textContent = value;
+  if (parent) parent.append(element);
+  return element;
+}
+function button(parent, label, action) {
+  const control = el('button', label, parent);
+  control.onclick = async () => {
+    control.disabled = true;
+    status.textContent = 'Working…';
+    try { await action(); if (status.textContent === 'Working…') status.textContent = ''; }
+    catch (error) { status.textContent = error.message; }
+    finally { control.disabled = false; }
+  };
+}
+function detail(parent, title, data) {
+  const node = el('details', undefined, parent);
+  el('summary', title, node);
+  if (data !== undefined) el('pre', JSON.stringify(data, null, 2), node);
+  return node;
+}
+function section(label, key) {
+  const link = el('a', label, document.querySelector('#navigation'));
+  link.href = '#' + key;
+  const target = el('section', undefined, content);
+  el('h2', label, target).id = key;
+  return target;
+}
+function review(node, workflow, id, state) {
+  const caption = el('p', state, node);
+  if (state === 'legacy run unknown') return;
+  button(node, 'Check legacy files and open editor', async () => {
+    const path = prompt('Enter the legacy run directory on this computer');
+    if (!path) return;
+    caption.textContent = 'Checking legacy evidence…';
+    try {
+      const result = await (await request('/api/review', {workflow, id, path})).json();
+      caption.textContent = result.status + ' · ';
+      const link = el('a', 'Open existing review editor', caption);
+      link.href = result.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    } catch (error) { caption.textContent = 'Editor unavailable · ' + error.message; }
+  });
+}
+function regenerate(node, id) {
+  let display, objectUrl;
+  button(node, 'Regenerate review image', async () => {
+    const response = await request('/api/regenerate', {id});
+    if (!display) {
+      display = el('figure', undefined, node);
+      el('img', undefined, display).alt = 'Regenerated review frame';
+      el('figcaption', undefined, display);
+    }
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = URL.createObjectURL(await response.blob());
+    display.querySelector('img').src = objectUrl;
+    const match = response.headers.get('X-AEyes-Original-Match');
+    const comparison = {true:'digest matches original', false:'digest differs from original',
+                        none:'original digest unavailable'}[match];
+    display.querySelector('figcaption').textContent = 'Regenerated review image · ' + comparison;
+  });
+}
+function download(parent, label, kind, id, filename) {
+  button(parent, label, async () => {
+    const result = await request('/api/' + kind + '?' + new URLSearchParams(id));
+    const link = el('a');
+    link.href = URL.createObjectURL(await result.blob());
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  });
+}
+async function render() {
+  const data = await (await request('/api/project')).json();
+  document.querySelector('#title').textContent = data.project.name;
+  document.querySelector('#identity').textContent = data.project.project_id + ' · ' + data.asset_root;
+  content.replaceChildren();
+  document.querySelector('#navigation').replaceChildren();
+  const sources = section('Sources', 'sources');
+  const currentPaths = {};
+  for (const source of data.sources) {
+    const current = source.locations.find(item => item.is_current);
+    if (current) currentPaths[source.source_revision_id] = current.path;
+    const node = detail(sources, 'Revision ' + source.revision_number + ' · ' + source.selection +
+      ' · ' + (current?.availability || 'no current location'), source);
+    button(node, 'Relocate this source revision', async () => {
+      const path = prompt('Enter the new media path for revision ' + source.revision_number);
+      if (!path) return;
+      await request('/api/relocate', {id:source.source_revision_id, path});
+      await render();
+      status.textContent = 'Location verified for revision ' + source.revision_number;
+    });
+  }
+  const scenes = section('Directed scenes', 'scenes');
+  for (const {runs, ...scene} of data.directed_scenes) {
+    const node = detail(scenes, scene.scene?.title || scene.target, scene);
+    for (const run of runs) {
+      const entry = detail(node, run.model_name + ' · ' + run.status, run);
+      review(entry, 'dsa', run.model_run_id, run.review);
+    }
+  }
+  const scans = section('Pass 1 scans', 'scans');
+  for (const {projected_windows = [], ...scan} of data.pass1_scans) {
+    const assessed = projected_windows.reduce((n, row) => n + row.assessed_frames, 0);
+    const node = detail(scans, scan.legacy_run_id + ' · ' + scan.status + ' · ' +
+      projected_windows.length + '/' + scan.windows.length + ' windows · ' + assessed + ' frames assessed', scan);
+    review(node, 'pass1', scan.run_key, scan.review);
+    for (const {findings, ...window} of projected_windows) {
+      const entry = detail(node, 'Window ' + window.window_index + ' · ' + findings.length +
+        ' findings · ' + window.assessed_clear_frames + ' assessed clear', window);
+      for (const finding of findings) {
+        const observation = detail(entry, finding.category + ' · ' + finding.description, finding);
+        regenerate(observation, finding.acquisition_id);
+      }
+    }
+  }
+  for (const window of data.ungrouped_pass1_windows) detail(scans, 'Legacy run unknown', window);
+  const editorial = section('Editorial revisions', 'editorial');
+  for (const row of data.handoffs) detail(editorial, 'Handoff · ' + row.status, row);
+  for (const row of data.block_builder_revisions)
+    detail(editorial, 'Block Builder revision ' + (row.legacy_revision || row.revision_number) +
+      ' · ' + (row.selection || row.status), row);
+  const results = section('Pass 2 results', 'results');
+  for (const row of data.pass2_runs) detail(results, 'Pass 2 · ' + row.status, row);
+  for (const row of data.pass2_results) {
+    const node = detail(results, row.intervals.length + ' exact cut intervals', row);
+    download(node, 'Exact interval JSON', 'exact', {id:row.result_id}, 'cut-intervals.json');
+    if (row.schema_version !== 2) continue;
+    download(node, 'Kodi EDL', 'edl', {id:row.result_id}, 'cuts.edl');
+    button(node, 'Render approximate preview', async () => {
+      const source = prompt('Source path for this result', currentPaths[row.source_revision_id] || '');
+      if (!source) return;
+      const output = prompt('New MP4 destination');
+      if (!output) return;
+      const result = await (await request('/api/preview', {id:row.result_id, source, output})).json();
+      status.textContent = 'Preview created at ' + result.path;
+    });
+  }
+  const assets = section('Artifacts and recovery', 'artifacts');
+  for (const row of data.artifacts) {
+    const node = detail(assets, row.role + ' · ' + row.observed_status, row);
+    if (row.acquisition_id) regenerate(node, row.acquisition_id);
+  }
+  for (const row of data.reconstruction) {
+    const node = detail(assets, row.recipe_type + ' · ' + row.status, row);
+    if (row.status === 'ready') download(node, 'Download rebuilt JSON', 'reconstruction',
+      {project:data.project.project_id, recipe:row.recipe_id, artifact:row.output_artifact_id},
+      'rebuilt-intervals.json');
+  }
+  for (const row of data.operations) detail(assets, row.operation_type + ' · ' + row.status, row);
+  for (const area of content.children) if (area.children.length === 1) el('p', 'No records yet.', area);
+}
+document.querySelector('#refresh').onclick = () => render().catch(error => status.textContent = error.message);
+document.querySelector('#verify').onclick = async () => {
+  try {
+    const result = await (await request('/api/verify')).json();
+    document.querySelector('#verification-result')?.remove();
+    const node = detail(content, 'Project verification · ' + (result.ok ? 'passed' : 'needs attention'), result);
+    node.id = 'verification-result';
+    node.open = true;
+    node.scrollIntoView();
+  } catch (error) { status.textContent = error.message; }
+};
+render().catch(error => status.textContent = error.message);
+</script>
+</html>

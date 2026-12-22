@@ -67,3 +67,54 @@ run still has incomplete coverage. Check `legacy_status` and `window_statuses`.
   does not require access to the movie. SQLite parity checks the observed
   legacy snapshot, exact evidence bytes, completed coverage, findings,
   taxonomy, and current review heads.
+
+## Short physical Windows procedure
+
+Use your installed local Ollama model and a disposable project. Pick 6–12
+seconds of locally available footage with at least one recognizable category
+finding and some clear frames. The model may require a second short range to
+produce both outcomes. Use separate fresh run directories for distinct scans.
+
+```powershell
+$Python = Resolve-Path .\.venv\Scripts\python.exe
+$Model = Read-Host 'Installed local Ollama vision model name'
+$Movie = 'D:\Movies\your-source.mkv'
+$Root = Join-Path $PWD ('outputs\pass1-v3-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $Root | Out-Null
+$Db = Join-Path $Root 'scan.aeyes'
+$Run = Join-Path $Root 'run'
+$Start = '00:02:00'
+$End = '00:02:10'
+& $Python -m aeyes.main project create $Db --source $Movie --full-source-hash
+& $Python tools/run_movie_pass1_v3.py --media $Movie --output $Run --model $Model --decoder software --start $Start --end $End --image-bucket-size 4 --follow-up-reserve 1 --project-database $Db
+& $Python -m aeyes.main project pass1-parity $Db $Run
+& $Python -m aeyes.main project list $Db
+& $Python -m aeyes.main project open $Db
+```
+
+Use the listed Pass 1 run ID to select the review editor. Record one positive
+finding and one assessed-clear frame. Keep a finding with a corrected category
+and reject an independent observation where available. Check parity, withdraw
+the correction using the existing review UI and check parity again. The
+original model category and the other observation remain independent.
+
+For incomplete coverage, pause with Ctrl+C after a completed window and before
+the last window on a fresh short scan. If SQLite lags after interruption, reopen
+with the runner using `--resume --project-database $Db` in that environment
+and inspect before the next window finishes, or retain the interruption report
+when the runner records partial state. Expect pending/failed windows to have
+no manufactured assessed-clear coverage. Resume normally and compare again.
+Record only the commit, model name, window counts/status, category correction
+and withdrawal results, and comparison exit codes. Keep source and images local.
+
+## Shared editorial planning
+
+`aeyes project pass1-handoff PROJECT MODEL_RUN_ID --cut FRAME_ID --keep FRAME_ID`
+builds a read-only draft for one fully assessed window and calls the existing
+Block Builder and Pass 2 boundary planner. Use the model run and canonical
+frame IDs from `project list`. Supply an explicit CUT or KEEP for each frame
+with findings. Assessed-clear frames inherit KEEP unless explicitly overridden.
+Review events and model findings stay attached to their original observations.
+Opposing active observation decisions block planning pending editorial approval.
+This slice stops at the boundary plan. It creates no saved authoritative
+revision and starts no Pass 2 execution or additional inference.

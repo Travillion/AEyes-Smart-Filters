@@ -1,6 +1,8 @@
 # Open one AEyes project
 
-**Proposal for review.** Start with a read-only project browser and use the
+**Read-only entry point approved and implemented.** Open a project with
+`aeyes project open PROJECT.aeyes` or list the same stable IDs with
+`aeyes project list PROJECT.aeyes`. Use the
 current review interfaces for edits. Preserve the files that current commands
 use for analysis, resume, review, and export until each workflow has a verified
 replacement.
@@ -60,7 +62,7 @@ root and existing commands as the first implementation.
 |---|---|---|
 | Source movie | Authoritative media and stream timing for reacquisition | Keep a verified copy of the registered revision |
 | DSA archive manifest, scene spec, run manifest and attempt responses | Exact acquisition, submitted bytes’ digests, instructions, outcomes and resume state | Keep equivalent original data and operative checkpoints through a reviewed migration |
-| DSA archive JPEGs | Exact submitted image evidence today | Dispose only when the exact submitted bytes can be proven recoverable or retained by an approved policy |
+| DSA archive JPEGs | Original submitted image bytes. Retain acquisition provenance, digests, ordered submitted slots and model responses as durable evidence | File disposal requires a separate retention decision. Visual review may explicitly regenerate a usable frame from qualified source evidence, even when its bytes differ |
 | DSA and Pass 1 review decisions | Authoritative human edits, corrections and independent scopes | Verify complete history and a shared writer, then review transfer of authority |
 | Pass 1 window results, attempt records and run manifest | Exact findings, model evidence, submission and window/session state | Preserve original model and plan evidence and verify database-driven resume |
 | Pass 1 review PNGs and movie thumbnails | Rebuildable display caches | Validate reacquisition from the pinned source, PTS and decoder provenance |
@@ -70,9 +72,14 @@ root and existing commands as the first implementation.
 
 ## Review gate
 
-Approve a read-only project entry point first. Then validate discoverability on a
-project with two source revisions, missing media, partial Pass 1, independently
-reviewed directed scenes and more than one saved Block Builder revision.
-Decide separately when the project may own resume or review authority. Any
-choice about merging scenes, conflicting observations or applying movie-wide
-precedence is a separate editorial decision.
+The composite generated regression exercises two source revisions with missing
+media, two independent directed scenes, partial Pass 1 coverage, missing frame
+files and multiple saved revisions. An explicit regeneration returns a separately
+labeled JPEG with its own digest and a checked comparison to the original when
+available. It never changes the original acquisition, model, review or editorial
+records. Retained review and analysis data remain accessible when a qualified
+editor still requires original evidence files.
+
+Review the [staged authority proposal](project-database-authority-transition.md)
+before any ownership change. Combining scopes and resolving conflicting
+observations require separate editorial approval.

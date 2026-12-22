@@ -1,9 +1,43 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** Physical Windows production D3D11VA qualification
+**Updated:** Read-only project dashboard and explicit frame recovery
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
+
+## Development since `101897e`
+
+- `aeyes project list` and `aeyes project open` expose stable source, scene,
+  scan, review, Handoff, Block Builder and Pass 2 IDs. The dashboard opens
+  matching legacy editors only after explicit directory selection and parity.
+  Verification and refresh use read-only connections. Relocation explicitly
+  selects and verifies one source revision. Qualified exact JSON and Kodi EDL
+  download from their pinned results. Preview rendering uses a new destination
+  and retains D-017.
+- Frame regeneration uses the pinned source, qualified decoder and exact frame
+  identity. The recovered JPEG is transient and carries a digest comparison when
+  the submitted digest is available. Existing archive files and SQLite records
+  retain their original identities. New databases create the default asset root;
+  `project init-assets` provisions it explicitly for older projects.
+- Pass 1 can prepare a single completed window through the existing Block
+  Builder and Pass 2 boundary planner using explicit CUT/KEEP for frames with
+  findings. Opposing observation decisions block the plan. See the
+  [Pass 1 parity and physical procedure](project-database-pass1-v3-parity.md).
+  Pass 2 execution and saved revisions for this adapter remain outside this
+  read-only slice.
+- Creation checks the DSA acquisition SHA-256 with its registration read, saving
+  one full scan on auto-creation. The offset fixture preflight verified
+  4250 and 4750 PTS at time base 1/1000 with a 3-second origin in software.
+  The [hardware procedure](project-database-hardware-windows-run.md) contains the
+  remaining Windows D3D11VA case and the hash measurements. The production
+  qualification below remains accepted.
+- The [staged authority proposal](project-database-authority-transition.md)
+  identifies legacy dependencies and acceptance gates. Approval is pending.
+- The [branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
+  track hosted Ubuntu and Windows validation. The composite generated project
+  test covers two source revisions, independent scenes, partial Pass 1, missing
+  media and image artifacts, multiple editorial revisions and a regenerated
+  JPEG with byte-for-byte unchanged SQLite history.
 
 ## Development since `f554c0c`
 
@@ -221,8 +255,8 @@ against scene A's database and reused the same decode ID
 Archived scenes and their review scopes remain independent.
 
 The initial project verification reported `ASSET_ROOT_UNAVAILABLE` because
-the sibling `qualification.assets` folder was absent. Create this folder
-before running project verification. The original JPEGs are in the scene
+the sibling `qualification.assets` folder was absent. New projects now
+provision that root and older projects can do so with `project init-assets`. The original JPEGs are in the scene
 archives. Missing managed JPEG copies may be reported as warnings.
 The source fingerprint check still reads the full movie during acquisition
 and parity, even when the occurrence census is reused.

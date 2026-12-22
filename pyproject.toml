@@ -40,4 +40,4 @@ line-length = 100
 target-version = "py312"
 
 [tool.setuptools.package-data]
-"aeyes.project" = ["schema.sql", "pass2_editorial.sql"]
+"aeyes.project" = ["schema.sql", "pass2_editorial.sql", "dashboard.html"]

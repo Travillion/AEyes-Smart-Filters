@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from aeyes.analysis.directed_blocks import BlockDraft
+from aeyes.analysis.directed_review import DirectedReviewSession
 from aeyes.analysis.pass2_handoff import Pass2Input
 from aeyes.analysis.pass2_models import (
     BoundarySide,
@@ -19,8 +21,16 @@ def plan_pass2_boundaries(pass2_input: Pass2Input) -> Pass2Plan:
     The KEEP frame itself is excluded from the search envelope. When no KEEP
     frame exists on a side, the directed scene boundary is the search limit.
     """
-    draft = pass2_input.draft
-    session = pass2_input.session
+    return plan_block_boundaries(
+        pass2_input.session, pass2_input.draft,
+        revision=pass2_input.revision, revision_sha256=pass2_input.revision_sha256,
+    )
+
+
+def plan_block_boundaries(
+    session: DirectedReviewSession, draft: BlockDraft, *, revision: int, revision_sha256: str,
+) -> Pass2Plan:
+    """Plan the shared boundary search for an explicitly identified Block Builder draft."""
     frames = draft.frames
     if not frames:
         raise Pass2Error("Cannot plan Pass 2 without assessed editorial frames.")
@@ -136,8 +146,8 @@ def plan_pass2_boundaries(pass2_input: Pass2Input) -> Pass2Plan:
         archive_id=draft.archive_id,
         source_run_id=draft.source_run_id,
         scene_id=draft.scene_id,
-        revision=pass2_input.revision,
-        revision_sha256=pass2_input.revision_sha256,
+        revision=revision,
+        revision_sha256=revision_sha256,
         decision_fingerprint=draft.decision_fingerprint,
         blocks=tuple(plans),
     )

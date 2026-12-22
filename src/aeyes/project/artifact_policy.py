@@ -11,6 +11,7 @@ from .staging_files import pinned_root
 
 OPTIONAL_EXPORT = "pass2.cut_intervals.export"
 EXPORT_MEDIA = "application/json"
+DISPOSABLE_ROLES = frozenset({OPTIONAL_EXPORT, "dsa_frame"})
 
 
 def locator_key(relative: str) -> str:

@@ -9,7 +9,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from .artifact_policy import OPTIONAL_EXPORT, conflicting_locators, locator_key, observe
+from .artifact_policy import DISPOSABLE_ROLES, conflicting_locators, locator_key, observe
 from .database import SCHEMA_VERSION, read_snapshot, reference_schema, supplemental_guards
 from .editorial import validate_editorial_chain
 from .fingerprint import SourceChangedError, fingerprint_file
@@ -1206,7 +1206,7 @@ def verify_database(
         elif artifact_rows:
             root = Path(asset_root)
             if not root.is_dir():
-                optional = all(a["role"] == OPTIONAL_EXPORT for a in artifact_rows)
+                optional = all(a["role"] in DISPOSABLE_ROLES for a in artifact_rows)
                 _finding(findings, "ASSET_ROOT_UNAVAILABLE", "warning" if optional else "error", "asset_root",
                          str(root), "Configured asset root is unavailable")
                 artifact_observations = {

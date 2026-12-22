@@ -1,0 +1,216 @@
+"""Stable-ID navigation over project records and retained workflow evidence."""
+
+import json
+from dataclasses import asdict
+from hashlib import sha256
+from pathlib import Path
+
+from .database import read_snapshot
+from .dsa_evidence import latest_original
+from .reconstruction import _artifact_states, _query_all, plan_reconstruction
+from .reconstruction_dispatch import TRUSTED_HANDLER_SPECS
+
+
+def _rows(db, sql, *args):
+    return [dict(row) for row in _query_all(db, sql, args)]
+
+
+def _present(path):
+    try:
+        return "present (identity unchecked)" if Path(path).is_file() else "missing"
+    except OSError:
+        return "inaccessible"
+
+
+def _pass1_manifest(db, key):
+    rows = _rows(db, """
+        SELECT o.sha256,o.payload FROM pass1_v3_checkpoint c
+        JOIN pass1_v3_original o ON o.run_key=c.run_key
+         AND o.relative_path='run-manifest.json'
+         AND o.sha256=json_extract(c.evidence_json,'$."run-manifest.json"')
+        WHERE c.run_key=? ORDER BY c.sequence DESC LIMIT 1
+    """, key)
+    if not rows:
+        return {}
+    row = rows[0]
+    if sha256(row["payload"]).hexdigest() != row["sha256"]:
+        raise ValueError("Stored Pass 1 manifest hash differs")
+    return json.loads(row["payload"])
+
+
+@read_snapshot
+def list_project(db, asset_root, project_id=None):
+    """List persisted work, separating selections and live availability from evidence."""
+    projects = _rows(db, """
+        SELECT project_id,name,status,format_version,active_source_revision_id
+        FROM project WHERE ? IS NULL OR project_id=?
+    """, project_id, project_id)
+    if len(projects) != 1:
+        raise ValueError("Select one registered project")
+    project = projects[0]
+    key = project["project_id"]
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+    sources = _rows(db, """
+        SELECT * FROM source_media_revision WHERE project_id=? ORDER BY revision_number
+    """, key)
+    for source in sources:
+        sid = source["source_revision_id"]
+        source["selection"] = "active" if sid == project["active_source_revision_id"] else "historical"
+        source["locations"] = _rows(db, """
+            SELECT * FROM source_media_location WHERE source_revision_id=?
+            ORDER BY is_current DESC,created_at,location_id
+        """, sid)
+        for location in source["locations"]:
+            location["availability"] = _present(location["path"])
+        source["streams"] = _rows(db, """
+            SELECT * FROM video_stream WHERE source_revision_id=? ORDER BY stream_index
+        """, sid)
+
+    scenes = {}
+    runs = _rows(db, """
+        SELECT r.model_run_id,r.source_revision_id,r.model_name,r.status,
+               r.configuration_json,r.target_revision_id,r.dsa_request_id,
+               t.prompt,t.exclusions_json,target.name AS target_name
+        FROM model_run r JOIN dsa_target_revision t USING(target_revision_id)
+        JOIN dsa_target target USING(target_id)
+        WHERE r.project_id=? AND r.workflow_type='dsa'
+        ORDER BY r.created_at,r.model_run_id
+    """, key)
+    for run in runs:
+        config = json.loads(run.pop("configuration_json"))
+        scene_id = config.get("review_scope_id") or run["dsa_request_id"]
+        archive = latest_original(db, scene_id, "archive") if "dsa_original_evidence" in tables else None
+        archive = json.loads(archive) if archive else {}
+        scene = scenes.setdefault(scene_id, {
+            "scene_id": scene_id, "source_revision_id": run["source_revision_id"],
+            "stream_id": config.get("stream_id"), "target_revision_id": run["target_revision_id"],
+            "target": run["target_name"], "prompt": run["prompt"],
+            "scene": archive.get("scene"), "sampling": archive.get("sampling"), "runs": [],
+        })
+        run["legacy_run_id"] = config.get("legacy_run_id")
+        run["review"] = "select legacy run directory" if run["legacy_run_id"] else "legacy run unknown"
+        run["coverage"] = dict(db.execute("""
+            SELECT status,count(*) FROM run_frame_coverage WHERE model_run_id=? GROUP BY status
+        """, (run["model_run_id"],)))
+        run["attempts"] = dict(db.execute("""
+            SELECT status,count(*) FROM model_invocation WHERE model_run_id=? GROUP BY status
+        """, (run["model_run_id"],)))
+        scene["runs"].append(run)
+
+    scans = []
+    if {"pass1_v3_run", "pass1_v3_checkpoint", "pass1_v3_original"} <= tables:
+        scans = _rows(db, """
+            SELECT p.*,s.source_revision_id FROM pass1_v3_run p JOIN video_stream s USING(stream_id)
+            JOIN source_media_revision r USING(source_revision_id)
+            WHERE r.project_id=? ORDER BY p.run_key
+        """, key)
+        for scan in scans:
+            manifest = _pass1_manifest(db, scan["run_key"])
+            scan["plan"] = json.loads(scan.pop("plan_json"))
+            scan["status"] = manifest.get("status", "checkpoint unavailable")
+            scan["windows"] = manifest.get("windows", [])
+            scan["review"] = "select legacy run directory"
+    pass1_windows = _rows(db, """
+        SELECT s.pass1_scan_id,s.source_revision_id,s.status,r.model_run_id,r.model_name,
+            json_extract(r.configuration_json,'$.legacy_run_key') AS run_key,
+            json_extract(r.configuration_json,'$.window_index') AS window_index,
+            (SELECT count(*) FROM run_frame_coverage c
+                WHERE c.model_run_id=r.model_run_id AND c.status='completed') AS assessed_frames,
+            (SELECT count(*) FROM model_invocation i
+                WHERE i.model_run_id=r.model_run_id) AS projected_attempts
+        FROM pass1_scan s LEFT JOIN model_run r USING(pass1_scan_id)
+        WHERE s.project_id=? ORDER BY window_index,s.pass1_scan_id
+    """, key)
+    findings = {}
+    for item in _rows(db, """
+        SELECT i.model_run_id,a.assessment_id,f.frame_id,f.acquisition_id,c.name AS category,
+               sub.name AS subcategory,a.description
+        FROM model_assessment a JOIN invocation_frame f USING(invocation_frame_id)
+        JOIN model_invocation i USING(invocation_id) JOIN model_run r USING(model_run_id)
+        LEFT JOIN taxonomy_category c USING(category_id)
+        LEFT JOIN taxonomy_subcategory sub USING(subcategory_id)
+        WHERE r.project_id=? AND a.assessment_type='pass1'
+        ORDER BY i.model_run_id,f.frame_id,a.assessment_id
+    """, key):
+        findings.setdefault(item.pop("model_run_id"), []).append(item)
+    scan_map = {scan["run_key"]: scan for scan in scans}
+    ungrouped = []
+    for window in pass1_windows:
+        window["findings"] = findings.get(window["model_run_id"], [])
+        window["assessed_clear_frames"] = window["assessed_frames"] - len({
+            item["frame_id"] for item in window["findings"]
+        })
+        scan = scan_map.get(window["run_key"])
+        (scan.setdefault("projected_windows", []) if scan else ungrouped).append(window)
+
+    handoffs = _rows(db, "SELECT * FROM handoff WHERE project_id=? ORDER BY created_at,handoff_id", key)
+    revisions = _rows(db, """
+        SELECT b.* FROM block_builder_revision b JOIN handoff h USING(handoff_id)
+        WHERE h.project_id=? ORDER BY h.created_at,b.revision_number,b.block_builder_revision_id
+    """, key)
+    if "dsa_editorial_revision" in tables:
+        pins = {row["block_builder_revision_id"]: row for row in _rows(db, """
+            SELECT block_builder_revision_id,review_scope_id,legacy_revision,snapshot_json
+            FROM dsa_editorial_revision
+        """)}
+        newest = {}
+        for row in pins.values():
+            scope = row["review_scope_id"]
+            newest[scope] = max(newest.get(scope, 0), row["legacy_revision"])
+        heads = {}
+        for row in _rows(db, """
+            SELECT review_scope_id,frame_id,human_assessment_id FROM human_assessment h
+            WHERE NOT EXISTS (SELECT 1 FROM human_assessment child
+                              WHERE child.supersedes_assessment_id=h.human_assessment_id)
+        """):
+            heads[row["review_scope_id"], row["frame_id"]] = row["human_assessment_id"]
+        for revision in revisions:
+            pin = pins.get(revision["block_builder_revision_id"])
+            if pin:
+                snapshot = json.loads(pin["snapshot_json"])["handoff"]
+                revision.update({"review_scope_id": pin["review_scope_id"],
+                                 "legacy_revision": pin["legacy_revision"],
+                                 "model_run_id": snapshot["model_run_id"],
+                                 "review_event_ids": [frame["review_event_id"] for frame in snapshot["frames"]
+                                                      if frame.get("review_event_id")],
+                                 "review_is_current": all(heads.get((pin["review_scope_id"], frame["frame_id"]))
+                                                          == frame.get("review_event_id")
+                                                          for frame in snapshot["frames"]),
+                                 "selection": "latest saved" if
+                                 newest[pin["review_scope_id"]] == pin["legacy_revision"]
+                                 else "historical"})
+    results = _rows(db, """
+        SELECT r.pass2_run_id,r.source_revision_id,r.handoff_id,r.block_builder_revision_id,r.status
+        FROM pass2_run r WHERE r.project_id=? ORDER BY r.created_at,r.pass2_run_id
+    """, key)
+    qualified = []
+    if "pass2_editorial_result" in tables:
+        qualified = _rows(db, """
+            SELECT e.result_id,e.block_builder_revision_id,h.source_revision_id,
+                   json_extract(e.result_json,'$.schema_version') AS schema_version,
+                   json_extract(e.result_json,'$.intervals') AS intervals,
+                   json_extract(e.result_json,'$.time_base') AS time_base
+            FROM pass2_editorial_result e JOIN block_builder_revision b USING(block_builder_revision_id)
+            JOIN handoff h USING(handoff_id) WHERE h.project_id=? ORDER BY e.result_id
+        """, key)
+        for result in qualified:
+            result.update(intervals=json.loads(result["intervals"]), time_base=json.loads(result["time_base"]))
+    states = _artifact_states(db, key, asset_root, False, None)
+    artifacts = _rows(db, """
+        SELECT a.*,f.acquisition_id FROM artifact a LEFT JOIN frame_acquisition f USING(artifact_id)
+        WHERE a.project_id=? ORDER BY a.role,a.artifact_id
+    """, key)
+    for artifact in artifacts:
+        artifact["observed_status"], artifact["availability_reason"] = states[artifact["artifact_id"]]
+    recipes = plan_reconstruction(db, key, asset_root=asset_root, handlers=TRUSTED_HANDLER_SPECS)
+    return {
+        "project": project, "asset_root": str(asset_root), "sources": sources,
+        "directed_scenes": list(scenes.values()), "pass1_scans": scans,
+        "ungrouped_pass1_windows": ungrouped, "handoffs": handoffs,
+        "block_builder_revisions": revisions, "pass2_runs": results, "pass2_results": qualified,
+        "artifacts": artifacts, "reconstruction": [asdict(item) for item in recipes.items],
+        "operations": _rows(db, """
+            SELECT operation_id,operation_type,status,attempt_number FROM project_operation
+            WHERE project_id=? ORDER BY created_at,operation_id
+        """, key),
+    }

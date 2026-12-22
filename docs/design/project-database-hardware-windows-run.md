@@ -66,3 +66,49 @@ through this route.
 The existing physical H.264 fixture, software DSA, editorial, and Pass 2
 results already cover their accepted routes. This procedure exercises the new
 production hardware write path.
+
+## Remaining nonzero-origin fixture
+
+The accepted 4K HDR HEVC and two-scene census reuse results stand. Use this
+fixture in the same session as the short Pass 1 procedure, with the same
+Ollama model. The generated H.264 MKV isolates a nonzero origin in a small,
+repeatable file. It qualifies the fixture route only.
+
+```powershell
+$Movie = Join-Path $Root 'offset-h264.mkv'
+ffmpeg -nostdin -v error -n -f lavfi -i testsrc2=size=320x180:rate=24 -frames:v 96 -c:v libx264 -pix_fmt yuv420p -g 24 -bf 2 -output_ts_offset 3 $Movie
+ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,start_pts,start_time,time_base -of json $Movie
+```
+
+Use a fresh database and one scene with movie-relative range `[1.25, 2.25)`,
+at 2 fps, and a filter for the visible test pattern. Run archive preparation,
+DSA persistence and parity using the D3D11VA commands above. Expect the archive
+to pin origin `3` and time base `1/1000`, with requested movie times 1.25 and
+1.75 at absolute PTS 4250 and 4750. Use the occurrence diagnostic with
+`--short-software-reference` if the parity or timing differs. Expect a
+compatible census with 96 frames, zero missing or repeated PTS and zero
+ordered-reference differences. Also open the project dashboard and explicitly
+regenerate one review image by acquisition ID. Record its comparison label,
+decoder build and parity result. The Linux software preflight confirmed the
+fixture origin and PTS. D3D11VA device creation could not run there.
+
+## Source hashing measurement
+
+On Cloud Linux, five warm runs over an allocated 512 MiB synthetic file
+measured median 0.351 s for a full fingerprint and 0.00044 s for the ten
+64 KiB sampling reads. That is roughly 1.43 GiB/s for the full pass in this
+environment. Production storage, cache state and file size determine the
+actual cost. The check that preceded creation of a new DSA database duplicated
+a full read. Creation now checks the acquisition digest against the same
+fingerprint it registers, before committing the project. That saves one full
+read per newly created project.
+
+Archive capture still checks the full digest around acquisition. First decode
+qualification and final parity remain independent full checks. A reused
+hardware census skips the full decode and packet census for the same verified
+stream and FFmpeg build. An independent parity invocation still checks the
+full source. A future optimization may share a verification result between
+synchronous consumers while the same verified media is held under an enforceable
+immutability or write-exclusion guarantee. Size, modification time and path
+snapshots can detect churn during an operation. They do not establish content
+identity across sessions.

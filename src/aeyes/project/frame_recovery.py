@@ -1,0 +1,133 @@
+"""Explicit, transient review images from qualified acquisition evidence."""
+
+import io
+import json
+from contextlib import closing
+from dataclasses import dataclass
+from decimal import Decimal
+from fractions import Fraction
+from hashlib import sha256
+from pathlib import Path
+
+from aeyes.analysis.directed_scene import _archive_image
+from aeyes.video.d3d11va_occurrences import ffmpeg_build
+from aeyes.video.sampler import (
+    iter_scheduled_frames,
+    movie_relative_timestamp,
+    scheduled_source_timing,
+)
+from aeyes.video.sampling import SamplingSchedule
+from aeyes.video.timestamps import TimeRange
+
+from .database import read_snapshot
+from .pass2_evidence import _read_decode, _stream
+from .pass2_outputs import verify_pass2_source
+from .reconstruction import _query_one
+from .source import _same_snapshot
+
+
+@dataclass(frozen=True, slots=True)
+class RegeneratedImage:
+    acquisition_id: str
+    frame_id: str
+    pts: int
+    time_base: Fraction
+    original_sha256: str | None
+    sha256: str
+    payload: bytes
+
+    @property
+    def matches_original(self):
+        return self.sha256 == self.original_sha256 if self.original_sha256 else None
+
+
+@read_snapshot
+def regenerate_frame_image(db, acquisition_id, source_path=None):
+    """Return newly encoded review pixels, leaving acquisition and artifact rows intact."""
+    row = _query_one(db, """
+        SELECT a.*,f.stream_id,f.pts,t.sha256 AS original_sha256,l.path AS current_path
+        FROM frame_acquisition a JOIN canonical_frame f USING(frame_id)
+        LEFT JOIN artifact t USING(artifact_id)
+        LEFT JOIN source_media_location l ON l.source_revision_id=f.source_revision_id
+                                             AND l.is_current=1
+        WHERE a.acquisition_id=? AND a.status='acquired'
+    """, (acquisition_id,))
+    if row is None or row["actual_pts"] != row["pts"]:
+        raise ValueError("Acquisition has no qualified canonical frame")
+    provenance = json.loads(row["normalization_json"])
+    if not provenance.get("decode_id") or row["requested_time_num"] is None:
+        raise ValueError("Acquisition lacks a qualified decoder or requested time")
+    stream = _stream(db, row["stream_id"])
+    decode_stream, decode = _read_decode(db, provenance["decode_id"])
+    if (
+        decode_stream != row["stream_id"]
+        or decode["source_full_sha256"] != stream["full_sha256"]
+        or decode["pts"].count(row["pts"]) != 1
+        or db.execute("SELECT 1 FROM pass2_ambiguous_pts WHERE stream_id=? AND pts=?",
+                      (decode_stream, row["pts"])).fetchone()
+    ):
+        raise ValueError("Frame occurrence is absent, ambiguous or from a different source")
+
+    source_path = source_path or row["current_path"]
+    if not source_path:
+        raise ValueError("Select a verified source location for this revision")
+    source, before = verify_pass2_source(db, decode_stream, Path(source_path))
+    decoder = row["decoder"]
+    index = stream["stream_index"]
+    if decoder == "d3d11va":
+        census = decode.get("census", {})
+        if (decode["decoder"] != "ffmpeg-d3d11va" or census.get("status") != "compatible"
+                or index != census.get("stream_index") or ffmpeg_build() != census.get("ffmpeg_build")):
+            raise ValueError("D3D11VA regeneration requires the qualified FFmpeg route")
+    elif decoder != "software" or decode["decoder"] != "pyav-software":
+        raise ValueError("Unsupported frame regeneration decoder")
+    actual_index, base, origin = scheduled_source_timing(source, index)
+    if actual_index != index or [base.numerator, base.denominator] != decode["time_base"]:
+        raise ValueError("Source stream timing differs from the acquisition")
+
+    target = Fraction(row["requested_time_num"], row["requested_time_den"])
+    sampling = provenance.get("sampling")
+    original_sha256 = row["original_sha256"]
+    if sampling:
+        bounds = sampling["time_range"]
+        time_range = TimeRange(Decimal(bounds["start_seconds"]), Decimal(bounds["end_seconds"]))
+        pin = provenance.get("database_sampling") or {}
+        if Decimal(pin.get("movie_timeline_origin_seconds", "0")) != origin:
+            raise ValueError("Movie timeline origin differs from the archive")
+    else:
+        # The submitted image mapping retains both the requested time and selected PTS.
+        target_decimal = Decimal(target.numerator) / Decimal(target.denominator)
+        time_range = TimeRange(max(Decimal(0), target_decimal - 1), target_decimal + 1)
+        if Decimal(provenance["actual_timestamp"]) != movie_relative_timestamp(row["pts"], base, origin):
+            raise ValueError("Movie timeline origin differs from the submitted frame")
+        invocation = _query_one(db, """
+            SELECT i.request_json FROM invocation_frame f JOIN model_invocation i USING(invocation_id)
+            WHERE acquisition_id=?
+        """, (acquisition_id,))
+        if invocation:
+            attempt = json.loads(invocation["request_json"])
+            submission = attempt.get("submission")
+            if submission:
+                for frame, digest in zip(attempt["submitted_frames"], submission["image_sha256"], strict=True):
+                    if frame["frame_id"] == provenance["frame_id"]:
+                        original_sha256 = digest
+                        break
+
+    schedule = SamplingSchedule(time_range, (target,), "explicit_timestamps")
+    with closing(iter_scheduled_frames(source, schedule, decoder,
+                                      stream_index=index if decoder == "software" else None)) as samples:
+        sample = next(samples, None)
+    if sample is None or (sample.pts, sample.time_base) != (row["pts"], base):
+        raise ValueError("Regeneration did not select the acquired frame")
+    if not _same_snapshot(before, source.stat()):
+        raise ValueError("Source changed during image regeneration")
+    if decoder == "d3d11va" and ffmpeg_build() != census["ffmpeg_build"]:
+        raise ValueError("FFmpeg build changed during image regeneration")
+
+    image = _archive_image(sample.image, sampling["image_max_side"] if sampling else 960)
+    encoded = io.BytesIO()
+    image.save(encoded, format="JPEG", quality=sampling["jpeg_quality"] if sampling else 90,
+               optimize=False)
+    payload = encoded.getvalue()
+    return RegeneratedImage(acquisition_id, row["frame_id"], row["pts"], base,
+                            original_sha256, sha256(payload).hexdigest(), payload)

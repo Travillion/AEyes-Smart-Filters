@@ -226,8 +226,10 @@ after the later review edit and save. D3D11VA source qualification is separate.
 
 ### D-021 — Production hardware and Pass 1 v3 qualification
 
-**Status:** Accepted scope for opt-in implementation. Production hardware
-qualification on representative local sources is pending.
+**Status:** Accepted opt-in scope. Physical Windows qualification passed on
+4K HDR10 HEVC MKV with irregular PTS and zero origin. Two independent scenes
+matched using the same occurrence census. Nonzero-origin hardware and physical
+Pass 1 with local Ollama remain pending.
 
 Keep exact acquisition and decoder provenance. Hardware census and packet
 multiplicity evidence can be reused for the same fully verified source stream
@@ -241,14 +243,17 @@ and [Pass 1 contract](docs/design/project-database-pass1-v3-parity.md).
 
 ### D-022 — Open one project for navigation
 
-**Status:** Proposed — approval needed.
+**Status:** Read-only navigation approved. Authority transfer requires separate review.
 
 Start with read-only project navigation and existing editing interfaces.
 Retain legacy authority until the affected workflows and their checkpoints
 have a verified replacement. Review the
 [project-centric workflow proposal](docs/design/project-centric-workflow-proposal.md)
 before transferring authority, retiring dependencies, or combining review
-scopes.
+scopes. Explicit frame recovery may display a regenerated image with a new
+digest. Original digest comparison is reported only when an original digest is
+available. Keep original submission provenance and protect legacy evidence files.
+Provision the sibling asset root during creation. Verification stays read-only.
 
 ## Recording future decisions
 

@@ -447,14 +447,9 @@ class DsaWriter:
         load_directed_review_session_from_archive(root, self.run_root)
         movie = Path(archive["movie"]["source_path"])
         if not self.database.exists():
-            # Check the acquisition pin before creating a new project for this movie.
-            from .fingerprint import fingerprint_file
-
-            if fingerprint_file(movie, include_full_sha256=True).full_sha256 != (
-                archive["database_source_sha256"]
-            ):
-                raise ValueError("DSA source differs from acquisition")
-            create_project_database(self.database, movie, include_full_sha256=True)
+            create_project_database(
+                self.database, movie, expected_full_sha256=archive["database_source_sha256"],
+            )
         with closing(connect_database(self.database, timeout=2)) as db:
             if self.qualified is None:
                 self._qualify(db, archive, archive_raw, movie)

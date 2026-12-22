@@ -13,6 +13,7 @@ from typing import Any
 
 from aeyes.project.database import connect_database, install_schema
 from aeyes.project.fingerprint import SourceChangedError, SourceFingerprint, fingerprint_file
+from aeyes.project.paths import ensure_project_asset_root
 from aeyes.project.source import _write_scope, relocate_source_location
 from aeyes.video.probe import MediaInfo, VideoStreamInfo, probe_media
 
@@ -100,6 +101,7 @@ def create_project_database(
     name: str | None = None,
     include_full_sha256: bool = False,
     ffprobe_path: str | None = None,
+    expected_full_sha256: str | None = None,
 ) -> ProjectCreationResult:
     """Create a new project atomically and pin its initial verified source revision."""
     database = Path(database_path).expanduser().resolve()
@@ -123,7 +125,11 @@ def create_project_database(
     media_info: MediaInfo = probe_media(media, ffprobe_path=ffprobe_path)
     _validate_streams(media_info)
 
-    fingerprint = fingerprint_file(media, include_full_sha256=include_full_sha256)
+    fingerprint = fingerprint_file(
+        media, include_full_sha256=include_full_sha256 or expected_full_sha256 is not None,
+    )
+    if expected_full_sha256 is not None and fingerprint.full_sha256 != expected_full_sha256:
+        raise ProjectCreationError("Source full digest differs from the acquisition pin")
     after = _file_snapshot(media)
     if not _same_file_snapshot(before, after):
         raise SourceChangedError("Source media changed while it was being probed and fingerprinted")
@@ -157,6 +163,7 @@ def create_project_database(
                              stream_ids, media_info)
             if not _same_file_snapshot(before, _file_snapshot(media)):
                 raise SourceChangedError("Source media changed before project creation committed")
+            ensure_project_asset_root(database)
             connection.commit()
         except BaseException:
             connection.rollback()

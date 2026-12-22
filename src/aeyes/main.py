@@ -37,6 +37,20 @@ def _build_parser() -> argparse.ArgumentParser:
     report.add_argument("database", type=Path, help="path to the .aeyes SQLite database")
     report.add_argument("--json", action="store_true", help="emit machine-readable JSON summary")
 
+    dashboard = project_commands.add_parser("open", help="open a local read-only project dashboard")
+    listing = project_commands.add_parser("list", help="list project records and navigation IDs as JSON")
+    for command in (dashboard, listing):
+        command.add_argument("database", type=Path)
+        command.add_argument("--assets-root", type=Path)
+    dashboard.add_argument("--no-browser", action="store_true")
+    handoff = project_commands.add_parser("pass1-handoff", help="plan a single Pass 1 editorial window")
+    handoff.add_argument("database", type=Path)
+    handoff.add_argument("model_run_id")
+    handoff.add_argument("--cut", action="append", default=[], metavar="FRAME_ID")
+    handoff.add_argument("--keep", action="append", default=[], metavar="FRAME_ID")
+    assets = project_commands.add_parser("init-assets", help="provision a project's default asset root")
+    assets.add_argument("database", type=Path)
+
     create = project_commands.add_parser("create", help="create a project and register its initial source")
     create.add_argument("database", type=Path, help="destination .aeyes database path")
     create.add_argument("--source", required=True, type=Path, help="source movie file")
@@ -63,6 +77,44 @@ def _build_parser() -> argparse.ArgumentParser:
     parity.add_argument("database", type=Path)
     parity.add_argument("run_directory", type=Path)
     return parser
+
+
+def _navigate_project(args: argparse.Namespace) -> int:
+    from contextlib import closing
+
+    from aeyes.project.navigation import list_project
+    from aeyes.project.pass2_workflow import open_pass2_readonly
+
+    try:
+        database = args.database.resolve(strict=True)
+        if args.project_command == "init-assets":
+            from aeyes.project.paths import ensure_project_asset_root
+
+            with closing(open_pass2_readonly(database)) as db:
+                report_database(db)
+            print(ensure_project_asset_root(database))
+            return 0
+        if args.project_command == "pass1-handoff":
+            from aeyes.project.pass1_handoff import plan_pass1_handoff
+
+            if set(args.cut) & set(args.keep):
+                raise ValueError("A frame cannot be selected for both CUT and KEEP")
+            choices = {frame: "cut" for frame in args.cut} | {frame: "keep" for frame in args.keep}
+            with closing(open_pass2_readonly(database)) as db:
+                print(json.dumps(plan_pass1_handoff(db, args.model_run_id, choices), indent=2, default=str))
+            return 0
+        root = args.assets_root or asset_root_for_project(database)
+        if args.project_command == "list":
+            with closing(open_pass2_readonly(database)) as db:
+                print(json.dumps(list_project(db, root), indent=2))
+        else:
+            from aeyes.project.dashboard import serve_project
+
+            serve_project(database, asset_root=root, open_browser=not args.no_browser)
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
+        print(f"Unable to open project: {exc}", file=sys.stderr)
+        return 2
+    return 0
 
 
 def _verify_project(args: argparse.Namespace) -> int:
@@ -199,6 +251,7 @@ def _create_project(args: argparse.Namespace) -> int:
 
     print(f"Created project database: {result.database_path}")
     print(f"Project ID: {result.project_id}")
+    print(f"Asset root: {asset_root_for_project(result.database_path)}")
     print(f"Source revision: {result.source_revision_id}")
     print(f"Video streams registered: {len(result.video_stream_ids)}")
     print(f"Source fingerprint: {result.fingerprint.algorithm}")
@@ -302,6 +355,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run a project command or initialize the default application shell."""
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if args.command == "project" and args.project_command in {"open", "list", "init-assets", "pass1-handoff"}:
+        return _navigate_project(args)
     if args.command == "project" and args.project_command == "verify":
         return _verify_project(args)
     if args.command == "project" and args.project_command == "report":
