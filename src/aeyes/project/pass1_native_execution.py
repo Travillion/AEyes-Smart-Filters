@@ -173,7 +173,8 @@ def execute_native_pass1_scan(db, project_id, scan_id):
 
         def load_frames(path, schedule, decoder):
             with timed_phase("Extract Pass 1 window frames", decoder=decoder):
-                frames = tuple(iter_scheduled_frames(path, schedule, decoder))
+                options = {"qualified_pts": pts} if config.get("occurrence_decoder") == "d3d11va" else {}
+                frames = tuple(iter_scheduled_frames(path, schedule, decoder, **options))
                 if (len({frame.pts for frame in frames}) != len(frames)
                         or any(ticks[frame.pts] != 1 or frame.pts in ambiguous
                                or frame.time_base != base for frame in frames)):

@@ -53,6 +53,12 @@ The dashboard shows persisted index eligibility and reports active verification,
 packet reading, indexing, extraction and inference phases. Native DSA scene
 creation and Pass 1 execution each use one full hash per independent operation.
 See the [indexing contract and measured Cloud costs](project-database-occurrence-indexing.md).
+Indexing milestone `94c1c68` passed both hosted workflows
+([database and full Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51364836228),
+[full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51364836067)).
+The follow-up adds a bounded successor check to cross-decoder acquisition.
+Its current hosted results are linked from the
+[branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation).
 
 The two-hour workstation delay has not been attributed to a phase. Complete
 the [consolidated physical DSA, Pass 1 and performance procedure](project-database-native-dsa-windows-run.md)

@@ -27,6 +27,7 @@ from aeyes.analysis.ollama import (
     LocalOllamaAnalyzer,
 )
 from aeyes.video.d3d11va_occurrences import ffmpeg_build
+from aeyes.video.probe import probe_media
 from aeyes.video.sampler import MediaSamplingError, iter_scheduled_frames, scheduled_source_timing
 from aeyes.video.sampling import SamplingSchedule
 
@@ -40,7 +41,12 @@ from .dsa_writer import (
     open_dsa_invocation,
     qualify_native_occurrences,
 )
-from .pass2_evidence import _stream, install_pass2_editorial_schema, verify_occurrence_source
+from .pass2_evidence import (
+    _read_decode,
+    _stream,
+    install_pass2_editorial_schema,
+    verify_occurrence_source,
+)
 from .pass2_outputs import verify_pass2_source
 from .progress import phase_event, timed_phase
 from .source import _same_snapshot, _write_scope
@@ -106,22 +112,39 @@ def _seal_scene(db, source, media, spec, fps, decoder, occurrence_decoder,
     index_decoder = occurrence_decoder if occurrence_decoder is not None else decoder
     if decoder == "d3d11va" and index_decoder != decoder:
         raise ValueError("D3D11VA images require a D3D11VA occurrence index")
+    if index_decoder not in {"software", "d3d11va"}:
+        raise ValueError("Select software or D3D11VA occurrence indexing")
+    decode = None
+    qualified_pts = None
+    install_pass2_editorial_schema(db)
+    if index_decoder == "d3d11va" and decoder == "software":
+        info = probe_media(media)
+        if (info.primary_video is None or info.duration is None or video_stream_index is not None
+                or info.primary_video.index != index):
+            raise ValueError("Hardware occurrence indexing requires the default primary video stream")
+        if Decimal(spec["scene"]["end_seconds"]) > info.duration:
+            raise ValueError("Scene end boundary exceeds the movie duration.")
+        if type(fps) is not int or fps < 1:
+            raise ValueError("fps must be a positive integer.")
+        index_build = ffmpeg_build()
+        decode = qualify_native_occurrences(db, stream, media, before, index_decoder, {
+            "primary_video": True, "explicit_stream_selection": False, "ffmpeg_build": index_build,
+        })
+        qualified_pts = _read_decode(db, decode)[1]["pts"]
     with timed_phase("Extract scene frames", decoder=decoder):
         archive = acquire_directed_scene(
             media, spec, fps=fps, decoder=decoder, image_max_side=image_max_side,
             jpeg_quality=jpeg_quality, qualify_database=True, video_stream_index=video_stream_index,
-            verified_source=(before, fingerprint),
+            verified_source=(before, fingerprint), qualified_pts=qualified_pts,
         )
     qualification = archive["database_sampling"]
-    index_pin = dict(qualification)
-    if index_decoder == "d3d11va" and decoder != index_decoder:
-        index_pin["ffmpeg_build"] = ffmpeg_build()
-        archive["occurrence_ffmpeg_build"] = index_pin["ffmpeg_build"]
     archive["occurrence_decoder"] = index_decoder
     if not _same_snapshot(before, media.stat()):
         raise ValueError("Source changed during DSA acquisition")
-    install_pass2_editorial_schema(db)
-    decode = qualify_native_occurrences(db, stream, media, before, index_decoder, index_pin)
+    if decode is None:
+        decode = qualify_native_occurrences(db, stream, media, before, index_decoder, qualification)
+    else:
+        archive["occurrence_ffmpeg_build"] = index_build
     stream, _, _ = _check_source(
         db, stream_id, decode, media, archive, verified=(before, fingerprint),
     )
@@ -335,7 +358,10 @@ def _regenerate_batches(db, scene, archive, config, pending):
     targets = tuple(target for i in pending for target in schedule.targets[i * size:(i + 1) * size])
     replay = SamplingSchedule(schedule.time_range, targets, schedule.strategy)
     frame_inputs = {frame["frame_id"]: frame for frame in archive["frames"]}
-    with closing(iter_scheduled_frames(source, replay, decoder, stream_index=stream_index)) as samples:
+    options = {"stream_index": stream_index}
+    if decoder == "software" and archive.get("occurrence_decoder") == "d3d11va":
+        options["qualified_pts"] = _read_decode(db, archive["decode_id"])[1]["pts"]
+    with closing(iter_scheduled_frames(source, replay, decoder, **options)) as samples:
         for i in pending:
             plan = config["batches"][i]
             with timed_phase("Extract DSA batch frames", decoder=decoder, batch=i + 1):

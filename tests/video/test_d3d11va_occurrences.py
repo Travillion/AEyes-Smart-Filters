@@ -126,3 +126,19 @@ def test_production_hevc_main10_hdr_mkv_census_retains_offset_and_irregular_pts(
     assert report["pixel_format"] == "yuv420p10le"
     assert report["color_transfer"] == "smpte2084"
     assert "matroska" in report["container"]
+
+
+@pytest.mark.parametrize("local", [(250, 250, 500), (250, 750), (250,)])
+def test_software_cross_decode_checks_the_local_successor_before_exposing_the_frame(local):
+    from types import SimpleNamespace
+
+    from aeyes.video.sampler import MediaSamplingError, _verify_local_occurrences
+
+    base = Fraction(1, 1000)
+    frames = iter(SimpleNamespace(pts=pts, time_base=base, is_corrupt=False) for pts in local)
+    qualified = [0, 250, 500, 750]
+    with pytest.raises(MediaSamplingError, match="qualified D3D11VA occurrence sequence"):
+        next(_verify_local_occurrences(frames, qualified, base))
+
+    valid = iter(SimpleNamespace(pts=pts, time_base=base, is_corrupt=False) for pts in qualified[1:])
+    assert [frame.pts for frame in _verify_local_occurrences(valid, qualified, base)] == qualified[1:]

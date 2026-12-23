@@ -56,7 +56,10 @@ provenance.
 
 Cross-decoder selection is limited to the primary stream and a compatible
 Intel census. Each software sample must match the unique first decoded
-occurrence at or after the requested movie-relative time. References are
+occurrence at or after the requested movie-relative time. The bounded
+software acquisition also checks the decoded sequence from the seek and one
+frame beyond each selected frame against the census. This catches local
+duplicate, lost or reordered frames before submitting images. References are
 regenerated using the original image decoder and checked against the
 submitted JPEG digest where required. Hardware evidence stays distinct
 from the software JPEG provenance. Known ambiguous ticks still cannot

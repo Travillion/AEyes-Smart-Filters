@@ -109,6 +109,7 @@ def _dsa_native(args: argparse.Namespace) -> int:
     from aeyes.analysis.directed_scene import load_scene_specification
     from aeyes.analysis.ollama import LocalOllamaError
     from aeyes.project.dsa_native import create_native_run, create_native_scene, execute_native_run
+    from aeyes.video.sampler import MediaSamplingError
 
     try:
         with closing(connect_database(args.database.resolve(strict=True))) as db:
@@ -129,7 +130,7 @@ def _dsa_native(args: argparse.Namespace) -> int:
                 )
                 print(status)
                 return int(status != "completed")
-    except (OSError, ValueError, sqlite3.Error, LocalOllamaError, SubprocessError) as exc:
+    except (OSError, ValueError, sqlite3.Error, LocalOllamaError, MediaSamplingError, SubprocessError) as exc:
         print(f"Unable to run database-native DSA: {exc}", file=sys.stderr)
         return 1
     return 0

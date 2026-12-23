@@ -3,10 +3,12 @@ from __future__ import annotations
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Iterator
+from bisect import bisect_left
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
+from itertools import chain, pairwise
 from pathlib import Path
 
 import av
@@ -139,10 +141,37 @@ def _normalize_sample_batch(
         )
 
 
+def _verify_local_occurrences(decoded, qualified_pts, base):
+    """Match a seeked software run to the census, including each selected frame's successor."""
+    def exact_pts(frame):
+        if type(frame.pts) is not int or frame.time_base != base or frame.is_corrupt:
+            raise MediaSamplingError("Software decode produced an unqualified frame")
+        return frame.pts
+
+    first = next(decoded, None)
+    if first is None:
+        return
+    ordinal = bisect_left(qualified_pts, exact_pts(first))
+    # A one-frame lookahead detects extra, missing and repeated software occurrences
+    # before the selected image is allowed to leave the decoder.
+    pairs = pairwise(chain((first,), decoded, (None,)))
+    for frame, following in pairs:
+        if (ordinal >= len(qualified_pts) or exact_pts(frame) != qualified_pts[ordinal]
+                or (following is None and ordinal + 1 != len(qualified_pts))
+                or (following is not None and (
+                    ordinal + 1 >= len(qualified_pts)
+                    or exact_pts(following) != qualified_pts[ordinal + 1]
+                ))):
+            raise MediaSamplingError("Software decode differs from the qualified D3D11VA occurrence sequence")
+        yield frame
+        ordinal += 1
+
+
 def _iter_pyav_selected_source_frames(
     media_path: str | Path,
     schedule: SamplingSchedule,
     stream_index: int | None = None,
+    qualified_pts: Sequence[int] | None = None,
 ) -> Iterator[tuple[int, Decimal, Decimal, av.VideoFrame, Fraction]]:
     """Yield selected source frames and timing without normalizing their pixels."""
     time_range = schedule.time_range
@@ -155,6 +184,8 @@ def _iter_pyav_selected_source_frames(
         if not stream.time_base:
             raise MediaSamplingError("The video stream has no usable time base.")
 
+        if qualified_pts is not None:
+            stream.codec_context.options = {**stream.codec_context.options, "err_detect": "explode"}
         origin = _timeline_origin(container, stream)
         stream_time_base = _fraction_to_decimal(Fraction(stream.time_base))
         if time_range.start > 0:
@@ -170,6 +201,8 @@ def _iter_pyav_selected_source_frames(
             )
 
         decoded_frames = iter(container.decode(stream))
+        if qualified_pts is not None:
+            decoded_frames = _verify_local_occurrences(decoded_frames, qualified_pts, stream.time_base)
         target_index = 0
         while target_index < len(schedule.targets):
             target = schedule.targets[target_index]
@@ -238,6 +271,7 @@ def _iter_pyav_scheduled_frames(
     media_path: str | Path,
     schedule: SamplingSchedule,
     stream_index: int | None = None,
+    qualified_pts: Sequence[int] | None = None,
 ) -> Iterator[SampledFrame]:
     """
     Decode the requested schedule in movie-timestamp order.
@@ -259,7 +293,7 @@ def _iter_pyav_scheduled_frames(
     sample_index = 0
 
     for index, requested, timestamp, frame, time_base in _iter_pyav_selected_source_frames(
-        media_path, schedule, stream_index
+        media_path, schedule, stream_index, qualified_pts
     ):
         if frame.pts is None:
             raise MediaSamplingError("Selected source frame has no presentation timestamp.")
@@ -749,6 +783,7 @@ def iter_scheduled_frames(
     decoder: str = "d3d11va",
     *,
     stream_index: int | None = None,
+    qualified_pts: Sequence[int] | None = None,
 ) -> Iterator[SampledFrame]:
     """Decode and normalize frames requested by a decoder-independent schedule."""
     if decoder not in {"d3d11va", "software"}:
@@ -759,11 +794,13 @@ def iter_scheduled_frames(
         raise FileNotFoundError(f"Media file not found: {source}")
 
     if decoder == "software":
-        yield from _iter_pyav_scheduled_frames(source, schedule, stream_index)
+        yield from _iter_pyav_scheduled_frames(source, schedule, stream_index, qualified_pts)
         return
 
     if stream_index is not None:
         raise MediaSamplingError("Explicit scheduled stream selection requires software decoding.")
+    if qualified_pts is not None:
+        raise MediaSamplingError("Local occurrence comparison requires software decoding.")
     yield from _iter_d3d11va_scheduled_frames(source, schedule, "ffmpeg")
 
 

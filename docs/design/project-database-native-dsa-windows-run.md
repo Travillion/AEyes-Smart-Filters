@@ -17,8 +17,10 @@ Keep the movie in place and keep all existing projects and outputs.
 ```powershell
 python -m pip install -e .
 ollama list
-aeyes project create "NativeDSA.aeyes" --source "D:\Movies\Example.mkv" --full-source-hash
-aeyes project open "NativeDSA.aeyes"
+aeyes project create "NativeDSA.aeyes" --source "D:\Movies\Example.mkv" --full-source-hash 2>&1 |
+    Tee-Object -FilePath "native-create-timing.log"
+aeyes project open "NativeDSA.aeyes" 2>&1 |
+    Tee-Object -FilePath "native-dashboard-timing.log"
 ```
 
 If you already created the fresh qualification project, open it directly.
@@ -61,15 +63,8 @@ including private frames or movie paths.
 
 ## Measure indexing and resume in the same session
 
-Run project creation and the dashboard from PowerShell with output captured
-locally. Use the same fresh database and the same 4K HDR HEVC source as above.
-
-```powershell
-aeyes project create "NativeDSA.aeyes" --source "D:\Movies\Example.mkv" --full-source-hash 2>&1 |
-    Tee-Object -FilePath "native-create-timing.log"
-aeyes project open "NativeDSA.aeyes" 2>&1 |
-    Tee-Object -FilePath "native-dashboard-timing.log"
-```
+Use the PowerShell timing logs from **Prepare** and the same
+4K HDR HEVC source for these steps.
 
 1. Create the first short DSA scene with D3D11VA images and matching indexing.
    Record the cold packet metadata, decoded occurrence indexing, index save,

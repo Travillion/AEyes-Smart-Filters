@@ -129,10 +129,12 @@ def regenerate_frame_image(db, acquisition_id, source_path=None, *, review_sourc
         raise ValueError("Source stream timing differs from the acquisition")
 
     target = Fraction(row["requested_time_num"], row["requested_time_den"])
+    options = {"stream_index": index} if decoder == "software" else {}
     if decoder == "software" and decode["decoder"] == "ffmpeg-d3d11va":
         if decode["census"].get("status") != "compatible":
             raise ValueError("Software regeneration requires a qualified hardware occurrence index")
         require_census_selection(decode["pts"], base, origin, target, row["pts"])
+        options["qualified_pts"] = decode["pts"]
     sampling = provenance.get("sampling")
     native_pass1 = provenance.get("pass1_native_image")
     original_sha256 = row["original_sha256"]
@@ -165,8 +167,7 @@ def regenerate_frame_image(db, acquisition_id, source_path=None, *, review_sourc
                         break
 
     schedule = SamplingSchedule(time_range, (target,), "explicit_timestamps")
-    with closing(iter_scheduled_frames(source, schedule, decoder,
-                                      stream_index=index if decoder == "software" else None)) as samples:
+    with closing(iter_scheduled_frames(source, schedule, decoder, **options)) as samples:
         sample = next(samples, None)
     if sample is None or (sample.pts, sample.time_base) != (row["pts"], base):
         raise ValueError("Regeneration did not select the acquired frame")

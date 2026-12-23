@@ -208,6 +208,7 @@ def acquire_directed_scene(
     video_stream_index: int | None,
     store_image: Callable[[str, bytes], Any] | None = None,
     verified_source=None,
+    qualified_pts=None,
 ) -> dict[str, Any]:
     """Acquire the legacy sampling schedule and encode each frame with the shared JPEG settings."""
     media = Path(media_path).expanduser().resolve()
@@ -271,6 +272,8 @@ def acquire_directed_scene(
         raise DirectedSceneError("Scene range produced no sampling timestamps.")
     frames = []
     stream_options = {"stream_index": video_stream_index} if video_stream_index is not None else {}
+    if qualified_pts is not None:
+        stream_options["qualified_pts"] = qualified_pts
     for frame in iter_scheduled_frames(media, schedule, decoder, **stream_options):
         frame_id = f"frame_{frame.index + 1:06d}"
         image_name = f"{frame_id}.jpg"
