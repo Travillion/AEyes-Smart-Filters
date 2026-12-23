@@ -84,7 +84,7 @@ def list_project(db, asset_root, project_id=None):
         """, key):
             archive = json.loads(latest_original(db, row["scene_id"], "archive"))
             scenes[row["scene_id"]] = dict(row, scene=archive["scene"], sampling=archive["sampling"],
-                                           mode="native", runs=[])
+                                           decode_id=archive["decode_id"], mode="native", runs=[])
     runs = _rows(db, """
         SELECT r.model_run_id,r.source_revision_id,r.model_name,r.status,
                r.configuration_json,r.target_revision_id,r.dsa_request_id,
@@ -168,7 +168,7 @@ def list_project(db, asset_root, project_id=None):
 
     handoffs = _rows(db, "SELECT * FROM handoff WHERE project_id=? ORDER BY created_at,handoff_id", key)
     revisions = _rows(db, """
-        SELECT b.* FROM block_builder_revision b JOIN handoff h USING(handoff_id)
+        SELECT b.*,h.source_revision_id FROM block_builder_revision b JOIN handoff h USING(handoff_id)
         WHERE h.project_id=? ORDER BY h.created_at,b.revision_number,b.block_builder_revision_id
     """, key)
     if "dsa_editorial_revision" in tables:

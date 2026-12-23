@@ -15,8 +15,7 @@ aeyes project open movie.aeyes
 Choose **Define a database-native scene**, then create and start an analysis
 run with an installed local Ollama model. The completed run opens Directed
 Scene Review and Block Builder. Save a revision to start software Pass 2
-when the scene was acquired from the primary stream with the software
-decoder. The dashboard can resume unfinished runs and retrieve exact
+from primary-stream software or qualified D3D11VA acquisitions. The dashboard can resume unfinished runs and retrieve exact
 intervals, Kodi EDL and an optional approximate preview. The project file
 and verified source media reopen the saved workflow.
 

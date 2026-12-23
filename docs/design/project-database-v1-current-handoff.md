@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** Physical Windows qualification complete
+**Updated:** Native D3D11VA Pass 2 compatibility
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
@@ -17,10 +17,17 @@ The [native Handoff and Block Builder](project-database-authority-transition.md#
 save immutable revisions with review pins and per-block settings. Historical
 revisions can be reopened from SQLite after a new run or review change.
 The [native Pass 2 path](project-database-authority-transition.md#stage-4-dsa-pass-2-qualification)
-starts from a saved primary-stream software revision, checkpoints each CUT
+starts from a saved primary-stream software or qualified D3D11VA revision, checkpoints each CUT
 block, and exposes exact intervals, Kodi EDL and an optional approximate MP4
 preview through the project dashboard.
 The user's accepted physical Windows qualifications carry forward.
+The [native Windows procedure and report](project-database-native-dsa-windows-run.md)
+cover the new dashboard workflow in one run. Its physical result is pending.
+D3D11VA Pass 2 reuses the hardware census for exact successors and checks
+bounded software candidates against it. Model references use regenerated
+hardware JPEGs and must match the original acquisition digests. The
+[branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
+track hosted Ubuntu and Windows validation.
 
 ## Physical follow-up after `a00c882`
 
@@ -67,7 +74,7 @@ The user's accepted physical Windows qualifications carry forward.
   remaining Windows D3D11VA case and the hash measurements. The production
   qualification below remains accepted.
 - The [staged authority proposal](project-database-authority-transition.md)
-  identifies legacy dependencies and acceptance gates. Approval is pending.
+  identifies legacy dependencies and acceptance gates. Cutover approval is pending.
 - The [branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
   track hosted Ubuntu and Windows validation. The composite generated project
   test covers two source revisions, independent scenes, partial Pass 1, missing
@@ -657,8 +664,7 @@ connections, and process termination immediately before and after disposition.
 1. Qualify the new native D3D11VA execution path on a physical Windows machine
    before treating its new checkpoints as hardware-qualified. The existing
    accepted Windows checks carry forward.
-2. Continue database-native Pass 1 in the endorsed stage order after DSA
-   qualification. Obtain approval before combining scenes or cutting over
+2. Continue database-native Pass 1 after DSA automated acceptance. Obtain approval before combining scenes or cutting over
    production. Linux cleanup remains gated on equivalent handle-based deletion.
 
 ## Explicitly not done

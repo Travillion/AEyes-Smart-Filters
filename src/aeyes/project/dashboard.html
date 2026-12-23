@@ -194,9 +194,11 @@ async function render() {
   document.querySelector('#navigation').replaceChildren();
   const sources = section('Sources', 'sources');
   const currentPaths = {};
+  const mediaPresent = new Set();
   for (const source of data.sources) {
     const current = source.locations.find(item => item.is_current);
     if (current) currentPaths[source.source_revision_id] = current.path;
+    if (current?.availability === 'present (identity unchecked)') mediaPresent.add(source.source_revision_id);
     const node = detail(sources, 'Revision ' + source.revision_number + ' · ' + source.selection +
       ' · ' + (current?.availability || 'no current location'), source);
     button(node, 'Relocate this source revision', async () => {
@@ -208,17 +210,32 @@ async function render() {
     });
   }
   const scenes = section('Directed scenes', 'scenes');
-  if (data.sources.some(source => source.selection === 'active' && source.full_sha256)) {
+  const activeSource = data.sources.find(source => source.selection === 'active');
+  if (activeSource?.full_sha256 && mediaPresent.has(activeSource.source_revision_id)) {
     nativeSceneForm(scenes, data.project.project_id);
+  } else if (activeSource) {
+    el('p', activeSource.full_sha256 ? 'Relocate the active movie in Sources to define a scene.'
+      : 'Native scene creation requires a source registered with a full SHA-256.', scenes);
   }
+  const sceneByScope = new Map(data.directed_scenes.map(scene => [scene.scene_id, scene]));
+  const revisionById = new Map(data.block_builder_revisions.map(row => [row.block_builder_revision_id, row]));
+  const nativeResultIds = new Set(data.native_pass2.map(run => run.result_id).filter(Boolean));
   for (const {runs, ...scene} of data.directed_scenes) {
-    const node = detail(scenes, scene.scene?.title || scene.target, scene);
+    const sceneLabel = scene.scene?.title || scene.target;
+    const decoder = scene.sampling?.decoder === 'd3d11va' ? 'D3D11VA' : 'Software';
+    const node = detail(scenes, scene.mode === 'native' ? sceneLabel + ' · ' + decoder : sceneLabel, scene);
+    const hasMedia = mediaPresent.has(scene.source_revision_id);
+    if (scene.mode === 'native' && !hasMedia) el('p', 'Source unavailable. Relocate it in Sources.', node);
     for (const run of runs) {
-      const entry = detail(node, run.model_name + ' · ' + run.status, run);
-      if (scene.mode === 'native') nativeRunActions(entry, data.project.project_id, run);
-      else review(entry, 'dsa', run.model_run_id, run.review);
+      const completed = run.coverage.completed || 0;
+      const total = Object.values(run.coverage).reduce((sum, count) => sum + count, 0);
+      const progress = scene.mode === 'native' ? ' · ' + completed + '/' + total + ' frames assessed' : '';
+      const entry = detail(node, run.model_name + ' · ' + run.status + progress, run);
+      if (scene.mode === 'native') {
+        if (hasMedia || run.status === 'completed') nativeRunActions(entry, data.project.project_id, run);
+      } else review(entry, 'dsa', run.model_run_id, run.review);
     }
-    if (scene.mode === 'native') nativeRunForm(node, data.project.project_id, scene.scene_id);
+    if (scene.mode === 'native' && hasMedia) nativeRunForm(node, data.project.project_id, scene.scene_id);
   }
   const scans = section('Pass 1 scans', 'scans');
   for (const {projected_windows = [], ...scan} of data.pass1_scans) {
@@ -239,8 +256,13 @@ async function render() {
   const editorial = section('Editorial revisions', 'editorial');
   for (const row of data.handoffs) detail(editorial, 'Handoff · ' + row.status, row);
   for (const row of data.block_builder_revisions) {
-    const node = detail(editorial, 'Block Builder revision ' + (row.legacy_revision || row.revision_number) +
+    const scene = sceneByScope.get(row.review_scope_id);
+    const prefix = scene?.scene?.title ? scene.scene.title + ' · ' : '';
+    const node = detail(editorial, prefix + 'Block Builder revision ' + (row.legacy_revision || row.revision_number) +
       ' · ' + (row.selection || row.status), row);
+    if (scene?.mode === 'native') {
+      nativeRunActions(node, data.project.project_id, {model_run_id:row.model_run_id, status:'completed'});
+    }
     let loaded;
     button(node, 'Show saved frame decisions', async () => {
       if (loaded) { loaded.open = true; return; }
@@ -252,7 +274,13 @@ async function render() {
   }
   const results = section('Pass 2 results', 'results');
   for (const run of data.native_pass2.filter(run=>run.status!=='completed')) {
-    const node = detail(results, 'Database-native Pass 2 · ' + run.status, run);
+    const node = detail(results, 'Pass 2 · ' + run.status + ' · ' + run.completed_blocks +
+      '/' + run.total_blocks + ' blocks completed', run);
+    if (run.error) el('p', run.error, node);
+    if (!mediaPresent.has(revisionById.get(run.revision_id)?.source_revision_id)) {
+      el('p', 'Relocate the source in Sources to resume Pass 2.', node);
+      continue;
+    }
     button(node, 'Resume Pass 2', async () => {
       const state = await (await request('/api/pass2-native/resume', {
         project_id:data.project.project_id, run_id:run.run_id,
@@ -263,13 +291,22 @@ async function render() {
   }
   for (const row of data.pass2_runs) detail(results, 'Pass 2 · ' + row.status, row);
   for (const row of data.pass2_results) {
-    const node = detail(results, row.intervals.length + ' exact cut intervals', row);
+    const revision = revisionById.get(row.block_builder_revision_id);
+    const scene = sceneByScope.get(revision?.review_scope_id);
+    const prefix = scene?.scene?.title ? scene.scene.title + ' · revision ' + revision.legacy_revision + ' · ' : '';
+    const node = detail(results, prefix + row.intervals.length + ' exact cut intervals', row);
     download(node, 'Exact interval JSON', 'exact', {id:row.result_id}, 'cut-intervals.json');
     if (row.schema_version !== 2) continue;
     download(node, 'Kodi EDL', 'edl', {id:row.result_id}, 'cuts.edl');
-    if (!row.intervals.length && data.native_pass2.some(run=>run.result_id===row.result_id)) continue;
+    const native = nativeResultIds.has(row.result_id);
+    if (native && !row.intervals.length) continue;
+    if (native && !mediaPresent.has(row.source_revision_id)) {
+      el('p', 'Relocate the source in Sources to render a preview.', node);
+      continue;
+    }
     button(node, 'Render approximate preview', async () => {
-      const source = prompt('Source path for this result', currentPaths[row.source_revision_id] || '');
+      const source = native ? currentPaths[row.source_revision_id]
+        : prompt('Source path for this result', currentPaths[row.source_revision_id] || '');
       if (!source) return;
       const output = prompt('New MP4 destination');
       if (!output) return;

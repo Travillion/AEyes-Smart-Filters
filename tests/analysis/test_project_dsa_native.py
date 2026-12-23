@@ -539,3 +539,106 @@ p.execute_native_pass2(connect_database(sys.argv[1]), *sys.argv[1:])
         assert preview.path.stat().st_size > 0
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(preview.path),
                         "-f", "null", "-"], check=True, timeout=60)
+
+
+def test_native_hardware_pass2_replays_hardware_references_and_reuses_census(
+    tmp_path, generated, stub, monkeypatch,
+):
+    from dataclasses import replace
+    from hashlib import sha256
+
+    from aeyes.analysis import directed_scene, pass2_frame_provider
+    from aeyes.project import dsa_native, dsa_native_pass2, dsa_writer, frame_recovery
+    from aeyes.video import d3d11va_occurrences, sampler
+
+    url, requests, _, _, _ = stub
+    build = "fixture FFmpeg build"
+    census_calls = []
+    replay = {"alter": False}
+
+    def census(movie):
+        census_calls.append(movie)
+        return list(range(0, 2000, 250)), {
+            "schema_version": 2, "status": "compatible", "ffmpeg_build": build,
+            "source_sampled_sha256": d3d11va_occurrences.fingerprint_file(movie).sampled_sha256,
+            "stream_index": 0, "time_base": [1, 1000], "start_pts": 0,
+        }
+
+    def hardware_frames(movie, schedule, decoder, **kwargs):
+        assert decoder == "d3d11va"
+        for frame in sampler.iter_scheduled_frames(movie, schedule, "software", **kwargs):
+            # Make the hardware image bytes distinctly different from software pixels.
+            pixels = frame.image if replay["alter"] else 255 - frame.image
+            yield replace(frame, image=pixels)
+
+    def unexpected_software_census(*args):
+        pytest.fail("Qualified hardware Pass 2 should reuse the hardware census")
+
+    for module in (d3d11va_occurrences, dsa_native, dsa_writer, frame_recovery, dsa_native_pass2):
+        monkeypatch.setattr(module, "ffmpeg_build", lambda: build)
+    monkeypatch.setattr(dsa_writer, "observe_d3d11va_occurrences", census)
+    monkeypatch.setattr(dsa_native, "observe_pass2_decode", unexpected_software_census)
+    for module in (directed_scene, dsa_native, frame_recovery):
+        monkeypatch.setattr(module, "iter_scheduled_frames", hardware_frames)
+
+    target = tmp_path / "hardware.aeyes"
+    project = create_project_database(target, generated, include_full_sha256=True).project_id
+    spec = {**SPEC, "scene": {**SPEC["scene"], "end_seconds": "2"}}
+    settings = Pass2RunConfig(
+        decoder="software", scdet=ScdetBoundaryConfig(threshold=Decimal(100)),
+        vision=BoundaryVisionConfig(base_url=url, model="stub"),
+    )
+    with closing(connect_database(target)) as db:
+        scene = create_native_scene(db, project, spec, decoder="d3d11va", fps=2)
+        other = create_native_scene(db, project, SPEC, decoder="d3d11va", fps=2)
+        assert scene != other and len(census_calls) == 1
+        run = create_native_run(db, project, scene, model="stub", batch_size=1, ollama_url=url)
+        assert execute_native_run(db, project, run) == "completed"
+        session = open_native_review(db, target, project, run)
+        # CUT blocks on both sides of a protected KEEP, with no trailing KEEP.
+        overrides = {frame.frame_key: decision for frame, decision in zip(
+            session.frames, ("keep", "cut", "keep", "cut"), strict=True,
+        )}
+        saved = save_native_block_revision(session, overrides, {}, load_native_review_state(session).version)
+        pass2 = create_native_pass2(db, target, project, saved["revision_id"], settings)
+        replay["alter"] = True
+        state = execute_native_pass2(db, target, project, pass2)
+        assert "differs from its pinned acquisition" in state["error"]
+        assert len(requests) == 4
+        assert native_pass2_runs(db, project)[0]["completed_blocks"] == 0
+
+        replay["alter"] = False
+
+        def skip_occurrence(movie, targets, *, decoder):
+            for frame in sampler.iter_frames_at_timestamps(movie, targets, decoder=decoder):
+                yield replace(frame, pts=frame.pts + 250, timestamp=frame.timestamp + Decimal("0.25"))
+
+        with monkeypatch.context() as failure:
+            failure.setattr(pass2_frame_provider, "iter_frames_at_timestamps", skip_occurrence)
+            state = execute_native_pass2(db, target, project, pass2)
+        assert "differs from the qualified D3D11VA occurrence" in state["error"]
+        assert len(requests) == 4
+        assert native_pass2_runs(db, project)[0]["completed_blocks"] == 0
+
+        state = execute_native_pass2(db, target, project, pass2)
+        assert state.get("result_id"), state
+        raw = export_pass2_editorial_result(db, state["result_id"])
+        result = json.loads(raw)
+        assert result["workflow"]["manifest"]["boundary_processing"]["occurrence_decode_id"] == result["decode_id"]
+        assert db.execute("SELECT count(*) FROM pass2_decode_evidence").fetchone()[0] == 1
+        assert [(row["start_pts"], row["end_pts"]) for row in result["intervals"]] == [
+            (250, 1000), (1250, 1750),
+        ]
+        assert result["intervals"][1]["end_boundary"]["executable_occurrence"] == 7
+        assert len(requests) > 4
+        refs = result["workflow"]["blocks"][0]["regenerated_references"]
+        assert refs and all(ref["regenerated_sha256"] == ref["original_sha256"] for ref in refs.values())
+        assert db.execute("SELECT count(*) FROM artifact WHERE sha256=?", (
+            next(iter(refs.values()))["original_sha256"],
+        )).fetchone()[0] >= 1
+        edl = reconstruct_pass2_edl(db, state["result_id"])
+        assert edl.splitlines() == ["00:00:00.250 00:00:01.000 0", "00:00:01.250 00:00:01.750 0"]
+
+    assert {p.name for p in tmp_path.iterdir() if p.is_file()} == {target.name, generated.name}
+    with closing(connect_database(target)) as db:
+        assert sha256(export_pass2_editorial_result(db, state["result_id"])).digest() == sha256(raw).digest()

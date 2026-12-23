@@ -94,8 +94,15 @@ reopening historical work after a rerun and withdrawal, and scope isolation.
 
 ## Stage 4 DSA Pass 2 qualification
 
-A saved native Block Builder revision can launch software Pass 2 from the
-existing editor. It must be based on a software-acquired primary stream.
+A saved native Block Builder revision can launch the shared Pass 2 engine
+from the existing editor. Primary-stream software and qualified D3D11VA
+acquisitions are supported. For D3D11VA, sample software candidates by local
+seek and verify the selected occurrence against the sealed hardware census.
+Software scdet evidence must identify that exact source stream and its
+recorded PTS. The plan pins software processing builds and the original
+occurrence evidence. Vision reference JPEGs are regenerated via D3D11VA and
+must match the original acquisition digests. Candidate image bytes have
+independent submission digests.
 The run pins the exact revision, settings and ordered block IDs. An operation
 lease fences each committed block and complete-result transaction. Explicit
 resume takes ownership of the existing run and skips blocks with committed
@@ -107,7 +114,10 @@ request pins the installed local model digest when the model is available.
 
 The exact result is derived from the completed block checkpoints and
 verified stream occurrences. The dashboard exports exact half-open
-intervals and a Kodi EDL. It renders an approximate playback preview
+intervals and a Kodi EDL. A final CUT with neither a following decoded
+frame nor a verified end-of-stream tick remains unresolved. The hardware
+census establishes ordered occurrences and does not provide a verified
+terminal duration. It renders an approximate playback preview
 on request under D-017. KEEP-only revisions complete with an empty cut
 list. Preview files and EDLs are derived outputs. Completing a native run
 does not create sidecars beside the source or require temporary manifests.
@@ -129,5 +139,23 @@ references and can build deliverables as explicit exports. The database
 and verified source are sufficient to reopen completed work. Incomplete
 model work also needs the applicable local Ollama model. The previously
 qualified physical Windows D3D11VA and Pass 1 results remain part of the
-handoff. Native D3D11VA analysis is a new execution path requiring separate
-physical qualification.
+handoff. The complete dashboard path with D3D11VA acquisition and native Pass 2
+awaits the [consolidated native Windows procedure](project-database-native-dsa-windows-run.md).
+
+## Production readiness
+
+| Area | Implemented and automated qualification | Physical workstation qualification and remaining limits |
+|---|---|---|
+| Native DSA | SQLite owns independent scene definitions, model evidence, coverage, human edits, immutable revisions and completed Pass 2 checkpoints. The generated fixture exercises a qualified hardware timing census with distinct image bytes and software boundary processing. | Carry forward D-019 through D-021. Qualify the integrated native D3D11VA workflow through the dashboard. Current Pass 2 scope is the primary stream. Ambiguous frames, invalid regeneration and unverified terminal cuts block completion. |
+| Artifact loss | Native review and vision regenerate from the source, and exact JSON and Kodi EDL can be rederived from stored intent. Preview rendering uses a new destination. | The verified source is required to regenerate images or render previews. Exact interval JSON, EDL, saved decisions and history remain accessible from SQLite. |
+| Native Pass 1 v3 | The existing parity writer records relational evidence alongside the legacy path. Its single-window adapter requires explicit dispositions and blocks contradictions. | Previous Pass 1 Windows qualification covers legacy execution and mirrored evidence. Legacy Pass 1 still depends on the original run manifest, attempt/window artifacts and review files. |
+| Production default | Database-native DSA is explicitly selectable on new projects. | Complete native Pass 1 execution and review, verify the dashboard workflow and indispensable dependencies, finish the integrated physical checks, and obtain explicit approval for cutover. Existing legacy workflows continue to use their files. |
+
+For completed native DSA, durable records live in `.aeyes`. Retain the
+verified source movie for media-backed views and preview regeneration.
+Keep the application and applicable FFmpeg/PyAV runtime installed for media
+processing. Unfinished model execution needs the configured, pinned local
+Ollama model. Native DSA does not depend on separately retained originals
+of JPEGs, manifests, review decisions, or derived exports. Preserve normal
+SQLite sidecar files while the database is open and use SQLite backup or a
+clean close to copy it.

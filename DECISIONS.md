@@ -267,6 +267,15 @@ slice before prioritizing native Pass 1. Historical migration, production
 cutover, artifact disposal and combining independent scenes require separate
 decisions.
 
+Implementation clarification at the native DSA compatibility milestone.
+Qualified D3D11VA acquisitions can use the shared software Pass 2 boundary
+engine. Establish software candidate identity against the source-level
+hardware occurrence census. Regenerate the original model reference JPEGs
+through the pinned acquisition route and verify their digests. Preserve
+D-010 successors and KEEP brackets and D-017 output semantics. Automated
+qualification covers the compatibility boundary. The integrated workstation
+result is tracked in the [native Windows procedure](docs/design/project-database-native-dsa-windows-run.md).
+
 ## Recording future decisions
 
 For each material new choice, append an entry with an ID, date, status,

@@ -1,11 +1,15 @@
 """Pass 2 execution from a sealed database-native DSA editorial revision."""
 
 import json
+from bisect import bisect_left
 from dataclasses import replace
 from decimal import Decimal
+from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
+
+import av
 
 from aeyes.analysis.directed_review import HumanFrameDecision
 from aeyes.analysis.ollama import LocalOllamaAnalyzer, LocalOllamaError
@@ -22,7 +26,12 @@ from aeyes.analysis.pass2_orchestrator import (
 from aeyes.analysis.pass2_planner import plan_pass2_boundaries
 from aeyes.analysis.pass2_scdet import ScdetBoundaryConfig
 from aeyes.analysis.pass2_vision import BoundaryVisionConfig
-from aeyes.video.sampler import MediaSamplingError
+from aeyes.video.d3d11va_occurrences import ffmpeg_build
+from aeyes.video.sampler import (
+    MediaSamplingError,
+    movie_relative_timestamp,
+    scheduled_source_timing,
+)
 
 from .database import read_snapshot
 from .dsa_editorial import reopen_dsa_editorial
@@ -30,29 +39,58 @@ from .dsa_evidence import latest_original, original, preserve, verify_original
 from .dsa_native import _model_digest, _now, _source_location
 from .dsa_native_review import open_native_review
 from .dsa_parity import _object
-from .frame_recovery import regenerate_frame_image
+from .frame_recovery import ReviewSourceVerifier, regenerate_frame_image
 from .hashing import canonical_json_bytes
 from .operations import claim_operation, finish_operation, heartbeat_operation
+from .pass2_editorial import _frame_index
+from .pass2_evidence import _read_decode
 from .pass2_outputs import verify_pass2_source
-from .pass2_workflow import _editorial, _result_id, rebuild_qualified_result
+from .pass2_workflow import (
+    _editorial,
+    _result_id,
+    rebuild_qualified_result,
+    validate_hardware_boundary_evidence,
+)
 from .source import _same_snapshot, _write_scope
 
 _OPERATION = "dsa_native.pass2"
 _LEASE_DURATION = 86400
 
 
-def _load_input(db, database, project_id, revision_id):
+def _load_input(db, database, project_id, revision_id, *, review_source=None):
     handoff, revision, _, pins = _editorial(db, revision_id)
     if pins["project_id"] != project_id or "review_version" not in handoff:
         raise ValueError("Select a native DSA Block Builder revision from this project")
     session = open_native_review(db, database, project_id, handoff["model_run_id"])
     archive = _object(latest_original(db, handoff["review_scope_id"], "archive"))
-    if (not archive["database_sampling"]["primary_video"]
-            or archive["sampling"]["decoder"] != "software"):
-        raise ValueError("Native Pass 2 requires a primary-stream software DSA scene")
-    source, verified = verify_pass2_source(
+    sampling = archive["database_sampling"]
+    if not sampling["primary_video"]:
+        raise ValueError("Native Pass 2 requires a primary-stream DSA scene")
+    verify_source = review_source.verify if review_source else verify_pass2_source
+    source, verified = verify_source(
         db, pins["stream_id"], _source_location(db, pins["source_revision_id"]),
     )
+    if archive["sampling"]["decoder"] == "d3d11va":
+        stream, observation = _read_decode(db, pins["decode_id"])
+        index, base, origin = scheduled_source_timing(source)
+        census = observation.get("census", {})
+        if (
+            stream != pins["stream_id"]
+            or observation["decoder"] != "ffmpeg-d3d11va"
+            or observation["source_full_sha256"] != handoff["source_sha256"]
+            or archive["decode_id"] != pins["decode_id"]
+            or census.get("schema_version") != 2
+            or census.get("status") != "compatible"
+            or census.get("ffmpeg_build") != sampling.get("ffmpeg_build")
+            or sampling["explicit_stream_selection"]
+            or index != sampling["stream_index"] or index != census.get("stream_index")
+            or [base.numerator, base.denominator] != observation["time_base"]
+            or observation["time_base"] != census.get("time_base")
+            or origin != Decimal(pins["movie_timeline_origin"])
+        ):
+            raise ValueError("Native Pass 2 requires qualified D3D11VA occurrence evidence")
+    elif archive["sampling"]["decoder"] != "software":
+        raise ValueError("Unsupported native DSA acquisition decoder")
     decisions = {
         frame["legacy_key"]: HumanFrameDecision(frame["legacy_key"], label, "")
         for frame in handoff["frames"]
@@ -92,7 +130,7 @@ def create_native_pass2(db, database, project_id, revision_id, settings):
     if settings.decoder != "software":
         raise ValueError("Native Pass 2 currently uses software decoding")
     LocalOllamaAnalyzer(base_url=settings.vision.base_url, model=settings.vision.model)
-    inputs, _, _, qualification, _ = _load_input(db, database, project_id, revision_id)
+    inputs, archive, _, qualification, _ = _load_input(db, database, project_id, revision_id)
     boundary_plan = plan_pass2_boundaries(inputs)
     run_id = f"dsa-pass2:{uuid4()}"
     configuration = _configuration_payload(settings)
@@ -104,6 +142,8 @@ def create_native_pass2(db, database, project_id, revision_id, settings):
         "database_editorial": qualification, "block_ids": [block.block_id for block in boundary_plan.blocks],
         "block_thresholds": snapshot["block_thresholds"],
     }
+    if archive["sampling"]["decoder"] == "d3d11va":
+        plan["boundary_processing"] = _boundary_processing(archive)
     with _write_scope(db):
         db.execute("""
             INSERT INTO project_operation(operation_id,project_id,operation_type,state_json)
@@ -181,24 +221,71 @@ class _PinnedVisionAnalyzer(LocalOllamaAnalyzer):
         return super()._request_json(method, path, payload, capture_body=capture_body)
 
 
-def _reference_image_loader(db, handoff, source):
+def _boundary_processing(archive):
+    build = ffmpeg_build()
+    if build != archive["database_sampling"]["ffmpeg_build"]:
+        raise ValueError("Native D3D11VA Pass 2 requires the qualified acquisition FFmpeg build")
+    return {
+        "acquisition_decoder": "d3d11va",
+        "occurrence_decode_id": archive["decode_id"],
+        "software_scdet_ffmpeg_build": build,
+        "software_candidate_pyav_version": av.__version__,
+        "software_candidate_libraries": {key: list(value) for key, value in av.library_versions.items()},
+    }
+
+
+class _CensusBoundaryProvider(BoundaryFrameProvider):
+    """Allow software pixels only for the expected occurrence from the hardware census."""
+
+    def __init__(self, movie, ticks, base, origin, ambiguous):
+        super().__init__(movie, decoder="software")
+        self.ticks = ticks
+        self.base = base
+        self.origin = origin
+        self.ambiguous = ambiguous
+        self.identity_error = None
+
+    def extract(self, task, requested_timestamps):
+        batch = super().extract(task, requested_timestamps)
+        for frame in batch.frames:
+            index = bisect_left(self.ticks, frame.requested_timestamp, key=self._timestamp)
+            if (
+                index == len(self.ticks) or frame.pts != self.ticks[index]
+                or frame.time_base != self.base or frame.timestamp != self._timestamp(frame.pts)
+                or frame.pts in self.ambiguous
+                or _frame_index(self.ticks, frame.pts) != index
+            ):
+                self.identity_error = "Software boundary frame differs from the qualified D3D11VA occurrence"
+                raise BoundaryFrameError(self.identity_error)
+        return batch
+
+    def _timestamp(self, pts):
+        return movie_relative_timestamp(pts, self.base, self.origin)
+
+
+def _reference_image_loader(db, handoff, source, verifier):
     acquisitions = {frame["legacy_key"]: frame["acquisition_id"] for frame in handoff["frames"]}
     cache = {}
     errors = []
+    provenance = {}
 
     def load(key):
         if key not in cache:
             try:
-                image = regenerate_frame_image(db, acquisitions[key], source)
+                image = regenerate_frame_image(db, acquisitions[key], source, review_source=verifier)
                 if not image.matches_original:
                     raise ValueError("Pass 2 reference image differs from its pinned acquisition")
             except (ValueError, OSError, MediaSamplingError) as exc:
                 errors.append(exc)
                 raise
+            provenance[key] = {
+                "acquisition_id": image.acquisition_id, "frame_id": image.frame_id,
+                "original_sha256": image.original_sha256, "regenerated_sha256": image.sha256,
+            }
             cache[key] = image.payload
         return cache[key]
 
-    return load, errors
+    return load, errors, provenance
 
 
 def _block_checkpoint(db, lease, key, phase, payload):
@@ -258,7 +345,10 @@ def execute_native_pass2(db, database, project_id, run_id):
     if run["status"] == "completed":
         return json.loads(run["state_json"])
     plan = _object(original(db, run_id, "run", "pass2-plan"))
-    inputs, archive, handoff, qualification, before = _load_input(db, database, project_id, revision_id)
+    verifier = ReviewSourceVerifier()
+    inputs, archive, handoff, qualification, before = _load_input(
+        db, database, project_id, revision_id, review_source=verifier,
+    )
     boundary_plan = plan_pass2_boundaries(inputs)
     if (plan["algorithm_version"] != PASS2_ALGORITHM_VERSION
             or plan["input"] != _input_identity(inputs)
@@ -266,7 +356,20 @@ def execute_native_pass2(db, database, project_id, run_id):
             or plan["block_ids"] != [block.block_id for block in boundary_plan.blocks]):
         raise ValueError("Pass 2 input changed from the durable plan")
     settings = _settings(plan["configuration"])
-    provider = BoundaryFrameProvider(inputs.movie, decoder="software")
+    hardware = archive["sampling"]["decoder"] == "d3d11va"
+    if hardware:
+        if plan.get("boundary_processing") != _boundary_processing(archive):
+            raise ValueError("Pass 2 decoder provenance changed from the durable plan")
+        stream, observation = _read_decode(db, archive["decode_id"])
+        ambiguous = {row[0] for row in db.execute(
+            "SELECT pts FROM pass2_ambiguous_pts WHERE stream_id=?", (stream,),
+        )}
+        provider = _CensusBoundaryProvider(
+            inputs.movie, observation["pts"], Fraction(*observation["time_base"]),
+            Decimal(handoff["movie_timeline_origin_seconds"]), ambiguous,
+        )
+    else:
+        provider = BoundaryFrameProvider(inputs.movie, decoder="software")
     lease = _claim(db, project_id, run_id)
     if lease is None:
         return json.loads(_operation(db, project_id, run_id)["state_json"])
@@ -283,13 +386,25 @@ def execute_native_pass2(db, database, project_id, run_id):
             if block.block_id in plan["block_thresholds"]:
                 threshold = Decimal(plan["block_thresholds"][block.block_id])
                 block_settings = replace(settings, scdet=replace(settings.scdet, threshold=threshold))
-            load_reference, image_errors = _reference_image_loader(db, handoff, inputs.movie.source_path)
+            load_reference, image_errors, references = _reference_image_loader(
+                db, handoff, inputs.movie.source_path, verifier,
+            )
             payload = resolve_pass2_block(
                 inputs, block, provider, block_settings, vision, retain_model_evidence=True,
                 scene_definition=archive["scene"],
                 reference_image_loader=load_reference,
                 stream_index=archive["database_sampling"]["stream_index"],
             )
+            if hardware:
+                payload["regenerated_references"] = references
+                if provider.identity_error:
+                    raise BoundaryFrameError(provider.identity_error)
+                if ffmpeg_build() != plan["boundary_processing"]["software_scdet_ffmpeg_build"]:
+                    raise ValueError("FFmpeg build changed during Pass 2 boundary resolution")
+                validate_hardware_boundary_evidence(
+                    payload, provider.ticks, provider.base, provider.origin,
+                    archive["database_sampling"]["stream_index"], provider.ambiguous,
+                )
             if image_errors:
                 raise image_errors[0]
             if vision.pin_error:

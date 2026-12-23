@@ -189,6 +189,61 @@ def _selection_pairs(handoff, legacy, frames, blocks, decoded, base, stream_inde
     return selections
 
 
+def validate_hardware_boundary_evidence(block, ticks, base, origin, stream_index, ambiguous):
+    """Check software observations against their qualified hardware stream before checkpointing."""
+    def validate(pts, time_base):
+        if time_base != base or pts in ambiguous:
+            raise ValueError("Software boundary evidence differs from the qualified D3D11VA stream")
+        _frame_index(ticks, pts)
+
+    for boundary in block["boundaries"].values():
+        detector = boundary["scdet_evidence"]
+        if detector is not None:
+            timing = detector["stream"]
+            if (
+                timing["index"] != stream_index or Decimal(timing["timeline_origin"]) != origin
+                or Fraction(timing["time_base_numerator"], timing["time_base_denominator"]) != base
+            ):
+                raise ValueError("Software scdet differs from the qualified D3D11VA stream timing")
+            for detection in detector["raw_detections"]:
+                validate(detection["pts"], Fraction(
+                    detection["time_base_numerator"], detection["time_base_denominator"],
+                ))
+        for attempt in boundary["vision"]["attempts"]:
+            position = attempt["candidate"]
+            validate(position["pts"], Fraction(*position["time_base"]))
+
+
+def _verify_hardware_checkpoints(db, handoff, pins, manifest, blocks, observation, base, origin):
+    processing = manifest.get("boundary_processing")
+    if (processing is None or processing["acquisition_decoder"] != "d3d11va"
+            or processing["occurrence_decode_id"] != pins["decode_id"]
+            or processing["software_scdet_ffmpeg_build"] != observation["census"]["ffmpeg_build"]):
+        raise ValueError("Missing qualified D3D11VA Pass 2 provenance")
+    archive = _object(latest_original(db, pins["review_scope_id"], "archive"))
+    images = {frame["frame_key"]: frame["image_sha256"] for frame in archive["frames"]}
+    original_refs = {
+        frame["legacy_key"]: {
+            "acquisition_id": frame["acquisition_id"], "frame_id": frame["frame_id"],
+            "original_sha256": images[frame["legacy_key"]],
+            "regenerated_sha256": images[frame["legacy_key"]],
+        }
+        for frame in handoff["frames"]
+    }
+    index = handoff["frames"][0]["stream_index"]
+    for block in blocks:
+        validate_hardware_boundary_evidence(block, observation["pts"], base, origin, index, ())
+        references = block["regenerated_references"]
+        if any(original_refs.get(key) != value for key, value in references.items()):
+            raise ValueError("Pass 2 reference differs from the sealed D3D11VA acquisition")
+        for boundary in block["boundaries"].values():
+            if boundary["vision"]["attempts"] and any(
+                boundary[key]["frame_key"] not in references
+                for key in ("keep_reference", "cut_reference")
+            ):
+                raise ValueError("Pass 2 model evidence lacks qualified D3D11VA references")
+
+
 def rebuild_qualified_result(db, revision_id, workflow, *, check_known_ambiguity=True):
     """Recompute exact intent and the parity report solely from sealed database evidence."""
     handoff, legacy, frames, pins = _editorial(db, revision_id)
@@ -225,6 +280,10 @@ def rebuild_qualified_result(db, revision_id, workflow, *, check_known_ambiguity
     _, observation = _read_decode(db, pins["decode_id"])
     base = Fraction(*observation["time_base"])
     origin = Fraction(pins["movie_timeline_origin"])
+    if native and observation["decoder"] == "ffmpeg-d3d11va":
+        _verify_hardware_checkpoints(db, handoff, pins, manifest, blocks, observation, base, Decimal(
+            pins["movie_timeline_origin"],
+        ))
     pairs = _selection_pairs(handoff, legacy, frames, blocks, observation["pts"], base,
                              handoff["frames"][0]["stream_index"], origin)
     exact = _result(
