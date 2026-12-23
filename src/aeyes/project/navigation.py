@@ -85,7 +85,10 @@ def list_project(db, asset_root, project_id=None):
         """, key):
             archive = json.loads(latest_original(db, row["scene_id"], "archive"))
             scenes[row["scene_id"]] = dict(row, scene=archive["scene"], sampling=archive["sampling"],
-                                           decode_id=archive["decode_id"], mode="native", runs=[])
+                                           decode_id=archive["decode_id"], mode="native", runs=[],
+                                           occurrence_decoder=archive.get(
+                                               "occurrence_decoder", archive["sampling"]["decoder"],
+                                           ))
     runs = _rows(db, """
         SELECT r.model_run_id,r.source_revision_id,r.model_name,r.status,
                r.configuration_json,r.target_revision_id,r.dsa_request_id,
@@ -262,10 +265,25 @@ def list_project(db, asset_root, project_id=None):
     """, (key,)).fetchone():
         plan = plan_reconstruction(db, key, asset_root=asset_root, handlers=TRUSTED_HANDLER_SPECS)
         recipes = [asdict(item) for item in plan.items]
+    indexes = []
+    if "pass2_decode_evidence" in tables:
+        indexes = _rows(db, """
+            SELECT d.decode_id,s.source_revision_id,s.stream_index,
+                   json_extract(d.evidence_json,'$.decoder') AS decoder,
+                   json_extract(d.evidence_json,'$.census.status') AS status,
+                   json_extract(d.evidence_json,'$.pyav_version') AS pyav_version,
+                   json_array_length(d.evidence_json,'$.pts') AS occurrences,
+                   json_extract(d.evidence_json,'$.source_full_sha256')=r.full_sha256
+                   AND json_extract(d.evidence_json,'$.source_sampled_sha256')=r.sampled_fingerprint
+                   AND r.verification_status='verified' AS registered_source_matches
+            FROM pass2_decode_evidence d JOIN video_stream s USING(stream_id)
+            JOIN source_media_revision r USING(source_revision_id)
+            WHERE r.project_id=? ORDER BY s.stream_index,d.rowid
+        """, key)
     return {
         "project": project, "asset_root": str(asset_root), "sources": sources,
         "native_pass2": native_pass2_runs(db, key),
-        "native_pass1": native_scans,
+        "native_pass1": native_scans, "occurrence_indexes": indexes,
         "directed_scenes": list(scenes.values()), "pass1_scans": scans,
         "ungrouped_pass1_windows": ungrouped, "handoffs": handoffs,
         "block_builder_revisions": revisions, "pass2_runs": results, "pass2_results": qualified,

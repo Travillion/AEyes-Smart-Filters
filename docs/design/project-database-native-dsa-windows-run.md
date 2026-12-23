@@ -58,3 +58,54 @@ Report each physical row as PASS, FAIL or SKIPPED with one observation. For a
 failure, include the displayed message and the last completed step. A short
 report can include the cut and KEEP tick values and the EDL times without
 including private frames or movie paths.
+
+## Measure indexing and resume in the same session
+
+Run project creation and the dashboard from PowerShell with output captured
+locally. Use the same fresh database and the same 4K HDR HEVC source as above.
+
+```powershell
+aeyes project create "NativeDSA.aeyes" --source "D:\Movies\Example.mkv" --full-source-hash 2>&1 |
+    Tee-Object -FilePath "native-create-timing.log"
+aeyes project open "NativeDSA.aeyes" 2>&1 |
+    Tee-Object -FilePath "native-dashboard-timing.log"
+```
+
+1. Create the first short DSA scene with D3D11VA images and matching indexing.
+   Record the cold packet metadata, decoded occurrence indexing, index save,
+   SHA-256 and scene extraction phases separately. Confirm that
+   **Occurrence indexes** lists the verified stream as eligible for reuse.
+2. Create the second short scene later in the same movie with software images
+   and **Intel D3D11VA** occurrence indexing. Record index lookup/validation,
+   SHA-256 and extraction times. Confirm both scenes show the same decode ID.
+   Repeat one scene or start a second model run after restarting the dashboard.
+   Expect no packet census or full decode. Continue the first scene's review,
+   saved revision and Pass 2 checks above. Verify one regenerated JPEG for the
+   software-image scene against its submitted digest.
+3. In the same project, plan a short native Pass 1 range with more than one
+   window, software images and **Intel D3D11VA** occurrence indexing. Run it
+   until at least one window is committed. For this scratch project, stop
+   the dashboard process while a later window is underway, reopen the same
+   database, then choose **Resume Pass 1**. Record the remaining count,
+   SHA-256, index validation, frame extraction and model time. Expect the
+   same index and zero full-stream decodes. Confirm completed windows retain
+   their assessments and are skipped. If the scan finishes before interruption,
+   record that and repeat with a longer scratch range.
+4. Review the Pass 1 observations, correct and withdraw a decision, and use
+   one completed window to save an editorial revision with explicit CUT and
+   KEEP decisions. Run shared Pass 2 with an explicit vision target. Download
+   the exact JSON and Kodi EDL. Verify the successor at the exclusive end and
+   render an approximate preview to a new path. Reopen to confirm the saved
+   result is still available. Leave the source, test projects and evidence in place.
+5. If hardware qualification fails, record the exact error and phase. For
+   an explicit software comparison use a separate scratch project, only if
+   you can let the full decode finish. Keep the cold software measurement
+   separate from reuse results.
+
+For each case, record the phase durations and total elapsed time before the
+first inference, the number of full SHA-256 passes, the decoded frame count
+if a census ran, whether an existing index was reused, and windows completed
+before and after resume. Record whether the file was local, external or
+network-backed and whether it had recently been read. Share timings and
+anonymized provenance only. The project dashboard shows active elapsed and
+progress, and the console log retains completed phase durations.

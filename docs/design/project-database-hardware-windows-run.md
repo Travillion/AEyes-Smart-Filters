@@ -112,3 +112,8 @@ synchronous consumers while the same verified media is held under an enforceable
 immutability or write-exclusion guarantee. Size, modification time and path
 snapshots can detect churn during an operation. They do not establish content
 identity across sessions.
+
+For current native workflows, use the consolidated
+[workstation performance procedure](project-database-native-dsa-windows-run.md).
+The [indexing contract](project-database-occurrence-indexing.md) records the
+current verified-read counts and the legacy measurements above remain historical.

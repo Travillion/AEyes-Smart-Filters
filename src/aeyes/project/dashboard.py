@@ -10,6 +10,8 @@ from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
+from subprocess import SubprocessError
+from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 
 from aeyes.analysis.directed_review import load_directed_review_session_from_archive
@@ -27,7 +29,7 @@ from .dsa_native import create_native_run, create_native_scene, execute_native_r
 from .dsa_native_pass2 import create_native_pass2, execute_native_pass2
 from .dsa_native_review import open_native_review
 from .dsa_parity import compare_dsa_run
-from .frame_recovery import regenerate_frame_image
+from .frame_recovery import ReviewSourceVerifier, regenerate_frame_image
 from .navigation import list_project, open_block_revision
 from .operations import OperationConflictError
 from .pass1_handoff import pass1_plan_version, plan_pass1_handoff, save_native_pass1_revision
@@ -39,6 +41,7 @@ from .pass2_editorial import export_pass2_editorial_result
 from .pass2_outputs import reconstruct_pass2_edl, reconstruct_pass2_preview
 from .pass2_workflow import open_pass2_readonly
 from .paths import asset_root_for_project
+from .progress import listener
 from .reconstruction import _query_one
 from .reconstruction_dispatch import build_reconstruction_output
 from .source import relocate_source_location
@@ -77,6 +80,7 @@ def create_project_server(database, *, asset_root=None):
     token = secrets.token_urlsafe(32)
     page = files("aeyes.project").joinpath("dashboard.html").read_bytes()
     reviews = {}
+    active = {}
     lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
@@ -115,6 +119,13 @@ def create_project_server(database, *, asset_root=None):
             try:
                 if url.path == "/":
                     self.send_payload(200, page, "text/html; charset=utf-8")
+                    return
+                if url.path == "/api/preparation":
+                    with lock:
+                        state = active.get(args["id"][0], {}).copy()
+                    if "phase_started" in state:
+                        state["elapsed_seconds"] = monotonic() - state.pop("phase_started")
+                    self.send_json(state)
                     return
                 with closing(open_pass2_readonly(database)) as db:
                     if url.path == "/api/project":
@@ -166,6 +177,8 @@ def create_project_server(database, *, asset_root=None):
             if not self.authorized(self.headers.get("X-AEyes-Token", "")):
                 self.send_json({"error": "Project access token required"}, 403)
                 return
+            progress_id = None
+            context = None
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= 16384 or self.headers.get_content_type() != "application/json":
@@ -174,6 +187,33 @@ def create_project_server(database, *, asset_root=None):
                 if not isinstance(body, dict):
                     raise TypeError("Expected a project action object")
                 path = urlsplit(self.path).path
+                requested_progress = body.get("progress_id")
+                if requested_progress is not None:
+                    if (not isinstance(requested_progress, str) or len(requested_progress) != 36):
+                        raise ValueError("Invalid preparation progress ID")
+                    with lock:
+                        if requested_progress in active:
+                            raise ValueError("Preparation is already running for this request")
+                        progress_id = requested_progress
+                        active[progress_id] = {}
+
+                    def report(event):
+                        with lock:
+                            state = active[progress_id]
+                            if "remaining_windows" in event:
+                                state["remaining_windows"] = event["remaining_windows"]
+                            else:
+                                if event["state"] == "started":
+                                    remaining = state.get("remaining_windows")
+                                    state.clear()
+                                    if remaining is not None:
+                                        state["remaining_windows"] = remaining
+                                    state["phase_started"] = monotonic()
+                                state.update(event)
+                                if event["state"] in {"completed", "failed"}:
+                                    state.pop("phase_started", None)
+
+                    context = listener.set(report)
                 if path == "/api/relocate":
                     with closing(connect_database(database)) as db:
                         result = relocate_source_location(db, body["path"], source_revision_id=body["id"])
@@ -186,17 +226,23 @@ def create_project_server(database, *, asset_root=None):
                             base_url=body.get("ollama_url", DEFAULT_OLLAMA_URL), model=body["model"],
                         ),
                     )
-                    with closing(connect_database(database)) as db:
+                    with (closing(connect_database(database)) as db,
+                          ReviewSourceVerifier() as verifier):
                         run_id = create_native_pass2(
                             db, database, body["project_id"], body["revision_id"], settings,
-                            vision_target=body.get("vision_target"),
+                            vision_target=body.get("vision_target"), review_source=verifier,
                         )
-                        state = execute_native_pass2(db, database, body["project_id"], run_id)
+                        state = execute_native_pass2(
+                            db, database, body["project_id"], run_id, review_source=verifier,
+                        )
                     self.send_json(state, 201)
                     return
                 if path == "/api/pass2-native/resume":
-                    with closing(connect_database(database)) as db:
-                        state = execute_native_pass2(db, database, body["project_id"], body["run_id"])
+                    with (closing(connect_database(database)) as db,
+                          ReviewSourceVerifier() as verifier):
+                        state = execute_native_pass2(
+                            db, database, body["project_id"], body["run_id"], review_source=verifier,
+                        )
                     self.send_json(state)
                     return
                 if path == "/api/pass1-native/scan":
@@ -210,6 +256,7 @@ def create_project_server(database, *, asset_root=None):
                             db, body["project_id"], model=body["model"], start=body.get("start", "0"),
                             end=body.get("end"), rate=rate, decoder=body.get("decoder", "software"),
                             fallback_model=body.get("fallback_model") or None,
+                            occurrence_decoder=body.get("occurrence_decoder") or None,
                             ollama_url=body.get("ollama_url", DEFAULT_OLLAMA_URL),
                         )
                     self.send_json({"scan_id": scan_id, "status": "queued"})
@@ -289,8 +336,14 @@ def create_project_server(database, *, asset_root=None):
                         self.send_json({"error": "Unknown project action"}, 404)
             except OperationConflictError as exc:
                 self.send_json({"error": str(exc)}, 409)
-            except (ValueError, OSError, sqlite3.Error, TypeError, KeyError, MediaSamplingError, LocalOllamaError) as exc:
+            except (ValueError, OSError, sqlite3.Error, TypeError, KeyError, MediaSamplingError,
+                    LocalOllamaError, SubprocessError) as exc:
                 self.send_json({"error": str(exc)}, 400)
+            finally:
+                if context is not None:
+                    listener.reset(context)
+                    with lock:
+                        active.pop(progress_id, None)
 
         def native_dsa_action(self, path, body):
             project_id = body["project_id"]
@@ -299,6 +352,7 @@ def create_project_server(database, *, asset_root=None):
                     scene = create_native_scene(
                         db, project_id, body["specification"], fps=body.get("fps", 4),
                         decoder=body.get("decoder", "software"),
+                        occurrence_decoder=body.get("occurrence_decoder") or None,
                     )
                 self.send_json({"scene_id": scene}, 201)
             elif path == "/api/dsa-native/run":

@@ -8,6 +8,7 @@ from pathlib import Path
 from aeyes.analysis.ffmpeg_scdet import ScdetCluster, ScdetDetection
 from aeyes.analysis.ffmpeg_scdet_runner import ScdetRunResult, run_scdet
 from aeyes.analysis.pass2_models import BoundarySide, BoundaryTask
+from aeyes.project.progress import timed_phase
 
 
 @dataclass(frozen=True)
@@ -98,15 +99,16 @@ def detect_scdet_boundary(
     if duration <= 0:
         raise ValueError("A boundary task must have a positive scdet search duration.")
 
-    run = run_scdet(
-        movie_path,
-        start=task.envelope.start,
-        duration=duration,
-        threshold=settings.threshold,
-        max_frame_gap=settings.max_frame_gap,
-        stream_index=stream_index,
-        timeout=settings.timeout_seconds,
-    )
+    with timed_phase("Pass 2 shot search", decoder="software"):
+        run = run_scdet(
+            movie_path,
+            start=task.envelope.start,
+            duration=duration,
+            threshold=settings.threshold,
+            max_frame_gap=settings.max_frame_gap,
+            stream_index=stream_index,
+            timeout=settings.timeout_seconds,
+        )
     selected = select_boundary_cluster(task, run.clusters, candidate_allowed=candidate_allowed)
     return ScdetBoundaryEvidence(
         task_id=task.task_id,

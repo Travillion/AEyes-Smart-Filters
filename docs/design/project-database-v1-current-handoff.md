@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** Shared native Pass 2 execution for saved Pass 1 windows
+**Updated:** Native occurrence indexing, source verification and resume performance
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
@@ -42,6 +42,25 @@ Pass 2 from saved Pass 1 windows. A run pins one explicit vision target.
 Eligible shots take precedence, with vision and exact fallback used when
 needed. It uses the same checkpoints and exports as native DSA.
 
+## Production indexing and resume
+
+A project now reuses compatible source-level occurrence evidence across
+native scenes, Pass 1 scans and shared Pass 2, including after restart.
+Native DSA and Pass 1 can explicitly select the Intel D3D11VA occurrence
+route independently of software image extraction. Existing defaults are
+preserved. Resume identifies unfinished windows before source preparation.
+The dashboard shows persisted index eligibility and reports active verification,
+packet reading, indexing, extraction and inference phases. Native DSA scene
+creation and Pass 1 execution each use one full hash per independent operation.
+See the [indexing contract and measured Cloud costs](project-database-occurrence-indexing.md).
+
+The two-hour workstation delay has not been attributed to a phase. Complete
+the [consolidated physical DSA, Pass 1 and performance procedure](project-database-native-dsa-windows-run.md)
+on the previously qualified 4K HDR HEVC source before considering production
+cutover. Cold index interruption restarts from the beginning. Bounded acquisition
+is supported with a qualified whole-stream index. The current global ambiguity
+and EOF guarantees still require whole-stream evidence for initial qualification.
+
 ## Physical follow-up after `a00c882`
 
 - The user confirmed that the generated nonzero-origin H.264 fixture passed
@@ -57,8 +76,6 @@ needed. It uses the same checkpoints and exports as native DSA.
   the user confirmed that clearing a saved decision on physical Windows
   returned `matched` and reduced the reviewed count. This completed the
   Pass 1 v3 physical procedure.
-- Optimization of repeated full-source hashing is deferred. A compatible
-  timing census can already be reused independently of source verification.
 
 ## Development since `101897e`
 

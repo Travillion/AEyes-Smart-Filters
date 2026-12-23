@@ -422,7 +422,6 @@ def test_editorial_opt_in_save_endpoint_and_rollback(generated, monkeypatch, cap
 def test_writer_qualifies_selected_mkv_stream_and_reuses_decode(generated, monkeypatch):
     from aeyes.analysis.pass2_handoff import load_pass2_input
     from aeyes.analysis.pass2_models import Pass2Error
-    from aeyes.project import dsa_writer
 
     database, prepare = generated
     movie = database.parent / "two-offset-streams.mkv"
@@ -445,10 +444,12 @@ def test_writer_qualifies_selected_mkv_stream_and_reuses_decode(generated, monke
     with pytest.raises(Pass2Error, match="primary-video"):
         load_pass2_input(archive.parent, 1)
 
-    def no_full_decode(*args):
+    def no_full_decode(*args, **kwargs):
         pytest.fail("A second scene on the verified stream must reuse the recorded observation")
 
-    monkeypatch.setattr(dsa_writer, "observe_pass2_decode", no_full_decode)
+    from aeyes.project import pass2_evidence
+
+    monkeypatch.setattr(pass2_evidence, "_software_decode_timing", no_full_decode)
     second_archive = prepare("later-offset", "0.5", source=movie, video_stream_index=1)
     second_run = assess(second_archive, database)
     status, report = diagnostic(database, second_archive, second_run)

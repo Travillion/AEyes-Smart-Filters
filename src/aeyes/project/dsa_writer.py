@@ -34,11 +34,15 @@ from .dsa_parity import (
 )
 from .hashing import semantic_sha256
 from .pass2_evidence import (
+    _compatible_hardware_census,
+    _find_occurrence_index,
+    _software_index,
     _store_decode,
     _stream,
     install_pass2_editorial_schema,
-    observe_pass2_decode,
+    verify_occurrence_source,
 )
+from .progress import timed_phase
 from .semantics import frame_set_hash
 from .source import _same_snapshot, _write_scope
 
@@ -343,54 +347,72 @@ def close_dsa_invocation(db, invocation, run_id, record, status, assessments):
     return invocation
 
 
-def observe_hardware_decode(db, stream_id, movie, full_sha256, qualification):
-    """Reuse a source-level occurrence census for the same hardware route and FFmpeg build."""
+def observe_hardware_decode(db, stream_id, movie, full_sha256, qualification, *, verified=None):
+    """Reuse a verified source's census for the qualified Intel route and build."""
     if not qualification or not qualification.get("primary_video") or (
         qualification.get("explicit_stream_selection")
     ):
         raise ValueError("D3D11VA qualification requires the primary video stream")
     build = ffmpeg_build()
     if build != qualification.get("ffmpeg_build"):
-        raise ValueError("D3D11VA acquisition used a different FFmpeg build")
-    prior = db.execute("""
-        SELECT decode_id FROM pass2_decode_evidence
-        WHERE stream_id=? AND json_extract(evidence_json,'$.decoder')='ffmpeg-d3d11va'
-        AND json_extract(evidence_json,'$.census.schema_version')=2
-        AND json_extract(evidence_json,'$.census.ffmpeg_build')=?
-        ORDER BY rowid LIMIT 1
-    """, (stream_id, build)).fetchone()
-    if prior:
-        return prior[0]
-    from .fingerprint import fingerprint_file
-
+        raise ValueError("D3D11VA indexing requires the pinned FFmpeg build")
     stream = _stream(db, stream_id)
-    fingerprint = fingerprint_file(movie, include_full_sha256=True)
-    if not (
-        stream["verification_status"] == "verified"
-        and stream["full_sha256"] == fingerprint.full_sha256
-        == full_sha256
-        and stream["sampled_fingerprint"] == fingerprint.sampled_sha256
-    ):
+    if verified is None:
+        movie, before, _ = verify_occurrence_source(stream, movie, require_full=True)
+    else:
+        before = verified
+    if stream["verification_status"] != "verified" or not full_sha256 or stream["full_sha256"] != full_sha256:
         raise ValueError("D3D11VA source differs from the registered revision")
+    with timed_phase("Load and validate occurrence index", decoder="d3d11va"):
+        prior = _find_occurrence_index(db, stream, "d3d11va", build=build)
+    if prior:
+        if not _same_snapshot(before, movie.stat()):
+            raise ValueError("Source changed while loading the hardware occurrence index")
+        return prior[0]
     pts, census = observe_d3d11va_occurrences(movie)
-    if (
-        census["stream_index"] != stream["stream_index"]
-        or census["time_base"] != [stream["time_base_num"], stream["time_base_den"]]
-        or census["source_sampled_sha256"] != fingerprint.sampled_sha256
-        or census["ffmpeg_build"] != build
-    ):
-        raise ValueError("D3D11VA census does not belong to the acquisition")
-    return _store_decode(db, stream_id, {
+    evidence = {
         "decoder": "ffmpeg-d3d11va",
         "census": census,
         "pts": pts,
         "time_base": census["time_base"],
-        "source_full_sha256": fingerprint.full_sha256,
-        "source_sampled_sha256": fingerprint.sampled_sha256,
+        "source_full_sha256": full_sha256,
+        "source_sampled_sha256": stream["sampled_fingerprint"],
         "stream_start": census["start_pts"],
         "stream_duration": None,
         "last_frame_duration": None,
-    })
+    }
+    if (not _compatible_hardware_census(stream, evidence, build, status=census["status"])
+            or census["status"] not in {"compatible", "unsupported"}
+            or evidence["time_base"] != [stream["time_base_num"], stream["time_base_den"]]
+            or census["source_sampled_sha256"] != stream["sampled_fingerprint"]
+            or ffmpeg_build() != build or not _same_snapshot(before, movie.stat())):
+        raise ValueError("Hardware census does not match the source or decoder")
+    with timed_phase("Save occurrence index", decoder="d3d11va"):
+        decode_id = _store_decode(db, stream_id, evidence)
+    if census["status"] == "unsupported":
+        raise ValueError("D3D11VA occurrence index failed qualification. "
+                         "See the hardware diagnostic or explicitly request software indexing.")
+    return decode_id
+
+
+def qualify_native_occurrences(db, stream, movie, before, decoder, qualification, *, pinned_id=None):
+    """Match the requested indexing route. A pinned index never triggers a replacement decode."""
+    if decoder not in {"software", "d3d11va"}:
+        raise ValueError("Select software or D3D11VA occurrence indexing")
+    if pinned_id:
+        build = None
+        if decoder == "d3d11va":
+            build = ffmpeg_build()
+            if build != qualification["ffmpeg_build"]:
+                raise ValueError("Pinned occurrence index requires the original FFmpeg build")
+        with timed_phase("Load and validate pinned occurrence index", decoder=decoder):
+            _find_occurrence_index(db, stream, decoder, build=build, pinned_id=pinned_id)
+        return pinned_id
+    if decoder == "software":
+        return _software_index(db, stream, movie, before)
+    return observe_hardware_decode(db, stream["stream_id"], movie, stream["full_sha256"],
+                                   qualification, verified=before)
+
 
 class DsaWriter:
     """Mirror one opted-in legacy run. Each checkpoint is independent and retryable."""
@@ -419,19 +441,19 @@ class DsaWriter:
             JOIN project p ON p.active_source_revision_id=s.source_revision_id
             WHERE s.stream_index=?
         """, (qualification["stream_index"] if qualification else 0,)).fetchall()
-        before = movie.stat()
+        stream = _stream(db, stream_id)
+        movie, before, fingerprint = verify_occurrence_source(stream, movie, require_full=True)
         install_pass2_editorial_schema(db)
         decoder = archive["sampling"]["decoder"]
         if decoder == "software":
-            prior = db.execute("""
-                SELECT decode_id FROM pass2_decode_evidence
-                WHERE stream_id=? AND json_extract(evidence_json,'$.decoder')='pyav-software'
-                ORDER BY rowid LIMIT 1
-            """, (stream_id,)).fetchone()
-            decode = prior[0] if prior else observe_pass2_decode(db, stream_id, movie)
+            decode = _software_index(db, stream, movie, before)
         else:
-            decode = observe_hardware_decode(db, stream_id, movie, archive["database_source_sha256"], qualification)
-        stream, base, _ = _check_source(db, stream_id, decode, movie, archive)
+            decode = observe_hardware_decode(
+                db, stream_id, movie, archive["database_source_sha256"], qualification, verified=before,
+            )
+        stream, base, _ = _check_source(
+            db, stream_id, decode, movie, archive, verified=(before, fingerprint),
+        )
         if stream["full_sha256"] != archive["database_source_sha256"]:
             raise ValueError("DSA full source fingerprint differs from acquisition")
         target, = archive["scene"]["filters"]

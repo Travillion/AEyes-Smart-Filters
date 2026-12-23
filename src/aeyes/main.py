@@ -8,6 +8,7 @@ import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from subprocess import SubprocessError
 
 from aeyes.config import AppConfig
 from aeyes.logging_config import configure_logging
@@ -84,6 +85,8 @@ def _build_parser() -> argparse.ArgumentParser:
     scene.add_argument("specification", type=Path)
     scene.add_argument("--fps", type=int, default=4)
     scene.add_argument("--decoder", choices=("software", "d3d11va"), default="software")
+    scene.add_argument("--occurrence-decoder", choices=("software", "d3d11va"),
+                       help="indexing route (defaults to the image decoder; no automatic fallback)")
     scene.add_argument("--stream-index", type=int)
     run.add_argument("scene_id")
     run.add_argument("--model", required=True)
@@ -113,6 +116,7 @@ def _dsa_native(args: argparse.Namespace) -> int:
                 print(create_native_scene(
                     db, args.project_id, load_scene_specification(args.specification),
                     fps=args.fps, decoder=args.decoder, video_stream_index=args.stream_index,
+                    occurrence_decoder=args.occurrence_decoder,
                 ))
             elif args.dsa_action == "run":
                 print(create_native_run(
@@ -125,7 +129,7 @@ def _dsa_native(args: argparse.Namespace) -> int:
                 )
                 print(status)
                 return int(status != "completed")
-    except (OSError, ValueError, sqlite3.Error, LocalOllamaError) as exc:
+    except (OSError, ValueError, sqlite3.Error, LocalOllamaError, SubprocessError) as exc:
         print(f"Unable to run database-native DSA: {exc}", file=sys.stderr)
         return 1
     return 0
@@ -407,6 +411,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run a project command or initialize the default application shell."""
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if args.command == "project" and args.project_command in {"open", "create", "dsa-native"}:
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(message)s")
     if args.command == "project" and args.project_command in {"open", "list", "init-assets", "pass1-handoff"}:
         return _navigate_project(args)
     if args.command == "project" and args.project_command == "dsa-native":

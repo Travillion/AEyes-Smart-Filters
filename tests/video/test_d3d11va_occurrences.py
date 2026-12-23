@@ -45,14 +45,15 @@ def test_census_fails_closed_on_unsupported_observations(lines):
 def test_occurrence_diagnostic_matches_packet_and_short_software_censuses(tmp_path, monkeypatch):
     import shutil
     import subprocess
+    import sys
 
     from aeyes.video import d3d11va_occurrences
 
     if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
         pytest.skip("FFmpeg and FFprobe are required")
     movie = tmp_path / "repeated.mkv"
-    run = subprocess.run
-    run([
+    popen = subprocess.Popen
+    subprocess.run([
         "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi",
         "-i", "testsrc2=size=96x64:rate=8", "-frames:v", "8",
         "-vf", "setpts=floor(N/2)", "-fps_mode", "passthrough", "-c:v", "libx264",
@@ -61,15 +62,15 @@ def test_occurrence_diagnostic_matches_packet_and_short_software_censuses(tmp_pa
 
     def stub_hardware(command, **kwargs):
         if "showinfo=checksum=0" not in command:
-            return run(command, **kwargs)
+            return popen(command, **kwargs)
         assert "-ss" not in command and "-t" not in command
         assert command[command.index("-vf") + 1] == "showinfo=checksum=0"
         assert command[command.index("-hwaccel_output_format") + 1] == "d3d11"
         for line in metadata(0, 0, 125, 125, 250, 250, 375, 375):
             kwargs["stderr"].write((line + "\n").encode())
-        return subprocess.CompletedProcess(command, 0)
+        return popen([sys.executable, "-c", "print('frame=8')"], **kwargs)
 
-    monkeypatch.setattr(d3d11va_occurrences.subprocess, "run", stub_hardware)
+    monkeypatch.setattr(d3d11va_occurrences.subprocess, "Popen", stub_hardware)
     report = d3d11va_occurrences.diagnose_d3d11va_occurrences(movie, short_software_reference=True)
     assert report["status"] == "unsupported"
     assert report["packet_census_differences"] == []
@@ -82,6 +83,7 @@ def test_production_hevc_main10_hdr_mkv_census_retains_offset_and_irregular_pts(
     import json
     import shutil
     import subprocess
+    import sys
 
     from aeyes.video import d3d11va_occurrences
 
@@ -91,8 +93,8 @@ def test_production_hevc_main10_hdr_mkv_census_retains_offset_and_irregular_pts(
     if "libx265" not in encoder.stdout:
         pytest.skip("HEVC fixture requires libx265")
     movie = tmp_path / "hdr-irregular-offset.mkv"
-    run = subprocess.run
-    run([
+    popen = subprocess.Popen
+    subprocess.run([
         "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "1", "-f", "lavfi",
         "-i", "testsrc2=size=96x64:rate=8", "-frames:v", "8",
         "-vf", "format=yuv420p10le,setpts=N+floor(N/2)", "-fps_mode", "passthrough",
@@ -100,7 +102,7 @@ def test_production_hevc_main10_hdr_mkv_census_retains_offset_and_irregular_pts(
         "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc",
         "-output_ts_offset", "3", str(movie),
     ], check=True, timeout=30)
-    packet_report = run([
+    packet_report = subprocess.run([
         "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
         "packet=pts", "-of", "json", str(movie),
     ], check=True, capture_output=True, text=True)
@@ -108,13 +110,13 @@ def test_production_hevc_main10_hdr_mkv_census_retains_offset_and_irregular_pts(
 
     def stub_hardware(command, **kwargs):
         if "showinfo=checksum=0" not in command:
-            return run(command, **kwargs)
+            return popen(command, **kwargs)
         assert "-copyts" in command
         for line in metadata(*ticks):
             kwargs["stderr"].write((line + "\n").encode())
-        return subprocess.CompletedProcess(command, 0)
+        return popen([sys.executable, "-c", "print('frame=8')"], **kwargs)
 
-    monkeypatch.setattr(d3d11va_occurrences.subprocess, "run", stub_hardware)
+    monkeypatch.setattr(d3d11va_occurrences.subprocess, "Popen", stub_hardware)
     observed, report = d3d11va_occurrences.observe_d3d11va_occurrences(movie)
     assert observed == ticks and ticks[0] == 3000
     assert report["status"] == "compatible"

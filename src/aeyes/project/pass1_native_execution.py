@@ -2,6 +2,8 @@
 
 import json
 from base64 import b64decode
+from collections import Counter
+from decimal import Decimal
 from fractions import Fraction
 from hashlib import sha256
 from uuid import uuid4
@@ -12,7 +14,7 @@ from aeyes.analysis.ollama_pass1_v3 import LocalOllamaPass1V3Analyzer
 from aeyes.analysis.pass1_prompts_v3 import PASS1_V3_SYSTEM_PROMPT
 from aeyes.analysis.pass1_v3_window_processor import Pass1V3WindowProcessor, _submission_frames
 from aeyes.analysis.taxonomy import FindingCategory
-from aeyes.video.sampler import MediaSamplingError
+from aeyes.video.sampler import MediaSamplingError, iter_scheduled_frames
 
 from .dsa_evidence import original, preserve, verify_original
 from .dsa_native import _model_digest, _now, _source_location
@@ -21,7 +23,8 @@ from .hashing import canonical_json_bytes
 from .operations import claim_operation, finish_operation, heartbeat_operation
 from .pass1_native import load_native_pass1_scan
 from .pass1_v3 import CompletedWindow, _project_window, _qualified_ticks
-from .pass2_evidence import _stream, install_pass2_editorial_schema
+from .pass2_evidence import _stream, install_pass2_editorial_schema, require_census_selection
+from .progress import phase_event, timed_phase
 from .source import _same_snapshot, _write_scope
 
 _LEASE_SECONDS = 86400
@@ -91,7 +94,8 @@ class _NativeAnalyzer(LocalOllamaPass1V3Analyzer):
                 preserve(self.db, scan, "attempt", name + "/http-body", raw)
 
         try:
-            return self._request_json("POST", "/api/chat", payload, capture_body=capture)
+            with timed_phase("Pass 1 inference", window=window_index + 1):
+                return self._request_json("POST", "/api/chat", payload, capture_body=capture)
         except LocalOllamaError as exc:
             _record(self.db, self.lease, "attempt", name + "/error",
                     canonical_json_bytes({"error": str(exc)}))
@@ -133,22 +137,54 @@ def execute_native_pass1_scan(db, project_id, scan_id):
         config["source_revision_id"], project_id, config["source_full_sha256"],
     ):
         raise ValueError("Pass 1 source does not match the sealed scan")
-    source = _source_location(db, config["source_revision_id"])
-    before = source.stat()
-    source_pin = {
-        "full_sha256": config["source_full_sha256"], "stream_index": config["stream_index"],
-        "time_base": config["time_base"], "origin": config["origin_seconds"],
-        "primary_video": True, "explicit_stream_selection": False,
-    }
-    if config["decoder"] == "d3d11va":
-        source_pin["ffmpeg_build"] = config["ffmpeg_build"]
-    projection = {
-        "decoder": config["decoder"], "project_source_pin": source_pin,
-        "native_image_encoding": config["image_encoding"],
-    }
-    install_pass2_editorial_schema(db)
-    decode, ticks = _qualified_ticks(db, stream, {"configuration": projection}, before, source)
-    base = Fraction(*source_pin["time_base"])
+    planned_windows = list(enumerate(window for window in plan.windows if window.selection_indices))
+    pending = [(index, window) for index, window in planned_windows
+               if original(db, scan_id, "attempt", f"pass1/window-{index}/completed") is None]
+    phase_event("Pass 1 pending work", remaining_windows=len(pending))
+    prior = original(db, scan_id, "run", "pass1/occurrences")
+    decode = _object(prior)["decode_id"] if prior is not None else None
+    if pending:
+        source = _source_location(db, config["source_revision_id"])
+        before = source.stat()
+        source_pin = {
+            "full_sha256": config["source_full_sha256"], "stream_index": config["stream_index"],
+            "time_base": config["time_base"], "origin": config["origin_seconds"],
+            "primary_video": True, "explicit_stream_selection": False,
+        }
+        if config["decoder"] == "d3d11va":
+            source_pin["ffmpeg_build"] = config["ffmpeg_build"]
+        projection = {
+            "decoder": config["decoder"], "project_source_pin": source_pin,
+            "native_image_encoding": config["image_encoding"],
+        }
+        if "occurrence_decoder" in config:
+            projection.update(occurrence_decoder=config["occurrence_decoder"],
+                              occurrence_ffmpeg_build=config["occurrence_ffmpeg_build"])
+        install_pass2_editorial_schema(db)
+        decode, pts = _qualified_ticks(
+            db, stream, {"configuration": projection}, before, source, pinned_id=decode,
+        )
+        ticks = Counter(pts)
+        base = Fraction(*source_pin["time_base"])
+        origin = Decimal(config["origin_seconds"])
+        ambiguous = {row[0] for row in db.execute(
+            "SELECT pts FROM pass2_ambiguous_pts WHERE stream_id=?", (stream["stream_id"],),
+        )}
+
+        def load_frames(path, schedule, decoder):
+            with timed_phase("Extract Pass 1 window frames", decoder=decoder):
+                frames = tuple(iter_scheduled_frames(path, schedule, decoder))
+                if (len({frame.pts for frame in frames}) != len(frames)
+                        or any(ticks[frame.pts] != 1 or frame.pts in ambiguous
+                               or frame.time_base != base for frame in frames)):
+                    raise ValueError("Pass 1 window has unsupported frame identity")
+                if config.get("occurrence_decoder") == "d3d11va":
+                    for target, frame in zip(schedule.targets, frames, strict=True):
+                        require_census_selection(pts, base, origin, target, frame.pts)
+                if not _same_snapshot(before, source.stat()):
+                    raise ValueError("Source changed during Pass 1 frame extraction")
+                return frames
+
     with _write_scope(db):
         status, _, _, _ = load_native_pass1_scan(db, project_id, scan_id)
         if status == "completed":
@@ -168,25 +204,27 @@ def execute_native_pass1_scan(db, project_id, scan_id):
         else:
             verify_original(db, scan_id, "run", "pass1/occurrences", canonical_json_bytes({"decode_id": decode}))
 
-    processor = Pass1V3WindowProcessor(
-        media_path=source, run_id=scan_id, movie=MovieIdentity(
-            str(source), before.st_size, before.st_mtime_ns, config["source_full_sha256"],
-            duration_seconds=config["movie_duration_seconds"],
-        ),
-        processing=ProcessingMetadata(**config["processing"]), output_directory=None,
-        decoder=config["decoder"], budget=budget,
-        analyzer=_NativeAnalyzer(db, lease, model=config["model"], config=config,
-                                 capacity=budget.initial_assessment_capacity),
-        fallback_analyzer=(
-            _NativeAnalyzer(db, lease, model=config["fallback_model"], config=config,
-                            capacity=budget.initial_assessment_capacity)
-            if config["fallback_model"] else None
-        ),
-    )
+    if pending:
+        processor = Pass1V3WindowProcessor(
+            media_path=source, run_id=scan_id, movie=MovieIdentity(
+                str(source), before.st_size, before.st_mtime_ns, config["source_full_sha256"],
+                duration_seconds=config["movie_duration_seconds"],
+            ),
+            processing=ProcessingMetadata(**config["processing"]), output_directory=None,
+            decoder=config["decoder"], budget=budget, frame_loader=load_frames,
+            analyzer=_NativeAnalyzer(db, lease, model=config["model"], config=config,
+                                     capacity=budget.initial_assessment_capacity),
+            fallback_analyzer=(
+                _NativeAnalyzer(db, lease, model=config["fallback_model"], config=config,
+                                capacity=budget.initial_assessment_capacity)
+                if config["fallback_model"] else None
+            ),
+        )
 
     status, error = "completed", None
     consecutive = total = 0
-    for index, planned in enumerate(window for window in plan.windows if window.selection_indices):
+    remaining = len(pending)
+    for index, planned in pending:
         if original(db, scan_id, "attempt", f"pass1/window-{index}/completed") is not None:
             continue
 
@@ -215,6 +253,8 @@ def execute_native_pass1_scan(db, project_id, scan_id):
             if result.artifact is not None:
                 _project_completed(db, lease, result.artifact, plan.schedule,
                                    stream, base, projection, decode, ticks)
+                remaining -= 1
+                phase_event("Pass 1 pending work", remaining_windows=remaining)
                 consecutive = 0
             else:
                 status, error = "interrupted", result.reason

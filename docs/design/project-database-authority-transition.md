@@ -202,3 +202,11 @@ the same block checkpoints, resume, exact half-open intervals, Kodi EDL and
 approximate preview. Software-acquired and qualified D3D11VA-acquired
 references use the recorded stream and occurrence evidence. Any policy that
 combines observations or crosses windows requires separate approval under D-005.
+
+### Native indexing and verification
+
+The [occurrence indexing contract](project-database-occurrence-indexing.md)
+describes source-level reuse, the explicit Intel hardware indexing option
+for native software acquisitions, resume timing and full-source verification
+boundaries. Complete the combined physical DSA and Pass 1 performance check
+before considering production cutover.

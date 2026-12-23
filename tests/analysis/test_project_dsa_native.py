@@ -316,7 +316,8 @@ def _action(url, token, path, *, method="GET", body=None, version=None):
         return response.status, payload, response.headers
 
 
-def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generated, stub):
+def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generated, stub, monkeypatch):
+    from aeyes.project import pass2_evidence
     url, _, _, replies, _ = stub
     target = tmp_path / "native.aeyes"
     project = create_project_database(target, generated, include_full_sha256=True).project_id
@@ -347,12 +348,38 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             return lambda path, **options: _action(review_url, key, path, **options)
 
         try:
-            first, other = [dashboard_action("/api/dsa-native/scene", {
+            decode, release = Event(), Event()
+            actual = pass2_evidence._software_decode_timing
+
+            def wait_for_progress(*args, **kwargs):
+                decode.set()
+                assert release.wait(15)
+                return actual(*args, **kwargs)
+
+            progress_id = "a9e5e270-08f6-48f1-b85f-be01485e67af"
+            with monkeypatch.context() as pause, ThreadPoolExecutor() as worker:
+                pause.setattr(pass2_evidence, "_software_decode_timing", wait_for_progress)
+                create = worker.submit(dashboard_action, "/api/dsa-native/scene", {
+                    "project_id": project, "specification": SPEC, "fps": 2, "progress_id": progress_id,
+                })
+                try:
+                    assert decode.wait(15)
+                    progress = dashboard_action("/api/preparation?id=" + progress_id)
+                    assert progress["phase"] == "Index decoded occurrences to EOF"
+                    assert progress["decoder"] == "software" and progress["elapsed_seconds"] >= 0
+                finally:
+                    release.set()
+                first = create.result(timeout=15)["scene_id"]
+            other = dashboard_action("/api/dsa-native/scene", {
                 "project_id": project, "specification": SPEC, "fps": 2,
-            })["scene_id"] for _ in range(2)]
+            })["scene_id"]
             assert first != other
-            scenes = dashboard_action("/api/project")["directed_scenes"]
+            catalog = dashboard_action("/api/project")
+            scenes = catalog["directed_scenes"]
             assert [(s["scene_id"], s["runs"]) for s in scenes] == [(first, []), (other, [])]
+            assert len(catalog["occurrence_indexes"]) == 1
+            assert catalog["occurrence_indexes"][0]["registered_source_matches"]
+            assert {s["decode_id"] for s in scenes} == {catalog["occurrence_indexes"][0]["decode_id"]}
             run = start(first)
             review = browser(run)
             _, view, _ = review("/api/session")
@@ -555,7 +582,13 @@ def test_native_hardware_pass2_replays_hardware_references_and_reuses_census(
     from hashlib import sha256
 
     from aeyes.analysis import directed_scene, pass2_frame_provider
-    from aeyes.project import dsa_native, dsa_native_pass2, dsa_writer, frame_recovery
+    from aeyes.project import (
+        dsa_native,
+        dsa_native_pass2,
+        dsa_writer,
+        frame_recovery,
+        pass2_evidence,
+    )
     from aeyes.video import d3d11va_occurrences, sampler
 
     url, requests, _, _, _ = stub
@@ -572,19 +605,22 @@ def test_native_hardware_pass2_replays_hardware_references_and_reuses_census(
         }
 
     def hardware_frames(movie, schedule, decoder, **kwargs):
+        if decoder == "software":
+            yield from sampler.iter_scheduled_frames(movie, schedule, decoder, **kwargs)
+            return
         assert decoder == "d3d11va"
         for frame in sampler.iter_scheduled_frames(movie, schedule, "software", **kwargs):
             # Make the hardware image bytes distinctly different from software pixels.
             pixels = frame.image if replay["alter"] else 255 - frame.image
             yield replace(frame, image=pixels)
 
-    def unexpected_software_census(*args):
+    def unexpected_software_census(*args, **kwargs):
         pytest.fail("Qualified hardware Pass 2 should reuse the hardware census")
 
     for module in (d3d11va_occurrences, dsa_native, dsa_writer, frame_recovery, dsa_native_pass2):
         monkeypatch.setattr(module, "ffmpeg_build", lambda: build)
     monkeypatch.setattr(dsa_writer, "observe_d3d11va_occurrences", census)
-    monkeypatch.setattr(dsa_native, "observe_pass2_decode", unexpected_software_census)
+    monkeypatch.setattr(pass2_evidence, "_software_decode_timing", unexpected_software_census)
     for module in (directed_scene, dsa_native, frame_recovery):
         monkeypatch.setattr(module, "iter_scheduled_frames", hardware_frames)
 
@@ -597,7 +633,9 @@ def test_native_hardware_pass2_replays_hardware_references_and_reuses_census(
     )
     with closing(connect_database(target)) as db:
         scene = create_native_scene(db, project, spec, decoder="d3d11va", fps=2)
-        other = create_native_scene(db, project, SPEC, decoder="d3d11va", fps=2)
+        other = create_native_scene(
+            db, project, SPEC, decoder="software", occurrence_decoder="d3d11va", fps=2,
+        )
         assert scene != other and len(census_calls) == 1
         run = create_native_run(db, project, scene, model="stub", batch_size=1, ollama_url=url)
         assert execute_native_run(db, project, run) == "completed"
@@ -649,3 +687,65 @@ def test_native_hardware_pass2_replays_hardware_references_and_reuses_census(
     assert {p.name for p in tmp_path.iterdir() if p.is_file()} == {target.name, generated.name}
     with closing(connect_database(target)) as db:
         assert sha256(export_pass2_editorial_result(db, state["result_id"])).digest() == sha256(raw).digest()
+
+
+def test_occurrence_index_reused_across_scenes_and_pass1_after_reopening(
+    tmp_path, generated, monkeypatch,
+):
+    import os
+
+    from aeyes.project import pass1_native_execution, pass2_evidence
+    from aeyes.project.pass1_native import create_native_pass1_scan
+
+    target = tmp_path / "reuse.aeyes"
+    project = create_project_database(target, generated, include_full_sha256=True).project_id
+    software_decode = pass2_evidence._software_decode_timing
+    fingerprint_file = pass2_evidence.fingerprint_file
+    actual_provenance = pass2_evidence._software_provenance
+    decodes, hashes = [], []
+
+    def decode(*args, **kwargs):
+        decodes.append(args[0])
+        return software_decode(*args, **kwargs)
+
+    def fingerprint(path, **kwargs):
+        if kwargs.get("include_full_sha256"):
+            hashes.append(path)
+        return fingerprint_file(path, **kwargs)
+
+    monkeypatch.setattr(pass2_evidence, "_software_decode_timing", decode)
+    monkeypatch.setattr(pass2_evidence, "fingerprint_file", fingerprint)
+    with closing(connect_database(target)) as db:
+        first = create_native_scene(db, project, SPEC, fps=2)
+    with closing(connect_database(target)) as db:
+        other = create_native_scene(db, project, SPEC, fps=2)
+        scan = create_native_pass1_scan(db, project, model="stub", end="1")
+        config, = db.execute("SELECT decode_id FROM pass2_decode_evidence").fetchall()
+        assert first != other and len(decodes) == 1 and len(hashes) == 3
+        # Stop at the first window after qualification to avoid requiring a model.
+        def stop(*args, **kwargs):
+            raise ValueError("fixture stopped before inference")
+
+        monkeypatch.setattr(pass1_native_execution.Pass1V3WindowProcessor, "process", stop)
+        state = pass1_native_execution.execute_native_pass1_scan(db, project, scan)
+        assert state["status"] == "interrupted" and len(hashes) == 4
+        assert len(decodes) == 1
+
+        with monkeypatch.context() as incompatible:
+            incompatible.setattr(pass2_evidence, "_software_provenance", lambda: {
+                **actual_provenance(), "pyav_version": "incompatible fixture decoder",
+            })
+            with pytest.raises(ValueError, match="Pinned occurrence index is incompatible"):
+                pass1_native_execution.execute_native_pass1_scan(db, project, scan)
+            assert len(decodes) == 1
+            assert db.execute("SELECT decode_id FROM pass2_decode_evidence").fetchone()[0] == config[0]
+
+        before = generated.stat()
+        with generated.open("r+b") as handle:
+            first_byte = handle.read(1)
+            handle.seek(0)
+            handle.write(bytes([first_byte[0] ^ 1]))
+        os.utime(generated, ns=(before.st_atime_ns, before.st_mtime_ns))
+        with pytest.raises(ValueError, match="pinned source revision"):
+            pass1_native_execution.execute_native_pass1_scan(db, project, scan)
+        assert len(decodes) == 1

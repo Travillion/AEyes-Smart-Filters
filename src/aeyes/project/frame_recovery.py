@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 from base64 import b64decode
 from contextlib import closing
 from dataclasses import dataclass
@@ -23,7 +24,7 @@ from aeyes.video.sampling import SamplingSchedule
 from aeyes.video.timestamps import TimeRange
 
 from .database import read_snapshot
-from .pass2_evidence import _read_decode, _stream
+from .pass2_evidence import _read_decode, _stream, require_census_selection
 from .pass2_outputs import verify_pass2_source
 from .reconstruction import _query_one
 from .source import _same_snapshot
@@ -51,14 +52,34 @@ class ReviewSourceVerifier:
         self._lock = Lock()
         self._key = None
         self._verified = None
+        self._pin_windows_source = False
+        self._held_source = None
+
+    def __enter__(self):
+        self._pin_windows_source = os.name == "nt"
+        return self
+
+    def __exit__(self, *_):
+        if self._held_source is not None:
+            self._held_source.close()
+            self._held_source = None
+        self._key = self._verified = None
+        self._pin_windows_source = False
 
     def verify(self, db, stream_id, source_path):
         source = Path(source_path).resolve(strict=True)
-        key = stream_id, source
+        stream = _stream(db, stream_id)
+        key = stream_id, source, stream["source_revision_id"], stream["full_sha256"]
         with self._lock:
             if self._key != key or not _same_snapshot(self._verified, source.stat()):
+                if self._pin_windows_source and (self._held_source is None or self._key != key):
+                    from .windows_staging import open_payload
+
+                    if self._held_source is not None:
+                        self._held_source.close()
+                    self._held_source = open_payload(source, create=False)
                 source, before = verify_pass2_source(db, stream_id, source)
-                self._key, self._verified = (stream_id, source), before
+                self._key, self._verified = key, before
             return source, self._verified
 
 
@@ -101,13 +122,17 @@ def regenerate_frame_image(db, acquisition_id, source_path=None, *, review_sourc
         if (decode["decoder"] != "ffmpeg-d3d11va" or census.get("status") != "compatible"
                 or index != census.get("stream_index") or ffmpeg_build() != census.get("ffmpeg_build")):
             raise ValueError("D3D11VA regeneration requires the qualified FFmpeg route")
-    elif decoder != "software" or decode["decoder"] != "pyav-software":
+    elif decoder != "software" or decode["decoder"] not in {"pyav-software", "ffmpeg-d3d11va"}:
         raise ValueError("Unsupported frame regeneration decoder")
     actual_index, base, origin = scheduled_source_timing(source, index)
     if actual_index != index or [base.numerator, base.denominator] != decode["time_base"]:
         raise ValueError("Source stream timing differs from the acquisition")
 
     target = Fraction(row["requested_time_num"], row["requested_time_den"])
+    if decoder == "software" and decode["decoder"] == "ffmpeg-d3d11va":
+        if decode["census"].get("status") != "compatible":
+            raise ValueError("Software regeneration requires a qualified hardware occurrence index")
+        require_census_selection(decode["pts"], base, origin, target, row["pts"])
     sampling = provenance.get("sampling")
     native_pass1 = provenance.get("pass1_native_image")
     original_sha256 = row["original_sha256"]

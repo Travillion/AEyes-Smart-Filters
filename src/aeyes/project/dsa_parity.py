@@ -119,13 +119,16 @@ def dsa_schedule(archive):
     )
 
 
-def _check_source(db, stream_id, decode_id, source_path, archive):
+def _check_source(db, stream_id, decode_id, source_path, archive, *, verified=None):
     if not check_pass2_editorial_schema(db):
         raise ValueError("DSA comparison requires an existing sequential decode observation")
     stream = _stream(db, stream_id)
     observed_stream, observation = _read_decode(db, decode_id)
-    before = source_path.stat()
-    fingerprint = fingerprint_file(source_path, include_full_sha256=True)
+    if verified is None:
+        before = source_path.stat()
+        fingerprint = fingerprint_file(source_path, include_full_sha256=True)
+    else:
+        before, fingerprint = verified
     movie = archive["movie"]
     if (
         stream["verification_status"] != "verified"
@@ -162,13 +165,14 @@ def _check_source(db, stream_id, decode_id, source_path, archive):
         )
     decoder = archive["sampling"]["decoder"]
     decoder_matches = decoder == "software" and observation["decoder"] == "pyav-software"
-    if decoder == "d3d11va" and qualification:
+    hardware_index = archive.get("occurrence_decoder", decoder) == "d3d11va"
+    if hardware_index and qualification:
         census = observation.get("census", {})
         decoder_matches = (
             observation["decoder"] == "ffmpeg-d3d11va"
             and census.get("schema_version") == 2
             and census.get("status") == "compatible"
-            and census.get("ffmpeg_build") == qualification.get("ffmpeg_build")
+            and census.get("ffmpeg_build") == archive.get("occurrence_ffmpeg_build", qualification.get("ffmpeg_build"))
             and census.get("stream_index") == stream["stream_index"]
             and census.get("time_base") == observation["time_base"]
             and qualification.get("primary_video") is True
@@ -189,6 +193,11 @@ def _check_source(db, stream_id, decode_id, source_path, archive):
     ):
         raise ValueError("DSA archive requests differ from the sampling schedule")
     observed = Counter(_decode_pts(observation))
+    if hardware_index and decoder == "software":
+        from .pass2_evidence import require_census_selection
+
+        for target, frame in zip(dsa_schedule(archive).targets, archive["frames"], strict=True):
+            require_census_selection(observation["pts"], base, origin, target, frame["pts"])
     requested_pts = [frame["pts"] for frame in archive["frames"]]
     ambiguous = {
         pts

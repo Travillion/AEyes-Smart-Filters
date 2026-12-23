@@ -38,8 +38,12 @@ from aeyes.project.paths import asset_root_for_project
 from aeyes.video import sampler
 
 
-@pytest.mark.parametrize("decoder", ["software", "d3d11va"])
-def test_pass1_pass2_uses_shot_vision_and_exact_fallback(tmp_path, monkeypatch, decoder):
+@pytest.mark.parametrize(("decoder", "occurrence_decoder"), [
+    ("software", None), ("d3d11va", None), ("software", "d3d11va"),
+])
+def test_pass1_pass2_uses_shot_vision_and_exact_fallback(
+    tmp_path, monkeypatch, decoder, occurrence_decoder,
+):
     if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
         pytest.skip("FFmpeg and FFprobe are required")
     source = tmp_path / "sample.mkv"
@@ -53,7 +57,7 @@ def test_pass1_pass2_uses_shot_vision_and_exact_fallback(tmp_path, monkeypatch, 
     census_calls = []
     mode = {"fail_vision": False}
 
-    if decoder == "d3d11va":
+    if (occurrence_decoder or decoder) == "d3d11va":
         def census(path):
             census_calls.append(path)
             return list(range(0, 4000, 250)), {
@@ -110,7 +114,9 @@ def test_pass1_pass2_uses_shot_vision_and_exact_fallback(tmp_path, monkeypatch, 
         "exclusions": ["Synthetic exclusions"],
     }
     with closing(connect_database(target)) as db:
-        scan = create_native_pass1_scan(db, project, model="assessment", decoder=decoder)
+        scan = create_native_pass1_scan(
+            db, project, model="assessment", decoder=decoder, occurrence_decoder=occurrence_decoder,
+        )
         assert execute_native_pass1_scan(db, project, scan)["status"] == "completed"
         [window] = list_project(db, asset_root_for_project(target))["native_pass1"][0]["projected_windows"]
         model_run = window["model_run_id"]
@@ -170,5 +176,5 @@ def test_pass1_pass2_uses_shot_vision_and_exact_fallback(tmp_path, monkeypatch, 
         assert events == ["shot:0", "vision", "shot:1", "vision"]
         assert all(boundary["vision_error"] for boundary in outcome["workflow"]["blocks"][0]["boundaries"].values())
         assert db.execute("SELECT count(*) FROM pass2_decode_evidence").fetchone()[0] == 1
-    assert len(census_calls) == int(decoder == "d3d11va")
+    assert len(census_calls) == int((occurrence_decoder or decoder) == "d3d11va")
     assert {path.name for path in tmp_path.iterdir() if path.is_file()} == {source.name, target.name}

@@ -5,7 +5,10 @@ import hashlib
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic
 from typing import BinaryIO
+
+from .progress import timed_phase
 
 SAMPLE_BLOCK_SIZE = 65_536
 SAMPLE_COUNT = 10
@@ -57,6 +60,7 @@ def _same_file_snapshot(before: os.stat_result, after: os.stat_result) -> bool:
         and before.st_mtime_ns == after.st_mtime_ns
         and before.st_dev == after.st_dev
         and before.st_ino == after.st_ino
+        and before.st_ctime_ns == after.st_ctime_ns
     )
 
 
@@ -89,8 +93,13 @@ def fingerprint_file(
         if include_full_sha256:
             full = hashlib.sha256()
             handle.seek(0)
-            while chunk := handle.read(1024 * 1024):
-                full.update(chunk)
+            with timed_phase("Source verification (full SHA-256)", total_bytes=size) as progress:
+                report_at = monotonic() + 1
+                while chunk := handle.read(1024 * 1024):
+                    full.update(chunk)
+                    if monotonic() >= report_at:
+                        progress(bytes_read=handle.tell())
+                        report_at = monotonic() + 1
             full_digest = full.hexdigest()
 
         after = _stable_stat(handle)

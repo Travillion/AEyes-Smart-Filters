@@ -4,17 +4,20 @@ from __future__ import annotations
 import importlib.resources
 import json
 import sqlite3
+from bisect import bisect_left
 from collections import Counter
 from contextlib import closing
 from fractions import Fraction
 from functools import cache
 from itertools import pairwise
 from pathlib import Path
+from time import monotonic
 
 from .database import _statements, schema_text
 from .editorial import _rows
 from .fingerprint import SourceChangedError, fingerprint_file
 from .hashing import canonical_json_bytes, semantic_sha256
+from .progress import timed_phase
 from .source import _same_snapshot, _write_scope
 
 _TABLES = (
@@ -123,6 +126,15 @@ def _decode_pts(evidence):
     return pts
 
 
+def require_census_selection(ticks, base, origin, requested, actual_pts):
+    """Require the first decoded occurrence at or after the exact movie-relative target."""
+    threshold = (Fraction(requested) + Fraction(origin)) / base
+    index = bisect_left(ticks, threshold)
+    if (index == len(ticks) or ticks[index] != actual_pts
+            or (index + 1 < len(ticks) and ticks[index + 1] == actual_pts)):
+        raise ValueError("Software acquisition differs from the qualified D3D11VA occurrence")
+
+
 def _end_of_stream(evidence):
     last_pts = evidence["pts"][-1]
     start, span, duration = (evidence[key] for key in
@@ -156,30 +168,110 @@ def observe_pass2_decode(db: sqlite3.Connection, stream_id: str, path: str | Pat
     stream = _stream(db, stream_id)
     if stream["verification_status"] != "verified":
         raise ValueError("Pass 2 observation requires a verified source revision")
+    path, before, _ = verify_occurrence_source(stream, path)
+    return _software_index(db, stream, path, before)
+
+
+def verify_occurrence_source(stream, path, *, require_full=False):
     path = Path(path).resolve(strict=True)
     before = path.stat()
+    if stream["verification_status"] != "verified" or (require_full and not stream["full_sha256"]):
+        raise ValueError("Occurrence qualification requires a verified source revision")
     fingerprint = fingerprint_file(path, include_full_sha256=bool(stream["full_sha256"]))
-    if (fingerprint.file_size, fingerprint.algorithm, fingerprint.sampled_sha256,
-            fingerprint.full_sha256) != (stream["file_size"], stream["fingerprint_algorithm"],
-                                        stream["sampled_fingerprint"], stream["full_sha256"]):
-        raise ValueError("Pass 2 decode source differs from the recorded revision")
+    if ((fingerprint.file_size, fingerprint.algorithm, fingerprint.sampled_sha256,
+         fingerprint.full_sha256) != (stream["file_size"], stream["fingerprint_algorithm"],
+                                      stream["sampled_fingerprint"], stream["full_sha256"])
+            or not _same_snapshot(before, path.stat())):
+        raise ValueError("Source media differs from the pinned source revision")
+    return path, before, fingerprint
+
+
+def _software_provenance():
+    import av
+
+    return {
+        "decoder": "pyav-software",
+        "pyav_version": av.__version__,
+        "libraries": {key: list(value) for key, value in av.library_versions.items()},
+    }
+
+
+def _compatible_occurrence_source(stream, evidence):
+    return (
+        evidence["source_full_sha256"] == stream["full_sha256"]
+        and evidence["source_sampled_sha256"] == stream["sampled_fingerprint"]
+        and evidence["time_base"] == [stream["time_base_num"], stream["time_base_den"]]
+    )
+
+
+def _find_occurrence_index(db, stream, decoder, *, build=None, pinned_id=None):
+    """Validate persisted source-level evidence before using its ordered occurrences."""
+    if decoder == "software":
+        provenance = _software_provenance()
+        condition = "json_extract(evidence_json,'$.pyav_version')=?"
+        value = provenance["pyav_version"]
+    else:
+        provenance = {"decoder": "ffmpeg-d3d11va"}
+        condition = "json_extract(evidence_json,'$.census.ffmpeg_build')=?"
+        value = build
+    for (decode_id,) in db.execute(f"""
+        SELECT decode_id FROM pass2_decode_evidence WHERE stream_id=?
+        AND json_extract(evidence_json,'$.decoder')=? AND {condition}
+        AND (? IS NULL OR decode_id=?) ORDER BY rowid
+    """, (stream["stream_id"], provenance["decoder"], value, pinned_id, pinned_id)):
+        observed_stream, evidence = _read_decode(db, decode_id)
+        if (observed_stream == stream["stream_id"] and _compatible_occurrence_source(stream, evidence)
+                and all(evidence.get(key) == item for key, item in provenance.items())
+                and (decoder == "software" or _compatible_hardware_census(stream, evidence, build))):
+            _decode_pts(evidence)
+            return decode_id, evidence
+        if (decoder == "d3d11va" and _compatible_occurrence_source(stream, evidence)
+                and _compatible_hardware_census(stream, evidence, build, status="unsupported")):
+            raise ValueError("Saved D3D11VA occurrence index is unsupported for this source. "
+                             "See the hardware diagnostic or explicitly request software indexing.")
+    if pinned_id is not None:
+        raise ValueError("Pinned occurrence index is incompatible with the current source or decoder")
+    return None
+
+
+def _compatible_hardware_census(stream, evidence, build, *, status="compatible"):
+    census = evidence.get("census", {})
+    return (
+        evidence.get("decoder") == "ffmpeg-d3d11va"
+        and census.get("schema_version") == 2
+        and census.get("status") == status
+        and census.get("stream_index") == stream["stream_index"]
+        and census.get("time_base") == evidence["time_base"]
+        and census.get("ffmpeg_build") == build
+    )
+
+
+def _software_index(db, stream, path, before):
+    with timed_phase("Load and validate occurrence index", decoder="software"):
+        prior = _find_occurrence_index(db, stream, "software")
+    if prior:
+        if not _same_snapshot(before, path.stat()):
+            raise SourceChangedError("source changed while loading the occurrence index")
+        return prior[0]
     base = Fraction(stream["time_base_num"], stream["time_base_den"])
-    evidence = _software_decode_timing(path, stream["stream_index"], base)
-    if not _same_snapshot(before, path.stat()):
-        raise SourceChangedError("source changed during the Pass 2 observation")
-    return _store_decode(db, stream_id, {
-        **evidence,
-        "source_sampled_sha256": fingerprint.sampled_sha256,
-        "source_full_sha256": fingerprint.full_sha256,
-    })
+    with timed_phase("Index decoded occurrences to EOF", decoder="software") as progress:
+        evidence = _software_decode_timing(path, stream["stream_index"], base, progress=progress)
+        if not _same_snapshot(before, path.stat()):
+            raise SourceChangedError("source changed during the Pass 2 observation")
+        return _store_decode(db, stream["stream_id"], {
+            **evidence,
+            "source_sampled_sha256": stream["sampled_fingerprint"],
+            "source_full_sha256": stream["full_sha256"],
+        })
 
 
-def _software_decode_timing(path, stream_index, base, *, frame_limit=None):
+def _software_decode_timing(path, stream_index, base, *, frame_limit=None, progress=None):
     """Read ordered PTS and EOF evidence, with an optional short-fixture ceiling."""
     import av
 
     pts = []
     frame_duration = None
+    report_at = monotonic() + 1
     with av.open(str(path)) as container:
         video = next((s for s in container.streams.video if s.index == stream_index), None)
         if video is None or video.time_base != base:
@@ -194,6 +286,9 @@ def _software_decode_timing(path, stream_index, base, *, frame_limit=None):
                 raise ValueError("corrupt frame or conflicting decoded time base")
             pts.append(_tick(frame.pts))
             frame_duration = frame.duration
+            if progress and monotonic() >= report_at:
+                progress(decoded_frames=len(pts), source_pts=pts[-1])
+                report_at = monotonic() + 1
     evidence = {
         "decoder": "pyav-software",
         "pyav_version": av.__version__,

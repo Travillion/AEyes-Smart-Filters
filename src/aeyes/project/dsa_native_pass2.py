@@ -44,7 +44,7 @@ from .hashing import canonical_json_bytes
 from .operations import claim_operation, finish_operation, heartbeat_operation
 from .pass1_pass2_input import pass1_review_session, pass1_vision_scene
 from .pass2_editorial import _frame_index
-from .pass2_evidence import _read_decode
+from .pass2_evidence import _compatible_hardware_census, _read_decode, _stream
 from .pass2_outputs import verify_pass2_source
 from .pass2_workflow import (
     _editorial,
@@ -53,6 +53,7 @@ from .pass2_workflow import (
     validate_hardware_boundary_evidence,
     verify_boundary_references,
 )
+from .progress import phase_event, timed_phase
 from .source import _same_snapshot, _write_scope
 
 _OPERATION = "dsa_native.pass2"
@@ -78,6 +79,8 @@ def _load_input(db, database, project_id, revision_id, *, review_source=None):
         archive = {
             "database_sampling": sampling, "sampling": {"decoder": config["decoder"]},
             "decode_id": pins["decode_id"], "scene": None,
+            "occurrence_decoder": config.get("occurrence_decoder", config["decoder"]),
+            "occurrence_ffmpeg_build": config.get("occurrence_ffmpeg_build", config.get("ffmpeg_build")),
             "movie": {"fingerprint": config["source_full_sha256"],
                       "duration_seconds": config["movie_duration_seconds"]},
         }
@@ -93,26 +96,21 @@ def _load_input(db, database, project_id, revision_id, *, review_source=None):
         thresholds = reopen_dsa_editorial(db, revision_id)["block_thresholds"]
     if not sampling["primary_video"]:
         raise ValueError("Native Pass 2 requires a primary-stream acquisition")
-    if archive["sampling"]["decoder"] == "d3d11va":
+    if _uses_hardware_index(archive):
         stream, observation = _read_decode(db, pins["decode_id"])
         index, base, origin = scheduled_source_timing(source)
-        census = observation.get("census", {})
         if (
             stream != pins["stream_id"]
-            or observation["decoder"] != "ffmpeg-d3d11va"
             or observation["source_full_sha256"] != handoff["source_sha256"]
             or archive["decode_id"] != pins["decode_id"]
-            or census.get("schema_version") != 2
-            or census.get("status") != "compatible"
-            or census.get("ffmpeg_build") != sampling.get("ffmpeg_build")
             or sampling["explicit_stream_selection"]
-            or index != sampling["stream_index"] or index != census.get("stream_index")
+            or index != sampling["stream_index"]
             or [base.numerator, base.denominator] != observation["time_base"]
-            or observation["time_base"] != census.get("time_base")
             or origin != Decimal(pins["movie_timeline_origin"])
+            or not _compatible_hardware_census(_stream(db, stream), observation, _index_build(archive))
         ):
             raise ValueError("Native Pass 2 requires qualified D3D11VA occurrence evidence")
-    elif archive["sampling"]["decoder"] != "software":
+    if archive["sampling"]["decoder"] not in {"software", "d3d11va"}:
         raise ValueError("Unsupported native acquisition decoder")
     decisions = {
         frame["legacy_key"]: HumanFrameDecision(frame["legacy_key"], label, "")
@@ -148,13 +146,14 @@ def _settings(configuration):
     )
 
 
-def create_native_pass2(db, database, project_id, revision_id, settings, *, vision_target=None):
+def create_native_pass2(db, database, project_id, revision_id, settings, *, vision_target=None,
+                        review_source=None):
     """Pin a finalized revision, configuration and stable block plan before execution."""
     if settings.decoder != "software":
         raise ValueError("Native Pass 2 currently uses software decoding")
     LocalOllamaAnalyzer(base_url=settings.vision.base_url, model=settings.vision.model)
     inputs, archive, handoff, qualification, _, thresholds, revision = _load_input(
-        db, database, project_id, revision_id,
+        db, database, project_id, revision_id, review_source=review_source,
     )
     boundary_plan = plan_pass2_boundaries(inputs)
     run_id = f"dsa-pass2:{uuid4()}"
@@ -170,7 +169,7 @@ def create_native_pass2(db, database, project_id, revision_id, settings, *, visi
         plan["vision_scene"] = pass1_vision_scene(handoff, revision, vision_target)
     elif vision_target is not None:
         raise ValueError("Directed Scene Pass 2 uses its original target")
-    if archive["sampling"]["decoder"] == "d3d11va":
+    if _uses_hardware_index(archive):
         plan["boundary_processing"] = _boundary_processing(archive)
     with _write_scope(db):
         db.execute("""
@@ -246,15 +245,26 @@ class _PinnedVisionAnalyzer(LocalOllamaAnalyzer):
             except ValueError as exc:
                 self.pin_error = str(exc)
                 raise LocalOllamaError(str(exc)) from exc
+        if method == "POST":
+            with timed_phase("Pass 2 inference"):
+                return super()._request_json(method, path, payload, capture_body=capture_body)
         return super()._request_json(method, path, payload, capture_body=capture_body)
+
+
+def _uses_hardware_index(archive):
+    return archive.get("occurrence_decoder", archive["sampling"]["decoder"]) == "d3d11va"
+
+
+def _index_build(archive):
+    return archive.get("occurrence_ffmpeg_build", archive["database_sampling"].get("ffmpeg_build"))
 
 
 def _boundary_processing(archive):
     build = ffmpeg_build()
-    if build != archive["database_sampling"]["ffmpeg_build"]:
+    if build != _index_build(archive):
         raise ValueError("Native D3D11VA Pass 2 requires the qualified acquisition FFmpeg build")
     return {
-        "acquisition_decoder": "d3d11va",
+        "acquisition_decoder": archive["sampling"]["decoder"],
         "occurrence_decode_id": archive["decode_id"],
         "software_scdet_ffmpeg_build": build,
         "software_candidate_pyav_version": av.__version__,
@@ -262,7 +272,13 @@ def _boundary_processing(archive):
     }
 
 
-class _CensusBoundaryProvider(BoundaryFrameProvider):
+class _TimedBoundaryProvider(BoundaryFrameProvider):
+    def extract(self, task, requested_timestamps):
+        with timed_phase("Extract Pass 2 boundary frames", decoder="software"):
+            return super().extract(task, requested_timestamps)
+
+
+class _CensusBoundaryProvider(_TimedBoundaryProvider):
     """Allow software pixels only for the expected occurrence from the hardware census."""
 
     def __init__(self, movie, ticks, base, origin, ambiguous):
@@ -317,7 +333,8 @@ def _reference_image_loader(db, handoff, source, verifier):
     def load(key):
         if key not in cache:
             try:
-                image = regenerate_frame_image(db, acquisitions[key], source, review_source=verifier)
+                with timed_phase("Extract Pass 2 reference image"):
+                    image = regenerate_frame_image(db, acquisitions[key], source, review_source=verifier)
                 if not image.matches_original:
                     raise ValueError("Pass 2 reference image differs from its pinned acquisition")
             except (ValueError, OSError, MediaSamplingError) as exc:
@@ -381,7 +398,7 @@ def native_pass2_runs(db, project_id, revision_id=None):
     return runs
 
 
-def execute_native_pass2(db, database, project_id, run_id):
+def execute_native_pass2(db, database, project_id, run_id, *, review_source=None):
     """Checkpoint each CUT block, then seal one exact result from the committed blocks."""
     if db.in_transaction:
         raise ValueError("Native Pass 2 execution requires an idle connection")
@@ -390,7 +407,16 @@ def execute_native_pass2(db, database, project_id, run_id):
     if run["status"] == "completed":
         return json.loads(run["state_json"])
     plan = _object(original(db, run_id, "run", "pass2-plan"))
-    verifier = ReviewSourceVerifier()
+    pending_blocks = [key for key in plan["block_ids"]
+                      if original(db, run_id, "attempt", f"pass2/{key}") is None]
+    phase_event("Pass 2 pending work", remaining_windows=len(pending_blocks))
+    if not pending_blocks:
+        lease = _claim(db, project_id, run_id)
+        if lease is None:
+            return json.loads(_operation(db, project_id, run_id)["state_json"])
+        return _finish_pass2(db, lease, revision_id, plan)
+
+    verifier = review_source if review_source is not None else ReviewSourceVerifier()
     inputs, archive, handoff, qualification, before, thresholds, revision = _load_input(
         db, database, project_id, revision_id, review_source=verifier,
     )
@@ -402,7 +428,7 @@ def execute_native_pass2(db, database, project_id, run_id):
             or plan["block_ids"] != [block.block_id for block in boundary_plan.blocks]):
         raise ValueError("Pass 2 input changed from the durable plan")
     settings = _settings(plan["configuration"])
-    hardware = archive["sampling"]["decoder"] == "d3d11va"
+    hardware = _uses_hardware_index(archive)
     pass1 = "pass1_scan_id" in qualification["pins"]
     if pass1:
         scene = plan["vision_scene"]
@@ -414,7 +440,8 @@ def execute_native_pass2(db, database, project_id, run_id):
     exact_shot_eligibility = plan.get("exact_shot_eligibility", False)
     shot_allowed = None
     if hardware or exact_shot_eligibility:
-        stream, observation = _read_decode(db, archive["decode_id"])
+        with timed_phase("Load Pass 2 occurrence index"):
+            stream, observation = _read_decode(db, archive["decode_id"])
         ambiguous = {row[0] for row in db.execute(
             "SELECT pts FROM pass2_ambiguous_pts WHERE stream_id=?", (stream,),
         )}
@@ -429,15 +456,18 @@ def execute_native_pass2(db, database, project_id, run_id):
             Decimal(handoff["movie_timeline_origin_seconds"]), ambiguous,
         )
     else:
-        provider = BoundaryFrameProvider(inputs.movie, decoder="software")
+        provider = _TimedBoundaryProvider(inputs.movie, decoder="software")
     lease = _claim(db, project_id, run_id)
     if lease is None:
         return json.loads(_operation(db, project_id, run_id)["state_json"])
 
     vision = _PinnedVisionAnalyzer(db, lease, settings.vision)
     error = None
+    remaining = len(pending_blocks)
     for block in boundary_plan.blocks:
-        if original(db, run_id, "attempt", f"pass2/{block.block_id}") is not None:
+        if block.block_id not in pending_blocks or original(
+            db, run_id, "attempt", f"pass2/{block.block_id}",
+        ) is not None:
             continue
         _block_checkpoint(db, lease, block.block_id, "started", {"started_at": _now()})
         payload = None
@@ -482,7 +512,14 @@ def execute_native_pass2(db, database, project_id, run_id):
             })
             break
         _block_checkpoint(db, lease, block.block_id, "completed", payload)
+        remaining -= 1
+        phase_event("Pass 2 pending work", remaining_windows=remaining)
 
+    return _finish_pass2(db, lease, revision_id, plan, error=error)
+
+
+def _finish_pass2(db, lease, revision_id, plan, *, error=None):
+    run_id = lease.operation_id
     with _write_scope(db):
         _checkpoint(db, lease)
         workflow = _completed_workflow(db, run_id, plan)

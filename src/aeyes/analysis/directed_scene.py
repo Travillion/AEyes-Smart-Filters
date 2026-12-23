@@ -207,6 +207,7 @@ def acquire_directed_scene(
     qualify_database: bool,
     video_stream_index: int | None,
     store_image: Callable[[str, bytes], Any] | None = None,
+    verified_source=None,
 ) -> dict[str, Any]:
     """Acquire the legacy sampling schedule and encode each frame with the shared JPEG settings."""
     media = Path(media_path).expanduser().resolve()
@@ -241,7 +242,8 @@ def acquire_directed_scene(
 
         if decoder == "d3d11va" and video_stream_index is not None:
             raise DirectedSceneError("D3D11VA qualification requires the primary video stream.")
-        source_pin = fingerprint_file(media, include_full_sha256=True)
+        source_pin = (verified_source[1] if verified_source is not None
+                      else fingerprint_file(media, include_full_sha256=True))
         index, base, origin = scheduled_source_timing(media, video_stream_index)
         database_sampling = {
             "stream_index": index, "time_base": [base.numerator, base.denominator],
@@ -307,7 +309,9 @@ def acquire_directed_scene(
         raise DirectedSceneError(
             f"Decoder returned {len(frames)} frames for {len(schedule.targets)} requested timestamps."
         )
-    if source_pin is not None and fingerprint_file(media, include_full_sha256=True) != source_pin:
+    if verified_source is None and source_pin is not None and (
+        fingerprint_file(media, include_full_sha256=True) != source_pin
+    ):
         raise DirectedSceneError("Source fingerprint changed during database-qualified sampling.")
     if (decoder == "d3d11va" and database_sampling is not None
             and ffmpeg_build() != database_sampling["ffmpeg_build"]):

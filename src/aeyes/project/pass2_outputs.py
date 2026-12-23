@@ -14,28 +14,13 @@ from aeyes.analysis.pass2_cut_preview import write_cut_preview
 from aeyes.analysis.pass2_kodi_edl import render_kodi_edl
 from aeyes.video.sampler import _fraction_to_decimal
 
-from .fingerprint import fingerprint_file
 from .pass2_editorial import export_pass2_editorial_result
-from .pass2_evidence import _stream
+from .pass2_evidence import _stream, verify_occurrence_source
 from .source import _same_snapshot
 
 
 def verify_pass2_source(db, stream_id, source_path):
-    stream = _stream(db, stream_id)
-    source = Path(source_path).resolve(strict=True)
-    before = source.stat()
-    fingerprint = fingerprint_file(source, include_full_sha256=True)
-    if (
-        stream["verification_status"] != "verified"
-        or not stream["full_sha256"]
-        or (fingerprint.file_size, fingerprint.algorithm, fingerprint.sampled_sha256,
-            fingerprint.full_sha256) != (
-                stream["file_size"], stream["fingerprint_algorithm"],
-                stream["sampled_fingerprint"], stream["full_sha256"],
-            )
-        or not _same_snapshot(before, source.stat())
-    ):
-        raise ValueError("Source media differs from the pinned Pass 2 source revision")
+    source, before, _ = verify_occurrence_source(_stream(db, stream_id), source_path, require_full=True)
     return source, before
 
 

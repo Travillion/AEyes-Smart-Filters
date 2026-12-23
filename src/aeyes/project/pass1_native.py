@@ -41,7 +41,7 @@ _DEFAULT_BUDGET = Pass1ImageBudget()
 def create_native_pass1_scan(
     db, project_id, *, model, start="0", end=None, rate=_DEFAULT_RATE,
     budget=_DEFAULT_BUDGET, decoder="software", fallback_model=None,
-    ollama_url=DEFAULT_OLLAMA_URL,
+    ollama_url=DEFAULT_OLLAMA_URL, occurrence_decoder=None,
 ):
     """Seal the source, explicit cadence, window budget and v3 assessment contract."""
     primary = LocalOllamaAnalyzer(base_url=ollama_url, model=model)
@@ -49,6 +49,11 @@ def create_native_pass1_scan(
                 if fallback_model is not None else None)
     if decoder not in {"software", "d3d11va"}:
         raise ValueError("Select software or D3D11VA for Pass 1")
+    index_decoder = decoder if occurrence_decoder is None else occurrence_decoder
+    if index_decoder not in {"software", "d3d11va"} or (
+        decoder == "d3d11va" and index_decoder != decoder
+    ):
+        raise ValueError("Select a compatible occurrence indexing decoder")
     row = db.execute("""
         SELECT p.active_source_revision_id,r.full_sha256
         FROM project p JOIN source_media_revision r
@@ -107,6 +112,9 @@ def create_native_pass1_scan(
     }
     if decoder == "d3d11va":
         configuration["ffmpeg_build"] = ffmpeg_build()
+    if index_decoder != decoder:
+        configuration["occurrence_decoder"] = index_decoder
+        configuration["occurrence_ffmpeg_build"] = ffmpeg_build()
     with _write_scope(db):
         current = db.execute("""
             SELECT active_source_revision_id,status FROM project WHERE project_id=?
@@ -150,6 +158,7 @@ def native_pass1_scans(db, project_id):
             "scan_id": scan_id, "status": status, "model": config["model"],
             "error": json.loads(state).get("error"),
             "fallback_model": config["fallback_model"], "decoder": config["decoder"],
+            "occurrence_decoder": config.get("occurrence_decoder", config["decoder"]),
             "source_revision_id": config["source_revision_id"],
             "start_seconds": str(plan.schedule.time_range.start),
             "end_seconds": str(plan.schedule.time_range.end),

@@ -31,7 +31,7 @@ from aeyes.video.sampler import (
 
 from .database import _statements, connect_database, read_snapshot
 from .dsa_parity import _evidence_file, _object
-from .dsa_writer import observe_hardware_decode
+from .dsa_writer import qualify_native_occurrences
 from .fingerprint import fingerprint_file
 from .hashing import canonical_json_bytes, semantic_sha256
 from .pass2_evidence import (
@@ -39,7 +39,7 @@ from .pass2_evidence import (
     _read_decode,
     _stream,
     install_pass2_editorial_schema,
-    observe_pass2_decode,
+    verify_occurrence_source,
 )
 from .semantics import frame_set_hash
 from .source import _same_snapshot, _write_scope
@@ -91,11 +91,14 @@ def _json(value):
     return canonical_json_bytes(value).decode("utf-8")
 
 
-def pin_pass1_source(path, decoder):
+def pin_pass1_source(path, decoder, *, verified=None):
     """Capture the identity before acquiring frames for a new explicitly enabled run."""
     path = Path(path)
-    before = path.stat()
-    fingerprint = fingerprint_file(path, include_full_sha256=True)
+    if verified is None:
+        before = path.stat()
+        fingerprint = fingerprint_file(path, include_full_sha256=True)
+    else:
+        before, fingerprint = verified
     index, base, origin = scheduled_source_timing(path)
     pin = {
         "full_sha256": fingerprint.full_sha256,
@@ -243,34 +246,30 @@ def _source(db, manifest):
     return stream, base, key
 
 
-def _qualified_ticks(db, stream, manifest, before, path):
+def _qualified_ticks(db, stream, manifest, before, path, *, pinned_id=None):
     config = manifest["configuration"]
     pin = config["project_source_pin"]
     decoder = config["decoder"]
-    if pin_pass1_source(path, decoder) != pin:
+    path, verified, fingerprint = verify_occurrence_source(stream, path, require_full=True)
+    if pin_pass1_source(path, decoder, verified=(verified, fingerprint)) != pin:
         raise ValueError("Pass 1 source or decoder differs from the acquisition pin")
-    stream_id = stream["stream_id"]
-    if decoder == "d3d11va":
-        decode_id = observe_hardware_decode(db, stream_id, path, pin["full_sha256"], pin)
-    else:
-        prior = db.execute(
-            """
-            SELECT decode_id FROM pass2_decode_evidence WHERE stream_id=?
-            AND json_extract(evidence_json,'$.decoder')='pyav-software' ORDER BY rowid LIMIT 1
-        """,
-            (stream_id,),
-        ).fetchone()
-        decode_id = prior[0] if prior else observe_pass2_decode(db, stream_id, path)
+    index_decoder = config.get("occurrence_decoder", decoder)
+    qualification = dict(pin)
+    if index_decoder != decoder:
+        qualification["ffmpeg_build"] = config["occurrence_ffmpeg_build"]
+    decode_id = qualify_native_occurrences(
+        db, stream, path, verified, index_decoder, qualification, pinned_id=pinned_id,
+    )
     source_stream, evidence = _read_decode(db, decode_id)
     if (
-        source_stream != stream_id
+        source_stream != stream["stream_id"]
         or evidence["source_full_sha256"] != pin["full_sha256"]
         or evidence["time_base"] != pin["time_base"]
-        or (decoder == "d3d11va" and evidence["census"]["status"] != "compatible")
+        or (index_decoder == "d3d11va" and evidence["census"]["status"] != "compatible")
         or not _same_snapshot(before, path.stat())
     ):
         raise ValueError("Pass 1 occurrence evidence is incompatible with the acquisition")
-    return decode_id, Counter(_decode_pts(evidence))
+    return decode_id, _decode_pts(evidence)
 
 
 def _taxonomy(attempt):
@@ -665,7 +664,8 @@ def persist_pass1_v3(db, run_directory):
         before = path.stat()
         # Keep full-source qualification outside the projection transaction.
         install_pass2_editorial_schema(db)
-        decode_id, ticks = _qualified_ticks(db, stream, manifest, before, path)
+        decode_id, pts = _qualified_ticks(db, stream, manifest, before, path)
+        ticks = Counter(pts)
     with _write_scope(db):
         _install(db)
         plan = _json(manifest["configuration_revisions"][0]["configuration"])

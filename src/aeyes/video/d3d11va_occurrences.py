@@ -1,4 +1,4 @@
-"""Diagnostic-only D3D11VA occurrence census before any selection or download."""
+"""Intel D3D11VA occurrence census before any selection or pixel download."""
 
 from __future__ import annotations
 
@@ -10,9 +10,12 @@ from fractions import Fraction
 from itertools import pairwise, zip_longest
 from pathlib import Path
 from tempfile import TemporaryFile
+from threading import Thread
+from time import monotonic
 
 from aeyes.project.fingerprint import fingerprint_file
 from aeyes.project.pass2_evidence import _software_decode_timing
+from aeyes.project.progress import timed_phase
 from aeyes.project.source import _same_snapshot
 from aeyes.video.d3d11va_metadata import _SHOWINFO_TIME_BASE
 from aeyes.video.probe import probe_media
@@ -89,11 +92,12 @@ def observe_d3d11va_occurrences(
     if stream is None:
         raise ValueError("Occurrence census requires a primary video stream")
 
-    packet_run = subprocess.run([
-        ffprobe, "-v", "error", "-select_streams", str(stream.index),
-        "-show_entries", "stream=index,time_base:packet=pts", "-show_packets",
-        "-of", "json", str(source),
-    ], capture_output=True, text=True, encoding="utf-8", timeout=timeout, check=True)
+    with timed_phase("Read compressed packet metadata", decoder="d3d11va"):
+        packet_run = subprocess.run([
+            ffprobe, "-v", "error", "-select_streams", str(stream.index),
+            "-show_entries", "stream=index,time_base:packet=pts", "-show_packets",
+            "-of", "json", str(source),
+        ], capture_output=True, text=True, encoding="utf-8", timeout=timeout, check=True)
     if packet_run.stderr.strip():
         raise ValueError(f"FFprobe packet census reported errors: {packet_run.stderr.strip()}")
     packet_metadata = json.loads(packet_run.stdout)
@@ -111,6 +115,7 @@ def observe_d3d11va_occurrences(
     build = ffmpeg_build(ffmpeg)
     command = [
         ffmpeg, "-hide_banner", "-nostdin", "-nostats", "-xerror", "-loglevel", "info",
+        "-progress", "pipe:1",
         "-init_hw_device", "d3d11va=igpu:,vendor_id=0x8086", "-filter_hw_device", "igpu",
         "-hwaccel", "d3d11va", "-hwaccel_output_format", "d3d11",
         *_d3d11va_decoder_options(stream.codec),
@@ -118,17 +123,42 @@ def observe_d3d11va_occurrences(
         "-an", "-sn", "-dn", "-vf", "showinfo=checksum=0", "-fps_mode", "passthrough",
         "-f", "null", "-",
     ]
-    with TemporaryFile() as log:
-        result = subprocess.run(
-            command, stdout=subprocess.DEVNULL, stderr=log, timeout=timeout, check=False,
-        )
+    with (timed_phase("Index decoded occurrences to EOF", decoder="d3d11va",
+                      packet_count=len(packets)) as progress, TemporaryFile() as log):
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log) as process:
+            latest = [0]
+
+            def read_progress():
+                for line in process.stdout:
+                    key, _, value = line.strip().partition(b"=")
+                    if key == b"frame" and value.strip().isdigit():
+                        latest[0] = int(value)
+
+            reader = Thread(target=read_progress, daemon=True)
+            reader.start()
+            deadline = monotonic() + timeout
+            try:
+                while process.poll() is None:
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(command, timeout)
+                    try:
+                        process.wait(timeout=min(1, remaining))
+                    except subprocess.TimeoutExpired:
+                        progress(decoded_frames=latest[0])
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                process.wait()
+                reader.join()
         log.seek(0)
-        if result.returncode:
+        if process.returncode:
             log.seek(max(0, log.seek(0, 2) - 4000))
             raise ValueError(f"D3D11VA occurrence census failed: {log.read().decode(errors='replace')}")
         decoded = parse_d3d11va_occurrences(
             (line.decode("utf-8", errors="replace") for line in log), base,
         )
+        progress(decoded_frames=len(decoded))
     report = compare_occurrences(decoded, packets)
     if short_software_reference:
         reference = _software_decode_timing(source, stream.index, base, frame_limit=frame_limit)

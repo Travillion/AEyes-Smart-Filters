@@ -240,7 +240,12 @@ def validate_hardware_boundary_evidence(block, ticks, base, origin, stream_index
 
 def _verify_hardware_checkpoints(db, handoff, pins, manifest, blocks, observation, base, origin):
     processing = manifest.get("boundary_processing")
-    if (processing is None or processing["acquisition_decoder"] != "d3d11va"
+    if "pass1_config" in handoff:
+        acquisition_decoder = handoff["pass1_config"]["decoder"]
+    else:
+        archive = _object(latest_original(db, pins["review_scope_id"], "archive"))
+        acquisition_decoder = archive["sampling"]["decoder"]
+    if (processing is None or processing["acquisition_decoder"] != acquisition_decoder
             or processing["occurrence_decode_id"] != pins["decode_id"]
             or processing["software_scdet_ffmpeg_build"] != observation["census"]["ffmpeg_build"]):
         raise ValueError("Missing qualified D3D11VA Pass 2 provenance")

@@ -1,8 +1,9 @@
 """Explicit database-native DSA scene, model run and recovery services."""
 
 import json
+import os
 from base64 import b64encode
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
@@ -36,11 +37,12 @@ from .dsa_writer import (
     _id,
     _register_scene,
     close_dsa_invocation,
-    observe_hardware_decode,
     open_dsa_invocation,
+    qualify_native_occurrences,
 )
-from .pass2_evidence import install_pass2_editorial_schema, observe_pass2_decode
+from .pass2_evidence import _stream, install_pass2_editorial_schema, verify_occurrence_source
 from .pass2_outputs import verify_pass2_source
+from .progress import phase_event, timed_phase
 from .source import _same_snapshot, _write_scope
 
 
@@ -63,7 +65,7 @@ def _source_location(db, revision_id):
 
 def create_native_scene(db, project_id, specification, *, fps=4, decoder="software",
                         image_max_side=DEFAULT_IMAGE_MAX_SIDE, jpeg_quality=DEFAULT_JPEG_QUALITY,
-                        video_stream_index=None):
+                        video_stream_index=None, occurrence_decoder=None):
     """Define one independent scene and seal its exact frame and acquisition inputs."""
     spec = validate_scene_specification(_object(_json(specification)))
     if len(spec["scene"]["filters"]) != 1:
@@ -76,31 +78,53 @@ def create_native_scene(db, project_id, specification, *, fps=4, decoder="softwa
     if source is None or not source["full_sha256"]:
         raise ValueError("Database-native DSA requires a project with a fully hashed source")
     media = _source_location(db, source["source_revision_id"])
-    before = media.stat()
-    archive = acquire_directed_scene(
-        media, spec, fps=fps, decoder=decoder, image_max_side=image_max_side,
-        jpeg_quality=jpeg_quality, qualify_database=True, video_stream_index=video_stream_index,
-    )
-    if source["full_sha256"] != archive["database_source_sha256"]:
-        raise ValueError("DSA acquisition differs from the verified source")
-    qualification = archive["database_sampling"]
+    # Keep the verified movie open without write/delete sharing while scenes are sealed on Windows.
+    if os.name == "nt":
+        from .windows_staging import open_payload
+
+        guard = open_payload(media, create=False)
+    else:
+        guard = nullcontext()
+    with guard:
+        return _seal_scene(
+            db, source, media, spec, fps, decoder, occurrence_decoder, image_max_side,
+            jpeg_quality, video_stream_index,
+        )
+
+
+def _seal_scene(db, source, media, spec, fps, decoder, occurrence_decoder,
+                image_max_side, jpeg_quality, video_stream_index):
+    index, _, _ = scheduled_source_timing(media, video_stream_index)
     row = db.execute("""
         SELECT stream_id FROM video_stream WHERE source_revision_id=? AND stream_index=?
-    """, (source["source_revision_id"], qualification["stream_index"])).fetchone()
+    """, (source["source_revision_id"], index)).fetchone()
     if row is None:
         raise ValueError("The selected stream is absent from the verified project")
     stream_id = row[0]
+    stream = _stream(db, stream_id)
+    media, before, fingerprint = verify_occurrence_source(stream, media, require_full=True)
+    index_decoder = occurrence_decoder if occurrence_decoder is not None else decoder
+    if decoder == "d3d11va" and index_decoder != decoder:
+        raise ValueError("D3D11VA images require a D3D11VA occurrence index")
+    with timed_phase("Extract scene frames", decoder=decoder):
+        archive = acquire_directed_scene(
+            media, spec, fps=fps, decoder=decoder, image_max_side=image_max_side,
+            jpeg_quality=jpeg_quality, qualify_database=True, video_stream_index=video_stream_index,
+            verified_source=(before, fingerprint),
+        )
+    qualification = archive["database_sampling"]
+    index_pin = dict(qualification)
+    if index_decoder == "d3d11va" and decoder != index_decoder:
+        index_pin["ffmpeg_build"] = ffmpeg_build()
+        archive["occurrence_ffmpeg_build"] = index_pin["ffmpeg_build"]
+    archive["occurrence_decoder"] = index_decoder
+    if not _same_snapshot(before, media.stat()):
+        raise ValueError("Source changed during DSA acquisition")
     install_pass2_editorial_schema(db)
-    if decoder == "software":
-        existing = db.execute("""
-            SELECT decode_id FROM pass2_decode_evidence
-            WHERE stream_id=? AND json_extract(evidence_json,'$.decoder')='pyav-software'
-            ORDER BY rowid LIMIT 1
-        """, (stream_id,)).fetchone()
-        decode = existing[0] if existing else observe_pass2_decode(db, stream_id, media)
-    else:
-        decode = observe_hardware_decode(db, stream_id, media, source["full_sha256"], qualification)
-    stream, _, _ = _check_source(db, stream_id, decode, media, archive)
+    decode = qualify_native_occurrences(db, stream, media, before, index_decoder, index_pin)
+    stream, _, _ = _check_source(
+        db, stream_id, decode, media, archive, verified=(before, fingerprint),
+    )
     if decoder == "d3d11va" and ffmpeg_build() != qualification["ffmpeg_build"]:
         raise ValueError("FFmpeg build changed during DSA acquisition")
     # This structured evidence is stored directly in SQLite. There is no filesystem locator
@@ -313,28 +337,34 @@ def _regenerate_batches(db, scene, archive, config, pending):
     frame_inputs = {frame["frame_id"]: frame for frame in archive["frames"]}
     with closing(iter_scheduled_frames(source, replay, decoder, stream_index=stream_index)) as samples:
         for i in pending:
-            images = []
             plan = config["batches"][i]
-            for label, digest in zip(plan["frame_ids"], plan["submitted_image_sha256"], strict=True):
-                expected = frame_inputs[label]
-                sample = next(samples, None)
-                if (sample is None or sample.pts != expected["pts"] or sample.time_base != base
-                        or sample.requested_timestamp != Decimal(expected["requested_timestamp"])
-                        or sample.timestamp != Decimal(expected["actual_timestamp"])):
-                    raise ValueError("DSA regeneration did not select the pinned frame")
-                image = _archive_image(sample.image, archive["sampling"]["image_max_side"])
-                encoded = BytesIO()
-                image.save(encoded, format="JPEG", quality=archive["sampling"]["jpeg_quality"],
-                           optimize=False)
-                raw = encoded.getvalue()
-                if sha256(raw).hexdigest() != digest:
-                    raise ValueError("Regenerated JPEG differs from the pinned model input")
-                images.append(b64encode(raw).decode("ascii"))
+            with timed_phase("Extract DSA batch frames", decoder=decoder, batch=i + 1):
+                images = _encode_batch(samples, frame_inputs, plan, archive, base)
             if not _same_snapshot(before, source.stat()):
                 raise ValueError("DSA source changed during regeneration")
             if decoder == "d3d11va" and ffmpeg_build() != pin["ffmpeg_build"]:
                 raise ValueError("FFmpeg build changed during DSA regeneration")
             yield i, images
+
+
+def _encode_batch(samples, frame_inputs, plan, archive, base):
+    images = []
+    for label, digest in zip(plan["frame_ids"], plan["submitted_image_sha256"], strict=True):
+        expected = frame_inputs[label]
+        sample = next(samples, None)
+        if (sample is None or sample.pts != expected["pts"] or sample.time_base != base
+                or sample.requested_timestamp != Decimal(expected["requested_timestamp"])
+                or sample.timestamp != Decimal(expected["actual_timestamp"])):
+            raise ValueError("DSA regeneration did not select the pinned frame")
+        image = _archive_image(sample.image, archive["sampling"]["image_max_side"])
+        encoded = BytesIO()
+        image.save(encoded, format="JPEG", quality=archive["sampling"]["jpeg_quality"],
+                   optimize=False)
+        raw = encoded.getvalue()
+        if sha256(raw).hexdigest() != digest:
+            raise ValueError("Regenerated JPEG differs from the pinned model input")
+        images.append(b64encode(raw).decode("ascii"))
+    return images
 
 
 def execute_native_run(db, project_id, run_id, *, timeout_seconds=900,
@@ -365,14 +395,20 @@ def execute_native_run(db, project_id, run_id, *, timeout_seconds=900,
         WHERE model_run_id=? AND status='completed'
     """, (run_id,))}
     pending = [i for i in range(len(config["batches"])) if i not in done]
+    phase_event("DSA pending work", remaining_windows=len(pending))
     consecutive = total = 0
+    remaining = len(pending)
     try:
         if pending:
             with closing(_regenerate_batches(db, scene, archive, config, pending)) as batches:
                 for index, images in batches:
                     plan = config["batches"][index]
-                    if any(_attempt(db, run_id, session, index, plan, images, frames, analyzer)
-                           for _ in range(config["automatic_retries"] + 1)):
+                    with timed_phase("DSA inference", batch=index + 1):
+                        resolved = any(_attempt(db, run_id, session, index, plan, images, frames, analyzer)
+                                       for _ in range(config["automatic_retries"] + 1))
+                    if resolved:
+                        remaining -= 1
+                        phase_event("DSA pending work", remaining_windows=remaining)
                         consecutive = 0
                         continue
                     consecutive += 1
