@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** Pass 1 browser withdrawal parity and Windows qualification
+**Updated:** Physical Windows qualification complete
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
@@ -16,8 +16,10 @@
   exposed a missing mirror call in the browser clear action. The save and
   clear actions now use the same opt-in checkpoint. The loopback regression
   verifies that parity matches after clearing and that the independent reject
-  and the original category correction remain in history. Physical Windows
-  confirmation of the fixed clear path remains pending.
+  and the original category correction remain in history. On `8e7f0e6`,
+  the user confirmed that clearing a saved decision on physical Windows
+  returned `matched` and reduced the reviewed count. This completed the
+  Pass 1 v3 physical procedure.
 - Optimization of repeated full-source hashing is deferred. A compatible
   timing census can already be reused independently of source verification.
 
@@ -623,9 +625,8 @@ connections, and process termination immediately before and after disposition.
 
 ## Remaining work
 
-1. Confirm Pass 1 withdrawal parity on physical Windows after the browser checkpoint fix.
-2. Review the proposed read-only project entry point and authority boundaries.
-3. Obtain approval before combining scenes. Linux cleanup remains gated on
+1. Review the staged proposal for transferring database authority.
+2. Obtain approval before combining scenes. Linux cleanup remains gated on
    equivalent handle-based deletion.
 
 ## Explicitly not done
