@@ -87,7 +87,7 @@ def _qualified_images(movie, archive_root, archive, base):
                 raise ValueError(f"DSA acquisition could not be reproduced: {frame['frame_id']}")
 
 
-def _register_scene(db, archive_root, archive_raw, archive, stream, decode):
+def _register_scene(db, archive_raw, archive, stream, decode, scene_raw, *, archive_root=None):
     owner, source, stream_id = (stream[key] for key in (
         "project_id", "source_revision_id", "stream_id"
     ))
@@ -100,8 +100,9 @@ def _register_scene(db, archive_root, archive_raw, archive, stream, decode):
         "SELECT 1 FROM review_scope WHERE review_scope_id=?", (scope,)
     ).fetchone()
     if not already_registered:
-        if (archive_root / "review/decisions.json").exists() or list(
-            (archive_root / "runs").glob("*/review/decisions.json")
+        if archive_root is not None and (
+            (archive_root / "review/decisions.json").exists()
+            or list((archive_root / "runs").glob("*/review/decisions.json"))
         ):
             raise ValueError("DSA writer requires a scene without prior review")
         if db.execute(
@@ -134,7 +135,6 @@ def _register_scene(db, archive_root, archive_raw, archive, stream, decode):
             (frame_set, owner, source),
         )
     preserve(db, scope, "archive", "archive-manifest.json", archive_raw)
-    scene_raw = _evidence_file(archive_root, "scene-specification.json")
     if _object(scene_raw)["scene"] != archive["scene"]:
         raise ValueError("DSA scene specification differs from the archive")
     preserve(db, scope, "scene", "scene-specification.json", scene_raw)
@@ -154,9 +154,13 @@ def _register_scene(db, archive_root, archive_raw, archive, stream, decode):
         members.append({"ordinal": ordinal, "stream_id": stream_id, "pts": pts})
         if already_registered:
             continue
-        image = _evidence_file(archive_root, frame["image_path"])
-        if sha256(image).hexdigest() != frame["image_sha256"]:
-            raise ValueError("DSA archive JPEG changed during registration")
+        if archive_root is not None:
+            image = _evidence_file(archive_root, frame["image_path"])
+            if sha256(image).hexdigest() != frame["image_sha256"]:
+                raise ValueError("DSA archive JPEG changed during registration")
+            byte_length = len(image)
+        else:
+            byte_length = frame["image_byte_length"]
         if not existing:
             db.execute("INSERT INTO canonical_frame VALUES (?,?,?,?,?)", (
                 frame_id, owner, source, stream_id, pts
@@ -169,7 +173,7 @@ def _register_scene(db, archive_root, archive_raw, archive, stream, decode):
             VALUES (?,?,?,'dsa_frame',?,'image/jpeg',?,?,'missing')
             """,
             (acquisition, owner, source, f"dsa/{acquisition.split(':')[1]}.jpg",
-             len(image), frame["image_sha256"]),
+             byte_length, frame["image_sha256"]),
         )
         db.execute(
             """
@@ -180,7 +184,8 @@ def _register_scene(db, archive_root, archive_raw, archive, stream, decode):
             """,
             (acquisition, frame_id, source, requested.numerator, requested.denominator, pts,
              archive["sampling"]["decoder"],
-             json.dumps({"decode_id": decode, "legacy_image_path": frame["image_path"],
+             json.dumps({"decode_id": decode,
+                         **({"legacy_image_path": frame["image_path"]} if archive_root else {}),
                          "sampling": archive["sampling"],
                          "database_sampling": archive.get("database_sampling")}), acquisition),
         )
@@ -274,23 +279,41 @@ def _append_invocation(db, run_id, ordinal, attempt, frames):
         if existing[0] != ordinal:
             raise ValueError("DSA previously recorded attempt order has changed")
         return invocation
+    request = {
+        **{key: record[key] for key in ("batch_index", "session_number", "attempt_number")},
+        "legacy_artifact_sha256": digest,
+    }
+    open_dsa_invocation(db, invocation, run_id, ordinal, request, record["frame_ids"], frames)
+    close_dsa_invocation(db, invocation, run_id, record, status, assessments)
+    return invocation
+
+
+def open_dsa_invocation(db, invocation, run_id, ordinal, request, labels, frames):
     db.execute(
         """
         INSERT INTO model_invocation(invocation_id,model_run_id,attempt_number,status,request_json)
         VALUES (?,?,?,'submitted',?)
         """,
-        (invocation, run_id, ordinal, json.dumps({
-            **{key: record[key] for key in ("batch_index", "session_number", "attempt_number")},
-            "legacy_artifact_sha256": digest,
-        })),
+        (invocation, run_id, ordinal, json.dumps(request)),
     )
-    slots, projection = [], []
-    for index, label in enumerate(record["frame_ids"]):
+    for index, label in enumerate(labels):
         frame_id, acquisition = frames[label]
-        slot = _id("slot", invocation, index)
-        db.execute("INSERT INTO invocation_frame VALUES (?,?,?,?,?)", (
-            slot, invocation, frame_id, acquisition, "assessed" if assessments else "failed",
+        db.execute("INSERT INTO invocation_frame VALUES (?,?,?,?,'pending')", (
+            _id("slot", invocation, index), invocation, frame_id, acquisition,
         ))
+
+
+def close_dsa_invocation(db, invocation, run_id, record, status, assessments):
+    slots, projection = [], []
+    frames = db.execute("""
+        SELECT f.invocation_frame_id,f.frame_id FROM invocation_frame f
+        JOIN model_run r ON r.model_run_id=?
+        JOIN frame_set_member m ON m.frame_set_id=r.input_frame_set_id AND m.frame_id=f.frame_id
+        WHERE f.invocation_id=? ORDER BY m.ordinal
+    """, (run_id, invocation)).fetchall()
+    for index, (slot, frame_id) in enumerate(frames):
+        db.execute("UPDATE invocation_frame SET processing_status=? WHERE invocation_frame_id=?",
+                   ("assessed" if assessments else "failed", slot))
         if assessments:
             original = assessments[index]
             db.execute(
@@ -472,7 +495,9 @@ class DsaWriter:
     def _persist(self, db, archive, archive_raw, run, run_raw, stream, decode):
         install_dsa_evidence(db)
         scope, target, frame_set, frames = _register_scene(
-            db, self.archive_path.parent, archive_raw, archive, stream, decode
+            db, archive_raw, archive, stream, decode,
+            _evidence_file(self.archive_path.parent, "scene-specification.json"),
+            archive_root=self.archive_path.parent,
         )
         if _has_ambiguous_members(db, frame_set):
             raise ValueError("DSA archive frame identity is ambiguous")

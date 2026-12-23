@@ -1,8 +1,9 @@
-# Proposed database authority transition
+# Database authority transition
 
-Status is **proposed for review**. The project dashboard reads existing project
-records. Current analysis, review and Pass 2 commands keep their existing
-authority through qualification. Approve each ownership change independently.
+The user endorsed this staged roadmap at handoff `83a0429`. Qualification
+uses an explicitly selected database-native mode on fresh projects. Legacy
+analysis, review and Pass 2 keep their established authority. Historical
+migration and production cutover require separate approval.
 
 | Stage | Current operative dependency | Replacement and acceptance criteria |
 |---|---|---|
@@ -20,3 +21,40 @@ Any historical backfill or disposal of archive bytes requires a separate
 retention and migration decision. Use the existing project tables and
 append-only evidence wherever they can represent the state. Avoid permanent
 sidecars for a state already modeled in SQLite.
+
+## Stage 1 DSA qualification
+
+Create a fresh project with `aeyes project create <movie.aeyes> --source
+<movie> --full-source-hash`. Use the printed project ID in the native commands.
+
+```text
+aeyes project dsa-native scene <movie.aeyes> <project-id> <scene-specification.json>
+aeyes project dsa-native run <movie.aeyes> <project-id> <scene-id> --model <local-model> --batch-size 4
+aeyes project dsa-native resume <movie.aeyes> <project-id> <run-id>
+```
+
+Scene creation seals one single-filter scene, source revision, verified stream
+and qualified frame selections in SQLite. The scene input JSON can be discarded
+after creation. Two independent scene definitions receive distinct review
+scopes even when their selected frames overlap. Run creation pins the ordered
+prompts, request options, frame acquisitions and JPEG digests. The first
+execution session pins the digest reported by local Ollama for the selected
+model tag. Further sessions require the same digest.
+
+Before each request the run commits an invocation and ordered acquisition
+references. A separate transaction commits the exact HTTP response body when
+available, response interpretation, assessments and coverage. If the process
+dies before this second commit, the next explicit resume records unknown
+delivery for the open attempt and may resubmit that batch. Completed batches
+are skipped. An explicit newer session fences commits from a superseded worker.
+An interrupted run remains incomplete until its coverage is complete. Images
+are regenerated from the verified source and matched against the pinned JPEG
+digests before submission. SQLite and the verified source are the durable inputs.
+The local model must be installed to execute unfinished work.
+
+Generated software-decoded media and a loopback Ollama stub exercise parity
+with the legacy requests and verdicts, invalid responses, retry exhaustion,
+source and model pins, rollback and process exit before and after a response
+checkpoint. D3D11VA uses the existing qualified acquisition and replay route.
+Native execution on physical D3D11VA is a distinct check if that route later
+requires qualification.

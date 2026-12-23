@@ -196,6 +196,8 @@ class LocalOllamaAnalyzer:
         method: str,
         path: str,
         payload: dict[str, object] | None = None,
+        *,
+        capture_body=None,
     ) -> dict[str, object]:
         url = f"{self.base_url}{path}"
         data = None if payload is None else json.dumps(payload).encode("utf-8")
@@ -207,9 +209,15 @@ class LocalOllamaAnalyzer:
         )
         try:
             with self._opener.open(request, timeout=self.timeout_seconds) as result:
-                decoded = json.loads(result.read().decode("utf-8"))
+                body = result.read()
+                if capture_body is not None:
+                    capture_body(body)
+                decoded = json.loads(body.decode("utf-8"))
         except HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace").strip()
+            body = exc.read()
+            if capture_body is not None:
+                capture_body(body)
+            detail = body.decode("utf-8", errors="replace").strip()
             raise LocalOllamaError(
                 f"Local Ollama returned HTTP {exc.code}: {detail or exc.reason}"
             ) from exc

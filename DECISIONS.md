@@ -257,6 +257,16 @@ digest. Original digest comparison is reported only when an original digest is
 available. Keep original submission provenance and protect legacy evidence files.
 Provision the sibling asset root during creation. Verification stays read-only.
 
+### D-023 — Explicit database-native DSA qualification
+
+The user endorsed the staged authority roadmap at handoff `83a0429`. New DSA
+test projects may explicitly select database-native operation. SQLite owns
+definitions, original evidence, checkpoints and completion in that path.
+Legacy operation retains its existing authority. Finish the DSA vertical
+slice before prioritizing native Pass 1. Historical migration, production
+cutover, artifact disposal and combining independent scenes require separate
+decisions.
+
 ## Recording future decisions
 
 For each material new choice, append an entry with an ID, date, status,

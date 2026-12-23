@@ -71,12 +71,64 @@ def _build_parser() -> argparse.ArgumentParser:
     add_source.add_argument("--project-id", help="project ID (defaults to the only project in the database)")
     add_source.add_argument("--full-source-hash", action="store_true", help="store full SHA-256 for a new revision")
     add_source.add_argument("--ffprobe", dest="ffprobe_path", help="path to the FFprobe executable")
+    native = project_commands.add_parser(
+        "dsa-native", help="create and run database-native directed scene analysis"
+    )
+    actions = native.add_subparsers(dest="dsa_action", required=True)
+    scene = actions.add_parser("scene", help="seal a scene definition and selected frames")
+    run = actions.add_parser("run", help="create a model run for a sealed scene")
+    resume = actions.add_parser("resume", help="start or resume an existing native run")
+    for action in (scene, run, resume):
+        action.add_argument("database", type=Path)
+        action.add_argument("project_id")
+    scene.add_argument("specification", type=Path)
+    scene.add_argument("--fps", type=int, default=4)
+    scene.add_argument("--decoder", choices=("software", "d3d11va"), default="software")
+    scene.add_argument("--stream-index", type=int)
+    run.add_argument("scene_id")
+    run.add_argument("--model", required=True)
+    run.add_argument("--batch-size", type=int, required=True)
+    run.add_argument("--ollama-url", default="http://127.0.0.1:11434")
+    resume.add_argument("run_id")
+    resume.add_argument("--timeout", type=float, default=900)
+
     parity = project_commands.add_parser(
         "pass1-parity", help="compare a Pass 1 v3 run with its project projection read-only"
     )
     parity.add_argument("database", type=Path)
     parity.add_argument("run_directory", type=Path)
     return parser
+
+
+def _dsa_native(args: argparse.Namespace) -> int:
+    from contextlib import closing
+
+    from aeyes.analysis.directed_scene import load_scene_specification
+    from aeyes.analysis.ollama import LocalOllamaError
+    from aeyes.project.dsa_native import create_native_run, create_native_scene, execute_native_run
+
+    try:
+        with closing(connect_database(args.database.resolve(strict=True))) as db:
+            if args.dsa_action == "scene":
+                print(create_native_scene(
+                    db, args.project_id, load_scene_specification(args.specification),
+                    fps=args.fps, decoder=args.decoder, video_stream_index=args.stream_index,
+                ))
+            elif args.dsa_action == "run":
+                print(create_native_run(
+                    db, args.project_id, args.scene_id, model=args.model,
+                    batch_size=args.batch_size, ollama_url=args.ollama_url,
+                ))
+            else:
+                status = execute_native_run(
+                    db, args.project_id, args.run_id, timeout_seconds=args.timeout,
+                )
+                print(status)
+                return int(status != "completed")
+    except (OSError, ValueError, sqlite3.Error, LocalOllamaError) as exc:
+        print(f"Unable to run database-native DSA: {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _navigate_project(args: argparse.Namespace) -> int:
@@ -357,6 +409,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "project" and args.project_command in {"open", "list", "init-assets", "pass1-handoff"}:
         return _navigate_project(args)
+    if args.command == "project" and args.project_command == "dsa-native":
+        return _dsa_native(args)
     if args.command == "project" and args.project_command == "verify":
         return _verify_project(args)
     if args.command == "project" and args.project_command == "report":

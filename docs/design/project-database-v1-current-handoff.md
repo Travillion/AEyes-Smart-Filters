@@ -5,6 +5,15 @@
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
 
+
+The authority roadmap was endorsed at `83a0429`. The first opt-in
+[database-native DSA checkpoint](project-database-authority-transition.md#stage-1-dsa-qualification)
+now creates scenes and runs and resumes by project/run ID using only SQLite
+and verified media. The generated-media tests cover legacy request parity,
+response evidence, crash recovery, retries and source/model pins. Review,
+editorial and Pass 2 retain their previous paths at this checkpoint.
+The user's accepted physical Windows qualifications carry forward.
+
 ## Physical follow-up after `a00c882`
 
 - The user confirmed that the generated nonzero-origin H.264 fixture passed
@@ -625,7 +634,7 @@ connections, and process termination immediately before and after disposition.
 
 ## Remaining work
 
-1. Review the staged proposal for transferring database authority.
+1. Qualify database-native DSA review and the shared editorial workflow in stage order.
 2. Obtain approval before combining scenes. Linux cleanup remains gated on
    equivalent handle-based deletion.
 
