@@ -37,7 +37,7 @@ def _build_parser() -> argparse.ArgumentParser:
     report.add_argument("database", type=Path, help="path to the .aeyes SQLite database")
     report.add_argument("--json", action="store_true", help="emit machine-readable JSON summary")
 
-    dashboard = project_commands.add_parser("open", help="open a local read-only project dashboard")
+    dashboard = project_commands.add_parser("open", help="open the local project dashboard")
     listing = project_commands.add_parser("list", help="list project records and navigation IDs as JSON")
     for command in (dashboard, listing):
         command.add_argument("database", type=Path)

@@ -16,7 +16,10 @@ dashboard defines native scenes, creates and resumes runs, and opens the
 The [native Handoff and Block Builder](project-database-authority-transition.md#stage-3-dsa-editorial-qualification)
 save immutable revisions with review pins and per-block settings. Historical
 revisions can be reopened from SQLite after a new run or review change.
-Pass 2 is the next native stage.
+The [native Pass 2 path](project-database-authority-transition.md#stage-4-dsa-pass-2-qualification)
+starts from a saved primary-stream software revision, checkpoints each CUT
+block, and exposes exact intervals, Kodi EDL and an optional approximate MP4
+preview through the project dashboard.
 The user's accepted physical Windows qualifications carry forward.
 
 ## Physical follow-up after `a00c882`
@@ -93,7 +96,7 @@ show CI for the current tip.
   human decision chains, including category corrections and withdrawals.
 - The [project-centric workflow proposal](project-centric-workflow-proposal.md)
   identifies the first read-only entry point and the files still needed for edits,
-  resume and artifact reconstruction. The authority change awaits review.
+  resume and artifact reconstruction. The endorsed authority roadmap now governs native DSA.
 
 ## Physical Windows qualification
 
@@ -415,6 +418,18 @@ The implementation is in `register_source_media()` and is covered by `tests/test
 
 ## Validation
 
+Native DSA checkpoint CI passed on
+[Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51246529471)
+and [Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51246529479) at `fb10554`.
+The database-native review checkpoint at `383373d` passed on
+[Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51247195170)
+and [Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51247195221).
+The native editorial checkpoint at `95e7bef` passed on
+[Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51247626562)
+and [Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51247626609).
+The [branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
+include native Pass 2 and the latest dashboard checks.
+
 The format 2 runner baseline at `dfb7e7a` passed
 [focused CI and full Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50707396620)
 and [full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/50707396644).
@@ -639,9 +654,12 @@ connections, and process termination immediately before and after disposition.
 
 ## Remaining work
 
-1. Qualify database-native DSA review and the shared editorial workflow in stage order.
-2. Obtain approval before combining scenes. Linux cleanup remains gated on
-   equivalent handle-based deletion.
+1. Qualify the new native D3D11VA execution path on a physical Windows machine
+   before treating its new checkpoints as hardware-qualified. The existing
+   accepted Windows checks carry forward.
+2. Continue database-native Pass 1 in the endorsed stage order after DSA
+   qualification. Obtain approval before combining scenes or cutting over
+   production. Linux cleanup remains gated on equivalent handle-based deletion.
 
 ## Explicitly not done
 

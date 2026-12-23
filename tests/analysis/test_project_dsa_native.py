@@ -7,25 +7,43 @@ import sqlite3
 import subprocess
 import sys
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 import pytest
 
+from aeyes.analysis.directed_blocks import build_block_draft, save_block_draft
+from aeyes.analysis.directed_review import load_directed_review_session_from_archive
 from aeyes.analysis.directed_scene import (
     prepare_directed_scene_archive,
     run_directed_scene_assessment,
 )
+from aeyes.analysis.pass2_orchestrator import Pass2RunConfig, run_pass2
+from aeyes.analysis.pass2_scdet import ScdetBoundaryConfig
+from aeyes.analysis.pass2_vision import BoundaryVisionConfig
 from aeyes.main import main
 from aeyes.project.creation import create_project_database
 from aeyes.project.dashboard import create_project_server
 from aeyes.project.database import connect_database
+from aeyes.project.dsa_editorial import persist_dsa_editorial
 from aeyes.project.dsa_native import create_native_run, create_native_scene, execute_native_run
+from aeyes.project.dsa_native_editorial import save_native_block_revision
+from aeyes.project.dsa_native_pass2 import (
+    create_native_pass2,
+    execute_native_pass2,
+    native_pass2_runs,
+)
+from aeyes.project.dsa_native_review import load_native_review_state, open_native_review
+from aeyes.project.pass2_editorial import export_pass2_editorial_result
+from aeyes.project.pass2_outputs import reconstruct_pass2_edl, reconstruct_pass2_preview
+from aeyes.project.pass2_workflow import compare_pass2_workflow
 
 SPEC = {"schema_version": "1.0.0", "scene": {
     "id": "synthetic", "title": "Fixture", "description": "Generated movie.",
@@ -75,6 +93,12 @@ def stub():
                 for line in request["messages"][1]["content"].splitlines()
                 if line.startswith("- frame_id=")
             ]
+            if not labels:
+                assert len(request["messages"][1]["images"]) == 3
+                body = b'  {"message": {"content": "{\"classification\":\"flagged\"}"}}\n'
+                bodies.append(body)
+                self.reply(body)
+                return
             assert len(labels) == len(request["messages"][1]["images"])
             choice = replies.popleft() if replies else True
             if callable(choice):
@@ -238,6 +262,44 @@ def test_checkpoint_rollback_and_source_model_pins(tmp_path, generated, stub):
         }
         assert execute_native_run(db, project, run) == "completed"
 
+def test_native_resume_fences_an_inflight_worker(tmp_path, generated, stub):
+    url, requests, _, replies, _ = stub
+    target = tmp_path / "native.aeyes"
+    project, run = _create_run(target, generated, url)
+    entered, release = Event(), Event()
+
+    def wait_for_resume():
+        entered.set()
+        if not release.wait(45):
+            raise TimeoutError("test did not release the superseded worker")
+        return False
+
+    replies.append(wait_for_resume)
+
+    def execute():
+        with closing(connect_database(target)) as db:
+            return execute_native_run(db, project, run)
+
+    with ThreadPoolExecutor() as executor:
+        old = executor.submit(execute)
+        try:
+            assert entered.wait(30)
+            assert execute() == "completed"
+        finally:
+            release.set()
+        with pytest.raises(ValueError, match="superseded"):
+            old.result(timeout=30)
+    with closing(connect_database(target)) as db:
+        assert [tuple(row) for row in db.execute("""
+            SELECT status,count(*) FROM model_invocation GROUP BY status ORDER BY status
+        """)] == [("completed", 3), ("execution_failed", 1)]
+        assert [row[0] for row in db.execute("SELECT DISTINCT visible FROM model_assessment")] == [1]
+        assert db.execute("""
+            SELECT count(*) FROM dsa_original_evidence WHERE name LIKE '%/late/http-body'
+        """).fetchone()[0] == 1
+    assert len(requests) == 4
+
+
 def _action(url, token, path, *, method="GET", body=None, version=None):
     headers = {"X-AEyes-Token": token, "Content-Type": "application/json"}
     if version is not None:
@@ -302,6 +364,11 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             status, image, headers = review("/api/image/" + key_path)
             assert status == 200 and image.startswith(b"\xff\xd8")
             assert headers["X-AEyes-Original-Match"] == "true"
+            source_bytes = generated.read_bytes()
+            generated.write_bytes(source_bytes + b"changed")
+            assert review("/api/image/" + key_path)[0] == 409
+            generated.write_bytes(source_bytes)
+            assert review("/api/image/" + key_path)[0] == 200
             assert review("/api/decisions/" + key_path, method="PUT",
                           body={"action": "confirm"}, version=version)[0] == 200
             assert review("/api/decisions/" + key_path, method="PUT",
@@ -357,6 +424,22 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             assert opposite("/api/blocks/load", method="POST", body={"revision": 1})[0] == 400
             exact = dashboard_action("/api/editorial?id=" + quote(saved["revision_id"], safe=""))
             assert exact["sealed_editorial"]["legacy_block"] == saved["draft"]
+            _, view, _ = changed_review("/api/session")
+            status, keep, _ = changed_review(
+                "/api/blocks", method="POST", body={"save": True}, version=view["review_version"],
+            )
+            assert status == 200 and not keep["draft"]["cut_frame_keys"]
+            reviewed = keep["revision_id"]
+            status, result, _ = changed_review("/api/pass2/native", method="POST", body={
+                "revision_id": reviewed, "model": "stub", "ollama_url": url,
+            })
+            assert status == 200 and result.get("result_id"), result
+            _, jobs, _ = changed_review("/api/pass2/native?revision_id=" + quote(reviewed, safe=""))
+            assert jobs["runs"][0]["status"] == "completed"
+            completed = dashboard_action("/api/project")["native_pass2"]
+            assert completed[0]["result_id"] == result["result_id"]
+            exported = dashboard_action("/api/exact?id=" + quote(result["result_id"], safe=""))
+            assert exported["intervals"] == []
         finally:
             dashboard.shutdown()
             thread.join()
@@ -368,3 +451,91 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
                           (other,)).fetchone()[0] == 3
         assert {row[0] for row in db.execute("SELECT DISTINCT visible FROM model_assessment")} == {0, 1}
     assert {p.name for p in tmp_path.iterdir() if p.is_file()} == {target.name, generated.name}
+
+def test_native_pass2_resume_and_exact_legacy_parity(tmp_path, generated, stub):
+    url, requests, _, _, _ = stub
+    target = tmp_path / "native.aeyes"
+    pass2_scene = {**SPEC, "scene": {**SPEC["scene"], "end_seconds": "2"}}
+    project = create_project_database(target, generated, include_full_sha256=True).project_id
+    settings = Pass2RunConfig(
+        decoder="software", scdet=ScdetBoundaryConfig(threshold=Decimal(1000)),
+        vision=BoundaryVisionConfig(base_url=url, model="stub"),
+    )
+    with closing(connect_database(target)) as db:
+        scene = create_native_scene(db, project, pass2_scene, fps=2)
+        run = create_native_run(db, project, scene, model="stub", batch_size=1, ollama_url=url)
+        assert execute_native_run(db, project, run) == "completed"
+        session = open_native_review(db, target, project, run)
+        overrides = {session.frames[0].frame_key: "keep", session.frames[2].frame_key: "keep"}
+        saved = save_native_block_revision(session, overrides, {},
+                                           load_native_review_state(session).version)
+        revision = saved["revision_id"]
+        pass2 = create_native_pass2(db, target, project, revision, settings)
+
+    child = """
+import os
+import sys
+from aeyes.project import dsa_native_pass2 as p
+from aeyes.project.database import connect_database
+
+original = p._block_checkpoint
+def stop(db, lease, block, phase, payload):
+    original(db, lease, block, phase, payload)
+    if phase == "completed" and block == "block-0001":
+        os._exit(77)
+
+p._block_checkpoint = stop
+p.execute_native_pass2(connect_database(sys.argv[1]), *sys.argv[1:])
+"""
+    result = subprocess.run([sys.executable, "-c", child, str(target), project, pass2],
+                            env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src")},
+                            timeout=60, check=False)
+    assert result.returncode == 77
+    with closing(connect_database(target)) as db:
+        running, = native_pass2_runs(db, project)
+        assert running["status"] == "running" and running["completed_blocks"] == 1
+        state = execute_native_pass2(db, target, project, pass2)
+        assert state.get("result_id"), state
+        assert execute_native_pass2(db, target, project, pass2) == state
+        native = json.loads(export_pass2_editorial_result(db, state["result_id"]))
+        assert native["workflow"]["manifest"]["authority"] == "database"
+        assert all(
+            "http_body_base64" in attempt
+            for block in native["workflow"]["blocks"] for record in block["boundaries"].values()
+            for attempt in record["vision"]["attempts"]
+        )
+        assert db.execute("SELECT attempt_number FROM project_operation WHERE operation_id=?",
+                          (pass2,)).fetchone()[0] == 2
+        expected_edl = reconstruct_pass2_edl(db, state["result_id"])
+    assert len(requests) == 7  # Four DSA frames and three boundary candidates.
+    assert {p.name for p in tmp_path.iterdir() if p.is_file()} == {target.name, generated.name}
+
+    legacy_root = tmp_path / "legacy"
+    legacy_root.mkdir()
+    legacy_source = shutil.copyfile(generated, legacy_root / "generated.mkv")
+    legacy_db = legacy_root / "legacy.aeyes"
+    definition = legacy_root / "spec.json"
+    definition.write_text(json.dumps(pass2_scene), encoding="utf-8")
+    archive = prepare_directed_scene_archive(legacy_source, definition, legacy_root / "scene",
+                                            fps=2, decoder="software", qualify_database=True)
+    manifest = run_directed_scene_assessment(archive, archive.parent / "runs/check", model="stub",
+                                             batch_size=1, ollama_url=url, project_database=legacy_db)
+    legacy_session = load_directed_review_session_from_archive(archive.parent, manifest)
+    legacy_path = save_block_draft(legacy_session, build_block_draft(legacy_session, {}, overrides))
+    with closing(connect_database(legacy_db)) as db:
+        legacy_rev = persist_dsa_editorial(db, archive.parent, manifest.parent, legacy_path)
+        result = run_pass2(archive.parent, 1, settings, source_manifest_path=manifest,
+                           project_database=legacy_db, editorial_revision_id=legacy_rev)
+        assert result.status == "completed"
+        _, legacy = compare_pass2_workflow(db, result.output_directory)
+    assert [(i["start_pts"], i["end_pts"]) for i in native["intervals"]] == [
+        (i["start_pts"], i["end_pts"]) for i in legacy["intervals"]
+    ]
+    assert [p["exact_method"] for p in native["parity"]] == [p["exact_method"] for p in legacy["parity"]]
+    assert expected_edl.splitlines() == ["00:00:00.250 00:00:01.000 0", "00:00:01.250 00:00:01.750 0"]
+    assert requests[11:] == requests[4:7]
+    with closing(connect_database(target)) as db:
+        preview = reconstruct_pass2_preview(db, state["result_id"], generated, tmp_path / "preview.mp4")
+        assert preview.path.stat().st_size > 0
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(preview.path),
+                        "-f", "null", "-"], check=True, timeout=60)

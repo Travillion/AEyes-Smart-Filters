@@ -15,7 +15,7 @@ from aeyes.video.sampler import movie_relative_timestamp
 
 from .database import read_snapshot
 from .dsa_editorial import _block_content, reopen_dsa_editorial
-from .dsa_evidence import latest_original
+from .dsa_evidence import latest_original, original, verify_original
 from .dsa_parity import _evidence_file, _object
 from .hashing import canonical_json_bytes, semantic_sha256
 from .pass2_editorial import ResolvedBoundary, _blocks, _frame_index, _result, _source_frames
@@ -85,8 +85,8 @@ def load_qualified_pass2_input(db, revision_id, archive_directory, revision, *, 
     ):
         raise ValueError("Legacy archive differs from the database acquisition evidence")
     original_frames = _object(archive)["frames"]
-    for original, frame in zip(original_frames, legacy_input.session.frames, strict=True):
-        if sha256(frame.image_path.read_bytes()).hexdigest() != original["image_sha256"]:
+    for entry, frame in zip(original_frames, legacy_input.session.frames, strict=True):
+        if sha256(frame.image_path.read_bytes()).hexdigest() != entry["image_sha256"]:
             raise ValueError("Legacy reference image differs from the database acquisition evidence")
     _, source_stat = verify_pass2_source(db, pins["stream_id"], legacy_input.movie.source_path)
     qualification = {
@@ -195,18 +195,22 @@ def rebuild_qualified_result(db, revision_id, workflow, *, check_known_ambiguity
     manifest, blocks = workflow["manifest"], workflow["blocks"]
     qualification = manifest["database_editorial"]
     identity = manifest["input"]
+    native = manifest.get("authority") == "database"
+    revision_pin = "revision_sha256" if native else "legacy_revision_sha256"
     if (
         qualification["schema_version"] != 1
         or qualification["pins"] != pins
         or manifest["status"] != "completed"
         or manifest["configuration"]["decoder"] != "software"
-        or identity["revision_sha256"] != qualification["legacy_revision_sha256"]
+        or identity["revision_sha256"] != qualification[revision_pin]
         or any(identity[key] != legacy[key] for key in (
             "archive_id", "scene_id", "source_run_id", "revision", "decision_fingerprint",
         ))
         or sorted(manifest["blocks"]) != sorted(item["block_id"] for item in blocks)
     ):
         raise ValueError("Completed Pass 2 manifest does not match the pinned editorial input")
+    if native:
+        _verify_native_checkpoints(db, legacy, manifest, blocks)
     for payload in blocks:
         record = manifest["blocks"][payload["block_id"]]
         if (
@@ -262,6 +266,21 @@ def rebuild_qualified_result(db, revision_id, workflow, *, check_known_ambiguity
                 "exact_method": interval[f"{side}_boundary"]["method"],
             })
     return {**exact, "schema_version": 2, "workflow": workflow, "parity": parity}
+
+
+def _verify_native_checkpoints(db, revision, manifest, blocks):
+    run_id = manifest["run_id"]
+    plan = {key: value for key, value in manifest.items() if key not in {"blocks", "status"}}
+    plan["block_ids"] = [payload["block_id"] for payload in blocks]
+    verify_original(db, run_id, "run", "pass2-plan", canonical_json_bytes(plan))
+    if manifest["input"]["revision_sha256"] != sha256(canonical_json_bytes(revision)).hexdigest():
+        raise ValueError("Database Pass 2 revision differs from its sealed intent")
+    for block in blocks:
+        block_id = block["block_id"]
+        raw = original(db, run_id, "attempt", f"pass2/{block_id}")
+        if (raw != canonical_json_bytes(block)
+                or sha256(raw).hexdigest() != manifest["blocks"][block_id]["sha256"]):
+            raise ValueError("Database Pass 2 block differs from its committed checkpoint")
 
 
 @read_snapshot

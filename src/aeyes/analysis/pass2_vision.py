@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
+from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -130,6 +131,8 @@ class IterativeBoundaryVisionRefiner:
         config: BoundaryVisionConfig | None = None,
         analyzer: LocalOllamaAnalyzer | None = None,
         retain_model_evidence: bool = False,
+        scene_definition=None,
+        reference_image_loader=None,
     ) -> None:
         self.task = task
         self.session = session
@@ -153,21 +156,25 @@ class IterativeBoundaryVisionRefiner:
         self.resolved_bracket: ResolvedBoundaryBracket | None = None
         self.termination_reason: str | None = None
         self._frames_by_key = {frame.frame_key: frame for frame in session.frames}
-        archive_directory = session.archive_directory
-        if archive_directory is None:
-            raise BoundaryVisionError("Directed scene archive directory is unavailable.")
-        manifest_path = Path(archive_directory) / "archive-manifest.json"
-        try:
-            archive = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise BoundaryVisionError(f"Unable to read directed archive metadata: {exc}") from exc
-        scene = archive.get("scene") if isinstance(archive, dict) else None
-        if not isinstance(scene, dict):
-            raise BoundaryVisionError("Directed archive is missing scene metadata.")
-        if archive.get("archive_id") != session.archive_id or scene.get("id") != session.scene_id:
-            raise BoundaryVisionError(
-                "Directed archive identity does not match the Pass 2 session."
-            )
+        self._reference_image_loader = reference_image_loader
+        if scene_definition is None:
+            archive_directory = session.archive_directory
+            if archive_directory is None:
+                raise BoundaryVisionError("Directed scene archive directory is unavailable.")
+            manifest_path = Path(archive_directory) / "archive-manifest.json"
+            try:
+                archive = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise BoundaryVisionError(f"Unable to read directed archive metadata: {exc}") from exc
+            scene = archive.get("scene") if isinstance(archive, dict) else None
+            if not isinstance(scene, dict):
+                raise BoundaryVisionError("Directed archive is missing scene metadata.")
+            if archive.get("archive_id") != session.archive_id or scene.get("id") != session.scene_id:
+                raise BoundaryVisionError(
+                    "Directed archive identity does not match the Pass 2 session."
+                )
+        else:
+            scene = scene_definition
         self._scene_title = str(scene.get("title", session.scene_title))
         self._scene_description = scene.get("description")
         self._filters = scene.get("filters")
@@ -317,8 +324,8 @@ class IterativeBoundaryVisionRefiner:
 
     def _classify_candidate(self, candidate: SampledFrame) -> CandidateClassification:
         images = [
-            self._load_reference_image(self._keep_reference.image_path),
-            self._load_reference_image(self._cut_reference.image_path),
+            self._reference_image(self._keep_reference),
+            self._reference_image(self._cut_reference),
             candidate.image,
         ]
         encoded = [
@@ -387,8 +394,14 @@ class IterativeBoundaryVisionRefiner:
             }
             self.model_evidence.append(attempt)
         self.model_requests_attempted += 1
+        def save_body(body):
+            attempt["http_body_base64"] = base64.b64encode(body).decode("ascii")
+
         try:
-            response = self.analyzer._request_json("POST", "/api/chat", request)
+            if attempt is not None and self._reference_image_loader is not None:
+                response = self.analyzer._request_json("POST", "/api/chat", request, capture_body=save_body)
+            else:
+                response = self.analyzer._request_json("POST", "/api/chat", request)
         except LocalOllamaError as exc:
             if attempt is not None:
                 attempt["error"] = str(exc)
@@ -415,8 +428,13 @@ class IterativeBoundaryVisionRefiner:
                 "Vision model classification must be exactly 'clear' or 'flagged'."
             ) from None
 
+    def _reference_image(self, frame):
+        if self._reference_image_loader is None:
+            return self._load_reference_image(frame.image_path)
+        return self._load_reference_image(BytesIO(self._reference_image_loader(frame.frame_key)))
+
     @staticmethod
-    def _load_reference_image(path: Path) -> np.ndarray:
+    def _load_reference_image(path: Path | BytesIO) -> np.ndarray:
         try:
             with Image.open(path) as image:
                 return np.asarray(image.convert("RGB"), dtype=np.uint8).copy()

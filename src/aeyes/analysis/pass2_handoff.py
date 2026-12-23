@@ -27,8 +27,8 @@ from aeyes.analysis.pass2_models import MovieSourceIdentity, Pass2Error
 class Pass2Input:
     """Validated immutable Block Builder input for a Pass 2 run."""
 
-    archive_directory: Path
-    revision_path: Path
+    archive_directory: Path | None
+    revision_path: Path | None
     revision: int
     revision_sha256: str
     session: DirectedReviewSession

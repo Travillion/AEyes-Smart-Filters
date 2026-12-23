@@ -16,7 +16,7 @@ from aeyes.analysis.directed_review import (
 from .database import connect_database, read_snapshot
 from .dsa_native import _load_run, _load_scene, _now
 from .dsa_parity import _review_heads
-from .dsa_writer import _has_ambiguous_members, append_dsa_review_event
+from .dsa_writer import _has_ambiguous_members, _id, append_dsa_review_event
 from .frame_recovery import regenerate_frame_image
 from .hashing import semantic_sha256
 from .source import _write_scope
@@ -135,7 +135,8 @@ def apply_native_review(session, changes, expected_version):
         return applied
 
 
-def regenerate_native_review_image(session, frame):
+def regenerate_native_review_image(session, frame, review_source):
     with closing(connect_database(session.project_database)) as db:
-        snapshot = native_review_state(db, session)
-        return regenerate_frame_image(db, snapshot.frames[frame.frame_key][1])
+        _, config = _load_run(db, session.native_project_id, session.run_id)
+        acquisition = _id("acquisition", config["review_scope_id"], frame.frame_id)
+        return regenerate_frame_image(db, acquisition, review_source=review_source)

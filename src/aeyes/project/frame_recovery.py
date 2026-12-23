@@ -8,6 +8,7 @@ from decimal import Decimal
 from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
+from threading import Lock
 
 from aeyes.analysis.directed_scene import _archive_image
 from aeyes.video.d3d11va_occurrences import ffmpeg_build
@@ -41,8 +42,26 @@ class RegeneratedImage:
         return self.sha256 == self.original_sha256 if self.original_sha256 else None
 
 
+class ReviewSourceVerifier:
+    """Reuse one full source verification while a review server sees the same file snapshot."""
+
+    def __init__(self):
+        self._lock = Lock()
+        self._key = None
+        self._verified = None
+
+    def verify(self, db, stream_id, source_path):
+        source = Path(source_path).resolve(strict=True)
+        key = stream_id, source
+        with self._lock:
+            if self._key != key or not _same_snapshot(self._verified, source.stat()):
+                source, before = verify_pass2_source(db, stream_id, source)
+                self._key, self._verified = (stream_id, source), before
+            return source, self._verified
+
+
 @read_snapshot
-def regenerate_frame_image(db, acquisition_id, source_path=None):
+def regenerate_frame_image(db, acquisition_id, source_path=None, *, review_source=None):
     """Return newly encoded review pixels, leaving acquisition and artifact rows intact."""
     row = _query_one(db, """
         SELECT a.*,f.stream_id,f.pts,t.sha256 AS original_sha256,l.path AS current_path
@@ -71,7 +90,8 @@ def regenerate_frame_image(db, acquisition_id, source_path=None):
     source_path = source_path or row["current_path"]
     if not source_path:
         raise ValueError("Select a verified source location for this revision")
-    source, before = verify_pass2_source(db, decode_stream, Path(source_path))
+    verify_source = review_source.verify if review_source is not None else verify_pass2_source
+    source, before = verify_source(db, decode_stream, Path(source_path))
     decoder = row["decoder"]
     index = stream["stream_index"]
     if decoder == "d3d11va":

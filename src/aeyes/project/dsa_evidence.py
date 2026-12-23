@@ -56,6 +56,18 @@ def latest_original(db, owner, kind):
         """,
         (owner, kind),
     ).fetchone()
+    return _original_payload(row, kind)
+
+
+def original(db, owner, kind, name):
+    row = db.execute(
+        "SELECT sha256,payload FROM dsa_original_evidence WHERE owner_id=? AND kind=? AND name=?",
+        (owner, kind, name),
+    ).fetchone()
+    return _original_payload(row, kind)
+
+
+def _original_payload(row, kind):
     if row is None:
         return None
     digest, raw = row

@@ -21,7 +21,7 @@ from aeyes.analysis.pass2_boundary_resolution import (
 )
 from aeyes.analysis.pass2_cut_preview import write_cut_preview
 from aeyes.analysis.pass2_frame_provider import BoundaryFrameError, BoundaryFrameProvider
-from aeyes.analysis.pass2_handoff import load_pass2_input
+from aeyes.analysis.pass2_handoff import Pass2Input, load_pass2_input
 from aeyes.analysis.pass2_kodi_edl import write_kodi_edl
 from aeyes.analysis.pass2_models import (
     PASS2_ALGORITHM_VERSION,
@@ -217,6 +217,8 @@ class _LazyVisionRefiner:
         analyzer: LocalOllamaAnalyzer | None,
         *,
         retain_model_evidence: bool = False,
+        scene_definition=None,
+        reference_image_loader=None,
     ) -> None:
         self.task = task
         self.session = session
@@ -224,6 +226,8 @@ class _LazyVisionRefiner:
         self.config = config
         self.analyzer = analyzer
         self.retain_model_evidence = retain_model_evidence
+        self.scene_definition = scene_definition
+        self.reference_image_loader = reference_image_loader
         self.refiner: IterativeBoundaryVisionRefiner | None = None
 
     @property
@@ -239,6 +243,8 @@ class _LazyVisionRefiner:
                 config=self.config,
                 analyzer=self.analyzer,
                 retain_model_evidence=self.retain_model_evidence,
+                **({"scene_definition": self.scene_definition, "reference_image_loader": self.reference_image_loader}
+                   if self.scene_definition is not None else {}),
             )
         return self.refiner(task)
 
@@ -458,6 +464,37 @@ def _validate_block_artifact(
             raise Pass2Error(f"Pass 2 block artifact has an invalid {side} method.")
 
 
+def resolve_pass2_block(
+    inputs: Pass2Input,
+    block: Pass2BlockPlan,
+    provider: BoundaryFrameProvider,
+    settings: Pass2RunConfig,
+    analyzer: LocalOllamaAnalyzer | None,
+    *,
+    retain_model_evidence=False,
+    scene_definition=None,
+    reference_image_loader=None,
+    stream_index=None,
+):
+    """Run the shared detector and vision boundary engine for one CUT block."""
+    def resolve(task):
+        vision = _LazyVisionRefiner(
+            task, inputs.session, provider, settings.vision, analyzer,
+            retain_model_evidence=retain_model_evidence,
+            scene_definition=scene_definition, reference_image_loader=reference_image_loader,
+        )
+        boundary = resolve_boundary(
+            task, inputs.movie.source_path, vision_refiner=vision, scdet_config=settings.scdet,
+            **({"stream_index": stream_index, "allow_singleton_fallback": True}
+               if stream_index is not None else {}),
+        )
+        return boundary, vision
+
+    start, start_vision = resolve(block.start_task)
+    end, end_vision = resolve(block.end_task)
+    return _block_payload(inputs, block, start, end, start_vision, end_vision)
+
+
 def run_pass2(
     archive_directory: str | Path,
     revision: int,
@@ -605,41 +642,9 @@ def run_pass2(
             continue
 
         try:
-            start_vision = _LazyVisionRefiner(
-                block.start_task,
-                pass2_input.session,
-                provider,
-                settings.vision,
-                analyzer,
+            payload = resolve_pass2_block(
+                pass2_input, block, provider, settings, analyzer,
                 retain_model_evidence=qualification is not None,
-            )
-            start = resolve_boundary(
-                block.start_task,
-                pass2_input.movie.source_path,
-                vision_refiner=start_vision,
-                scdet_config=settings.scdet,
-            )
-            end_vision = _LazyVisionRefiner(
-                block.end_task,
-                pass2_input.session,
-                provider,
-                settings.vision,
-                analyzer,
-                retain_model_evidence=qualification is not None,
-            )
-            end = resolve_boundary(
-                block.end_task,
-                pass2_input.movie.source_path,
-                vision_refiner=end_vision,
-                scdet_config=settings.scdet,
-            )
-            payload = _block_payload(
-                pass2_input,
-                block,
-                start,
-                end,
-                start_vision,
-                end_vision,
             )
             if qualification is not None:
                 if not _same_snapshot(qualified_source, Path(pass2_input.movie.source_path).stat()):

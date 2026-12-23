@@ -45,12 +45,19 @@ from aeyes.project.dsa_native_editorial import (
     native_block_revisions,
     save_native_block_revision,
 )
+from aeyes.project.dsa_native_pass2 import (
+    create_native_pass2,
+    execute_native_pass2,
+    native_pass2_runs,
+)
 from aeyes.project.dsa_native_review import (
     ReviewConflict,
     apply_native_review,
     load_native_review_state,
     regenerate_native_review_image,
 )
+from aeyes.project.frame_recovery import ReviewSourceVerifier
+from aeyes.project.operations import OperationConflictError
 from aeyes.video.sampler import MediaSamplingError
 
 LOGGER = logging.getLogger(__name__)
@@ -302,6 +309,7 @@ async function loadBlockBuilder(){
    catch(error){alert('Could not start Pass 2: '+error.message);pass2Button.disabled=false;pass2Button.textContent='Run Pass 2 for this Directed Scene'}
   };
   await refreshPass2Status(true);
+  if(native&&readOnly)await showNativePass2(host,result.revision_id);
   if(save)save.onclick=async()=>{
    try{
     const saved=await api('/api/blocks',{
@@ -370,6 +378,38 @@ async function loadPass2Results(){
  const host=$('pass2Results');if(!host)return;
  try{const result=await api('/api/pass2/results');renderPass2Results(result)}
  catch(error){host.innerHTML='<div class="metric-sub">Pass 2 evidence is not available yet: '+esc(error.message)+'</div>'}
+}
+async function showNativePass2(host,revision_id){
+ const section=document.createElement('section');section.className='group';host.append(section);
+ section.innerHTML='<h2>Pass 2 boundary resolution</h2><form id="nativePass2Form" class="visibility-controls">'+
+  '<label>Local Ollama model <input name="model" required></label>'+
+  '<label>Local Ollama URL <input name="ollama_url" type="url" value="http://127.0.0.1:11434" required></label>'+
+  '<label>Preview padding (seconds) <input name="cut_preview_padding_seconds" type="number" min="0" step="any" value="5" required></label>'+
+  '<button class="confirm">Run Pass 2</button></form><p role="status"></p><div class="native-pass2-runs"></div>';
+ const form=section.querySelector('form'),notice=section.querySelector('[role=status]');
+ form.elements.model.value=data.pass2_default_model;
+ async function run(body,button){
+  button.disabled=true;notice.textContent='Resolving boundaries…';
+  try{
+   const state=await api('/api/pass2/native',{method:'POST',body:JSON.stringify({revision_id,...body})});
+   notice.textContent=state.result_id?'Pass 2 completed. Exact intervals, Kodi EDL and preview are available in the project dashboard.':state.error||'Pass 2 incomplete.';
+   await refreshRuns();
+  }catch(error){notice.textContent=error.message}
+  finally{button.disabled=false}
+ }
+ async function refreshRuns(){
+  const result=await api('/api/pass2/native?'+new URLSearchParams({revision_id}));
+  const list=section.querySelector('.native-pass2-runs');list.replaceChildren();
+  for(const job of result.runs){
+   const row=document.createElement('div');list.append(row);
+   row.textContent=job.status+' · '+job.completed_blocks+'/'+job.total_blocks+' blocks ';
+   if(job.status==='completed')continue;
+   const resume=document.createElement('button');resume.textContent='Resume';row.append(resume);
+   resume.onclick=()=>run({run_id:job.run_id},resume);
+  }
+ }
+ form.onsubmit=event=>{event.preventDefault();run(Object.fromEntries(new FormData(form)),form.querySelector('button'))};
+ await refreshRuns();
 }
 async function refreshPass2Status(poll=true){const host=$('pass2Status');if(!host)return;try{const result=await api('/api/pass2/status'),job=result.job;if(!job){host.textContent='Save or select a Block Builder revision to enable Pass 2.';return}host.innerHTML='Run '+esc(job.run_id)+' · '+esc(job.status)+' · '+job.completed_blocks+'/'+job.total_blocks+' blocks completed'+(job.failed_blocks?' · '+job.failed_blocks+' failed':'')+(job.current_block_id?' · '+esc(job.current_block_id)+' ('+esc(job.phase)+')':'')+(job.error?' · '+esc(job.error):'')+(job.output_directory?' · Output: '+esc(job.output_directory):'')+(job.cut_preview_status==='failed'?' · Cut preview generation failed; see run-summary.json.':'');const button=$('runPass2');if(button){const active=job.status==='running';button.disabled=active||!$('savedBlockRevision')?.value;button.textContent=active?'Pass 2 running…':job.status==='completed'?'Run Pass 2 again':'Run Pass 2 for this Directed Scene'}if(job.status==='completed'||job.status==='completed_with_failures')await loadPass2Results();if(poll&&job.status==='running')setTimeout(()=>refreshPass2Status(true),1500)}catch(error){host.textContent='Unable to read Pass 2 status: '+error.message}}
 async function refreshSavedBlockRevisions(){const select=$('savedBlockRevision');if(!select)return;try{const result=await api('/api/blocks/revisions');select.innerHTML='<option value="">Choose saved revision…</option>'+result.revisions.map(item=>'<option value="'+item.revision+'">Revision '+String(item.revision).padStart(3,'0')+' · '+esc(item.created_at)+' · '+item.cut_count+' cut</option>').join('')}catch(error){select.innerHTML='<option value="">Could not load saved revisions</option>'}}
@@ -528,6 +568,7 @@ def create_directed_review_server(session, *, token=None):
     lock = threading.RLock()
     state = {"session": session, "pass2_job": None}
     native = session.native_project_id is not None
+    review_source = ReviewSourceVerifier() if native else None
     pass2_job_lock = threading.RLock()
 
     def start_pass2_job(
@@ -715,6 +756,16 @@ def create_directed_review_server(session, *, token=None):
                     self.send_bytes(200, _page(access_token), "text/html; charset=utf-8")
                 return
             if not self.authorized(query=True):
+                return
+            if native and parsed.path == "/api/pass2/native":
+                try:
+                    revision_id = parse_qs(parsed.query).get("revision_id", [""])[0]
+                    with closing(connect_database(session.project_database)) as db:
+                        self.check_native_revision(db, revision_id)
+                        runs = native_pass2_runs(db, session.native_project_id, revision_id)
+                    self.send_json(200, {"runs": runs})
+                except (ValueError, OSError, sqlite3.Error) as exc:
+                    self.send_json(400, {"error": str(exc)})
                 return
             if native and parsed.path.startswith("/api/pass2"):
                 self.send_json(404, {"error": "This action is unavailable in the native review editor."})
@@ -1024,7 +1075,7 @@ def create_directed_review_server(session, *, token=None):
                         self.send_json(404, {"error": "Frame image not found."})
                         return
                     try:
-                        image = regenerate_native_review_image(session, frame)
+                        image = regenerate_native_review_image(session, frame, review_source)
                         self.send_bytes(200, image.payload, "image/jpeg", image=image)
                     except (ValueError, OSError, sqlite3.Error, MediaSamplingError) as exc:
                         self.send_json(409, {"error": str(exc)})
@@ -1065,11 +1116,16 @@ def create_directed_review_server(session, *, token=None):
             if not self.authorized():
                 return
             path = urlparse(self.path).path
-            if native and path not in {"/api/group-decisions", "/api/blocks", "/api/blocks/load"}:
+            if native and path not in {
+                "/api/group-decisions", "/api/blocks", "/api/blocks/load", "/api/pass2/native",
+            }:
                 self.send_json(404, {"error": "This action is unavailable in the native review editor."})
                 return
             try:
                 body = self._read_body()
+                if native and path == "/api/pass2/native":
+                    self.native_pass2_action(body)
+                    return
                 if path == "/api/manifest":
                     manifest = body.get("manifest")
                     if not isinstance(manifest, dict):
@@ -1317,14 +1373,15 @@ def create_directed_review_server(session, *, token=None):
                 self.send_json(
                     200, {"updated": len(updated), "preserved_existing_human_decisions": True}
                 )
-            except ReviewConflict as exc:
+            except (ReviewConflict, OperationConflictError) as exc:
                 self.send_json(409, {"error": str(exc)})
             except (
                 sqlite3.Error,
                 ValueError,
                 TypeError,
-                DirectedReviewError,
                 OSError,
+                KeyError,
+                MediaSamplingError,
                 json.JSONDecodeError,
             ) as exc:
                 status = (
@@ -1333,6 +1390,36 @@ def create_directed_review_server(session, *, token=None):
                     else 400
                 )
                 self.send_json(status, {"error": str(exc)})
+
+        def check_native_revision(self, db, revision_id):
+            if revision_id not in {row["revision_id"] for row in native_block_revisions(db, session)}:
+                raise DirectedReviewError("Select a saved Block Builder revision from this scene.")
+
+        def native_pass2_action(self, body):
+            revision_id = body["revision_id"]
+            database = session.project_database
+            project = session.native_project_id
+            with closing(connect_database(database)) as db:
+                self.check_native_revision(db, revision_id)
+                if body.get("run_id"):
+                    run_id = body["run_id"]
+                    if run_id not in {row["run_id"] for row in native_pass2_runs(db, project, revision_id)}:
+                        raise DirectedReviewError("Select a Pass 2 run for this saved revision.")
+                else:
+                    try:
+                        padding = Decimal(str(body.get("cut_preview_padding_seconds", "5")))
+                    except InvalidOperation as exc:
+                        raise ValueError("Preview padding must be a non-negative decimal.") from exc
+                    settings = Pass2RunConfig(
+                        decoder="software", cut_preview_padding_seconds=padding,
+                        vision=BoundaryVisionConfig(
+                            base_url=body.get("ollama_url", BoundaryVisionConfig().base_url),
+                            model=body.get("model", BoundaryVisionConfig().model),
+                        ),
+                    )
+                    run_id = create_native_pass2(db, database, project, revision_id, settings)
+                state = execute_native_pass2(db, database, project, run_id)
+            self.send_json(200, {"run_id": run_id, **state})
 
         def native_review_edit(self, active, changes):
             return apply_native_review(active, changes, self.headers.get("X-AEyes-Review-Version"))

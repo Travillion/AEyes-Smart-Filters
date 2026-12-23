@@ -91,3 +91,43 @@ uses the same qualified image regeneration as human review.
 The generated-media dashboard test verifies gaps, inherited human intent,
 explicit KEEP and CUT overrides, exact per-block settings, stale saves,
 reopening historical work after a rerun and withdrawal, and scope isolation.
+
+## Stage 4 DSA Pass 2 qualification
+
+A saved native Block Builder revision can launch software Pass 2 from the
+existing editor. It must be based on a software-acquired primary stream.
+The run pins the exact revision, settings and ordered block IDs. An operation
+lease fences each committed block and complete-result transaction. Explicit
+resume takes ownership of the existing run and skips blocks with committed
+results. A process exit can leave a block marked started without a result.
+Its evidence remains visible and the block can be tried again. Pass 2 uses
+the shared detector and vision resolver. Vision reads only regenerated
+references whose bytes match their acquisition pins. The first vision
+request pins the installed local model digest when the model is available.
+
+The exact result is derived from the completed block checkpoints and
+verified stream occurrences. The dashboard exports exact half-open
+intervals and a Kodi EDL. It renders an approximate playback preview
+on request under D-017. KEEP-only revisions complete with an empty cut
+list. Preview files and EDLs are derived outputs. Completing a native run
+does not create sidecars beside the source or require temporary manifests.
+
+The generated-media tests terminate a process between blocks, resume by
+stable run ID, compare software results and vision submissions with the
+qualified legacy route, check KEEP boundaries and the Kodi translation,
+and decode the rendered MP4. A dashboard test launches and retrieves the
+result of a KEEP-only revision using only the database and verified source.
+
+## Stage 5 DSA artifact boundary
+
+Native analysis replays missing JPEGs in memory and requires the original
+submitted digests for model input. The review and Block Builder serve
+regenerated JPEGs with separate digest headers. The review server reuses
+source verification while the resolved file and its filesystem snapshot
+match, and verifies again when they change. Native Pass 2 uses pinned
+references and can build deliverables as explicit exports. The database
+and verified source are sufficient to reopen completed work. Incomplete
+model work also needs the applicable local Ollama model. The previously
+qualified physical Windows D3D11VA and Pass 1 results remain part of the
+handoff. Native D3D11VA analysis is a new execution path requiring separate
+physical qualification.

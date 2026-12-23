@@ -21,10 +21,12 @@ from aeyes.video.sampler import MediaSamplingError
 
 from .database import connect_database
 from .dsa_native import create_native_run, create_native_scene, execute_native_run
+from .dsa_native_pass2 import execute_native_pass2
 from .dsa_native_review import open_native_review
 from .dsa_parity import compare_dsa_run
 from .frame_recovery import regenerate_frame_image
 from .navigation import list_project, open_block_revision
+from .operations import OperationConflictError
 from .pass1_v3 import compare_pass1_v3
 from .pass2_editorial import export_pass2_editorial_result
 from .pass2_outputs import reconstruct_pass2_edl, reconstruct_pass2_preview
@@ -133,6 +135,8 @@ def create_project_server(database, *, asset_root=None):
                                           Content_Disposition=f'attachment; filename="{name}"')
                     else:
                         self.send_json({"error": "Unknown project route"}, 404)
+            except OperationConflictError as exc:
+                self.send_json({"error": str(exc)}, 409)
             except (ValueError, OSError, sqlite3.Error, TypeError, KeyError, MediaSamplingError, LocalOllamaError) as exc:
                 self.send_json({"error": str(exc)}, 400)
 
@@ -152,6 +156,11 @@ def create_project_server(database, *, asset_root=None):
                     with closing(connect_database(database)) as db:
                         result = relocate_source_location(db, body["path"], source_revision_id=body["id"])
                     self.send_json({"source_revision_id": result.source_revision_id, "path": str(result.path)})
+                    return
+                if path == "/api/pass2-native/resume":
+                    with closing(connect_database(database)) as db:
+                        state = execute_native_pass2(db, database, body["project_id"], body["run_id"])
+                    self.send_json(state)
                     return
                 if path.startswith("/api/dsa-native/"):
                     self.native_dsa_action(path, body)
@@ -182,6 +191,8 @@ def create_project_server(database, *, asset_root=None):
                         self.send_json({"path": str(result.path)})
                     else:
                         self.send_json({"error": "Unknown project action"}, 404)
+            except OperationConflictError as exc:
+                self.send_json({"error": str(exc)}, 409)
             except (ValueError, OSError, sqlite3.Error, TypeError, KeyError, MediaSamplingError, LocalOllamaError) as exc:
                 self.send_json({"error": str(exc)}, 400)
 

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .database import read_snapshot
 from .dsa_evidence import latest_original
+from .dsa_native_pass2 import native_pass2_runs
 from .reconstruction import _artifact_states, _query_all, plan_reconstruction
 from .reconstruction_dispatch import TRUSTED_HANDLER_SPECS
 
@@ -238,6 +239,7 @@ def list_project(db, asset_root, project_id=None):
         recipes = [asdict(item) for item in plan.items]
     return {
         "project": project, "asset_root": str(asset_root), "sources": sources,
+        "native_pass2": native_pass2_runs(db, key),
         "directed_scenes": list(scenes.values()), "pass1_scans": scans,
         "ungrouped_pass1_windows": ungrouped, "handoffs": handoffs,
         "block_builder_revisions": revisions, "pass2_runs": results, "pass2_results": qualified,

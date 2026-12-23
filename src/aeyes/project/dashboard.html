@@ -251,6 +251,16 @@ async function render() {
     });
   }
   const results = section('Pass 2 results', 'results');
+  for (const run of data.native_pass2.filter(run=>run.status!=='completed')) {
+    const node = detail(results, 'Database-native Pass 2 · ' + run.status, run);
+    button(node, 'Resume Pass 2', async () => {
+      const state = await (await request('/api/pass2-native/resume', {
+        project_id:data.project.project_id, run_id:run.run_id,
+      })).json();
+      await render();
+      status.textContent = state.result_id ? 'Pass 2 completed.' : state.error || 'Pass 2 incomplete.';
+    });
+  }
   for (const row of data.pass2_runs) detail(results, 'Pass 2 · ' + row.status, row);
   for (const row of data.pass2_results) {
     const node = detail(results, row.intervals.length + ' exact cut intervals', row);

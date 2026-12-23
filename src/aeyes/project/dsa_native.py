@@ -26,7 +26,7 @@ from aeyes.analysis.ollama import (
     LocalOllamaAnalyzer,
 )
 from aeyes.video.d3d11va_occurrences import ffmpeg_build
-from aeyes.video.sampler import iter_scheduled_frames, scheduled_source_timing
+from aeyes.video.sampler import MediaSamplingError, iter_scheduled_frames, scheduled_source_timing
 from aeyes.video.sampling import SamplingSchedule
 
 from .dsa_evidence import install_dsa_evidence, latest_original, preserve, verify_original
@@ -211,10 +211,14 @@ def _model_digest(analyzer):
     raise ValueError(f"Local Ollama does not report an installed digest for {name}")
 
 
+class _SupersededRun(ValueError):
+    """A newer explicit resume owns the run's checkpoint transactions."""
+
+
 def _check_session(db, run_id, session):
     latest = latest_original(db, run_id, "run")
     if not latest or _object(latest).get("session_number") != session:
-        raise ValueError("This DSA execution was superseded by a resume")
+        raise _SupersededRun("This DSA execution was superseded by a resume")
 
 
 def _start_session(db, run_id, digest, timeout, limits, frames):
@@ -270,12 +274,21 @@ def _attempt(db, run_id, session, index, plan, images, frames, analyzer):
     assessments = submit_directed_batch(analyzer, request, record, capture_body=bodies.append)
     status = ("completed" if assessments else
               "invalid" if record["response_received"] else "execution_failed")
+    superseded = False
     with _write_scope(db):
-        _check_session(db, run_id, session)
+        try:
+            _check_session(db, run_id, session)
+        except _SupersededRun:
+            superseded = True
+            name = invocation + "/late"
+        else:
+            name = invocation
+            close_dsa_invocation(db, invocation, run_id, record, status, assessments)
         if bodies:
-            preserve(db, run_id, "attempt", invocation + "/http-body", bodies[0])
-        preserve(db, run_id, "attempt", invocation, _json(record))
-        close_dsa_invocation(db, invocation, run_id, record, status, assessments)
+            preserve(db, run_id, "attempt", name + "/http-body", bodies[0])
+        preserve(db, run_id, "attempt", name, _json(record))
+    if superseded:
+        raise _SupersededRun("This DSA execution was superseded by a resume")
     return status == "completed"
 
 
@@ -353,29 +366,39 @@ def execute_native_run(db, project_id, run_id, *, timeout_seconds=900,
     """, (run_id,))}
     pending = [i for i in range(len(config["batches"])) if i not in done]
     consecutive = total = 0
-    if pending:
-        with closing(_regenerate_batches(db, scene, archive, config, pending)) as batches:
-            for index, images in batches:
-                plan = config["batches"][index]
-                if any(_attempt(db, run_id, session, index, plan, images, frames, analyzer)
-                       for _ in range(config["automatic_retries"] + 1)):
-                    consecutive = 0
-                    continue
-                consecutive += 1
-                total += 1
-                if consecutive >= limits[0] or total >= limits[1]:
-                    break
+    try:
+        if pending:
+            with closing(_regenerate_batches(db, scene, archive, config, pending)) as batches:
+                for index, images in batches:
+                    plan = config["batches"][index]
+                    if any(_attempt(db, run_id, session, index, plan, images, frames, analyzer)
+                           for _ in range(config["automatic_retries"] + 1)):
+                        consecutive = 0
+                        continue
+                    consecutive += 1
+                    total += 1
+                    if consecutive >= limits[0] or total >= limits[1]:
+                        break
+    except _SupersededRun:
+        raise
+    except (ValueError, OSError, MediaSamplingError) as exc:
+        _finish_session(db, run_id, session, error=str(exc))
+        raise
+    return _finish_session(db, run_id, session)
+
+
+def _finish_session(db, run_id, session, *, error=None):
     with _write_scope(db):
         _check_session(db, run_id, session)
         missing = db.execute("""
             SELECT count(*) FROM run_frame_coverage WHERE model_run_id=? AND status<>'completed'
         """, (run_id,)).fetchone()[0]
-        status = "interrupted" if missing else "completed"
+        status = "interrupted" if missing or error else "completed"
         ended = _now()
         preserve(db, run_id, "run", f"session-{session}-end", _json({
             "session_number": session, "ended_at": ended, "status": status,
-            "unresolved_frame_count": missing,
+            "unresolved_frame_count": missing, **({"error": error} if error else {}),
         }))
         db.execute("UPDATE model_run SET status=?,completed_at=? WHERE model_run_id=?",
-                   (status, None if missing else ended, run_id))
+                   (status, ended if status == "completed" else None, run_id))
     return status
