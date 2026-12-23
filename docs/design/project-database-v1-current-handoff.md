@@ -13,7 +13,10 @@ and verified media. The generated-media tests cover legacy request parity,
 response evidence, crash recovery, retries and source/model pins. The project
 dashboard defines native scenes, creates and resumes runs, and opens the
 [existing review editor backed by SQLite](project-database-authority-transition.md#stage-2-dsa-review-qualification).
-Editorial and Pass 2 are the next native stages.
+The [native Handoff and Block Builder](project-database-authority-transition.md#stage-3-dsa-editorial-qualification)
+save immutable revisions with review pins and per-block settings. Historical
+revisions can be reopened from SQLite after a new run or review change.
+Pass 2 is the next native stage.
 The user's accepted physical Windows qualifications carry forward.
 
 ## Physical follow-up after `a00c882`

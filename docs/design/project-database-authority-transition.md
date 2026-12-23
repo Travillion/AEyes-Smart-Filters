@@ -75,3 +75,19 @@ file. They exercise individual and bulk decisions, correction, withdrawal,
 stale browser edits, overlapping scene scopes and image regeneration. A
 visual response reports its regenerated digest separately from the
 acquisition pin. Original model evidence remains immutable.
+
+## Stage 3 DSA editorial qualification
+
+The existing Block Builder reads a completed native run and the displayed
+review heads. Saving atomically seals the ordered Handoff, original verdicts,
+review-event pins, KEEP/CUT choices, explicit overrides, contiguous CUT blocks
+and KEEP gaps, and exact decimal per-block thresholds. A stale editor cannot
+save against newer reviews. Saved revisions reopen directly from the project
+across later runs and reviews. The existing builder can start a fresh draft
+from current decisions or make an editable copy when the saved review and
+model run are still current. A historical view shows the original intent and
+uses the same qualified image regeneration as human review.
+
+The generated-media dashboard test verifies gaps, inherited human intent,
+explicit KEEP and CUT overrides, exact per-block settings, stale saves,
+reopening historical work after a rerun and withdrawal, and scope isolation.

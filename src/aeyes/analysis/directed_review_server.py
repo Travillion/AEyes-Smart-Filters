@@ -38,6 +38,13 @@ from aeyes.analysis.directed_review import (
 from aeyes.analysis.pass2_models import Pass2Error
 from aeyes.analysis.pass2_orchestrator import Pass2RunConfig, run_pass2
 from aeyes.analysis.pass2_vision import BoundaryVisionConfig
+from aeyes.project.database import connect_database
+from aeyes.project.dsa_native_editorial import (
+    load_native_block_revision,
+    native_block_draft,
+    native_block_revisions,
+    save_native_block_revision,
+)
 from aeyes.project.dsa_native_review import (
     ReviewConflict,
     apply_native_review,
@@ -176,7 +183,7 @@ function render(){
  }
  if(!host.childElementCount)host.innerHTML='<div class="empty">No frames in this view.</div>';
 }
-async function refresh(){const y=window.scrollY;data=await api('/api/session');$('manifestButton').hidden=Boolean(data.review_version);document.querySelector('[data-filter=blocks]').hidden=Boolean(data.review_version);$('run').textContent=data.movie_path+' · '+data.scene_title+' · '+time(data.scene_start)+'–'+time(data.scene_end)+' · '+data.model_id+' · '+data.sampling_rate+' · batch '+data.batch_size;render();window.scrollTo(0,y)}
+async function refresh(){const y=window.scrollY;data=await api('/api/session');$('manifestButton').hidden=Boolean(data.review_version);$('run').textContent=data.movie_path+' · '+data.scene_title+' · '+time(data.scene_start)+'–'+time(data.scene_end)+' · '+data.model_id+' · '+data.sampling_rate+' · batch '+data.batch_size;render();window.scrollTo(0,y)}
 function blockThumbs(keys,frameMap){
  let html='<div class="thumbstrip">';
  for(const key of keys){
@@ -204,12 +211,20 @@ function blockTimeline(d){
  }
  return html+'</div><div class="timeline-legend"><span class="cut-swatch"></span> Cut (70% opacity)　 <span class="keep-swatch"></span> Keep (full opacity)</div></section>';
 }
+let savedNativeBuild=null,blockThresholds={},blockMembership={};
 async function loadBlockBuilder(){
  updateVisibilityControls();
  try{
-  const result=await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:false})});
+  const native=Boolean(data.review_version),readOnly=Boolean(savedNativeBuild);
+  const result=savedNativeBuild||await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:false})});
   const d=result.draft,host=$('groups'),frames=allArchiveFrames();
-  editorialOverrides=d.editorial_overrides||{};
+  if(!readOnly)editorialOverrides=d.editorial_overrides||{};
+  const settings=readOnly?result.block_thresholds:blockThresholds;
+  if(native&&!readOnly){
+   const membership=Object.fromEntries(d.blocks.map(block=>[block.block_id,JSON.stringify(block.frame_keys)]));
+   for(const id of Object.keys(settings))if(membership[id]!==blockMembership[id])delete settings[id];
+   blockMembership=membership;
+  }
   const frameByKey=new Map(frames.map(frame=>[frame.frame_key,frame]));
   let frameHtml='';
   for(const item of d.frames){
@@ -220,7 +235,8 @@ async function loadBlockBuilder(){
     '<button class="editorial-image" data-open-frame="'+esc(item.frame_key)+'" title="'+(imageHidden?'Image concealed':'Open full-size image')+'" '+(imageHidden?'disabled':'')+'><img class="'+(imageHidden?'image-hidden':'')+'" loading="lazy" src="/api/image/'+encodeURIComponent(item.frame_key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"></button>'+
     '<div class="editorial-time">'+time(item.requested_timestamp)+'</div>'+
     '<div class="editorial-meta">Content: '+esc(item.content_classification)+' · '+(item.decision_source==='human'?'Human review':'Model')+'</div>'+
-    '<button class="editorial-toggle '+status+'" data-toggle-frame="'+esc(item.frame_key)+'">'+(status==='cut'?'CUT · click to KEEP':'KEEP · click to CUT')+'</button>'+
+    '<button class="editorial-toggle '+status+'" data-toggle-frame="'+esc(item.frame_key)+'" '+(readOnly?'disabled':'')+'>'+
+    (readOnly?status.toUpperCase():(status==='cut'?'CUT · click to KEEP':'KEEP · click to CUT'))+'</button>'+
     (item.editorial_override?'<div class="editorial-override">Editorial override</div>':'')+'</article>';
   }
   let blockHtml='';
@@ -229,18 +245,19 @@ async function loadBlockBuilder(){
    blockHtml+='<article class="block-card"><div class="block-cardhead"><h3>Pass 2 window '+(index+1)+'</h3><span class="pill flagged">'+block.frame_keys.length+' frames</span></div>'+
     '<div class="block-meta">'+time(block.start_timestamp)+' – '+time(block.end_timestamp)+' · '+duration.toFixed(3)+' sec</div>'+
     '<div class="block-meta">'+block.model_only_count+' model-only · '+block.human_overridden_count+' human-reviewed · '+block.editorial_override_count+' editorial overrides</div>'+
-    '<div class="block-meta">Window membership is represented by the chronological cut frames above.</div></article>';
+    (native?'<label class="block-meta">Scene-cut threshold <input type="number" min="0" step="any" data-threshold="'+esc(block.block_id)+'" value="'+esc(settings[block.block_id]??'')+'" '+(readOnly?'disabled':'')+'></label>':'<div class="block-meta">Window membership is represented by the chronological cut frames above.</div>')+'</article>';
   });
   const cutCount=d.cut_frame_keys.length,keepCount=d.keep_frame_keys.length,overrideCount=Object.keys(d.editorial_overrides).length;
   const visibleFrameCount=d.frames.length;const concealedImageCount=d.frames.filter(item=>hideAllFrames||(hideFlaggedInBlocks&&item.content_classification==='flagged')).length;
-  host.innerHTML='<section class="metrics"><h2>Block Builder · Editorial decisions</h2><div class="metric-grid">'+
+  const revisionNotice=readOnly?'<p>Saved revision '+d.revision+(result.historical?' · Earlier analysis or review':'')+'</p>':'';
+  host.innerHTML='<section class="metrics"><h2>Block Builder · Editorial decisions</h2>'+revisionNotice+'<div class="metric-grid">'+
    '<div class="metric"><strong>'+cutCount+'</strong><span>Frames cut</span></div><div class="metric"><strong>'+keepCount+'</strong><span>Frames retained</span></div>'+
    '<div class="metric"><strong>'+d.blocks.length+'</strong><span>Pass 2 windows</span></div><div class="metric"><strong>'+overrideCount+'</strong><span>Editorial overrides</span></div></div>'+
    '<div class="metric-sub">Starting point: flagged content is cut; cleared content is kept. Click a frame’s CUT/KEEP control to make an editorial decision. These choices never change model or human content decisions. Cut frames are dimmed to 70%; kept frames remain at full opacity.</div></section>'+
    blockTimeline(d)+
    '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">Showing '+visibleFrameCount+' assessed frames · '+concealedImageCount+' images concealed · click a visible image to inspect</span></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
-   '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><div class="visibility-controls"><select id="savedBlockRevision"><option value="">Choose saved revision…</option></select><button id="loadBlockRevision">Load saved build</button><button id="saveBlockDraft" class="confirm">Save block revision</button></div></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>'+
-  '<section class="group" id="pass2Launch"><div class="block-section-title"><h2>Pass 2 · Directed Scene boundary resolution</h2><span class="groupmeta">One run processes every CUT block in the selected revision.</span></div><div class="visibility-controls"><select id="pass2Decoder"><option value="d3d11va">Hardware decoder · D3D11VA</option><option value="software">Software decoder</option></select><input id="pass2Model" value="'+esc(data.pass2_default_model||'qwen3-vl:8b-instruct')+'" aria-label="Ollama model" placeholder="Ollama vision model"><input id="pass2RunId" aria-label="Optional Pass 2 run ID" placeholder="Optional run ID"><label>Cut preview padding (seconds) <input id="pass2Padding" type="number" min="0" step="1" value="5" aria-label="Cut preview lead-in and lead-out padding in seconds" style="width:90px"></label><label><input id="pass2Resume" type="checkbox"> Resume existing run</label><button id="runPass2" class="confirm" disabled>Run Pass 2 for this Directed Scene</button></div><div class="metric-sub">To resume after restarting the review server, enter the existing Pass 2 run ID and select Resume.</div><div id="pass2Status" class="metric-sub">Save or select a Block Builder revision to enable Pass 2.</div><div id="pass2Results"></div></section>';
+   '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><div class="visibility-controls"><select id="savedBlockRevision"><option value="">Choose saved revision…</option></select><button id="loadBlockRevision">Load saved build</button>'+(readOnly?'<button id="editBlockDraft">'+(result.historical?'New draft from current review':'Edit a copy of this revision')+'</button>':'<button id="saveBlockDraft" class="confirm">Save block revision</button>')+'</div></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>'+
+  (native?'':'<section class="group" id="pass2Launch"><div class="block-section-title"><h2>Pass 2 · Directed Scene boundary resolution</h2><span class="groupmeta">One run processes every CUT block in the selected revision.</span></div><div class="visibility-controls"><select id="pass2Decoder"><option value="d3d11va">Hardware decoder · D3D11VA</option><option value="software">Software decoder</option></select><input id="pass2Model" value="'+esc(data.pass2_default_model||'qwen3-vl:8b-instruct')+'" aria-label="Ollama model" placeholder="Ollama vision model"><input id="pass2RunId" aria-label="Optional Pass 2 run ID" placeholder="Optional run ID"><label>Cut preview padding (seconds) <input id="pass2Padding" type="number" min="0" step="1" value="5" aria-label="Cut preview lead-in and lead-out padding in seconds" style="width:90px"></label><label><input id="pass2Resume" type="checkbox"> Resume existing run</label><button id="runPass2" class="confirm" disabled>Run Pass 2 for this Directed Scene</button></div><div class="metric-sub">To resume after restarting the review server, enter the existing Pass 2 run ID and select Resume.</div><div id="pass2Status" class="metric-sub">Save or select a Block Builder revision to enable Pass 2.</div><div id="pass2Results"></div></section>');
   host.querySelectorAll('[data-open-frame]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.openFrame));
   host.querySelectorAll('[data-toggle-frame]').forEach(button=>button.onclick=()=>{
    const item=d.frames.find(frame=>frame.frame_key===button.dataset.toggleFrame);
@@ -250,7 +267,32 @@ async function loadBlockBuilder(){
    else editorialOverrides[item.frame_key]=nextStatus;
    loadBlockBuilder();
   });
-  await refreshSavedBlockRevisions();const load=$('loadBlockRevision');if(load)load.onclick=async()=>{const revision=$('savedBlockRevision').value;if(!revision){alert('Choose a saved revision first.');return}try{const loaded=await api('/api/blocks/load',{method:'POST',body:JSON.stringify({revision:Number(revision)})});editorialOverrides=loaded.draft.editorial_overrides||{};await loadBlockBuilder()}catch(error){alert('Could not load saved block: '+error.message)}};const save=$('saveBlockDraft');
+  host.querySelectorAll('[data-threshold]').forEach(input=>input.oninput=()=>{
+   if(input.value)blockThresholds[input.dataset.threshold]=input.value;
+   else delete blockThresholds[input.dataset.threshold];
+  });
+  await refreshSavedBlockRevisions();
+  if(readOnly)$('savedBlockRevision').value=String(result.revision);
+  const edit=$('editBlockDraft');
+  if(edit)edit.onclick=()=>{
+   editorialOverrides=result.historical?{}:{...d.editorial_overrides};
+   blockThresholds=result.historical?{}:{...result.block_thresholds};
+   blockMembership=Object.fromEntries(d.blocks.map(block=>[block.block_id,JSON.stringify(block.frame_keys)]));
+   savedNativeBuild=null;
+   loadBlockBuilder();
+  };
+  const load=$('loadBlockRevision');
+  if(load)load.onclick=async()=>{
+   const revision=$('savedBlockRevision').value;
+   if(!revision){alert('Choose a saved revision first.');return}
+   try{
+    const loaded=await api('/api/blocks/load',{method:'POST',body:JSON.stringify({revision:Number(revision)})});
+    if(native)savedNativeBuild=loaded;
+    else editorialOverrides=loaded.draft.editorial_overrides||{};
+    await loadBlockBuilder();
+   }catch(error){alert('Could not load saved block: '+error.message)}
+  };
+  const save=$('saveBlockDraft');
   const pass2Button=$('runPass2'),revisionSelect=$('savedBlockRevision');
   if(pass2Button&&revisionSelect){pass2Button.disabled=!revisionSelect.value;revisionSelect.onchange=()=>{pass2Button.disabled=!revisionSelect.value}}
   if(pass2Button)pass2Button.onclick=async()=>{
@@ -262,8 +304,17 @@ async function loadBlockBuilder(){
   await refreshPass2Status(true);
   if(save)save.onclick=async()=>{
    try{
-    const saved=await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:true})});
-    alert('Saved '+saved.path);const revision=Number(saved.path.match(/revision-(\d+)\.json$/)?.[1]);await refreshSavedBlockRevisions();if(revision)$('savedBlockRevision').value=String(revision);
+    const saved=await api('/api/blocks',{
+     method:'POST',headers:native?{'X-AEyes-Review-Version':result.review_version}:{},
+     body:JSON.stringify({editorial_overrides:editorialOverrides,block_thresholds:blockThresholds,save:true}),
+    });
+    if(native){
+     savedNativeBuild={...saved,revision:saved.draft.revision,historical:false};
+     await loadBlockBuilder();
+    }else{
+     alert('Saved '+saved.path);const revision=Number(saved.path.match(/revision-(\d+)\.json$/)?.[1]);
+     await refreshSavedBlockRevisions();if(revision)$('savedBlockRevision').value=String(revision);
+    }
    }catch(error){alert('Could not save block revision: '+error.message)}
   };
  }catch(error){
@@ -665,7 +716,7 @@ def create_directed_review_server(session, *, token=None):
                 return
             if not self.authorized(query=True):
                 return
-            if native and parsed.path.startswith(("/api/blocks", "/api/pass2")):
+            if native and parsed.path.startswith("/api/pass2"):
                 self.send_json(404, {"error": "This action is unavailable in the native review editor."})
                 return
             if parsed.path == "/api/session":
@@ -825,15 +876,22 @@ def create_directed_review_server(session, *, token=None):
                 try:
                     with lock:
                         active = state["session"]
-                        draft = build_block_draft(active, load_human_decisions(active))
-                        self.send_json(200, {"draft": block_draft_payload(draft)})
-                except (DirectedReviewError, ValueError) as exc:
+                        if native:
+                            self.send_json(200, native_block_draft(active))
+                        else:
+                            draft = build_block_draft(active, load_human_decisions(active))
+                            self.send_json(200, {"draft": block_draft_payload(draft)})
+                except (ValueError, OSError, sqlite3.Error) as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
             if parsed.path == "/api/blocks/revisions":
                 try:
                     with lock:
                         active = state["session"]
+                        if native:
+                            with closing(connect_database(active.project_database)) as db:
+                                self.send_json(200, {"revisions": native_block_revisions(db, active)})
+                            return
                         directory = (
                             (active.archive_directory or active.run_directory)
                             / "review"
@@ -865,7 +923,7 @@ def create_directed_review_server(session, *, token=None):
                             except (OSError, ValueError, TypeError):
                                 continue
                     self.send_json(200, {"revisions": revisions})
-                except (DirectedReviewError, OSError) as exc:
+                except (ValueError, OSError, sqlite3.Error) as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
             if parsed.path == "/api/reference":
@@ -1007,7 +1065,7 @@ def create_directed_review_server(session, *, token=None):
             if not self.authorized():
                 return
             path = urlparse(self.path).path
-            if native and path != "/api/group-decisions":
+            if native and path not in {"/api/group-decisions", "/api/blocks", "/api/blocks/load"}:
                 self.send_json(404, {"error": "This action is unavailable in the native review editor."})
                 return
             try:
@@ -1085,6 +1143,9 @@ def create_directed_review_server(session, *, token=None):
                         raise ValueError("A positive saved revision number is required.")
                     with lock:
                         active = state["session"]
+                        if native:
+                            self.send_json(200, load_native_block_revision(active, revision))
+                            return
                         directory = (
                             (active.archive_directory or active.run_directory)
                             / "review"
@@ -1127,6 +1188,15 @@ def create_directed_review_server(session, *, token=None):
                         )
                     with lock:
                         active = state["session"]
+                        if native:
+                            thresholds = body.get("block_thresholds", {})
+                            if not isinstance(thresholds, dict):
+                                raise ValueError("Block thresholds must map block IDs to decimal values.")
+                            result = (save_native_block_revision(
+                                active, overrides, thresholds, self.headers.get("X-AEyes-Review-Version"),
+                            ) if body.get("save") is True else native_block_draft(active, overrides))
+                            self.send_json(200, result)
+                            return
                         draft = build_block_draft(
                             active,
                             load_human_decisions(active),

@@ -52,17 +52,8 @@ def _block_content(block):
     return {key: value for key, value in block.items() if key not in {"revision", "created_at"}}
 
 
-@read_snapshot
-def compare_dsa_editorial(db, archive, run, legacy_block):
-    """Project a Handoff and compare a current legacy Block Builder save without writing."""
-    session = load_directed_review_session_from_archive(archive, run)
-    archive_raw = _evidence_file(session.archive_directory, "archive-manifest.json")
-    run_id, _, config = select_dsa_writer_run(db, archive_raw, session.run_id)
-    parity = compare_dsa_run(
-        db, archive, run, model_run_id=run_id,
-        stream_id=config["stream_id"], decode_id=config["decode_id"],
-    )
-    frames = [dict(row) for row in _rows(db, """
+def dsa_handoff_frames(db, run_id):
+    return [dict(row) for row in _rows(db, """
         SELECT f.frame_id, f.project_id, f.source_revision_id, f.stream_id, f.pts,
                s.stream_index, s.time_base_num, s.time_base_den, m.ordinal,
                i.acquisition_id, a.requested_time_num, a.requested_time_den
@@ -73,6 +64,19 @@ def compare_dsa_editorial(db, archive, run, legacy_block):
         JOIN frame_acquisition a USING(acquisition_id)
         WHERE r.model_run_id=? ORDER BY m.ordinal
     """, run_id)]
+
+
+@read_snapshot
+def compare_dsa_editorial(db, archive, run, legacy_block):
+    """Project a Handoff and compare a current legacy Block Builder save without writing."""
+    session = load_directed_review_session_from_archive(archive, run)
+    archive_raw = _evidence_file(session.archive_directory, "archive-manifest.json")
+    run_id, _, config = select_dsa_writer_run(db, archive_raw, session.run_id)
+    parity = compare_dsa_run(
+        db, archive, run, model_run_id=run_id,
+        stream_id=config["stream_id"], decode_id=config["decode_id"],
+    )
+    frames = dsa_handoff_frames(db, run_id)
     decisions = {}
     for row, frame, comparison in zip(frames, session.frames, parity.frames, strict=True):
         if (
@@ -180,48 +184,55 @@ def persist_dsa_editorial(db, archive, run, legacy_revision, *, block_thresholds
 
     with _write_scope(db):
         handoff = compare_dsa_editorial(db, archive, run, legacy)
-        handoff_id = _id("handoff", handoff)
-        revision_id = _id("block-revision", handoff["review_scope_id"], number)
-        snapshot = {
-            "handoff": handoff, "legacy_block": legacy,
-            "block_thresholds": _thresholds(legacy, block_thresholds),
-        }
-        for statement in _statements(_SCHEMA):
-            db.execute(statement)
-        existing = db.execute("""
-            SELECT 1 FROM dsa_editorial_revision WHERE block_builder_revision_id=?
-        """, (revision_id,)).fetchone()
-        if existing:
-            if reopen_dsa_editorial(db, revision_id) != snapshot:
-                raise ValueError("Numbered DSA editorial revision already has different evidence")
-            return revision_id
-
-        prior = db.execute(
-            "SELECT semantic_hash FROM handoff WHERE handoff_id=?", (handoff_id,)
-        ).fetchone()
-        hh = prior[0] if prior else _persist_handoff(db, handoff_id, handoff)
-        db.execute("INSERT INTO block_builder_revision VALUES (?,?,?,'draft',NULL)",
-                   (revision_id, handoff_id, number))
-        members = [
-            dict(frame, decision=editorial["editorial_status"].upper())
-            for frame, editorial in zip(handoff["frames"], legacy["frames"], strict=True)
-        ]
-        db.executemany("INSERT INTO block_builder_decision VALUES (?,?,?,?)", (
-            (_id("editorial-decision", revision_id, frame["frame_id"]),
-             revision_id, frame["frame_id"], frame["decision"]) for frame in members
-        ))
-        db.execute("""
-            UPDATE block_builder_revision SET status='finalized',semantic_hash=?
-            WHERE block_builder_revision_id=?
-        """, (block_builder_hash(hh, members), revision_id))
-        db.execute("INSERT INTO dsa_editorial_revision VALUES (?,?,?,?,?,?)", (
-            revision_id, handoff["review_scope_id"], handoff["model_run_id"], number,
-            json.dumps(snapshot, ensure_ascii=False, allow_nan=False), _hash(snapshot),
-        ))
-        reopen_dsa_editorial(db, revision_id)
+        revision_id = seal_dsa_editorial(db, handoff, legacy, block_thresholds)
         if raw != _evidence_file(path.parent, path.name):
             raise ValueError("Legacy Block Builder revision changed while recording it")
         return revision_id
+
+
+def seal_dsa_editorial(db, handoff, block, block_thresholds):
+    """Persist one immutable Handoff and Block Builder revision inside the caller's transaction."""
+    number = block["revision"]
+    handoff_id = _id("handoff", handoff)
+    revision_id = _id("block-revision", handoff["review_scope_id"], number)
+    snapshot = {
+        "handoff": handoff, "legacy_block": block,
+        "block_thresholds": _thresholds(block, block_thresholds),
+    }
+    for statement in _statements(_SCHEMA):
+        db.execute(statement)
+    existing = db.execute("""
+        SELECT 1 FROM dsa_editorial_revision WHERE block_builder_revision_id=?
+    """, (revision_id,)).fetchone()
+    if existing:
+        if reopen_dsa_editorial(db, revision_id) != snapshot:
+            raise ValueError("Numbered DSA editorial revision already has different evidence")
+        return revision_id
+
+    prior = db.execute(
+        "SELECT semantic_hash FROM handoff WHERE handoff_id=?", (handoff_id,)
+    ).fetchone()
+    hh = prior[0] if prior else _persist_handoff(db, handoff_id, handoff)
+    db.execute("INSERT INTO block_builder_revision VALUES (?,?,?,'draft',NULL)",
+               (revision_id, handoff_id, number))
+    members = [
+        dict(frame, decision=editorial["editorial_status"].upper())
+        for frame, editorial in zip(handoff["frames"], block["frames"], strict=True)
+    ]
+    db.executemany("INSERT INTO block_builder_decision VALUES (?,?,?,?)", (
+        (_id("editorial-decision", revision_id, frame["frame_id"]),
+         revision_id, frame["frame_id"], frame["decision"]) for frame in members
+    ))
+    db.execute("""
+        UPDATE block_builder_revision SET status='finalized',semantic_hash=?
+        WHERE block_builder_revision_id=?
+    """, (block_builder_hash(hh, members), revision_id))
+    db.execute("INSERT INTO dsa_editorial_revision VALUES (?,?,?,?,?,?)", (
+        revision_id, handoff["review_scope_id"], handoff["model_run_id"], number,
+        json.dumps(snapshot, ensure_ascii=False, allow_nan=False), _hash(snapshot),
+    ))
+    reopen_dsa_editorial(db, revision_id)
+    return revision_id
 
 
 @read_snapshot

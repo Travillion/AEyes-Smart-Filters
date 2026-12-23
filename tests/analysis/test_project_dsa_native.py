@@ -309,6 +309,26 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             assert review("/api/decisions/" + key_path, method="PUT",
                           body={"action": "reject"})[0] == 409
 
+            _, current, _ = review("/api/session")
+            first_frame, middle, last = current["groups"]["all"][0]["frames"]
+            editorial = {
+                "editorial_overrides": {middle["frame_key"]: "keep", last["frame_key"]: "cut"},
+                "block_thresholds": {"block-0001": "0.125", "block-0002": "2.00"}, "save": True,
+            }
+            assert review("/api/blocks", method="POST", body=editorial, version=version)[0] == 409
+            status, saved, _ = review("/api/blocks", method="POST", body=editorial,
+                                      version=current["review_version"])
+            assert status == 200, saved
+            assert saved["draft"]["cut_frame_keys"] == [first_frame["frame_key"], last["frame_key"]]
+            assert saved["draft"]["gaps"][0]["frame_keys"] == [middle["frame_key"]]
+            assert saved["draft"]["frames"][0]["decision_source"] == "human"
+            assert saved["draft"]["frames"][2]["editorial_override"] is True
+            assert saved["block_thresholds"] == editorial["block_thresholds"]
+            status, loaded, _ = review("/api/blocks/load", method="POST", body={"revision": 1})
+            assert status == 200 and not loaded["historical"]
+            assert loaded["draft"] == saved["draft"]
+            assert loaded["revision_id"] == saved["revision_id"]
+
             replies.extend([False, False])
             rerun = start(first)
             changed_review = browser(rerun)
@@ -328,6 +348,15 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             assert changed_review("/api/decisions/" + key_path, method="DELETE",
                                   version=view["review_version"])[0] == 200
             assert changed_review("/api/manifest", method="POST", body={})[0] == 404
+            status, old, _ = changed_review("/api/blocks/load", method="POST", body={"revision": 1})
+            assert status == 200 and old["historical"]
+            assert old["draft"] == saved["draft"]
+            assert old["block_thresholds"] == saved["block_thresholds"]
+            _, revisions, _ = changed_review("/api/blocks/revisions")
+            assert revisions["revisions"][0]["model_run_id"] == run
+            assert opposite("/api/blocks/load", method="POST", body={"revision": 1})[0] == 400
+            exact = dashboard_action("/api/editorial?id=" + quote(saved["revision_id"], safe=""))
+            assert exact["sealed_editorial"]["legacy_block"] == saved["draft"]
         finally:
             dashboard.shutdown()
             thread.join()
