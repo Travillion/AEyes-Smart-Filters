@@ -15,6 +15,8 @@ from urllib.parse import parse_qs, urlsplit
 from aeyes.analysis.directed_review import load_directed_review_session_from_archive
 from aeyes.analysis.directed_review_server import create_directed_review_server
 from aeyes.analysis.ollama import DEFAULT_OLLAMA_URL, LocalOllamaError
+from aeyes.analysis.pass2_orchestrator import Pass2RunConfig
+from aeyes.analysis.pass2_vision import BoundaryVisionConfig
 from aeyes.analysis.review import load_review_session
 from aeyes.analysis.review_server import create_review_server
 from aeyes.analysis.selection_planner import SelectionRate
@@ -22,7 +24,7 @@ from aeyes.video.sampler import MediaSamplingError
 
 from .database import connect_database
 from .dsa_native import create_native_run, create_native_scene, execute_native_run
-from .dsa_native_pass2 import execute_native_pass2
+from .dsa_native_pass2 import create_native_pass2, execute_native_pass2
 from .dsa_native_review import open_native_review
 from .dsa_parity import compare_dsa_run
 from .frame_recovery import regenerate_frame_image
@@ -176,6 +178,21 @@ def create_project_server(database, *, asset_root=None):
                     with closing(connect_database(database)) as db:
                         result = relocate_source_location(db, body["path"], source_revision_id=body["id"])
                     self.send_json({"source_revision_id": result.source_revision_id, "path": str(result.path)})
+                    return
+                if path == "/api/pass2-native/run":
+                    settings = Pass2RunConfig(
+                        decoder="software",
+                        vision=BoundaryVisionConfig(
+                            base_url=body.get("ollama_url", DEFAULT_OLLAMA_URL), model=body["model"],
+                        ),
+                    )
+                    with closing(connect_database(database)) as db:
+                        run_id = create_native_pass2(
+                            db, database, body["project_id"], body["revision_id"], settings,
+                            vision_target=body.get("vision_target"),
+                        )
+                        state = execute_native_pass2(db, database, body["project_id"], run_id)
+                    self.send_json(state, 201)
                     return
                 if path == "/api/pass2-native/resume":
                     with closing(connect_database(database)) as db:

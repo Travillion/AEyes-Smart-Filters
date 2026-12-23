@@ -475,6 +475,7 @@ def resolve_pass2_block(
     scene_definition=None,
     reference_image_loader=None,
     stream_index=None,
+    shot_allowed=None,
 ):
     """Run the shared detector and vision boundary engine for one CUT block."""
     def resolve(task):
@@ -487,6 +488,7 @@ def resolve_pass2_block(
             task, inputs.movie.source_path, vision_refiner=vision, scdet_config=settings.scdet,
             **({"stream_index": stream_index, "allow_singleton_fallback": True}
                if stream_index is not None else {}),
+            **({"shot_allowed": lambda shot: shot_allowed(task, shot)} if shot_allowed else {}),
         )
         return boundary, vision
 

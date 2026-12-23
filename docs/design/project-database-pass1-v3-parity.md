@@ -127,6 +127,11 @@ and non-overlapping plan directly in SQLite. Use **Start Pass 1** or
 attempts survive a restart. **Open Pass 1 review** uses the existing editor
 with independent SQLite observations and regenerated evidence. In the
 dashboard expand a completed window to check the shared boundary plan for
-explicit frame decisions and save the checked revision. Pass 2 execution
-for Pass 1 revisions is still pending. The procedure above qualifies the established
+explicit frame decisions and save the checked revision. Open the saved
+revision in **Editorial revisions**, choose **Run Pass 2**, and enter the
+vision target category, instructions and any exclusions for that window's
+CUT blocks. The same local resolver used by DSA tries an eligible shot change,
+then vision, then the exact fallback. Review the exact result, Kodi EDL and
+approximate preview under **Pass 2 results**. This workflow operates on one
+saved window independently. The procedure above qualifies the established
 legacy and parity route.

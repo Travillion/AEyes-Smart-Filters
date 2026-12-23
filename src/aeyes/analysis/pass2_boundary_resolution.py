@@ -7,6 +7,7 @@ from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 
+from aeyes.analysis.ffmpeg_scdet import ScdetDetection
 from aeyes.analysis.ffmpeg_scdet_runner import ScdetRunnerError
 from aeyes.analysis.pass2_models import BoundarySide, BoundaryTask
 from aeyes.analysis.pass2_scdet import (
@@ -91,6 +92,7 @@ def resolve_boundary(
     scdet_config: ScdetBoundaryConfig | None = None,
     stream_index: int | None = None,
     allow_singleton_fallback: bool = False,
+    shot_allowed: Callable[[ScdetDetection], bool] | None = None,
     logger: logging.Logger | None = None,
 ) -> BoundaryResolution:
     """Resolve a boundary using scdet first, then vision on absence OR detector failure.
@@ -113,6 +115,7 @@ def resolve_boundary(
                 movie_path,
                 stream_index=stream_index,
                 config=scdet_config,
+                **({"candidate_allowed": shot_allowed} if shot_allowed is not None else {}),
             )
     except (ScdetRunnerError, OSError, TimeoutError) as exc:
         scdet_error = f"{type(exc).__name__}: {exc}"

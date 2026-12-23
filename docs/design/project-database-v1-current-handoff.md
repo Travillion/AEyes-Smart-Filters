@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** Native Pass 1 scan checkpoint and review
+**Updated:** Shared native Pass 2 execution for saved Pass 1 windows
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
@@ -37,8 +37,10 @@ exact attempt evidence and independent review observations. The existing
 review server can display regenerated JPEGs and write corrected decisions
 and withdrawals directly to the project. The shared single-window adapter
 checks a boundary plan using explicit frame decisions and saves immutable
-Handoffs and Block Builder revisions. Pass 1 execution through shared
-Pass 2 is pending.
+Handoffs and Block Builder revisions. The dashboard runs and resumes shared
+Pass 2 from saved Pass 1 windows. A run pins one explicit vision target.
+Eligible shots take precedence, with vision and exact fallback used when
+needed. It uses the same checkpoints and exports as native DSA.
 
 ## Physical follow-up after `a00c882`
 
@@ -675,9 +677,8 @@ connections, and process termination immediately before and after disposition.
 1. Qualify the new native D3D11VA execution path on a physical Windows machine
    before treating its new checkpoints as hardware-qualified. The existing
    accepted Windows checks carry forward.
-2. Complete the Pass 1 integration with shared Pass 2 execution. Obtain
-   approval for any required combined editorial disposition or production
-   cutover. Linux cleanup remains gated on equivalent handle-based deletion.
+2. Qualify native Pass 1 scanning, review, and Pass 2 on physical Windows.
+   Obtain approval for combined editorial decisions or production cutover. Linux cleanup remains gated on equivalent handle-based deletion.
 
 ## Explicitly not done
 

@@ -283,6 +283,17 @@ The shared single-window adapter still requires explicit frame dispositions
 and rejects opposed observations. The contract for combining scopes remains
 subject to separate review.
 
+### D-024 — Shared Pass 2 boundary order for native Pass 1
+
+**Status:** Accepted by the user.
+
+For each boundary on a saved single-window native Pass 1 revision, use the
+same engine as native DSA. Attempt an eligible shot change first, then vision
+when the task permits refinement, and finally the exact D-010 fallback.
+Pin a directed vision target supplied for the run. Observation-level decisions
+retain their original categories, corrections, withdrawals and scopes.
+D-005 and D-017 continue to apply.
+
 ## Recording future decisions
 
 For each material new choice, append an entry with an ID, date, status,

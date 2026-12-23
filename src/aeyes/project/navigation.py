@@ -223,7 +223,10 @@ def list_project(db, asset_root, project_id=None):
         }
         for revision in revisions:
             if snapshot := pass1_revisions.get(revision["block_builder_revision_id"]):
-                revision.update(workflow="pass1", scan_id=snapshot["handoff"]["scan_id"])
+                revision.update(
+                    workflow="pass1", scan_id=snapshot["handoff"]["scan_id"],
+                    cut_blocks=len(snapshot["block"]["blocks"]),
+                )
     results = _rows(db, """
         SELECT r.pass2_run_id,r.source_revision_id,r.handoff_id,r.block_builder_revision_id,r.status
         FROM pass2_run r WHERE r.project_id=? ORDER BY r.created_at,r.pass2_run_id

@@ -184,6 +184,29 @@ function nativeRunActions(node, project_id, run) {
     });
   }
 }
+function pass1Pass2Form(parent, project_id, revision) {
+  const node = detail(parent, 'Run Pass 2');
+  const fields = revision.cut_blocks ? [
+    ['category', 'Vision target category', 'text'],
+    ['instructions', 'What should boundary vision identify?', 'textarea'],
+    ['exclusions', 'Exclusions, one per line', 'textarea'],
+  ] : [];
+  nativeForm(node, [...fields,
+    ['model', 'Local Ollama vision model', 'text', 'qwen3-vl:8b-instruct'],
+    ['ollama_url', 'Local Ollama URL', 'url', 'http://127.0.0.1:11434'],
+  ], 'Start Pass 2', async values => {
+    const {category, instructions, exclusions, model, ollama_url} = values;
+    const vision_target = revision.cut_blocks ? {
+      category, instructions, exclusions:exclusions.split('\n').map(line=>line.trim()).filter(Boolean),
+    } : null;
+    const state = await (await request('/api/pass2-native/run', {
+      project_id, revision_id:revision.block_builder_revision_id, vision_target, model, ollama_url,
+    })).json();
+    await render();
+    status.textContent = state.result_id ? 'Pass 2 completed. Open Pass 2 results.'
+      : state.error || 'Pass 2 incomplete. Resume it in Pass 2 results.';
+  });
+}
 function pass1WindowPlan(node, project_id, scan_id, window) {
   const rows = new Map();
   for (const finding of window.findings) {
@@ -366,6 +389,10 @@ async function render() {
     if (scene?.mode === 'native') {
       nativeRunActions(node, data.project.project_id, {model_run_id:row.model_run_id, status:'completed'});
     }
+    if (row.workflow === 'pass1') {
+      if (mediaPresent.has(row.source_revision_id)) pass1Pass2Form(node, data.project.project_id, row);
+      else el('p', 'Relocate the source in Sources to run Pass 2.', node);
+    }
     let loaded;
     button(node, 'Show saved frame decisions', async () => {
       if (loaded) { loaded.open = true; return; }
@@ -396,7 +423,8 @@ async function render() {
   for (const row of data.pass2_results) {
     const revision = revisionById.get(row.block_builder_revision_id);
     const scene = sceneByScope.get(revision?.review_scope_id);
-    const prefix = scene?.scene?.title ? scene.scene.title + ' · revision ' + revision.legacy_revision + ' · ' : '';
+    const prefix = scene?.scene?.title ? scene.scene.title + ' · revision ' + revision.legacy_revision + ' · '
+      : revision?.workflow === 'pass1' ? 'Pass 1 · revision ' + revision.revision_number + ' · ' : '';
     const node = detail(results, prefix + row.intervals.length + ' exact cut intervals', row);
     download(node, 'Exact interval JSON', 'exact', {id:row.result_id}, 'cut-intervals.json');
     if (row.schema_version !== 2) continue;

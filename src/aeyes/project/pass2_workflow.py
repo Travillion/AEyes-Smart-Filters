@@ -18,6 +18,7 @@ from .dsa_editorial import _block_content, reopen_dsa_editorial
 from .dsa_evidence import latest_original, original, verify_original
 from .dsa_parity import _evidence_file, _object
 from .hashing import canonical_json_bytes, semantic_sha256
+from .pass1_pass2_input import read_pass1_pass2_editorial
 from .pass2_editorial import ResolvedBoundary, _blocks, _frame_index, _result, _source_frames
 from .pass2_evidence import _read_decode, _require_extension, _require_write_guards
 from .pass2_outputs import verify_pass2_source
@@ -30,11 +31,33 @@ def open_pass2_readonly(path):
     return db
 
 
+@read_snapshot
 def _editorial(db, revision_id):
     _require_extension(db)
-    snapshot = reopen_dsa_editorial(db, revision_id)
-    handoff, legacy = snapshot["handoff"], snapshot["legacy_block"]
     builder, frames = _source_frames(db, revision_id)
+    pass1_raw = None
+    if revision_id.startswith("pass1-v3-block-revision:") and db.execute(
+        "SELECT 1 FROM sqlite_schema WHERE name='dsa_original_evidence'"
+    ).fetchone():
+        pass1_raw = original(db, revision_id, "run", "pass1-editorial")
+    if pass1_raw is not None:
+        handoff, legacy, snapshot = read_pass1_pass2_editorial(db, revision_id, builder, frames, pass1_raw)
+        review = {
+            "pass1_scan_id": handoff["scan_id"],
+            "review_event_ids": [
+                item["review_head"]["human_assessment_id"] if item["review_head"] else None
+                for item in handoff["observations"]
+            ],
+        }
+        snapshot_type = "pass1-editorial-snapshot:v1"
+    else:
+        snapshot = reopen_dsa_editorial(db, revision_id)
+        handoff, legacy = snapshot["handoff"], snapshot["legacy_block"]
+        review = {
+            "review_scope_id": handoff["review_scope_id"],
+            "review_event_ids": [item["review_event_id"] for item in handoff["frames"]],
+        }
+        snapshot_type = "dsa-editorial-snapshot:v1"
     return handoff, legacy, frames, {
         "project_id": builder["project_id"],
         "source_revision_id": builder["source_revision_id"],
@@ -44,11 +67,10 @@ def _editorial(db, revision_id):
         "handoff_hash": builder["hh"],
         "block_builder_revision_id": revision_id,
         "block_builder_hash": builder["bh"],
-        "editorial_snapshot_hash": semantic_sha256("dsa-editorial-snapshot:v1", snapshot),
+        "editorial_snapshot_hash": semantic_sha256(snapshot_type, snapshot),
         "analysis_run_id": handoff["model_run_id"],
-        "review_scope_id": handoff["review_scope_id"],
-        "review_event_ids": [item["review_event_id"] for item in handoff["frames"]],
         "movie_timeline_origin": handoff["movie_timeline_origin_seconds"],
+        **review,
     }
 
 
@@ -56,6 +78,8 @@ def _editorial(db, revision_id):
 def load_qualified_pass2_input(db, revision_id, archive_directory, revision, *, manifest_path):
     """Load Pass 2 from the review decisions sealed with the finalized database revision."""
     handoff, legacy, _, pins = _editorial(db, revision_id)
+    if "pass1_scan_id" in pins:
+        raise ValueError("Open this native Pass 1 revision in the project dashboard")
     if legacy["revision"] != revision:
         raise ValueError("Requested Block Builder number differs from the pinned database revision")
     decisions = {}
@@ -220,8 +244,17 @@ def _verify_hardware_checkpoints(db, handoff, pins, manifest, blocks, observatio
             or processing["occurrence_decode_id"] != pins["decode_id"]
             or processing["software_scdet_ffmpeg_build"] != observation["census"]["ffmpeg_build"]):
         raise ValueError("Missing qualified D3D11VA Pass 2 provenance")
-    archive = _object(latest_original(db, pins["review_scope_id"], "archive"))
-    images = {frame["frame_key"]: frame["image_sha256"] for frame in archive["frames"]}
+    verify_boundary_references(db, handoff, pins, blocks)
+    index = handoff["frames"][0]["stream_index"]
+    for block in blocks:
+        validate_hardware_boundary_evidence(block, observation["pts"], base, origin, index, ())
+
+
+def verify_boundary_references(db, handoff, pins, blocks):
+    images = handoff.get("pass1_images")
+    if images is None:
+        archive = _object(latest_original(db, pins["review_scope_id"], "archive"))
+        images = {frame["frame_key"]: frame["image_sha256"] for frame in archive["frames"]}
     original_refs = {
         frame["legacy_key"]: {
             "acquisition_id": frame["acquisition_id"], "frame_id": frame["frame_id"],
@@ -230,18 +263,16 @@ def _verify_hardware_checkpoints(db, handoff, pins, manifest, blocks, observatio
         }
         for frame in handoff["frames"]
     }
-    index = handoff["frames"][0]["stream_index"]
     for block in blocks:
-        validate_hardware_boundary_evidence(block, observation["pts"], base, origin, index, ())
         references = block["regenerated_references"]
         if any(original_refs.get(key) != value for key, value in references.items()):
-            raise ValueError("Pass 2 reference differs from the sealed D3D11VA acquisition")
+            raise ValueError("Pass 2 reference differs from the sealed acquisition")
         for boundary in block["boundaries"].values():
             if boundary["vision"]["attempts"] and any(
                 boundary[key]["frame_key"] not in references
                 for key in ("keep_reference", "cut_reference")
             ):
-                raise ValueError("Pass 2 model evidence lacks qualified D3D11VA references")
+                raise ValueError("Pass 2 model evidence lacks qualified references")
 
 
 def rebuild_qualified_result(db, revision_id, workflow, *, check_known_ambiguity=True):
@@ -253,7 +284,8 @@ def rebuild_qualified_result(db, revision_id, workflow, *, check_known_ambiguity
     native = manifest.get("authority") == "database"
     revision_pin = "revision_sha256" if native else "legacy_revision_sha256"
     if (
-        qualification["schema_version"] != 1
+        ("pass1_scan_id" in pins and not native)
+        or qualification["schema_version"] != 1
         or qualification["pins"] != pins
         or manifest["status"] != "completed"
         or manifest["configuration"]["decoder"] != "software"
@@ -284,6 +316,8 @@ def rebuild_qualified_result(db, revision_id, workflow, *, check_known_ambiguity
         _verify_hardware_checkpoints(db, handoff, pins, manifest, blocks, observation, base, Decimal(
             pins["movie_timeline_origin"],
         ))
+    elif native and "pass1_scan_id" in pins:
+        verify_boundary_references(db, handoff, pins, blocks)
     pairs = _selection_pairs(handoff, legacy, frames, blocks, observation["pts"], base,
                              handoff["frames"][0]["stream_index"], origin)
     exact = _result(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -49,6 +50,8 @@ class ScdetBoundaryEvidence:
 def select_boundary_cluster(
     task: BoundaryTask,
     clusters: tuple[ScdetCluster, ...],
+    *,
+    candidate_allowed: Callable[[ScdetDetection], bool] | None = None,
 ) -> ScdetCluster | None:
     """Choose the nearest in-envelope hard cut on the outward search side.
 
@@ -62,6 +65,7 @@ def select_boundary_cluster(
         cluster
         for cluster in clusters
         if task.envelope.contains(cluster.representative.timestamp)
+        and (candidate_allowed is None or candidate_allowed(cluster.representative))
         and (
             cluster.representative.timestamp <= task.anchor_timestamp
             if task.side == BoundarySide.START
@@ -81,6 +85,7 @@ def detect_scdet_boundary(
     *,
     stream_index: int | None = None,
     config: ScdetBoundaryConfig | None = None,
+    candidate_allowed: Callable[[ScdetDetection], bool] | None = None,
 ) -> ScdetBoundaryEvidence:
     """Run scdet only inside one task's permitted envelope.
 
@@ -102,7 +107,7 @@ def detect_scdet_boundary(
         stream_index=stream_index,
         timeout=settings.timeout_seconds,
     )
-    selected = select_boundary_cluster(task, run.clusters)
+    selected = select_boundary_cluster(task, run.clusters, candidate_allowed=candidate_allowed)
     return ScdetBoundaryEvidence(
         task_id=task.task_id,
         side=task.side,

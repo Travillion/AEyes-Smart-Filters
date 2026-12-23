@@ -148,15 +148,15 @@ awaits the [consolidated native Windows procedure](project-database-native-dsa-w
 |---|---|---|
 | Native DSA | SQLite owns independent scene definitions, model evidence, coverage, human edits, immutable revisions and completed Pass 2 checkpoints. The generated fixture exercises a qualified hardware timing census with distinct image bytes and software boundary processing. | Carry forward D-019 through D-021. Qualify the integrated native D3D11VA workflow through the dashboard. Current Pass 2 scope is the primary stream. Ambiguous frames, invalid regeneration and unverified terminal cuts block completion. |
 | Artifact loss | Native review and vision regenerate from the source, and exact JSON and Kodi EDL can be rederived from stored intent. Preview rendering uses a new destination. | The verified source is required to regenerate images or render previews. Exact interval JSON, EDL, saved decisions and history remain accessible from SQLite. |
-| Native Pass 1 v3 | The dashboard creates a scan with immutable source, cadence, windows and taxonomy. It starts or resumes the native runner, which retains requests, image digests, HTTP responses, retry and fallback evidence, and window coverage. The existing review interface reads and edits independent observations using SQLite. Completed windows use the existing Block Builder and Pass 2 planner. Explicit single-window decisions can be saved as immutable shared editorial revisions. | Previous Pass 1 Windows qualification covers legacy execution and mirrored evidence. Physically qualify native execution and review before cutover. Native Pass 1 still needs shared Pass 2 execution. Legacy Pass 1 depends on the original run manifest, attempt/window artifacts and review files. |
-| Production default | Database-native DSA is explicitly selectable on new projects. | Complete native Pass 1 Pass 2 execution, verify the dashboard workflow and indispensable dependencies, finish the integrated physical checks, and obtain explicit approval for cutover. Existing legacy workflows continue to use their files. |
+| Native Pass 1 v3 | The dashboard creates a scan with immutable source, cadence, windows and taxonomy. It starts or resumes the native runner, which retains requests, image digests, HTTP responses, retry and fallback evidence, and window coverage. The existing review interface reads and edits independent observations using SQLite. Completed windows can run the shared Pass 2 resolver from an immutable single-window editorial revision. | Previous Pass 1 Windows qualification covers legacy execution and mirrored evidence. Physically qualify native scanning, review and Pass 2 before cutover. Legacy Pass 1 depends on the original run manifest, attempt/window artifacts and review files. |
+| Production default | Database-native DSA is explicitly selectable on new projects. | Finish the integrated physical checks, verify the dashboard workflow and its dependencies, and obtain explicit approval for cutover. Existing legacy workflows continue to use their files. |
 
-For completed native DSA, durable records live in `.aeyes`. Retain the
+For completed native DSA and Pass 1, durable records live in `.aeyes`. Retain the
 verified source movie for media-backed views and preview regeneration.
 Keep the application and applicable FFmpeg/PyAV runtime installed for media
 processing. Unfinished model execution needs the configured, pinned local
-Ollama model. Native DSA does not depend on separately retained originals
-of JPEGs, manifests, review decisions, or derived exports. Preserve normal
+Ollama model. Native workflows retain their evidence and intent without
+separate JPEGs, manifests, review files, or derived exports. Preserve normal
 SQLite sidecar files while the database is open and use SQLite backup or a
 clean close to copy it.
 
@@ -187,8 +187,18 @@ Saving the checked plan seals the ordered Handoff, review event pins,
 original observations and explicit frame decisions in the shared Handoff and
 Block Builder tables. Historical revisions can be reopened from the dashboard.
 
-Pass 2 execution remains pending for Pass 1 revisions. DSA vision refinement
-has a directed content definition. The current Pass 1 adapter has independent
-taxonomy observations and supplies no rule for which target content should
-drive a CUT block's vision requests. Any policy that combines observations or
-crosses windows needs separate approval under D-005.
+Pass 2 opens a saved Pass 1 window through the same native boundary engine
+used for DSA. Choose **Run Pass 2** under its editorial revision and enter
+one directed vision target for the window. The target is pinned to the
+Pass 2 run and leaves taxonomy observations and review decisions independent.
+
+Each boundary starts with shot detection. A shot must fit the task envelope
+and the exact CUT/KEEP bracket. In particular, a shot on the last CUT frame
+cannot be the exclusive end. If no eligible hit remains, the resolver attempts
+vision with the verified KEEP and CUT reference images when the bracket
+supports refinement. Vision uses the original acquisition JPEG digests.
+An unresolved boundary uses D-010 exact fallback. Both native inputs use
+the same block checkpoints, resume, exact half-open intervals, Kodi EDL and
+approximate preview. Software-acquired and qualified D3D11VA-acquired
+references use the recorded stream and occurrence evidence. Any policy that
+combines observations or crosses windows requires separate approval under D-005.
