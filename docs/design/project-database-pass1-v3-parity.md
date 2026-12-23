@@ -118,3 +118,15 @@ Review events and model findings stay attached to their original observations.
 Opposing active observation decisions block planning pending editorial approval.
 This slice stops at the boundary plan. It creates no saved authoritative
 revision and starts no Pass 2 execution or additional inference.
+
+## Database-native scan mode
+
+The dashboard's opt-in scan action seals the same explicit selection cadence
+and non-overlapping plan directly in SQLite. Use **Start Pass 1** or
+**Resume Pass 1** on the scan. Completed coverage and original model
+attempts survive a restart. **Open Pass 1 review** uses the existing editor
+with independent SQLite observations and regenerated evidence. In the
+dashboard expand a completed window to check the shared boundary plan for
+explicit frame decisions and save the checked revision. Pass 2 execution
+for Pass 1 revisions is still pending. The procedure above qualifies the established
+legacy and parity route.

@@ -365,6 +365,11 @@ def _project_window(db, key, stream, base, manifest, window, decode_id, ticks):
             )
         acquisition = _id("acquisition", invocation, frame["frame_id"])
         requested = window.requested[frame["frame_id"]]
+        normalization = {"decode_id": decode_id, **frame}
+        if encoding := manifest["configuration"].get("native_image_encoding"):
+            normalization["pass1_native_image"] = {
+                **encoding, "start": str(artifact.start_seconds), "end": str(artifact.end_seconds),
+            }
         db.execute(
             """
             INSERT INTO frame_acquisition(acquisition_id,frame_id,source_revision_id,
@@ -379,7 +384,7 @@ def _project_window(db, key, stream, base, manifest, window, decode_id, ticks):
                 requested.denominator,
                 pts,
                 manifest["configuration"]["decoder"],
-                _json({"decode_id": decode_id, **frame}),
+                _json(normalization),
             ),
         )
         db.execute("INSERT INTO frame_set_member VALUES (?,?,?)", (frame_set, ordinal, frame_id))

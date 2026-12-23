@@ -6,8 +6,9 @@ from hashlib import sha256
 from pathlib import Path
 
 from .database import read_snapshot
-from .dsa_evidence import latest_original
+from .dsa_evidence import latest_original, original
 from .dsa_native_pass2 import native_pass2_runs
+from .pass1_native import native_pass1_scans
 from .reconstruction import _artifact_states, _query_all, plan_reconstruction
 from .reconstruction_dispatch import TRUSTED_HANDLER_SPECS
 
@@ -133,6 +134,7 @@ def list_project(db, asset_root, project_id=None):
             scan["status"] = manifest.get("status", "checkpoint unavailable")
             scan["windows"] = manifest.get("windows", [])
             scan["review"] = "select legacy run directory"
+    native_scans = native_pass1_scans(db, key)
     pass1_windows = _rows(db, """
         SELECT s.pass1_scan_id,s.source_revision_id,s.status,r.model_run_id,r.model_name,
             json_extract(r.configuration_json,'$.legacy_run_key') AS run_key,
@@ -157,6 +159,7 @@ def list_project(db, asset_root, project_id=None):
     """, key):
         findings.setdefault(item.pop("model_run_id"), []).append(item)
     scan_map = {scan["run_key"]: scan for scan in scans}
+    scan_map.update({scan["scan_id"]: scan for scan in native_scans})
     ungrouped = []
     for window in pass1_windows:
         window["findings"] = findings.get(window["model_run_id"], [])
@@ -165,6 +168,12 @@ def list_project(db, asset_root, project_id=None):
         })
         scan = scan_map.get(window["run_key"])
         (scan.setdefault("projected_windows", []) if scan else ungrouped).append(window)
+
+    for scan in native_scans:
+        projected = scan.get("projected_windows", [])
+        scan["completed_windows"] = len(projected)
+        scan["assessed_frames"] = sum(window["assessed_frames"] for window in projected)
+        scan["unassessed_frames"] = scan["planned_frames"] - scan["assessed_frames"]
 
     handoffs = _rows(db, "SELECT * FROM handoff WHERE project_id=? ORDER BY created_at,handoff_id", key)
     revisions = _rows(db, """
@@ -202,6 +211,19 @@ def list_project(db, asset_root, project_id=None):
                                  "selection": "latest saved" if
                                  newest[pin["review_scope_id"]] == pin["legacy_revision"]
                                  else "historical"})
+    if "dsa_original_evidence" in tables:
+        pass1_revisions = {
+            row["owner_id"]: json.loads(row["payload"])
+            for row in _rows(db, """
+                SELECT owner_id,payload FROM dsa_original_evidence
+                JOIN block_builder_revision b ON b.block_builder_revision_id=owner_id
+                JOIN handoff h USING(handoff_id)
+                WHERE kind='run' AND name='pass1-editorial' AND h.project_id=?
+            """, key)
+        }
+        for revision in revisions:
+            if snapshot := pass1_revisions.get(revision["block_builder_revision_id"]):
+                revision.update(workflow="pass1", scan_id=snapshot["handoff"]["scan_id"])
     results = _rows(db, """
         SELECT r.pass2_run_id,r.source_revision_id,r.handoff_id,r.block_builder_revision_id,r.status
         FROM pass2_run r WHERE r.project_id=? ORDER BY r.created_at,r.pass2_run_id
@@ -240,6 +262,7 @@ def list_project(db, asset_root, project_id=None):
     return {
         "project": project, "asset_root": str(asset_root), "sources": sources,
         "native_pass2": native_pass2_runs(db, key),
+        "native_pass1": native_scans,
         "directed_scenes": list(scenes.values()), "pass1_scans": scans,
         "ungrouped_pass1_windows": ungrouped, "handoffs": handoffs,
         "block_builder_revisions": revisions, "pass2_runs": results, "pass2_results": qualified,
@@ -280,4 +303,8 @@ def open_block_revision(db, revision_id):
                        (revision_id,)).fetchone()
     ):
         revision["sealed_editorial"] = reopen_dsa_editorial(db, revision_id)
+    elif db.execute("SELECT 1 FROM sqlite_schema WHERE name='dsa_original_evidence'").fetchone():
+        raw = original(db, revision_id, "run", "pass1-editorial")
+        if raw is not None:
+            revision["sealed_editorial"] = json.loads(raw)
     return revision

@@ -674,12 +674,12 @@ async function saveGroup(outcome){
  if(!pending.length)return;
  if(!confirm((outcome==='keep'?'Keep ':'Reject ')+pending.length+' unreviewed frame(s) in this '+group.category+' group? Existing individual decisions will be preserved.'))return;
  try{
-  for(let frame of pending)await api('/api/decisions/'+encodeURIComponent(frame.id),{method:'PUT',body:JSON.stringify({outcome,note:'',corrected_category:null})});
+  for(let frame of pending)await api('/api/decisions/'+encodeURIComponent(frame.id),{method:'PUT',body:JSON.stringify({outcome,note:'',corrected_category:null}),headers:{'X-AEyes-Review-Head':frame.review_head||''}});
   data=await api('/api/session');normalizeSelection();updateSummary();updateHeader();updateCategories();list();detail();
  }catch(e){data=await api('/api/session');normalizeSelection();list();detail();alert('Group review may be partially saved: '+e.message)}
 }
-async function save(outcome){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'PUT',body:JSON.stringify({outcome,note:$('note').value,corrected_category:$('corrected').value||null})});data=await api('/api/session');normalizeSelection();updateSummary();updateHeader();updateCategories();list();detail()}catch(e){alert('Could not save decision: '+e.message)}}
-async function clearDecision(){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'DELETE'});data=await api('/api/session');normalizeSelection();updateSummary();updateHeader();updateCategories();list();detail()}catch(e){alert('Could not clear decision: '+e.message)}}
+async function save(outcome){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'PUT',body:JSON.stringify({outcome,note:$('note').value,corrected_category:$('corrected').value||null}),headers:{'X-AEyes-Review-Head':x.review_head||''}});data=await api('/api/session');normalizeSelection();updateSummary();updateHeader();updateCategories();list();detail()}catch(e){alert('Could not save decision: '+e.message)}}
+async function clearDecision(){let x=current();try{await api('/api/decisions/'+encodeURIComponent(x.id),{method:'DELETE',headers:{'X-AEyes-Review-Head':x.review_head||''}});data=await api('/api/session');normalizeSelection();updateSummary();updateHeader();updateCategories();list();detail()}catch(e){alert('Could not clear decision: '+e.message)}}
 function updateSummary(){let kept=data.items.filter(x=>x.decision?.outcome==='keep').length,rejected=data.items.filter(x=>x.decision?.outcome==='reject').length;$('total').textContent=data.item_count+' observations';$('progress').textContent=(kept+rejected)+' reviewed · '+(data.item_count-kept-rejected)+' remaining · '+data.completed_window_count+'/'+data.total_window_count+' windows';updateEvidenceStatus()}
 function updateEvidenceStatus(){let e=data.evidence_management||{enabled:false};document.querySelector('.bulk-actions').hidden=!e.enabled;$('evidenceStatus').hidden=!e.enabled;if(!e.enabled)return;$('buildAll').disabled=false;$('deleteAll').disabled=false;$('showAll').disabled=false;$('hideAll').disabled=false;let worker=e.worker_alive?(e.worker_state||'unknown'):'not running';let batch=e.current_batch?(' · batch '+e.current_batch.completed+'/'+e.current_batch.total):'';let current=e.current_timestamp?(' · current '+time(e.current_timestamp)) : '';let stale=typeof e.last_progress_seconds_ago==='number'?(' · last progress '+e.last_progress_seconds_ago+'s ago'):'';let error=e.last_error?(' · last error: '+e.last_error):'';$('evidenceStatus').textContent=(e.completed??e.ready)+'/'+e.total+' needed snapshots completed · '+e.pending+' queued · '+e.building+' building · '+e.failed+' failed · '+e.not_needed+' rejected-only not needed · worker '+worker+batch+current+stale+error}
 function updateCategories(){for(let c of [...new Set(data.items.map(x=>x.category).filter(Boolean))]){if(![...$('category').options].some(o=>o.value===c)){let o=document.createElement('option');o.value=c;o.textContent=c;$('category').append(o)}}}
@@ -691,17 +691,19 @@ async function start(){try{data=await api('/api/session');init();setInterval(ref
     return page.replace("__TOKEN__", token_json).encode("utf-8")
 
 
-def create_review_server(session, *, token=None, project_database=None):
+def create_review_server(session=None, *, token=None, project_database=None, native=None):
     """Create a loopback-only server for one validated review session."""
     access_token = token or secrets.token_urlsafe(32)
+    if native is not None:
+        session, _, _ = native.read()
     session_state = {"value": session}
     known = {item.observation_id: item for item in session.items}
-    manifest_path = session.run_directory / "run-manifest.json"
-    initial_stat = manifest_path.stat()
-    manifest_signature = (initial_stat.st_mtime_ns, initial_stat.st_size)
+    manifest_path = session.run_directory / "run-manifest.json" if native is None else None
+    initial_stat = manifest_path.stat() if manifest_path is not None else None
+    manifest_signature = (initial_stat.st_mtime_ns, initial_stat.st_size) if initial_stat else None
     refresh_lock = threading.RLock()
     evidence_manager = (
-        _V3EvidenceManager(session) if hasattr(session, "completed_window_indices") else None
+        _V3EvidenceManager(session) if native is None and hasattr(session, "completed_window_indices") else None
     )
 
     def refresh_session():
@@ -779,6 +781,14 @@ def create_review_server(session, *, token=None, project_database=None):
                 return
             if parsed.path == "/api/session":
                 try:
+                    if native is not None:
+                        active_session, heads, decisions = native.read()
+                        data = _payload(active_session, decisions)
+                        media = native.media_available(active_session)
+                        for item in data["items"]:
+                            item.update(review_head=heads[item["id"]], has_evidence=media)
+                        self.send_json(200, data)
+                        return
                     active_session = refresh_session()
                     self.send_json(
                         200,
@@ -792,6 +802,14 @@ def create_review_server(session, *, token=None, project_database=None):
                     self.send_json(409, {"error": str(exc)})
                 return
             if parsed.path.startswith("/api/evidence/"):
+                if native is not None:
+                    observation_id = unquote(parsed.path.removeprefix("/api/evidence/"))
+                    try:
+                        image = native.image(observation_id)
+                        self.send_bytes(200, image.payload, "image/jpeg")
+                    except (ValueError, OSError, RuntimeError) as exc:
+                        self.send_json(409, {"error": str(exc)})
+                    return
                 try:
                     refresh_session()
                 except (ReviewDataError, OSError) as exc:
@@ -818,6 +836,9 @@ def create_review_server(session, *, token=None, project_database=None):
             if not self.authorized():
                 return
             path = urlparse(self.path).path
+            if native is not None:
+                self.send_json(405, {"error": "Native Pass 1 serves regenerated evidence on demand."})
+                return
             try:
                 if path == "/api/evidence/build-all":
                     if evidence_manager is None:
@@ -920,15 +941,17 @@ def create_review_server(session, *, token=None, project_database=None):
                 category = body.get("corrected_category")
                 if category is not None:
                     category = normalize_category(category).value
-                active_session = refresh_session()
-                decision = save_review_decision(
-                    active_session,
-                    observation_id,
-                    ReviewOutcome(body.get("outcome")),
-                    note=body.get("note", ""),
-                    corrected_category=category,
-                )
-                checkpoint_review_change(active_session)
+                outcome = ReviewOutcome(body.get("outcome"))
+                note = body.get("note", "")
+                if native is not None:
+                    decision = native.save(observation_id, self.headers.get("X-AEyes-Review-Head"),
+                                           outcome, note, category)
+                else:
+                    active_session = refresh_session()
+                    decision = save_review_decision(
+                        active_session, observation_id, outcome, note=note, corrected_category=category,
+                    )
+                    checkpoint_review_change(active_session)
                 self.send_json(
                     200,
                     {
@@ -955,9 +978,12 @@ def create_review_server(session, *, token=None, project_database=None):
                 return
             observation_id = unquote(urlparse(self.path).path.removeprefix(prefix))
             try:
-                active_session = refresh_session()
-                clear_review_decision(active_session, observation_id)
-                checkpoint_review_change(active_session)
+                if native is not None:
+                    native.save(observation_id, self.headers.get("X-AEyes-Review-Head"))
+                else:
+                    active_session = refresh_session()
+                    clear_review_decision(active_session, observation_id)
+                    checkpoint_review_change(active_session)
                 self.send_json(200, {"cleared": True})
             except ReviewDataError as exc:
                 self.send_json(400, {"error": str(exc)})

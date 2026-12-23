@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** Native D3D11VA Pass 2 compatibility
+**Updated:** Native Pass 1 scan checkpoint and review
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
@@ -27,7 +27,18 @@ D3D11VA Pass 2 reuses the hardware census for exact successors and checks
 bounded software candidates against it. Model references use regenerated
 hardware JPEGs and must match the original acquisition digests. The
 [branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
-track hosted Ubuntu and Windows validation.
+track hosted Ubuntu and Windows validation. D3D11VA compatibility commit
+`53302ce` passed [database and full Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51261366226)
+and [full Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51261366370).
+
+[Native Pass 1 v3](project-database-authority-transition.md#native-pass-1-v3-scan-and-review)
+now creates and resumes SQLite scans through the dashboard. It preserves
+exact attempt evidence and independent review observations. The existing
+review server can display regenerated JPEGs and write corrected decisions
+and withdrawals directly to the project. The shared single-window adapter
+checks a boundary plan using explicit frame decisions and saves immutable
+Handoffs and Block Builder revisions. Pass 1 execution through shared
+Pass 2 is pending.
 
 ## Physical follow-up after `a00c882`
 
@@ -664,8 +675,9 @@ connections, and process termination immediately before and after disposition.
 1. Qualify the new native D3D11VA execution path on a physical Windows machine
    before treating its new checkpoints as hardware-qualified. The existing
    accepted Windows checks carry forward.
-2. Continue database-native Pass 1 after DSA automated acceptance. Obtain approval before combining scenes or cutting over
-   production. Linux cleanup remains gated on equivalent handle-based deletion.
+2. Complete the Pass 1 integration with shared Pass 2 execution. Obtain
+   approval for any required combined editorial disposition or production
+   cutover. Linux cleanup remains gated on equivalent handle-based deletion.
 
 ## Explicitly not done
 

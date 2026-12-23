@@ -209,6 +209,17 @@ def seal_dsa_editorial(db, handoff, block, block_thresholds):
             raise ValueError("Numbered DSA editorial revision already has different evidence")
         return revision_id
 
+    seal_block_collection(db, handoff_id, revision_id, number, handoff, block)
+    db.execute("INSERT INTO dsa_editorial_revision VALUES (?,?,?,?,?,?)", (
+        revision_id, handoff["review_scope_id"], handoff["model_run_id"], number,
+        json.dumps(snapshot, ensure_ascii=False, allow_nan=False), _hash(snapshot),
+    ))
+    reopen_dsa_editorial(db, revision_id)
+    return revision_id
+
+
+def seal_block_collection(db, handoff_id, revision_id, number, handoff, block):
+    """Write the shared Handoff and finalized ordered CUT/KEEP collection."""
     prior = db.execute(
         "SELECT semantic_hash FROM handoff WHERE handoff_id=?", (handoff_id,)
     ).fetchone()
@@ -227,12 +238,6 @@ def seal_dsa_editorial(db, handoff, block, block_thresholds):
         UPDATE block_builder_revision SET status='finalized',semantic_hash=?
         WHERE block_builder_revision_id=?
     """, (block_builder_hash(hh, members), revision_id))
-    db.execute("INSERT INTO dsa_editorial_revision VALUES (?,?,?,?,?,?)", (
-        revision_id, handoff["review_scope_id"], handoff["model_run_id"], number,
-        json.dumps(snapshot, ensure_ascii=False, allow_nan=False), _hash(snapshot),
-    ))
-    reopen_dsa_editorial(db, revision_id)
-    return revision_id
 
 
 @read_snapshot

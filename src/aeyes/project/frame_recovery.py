@@ -2,6 +2,7 @@
 
 import io
 import json
+from base64 import b64decode
 from contextlib import closing
 from dataclasses import dataclass
 from decimal import Decimal
@@ -11,6 +12,7 @@ from pathlib import Path
 from threading import Lock
 
 from aeyes.analysis.directed_scene import _archive_image
+from aeyes.analysis.ollama import _encode_image
 from aeyes.video.d3d11va_occurrences import ffmpeg_build
 from aeyes.video.sampler import (
     iter_scheduled_frames,
@@ -107,6 +109,7 @@ def regenerate_frame_image(db, acquisition_id, source_path=None, *, review_sourc
 
     target = Fraction(row["requested_time_num"], row["requested_time_den"])
     sampling = provenance.get("sampling")
+    native_pass1 = provenance.get("pass1_native_image")
     original_sha256 = row["original_sha256"]
     if sampling:
         bounds = sampling["time_range"]
@@ -117,7 +120,10 @@ def regenerate_frame_image(db, acquisition_id, source_path=None, *, review_sourc
     else:
         # The submitted image mapping retains both the requested time and selected PTS.
         target_decimal = Decimal(target.numerator) / Decimal(target.denominator)
-        time_range = TimeRange(max(Decimal(0), target_decimal - 1), target_decimal + 1)
+        time_range = (
+            TimeRange(Decimal(native_pass1["start"]), Decimal(native_pass1["end"]))
+            if native_pass1 else TimeRange(max(Decimal(0), target_decimal - 1), target_decimal + 1)
+        )
         if Decimal(provenance["actual_timestamp"]) != movie_relative_timestamp(row["pts"], base, origin):
             raise ValueError("Movie timeline origin differs from the submitted frame")
         invocation = _query_one(db, """
@@ -144,10 +150,13 @@ def regenerate_frame_image(db, acquisition_id, source_path=None, *, review_sourc
     if decoder == "d3d11va" and ffmpeg_build() != census["ffmpeg_build"]:
         raise ValueError("FFmpeg build changed during image regeneration")
 
-    image = _archive_image(sample.image, sampling["image_max_side"] if sampling else 960)
-    encoded = io.BytesIO()
-    image.save(encoded, format="JPEG", quality=sampling["jpeg_quality"] if sampling else 90,
-               optimize=False)
-    payload = encoded.getvalue()
+    if native_pass1:
+        payload = b64decode(_encode_image(sample.image, native_pass1["max_side"], native_pass1["jpeg_quality"]))
+    else:
+        image = _archive_image(sample.image, sampling["image_max_side"] if sampling else 960)
+        encoded = io.BytesIO()
+        image.save(encoded, format="JPEG", quality=sampling["jpeg_quality"] if sampling else 90,
+                   optimize=False)
+        payload = encoded.getvalue()
     return RegeneratedImage(acquisition_id, row["frame_id"], row["pts"], base,
                             original_sha256, sha256(payload).hexdigest(), payload)

@@ -276,6 +276,13 @@ D-010 successors and KEEP brackets and D-017 output semantics. Automated
 qualification covers the compatibility boundary. The integrated workstation
 result is tracked in the [native Windows procedure](docs/design/project-database-native-dsa-windows-run.md).
 
+The next opt-in milestone applies the established Pass 1 v3 cadence, retry
+order, taxonomy and observation-local review contract to a native scan.
+SQLite owns the plan, window coverage and original response evidence.
+The shared single-window adapter still requires explicit frame dispositions
+and rejects opposed observations. The contract for combining scopes remains
+subject to separate review.
+
 ## Recording future decisions
 
 For each material new choice, append an entry with an ID, date, status,

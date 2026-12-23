@@ -36,7 +36,7 @@ class Pass1V3ReviewItem:
     window_start: Decimal
     window_end: Decimal
     artifact_path: str
-    evidence_path: Path
+    evidence_path: Path | None
     frame_metadata: Mapping[str, object]
     subcategory: str | None = None
     request_round: int | None = None
@@ -46,7 +46,7 @@ class Pass1V3ReviewItem:
 class Pass1V3ReviewSession:
     """Review view over validated, completed Pass 1 v3 window artifacts."""
 
-    run_directory: Path
+    run_directory: Path | None
     run_id: str
     run_status: str
     movie_path: str

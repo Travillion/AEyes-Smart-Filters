@@ -107,7 +107,7 @@ class LocalOllamaPass1V3Analyzer(LocalOllamaAnalyzer):
             ],
         }
 
-        response = self._request_json("POST", "/api/chat", payload)
+        response = self._submit_assessment(payload, manifest, window.index)
         try:
             content = response["message"]["content"]
         except (KeyError, TypeError) as exc:
@@ -137,3 +137,6 @@ class LocalOllamaPass1V3Analyzer(LocalOllamaAnalyzer):
             user_prompt=user_prompt,
             image_sha256=tuple(sha256(b64decode(image)).hexdigest() for image in encoded_images),
         )
+
+    def _submit_assessment(self, payload, manifest, window_index):
+        return self._request_json("POST", "/api/chat", payload)

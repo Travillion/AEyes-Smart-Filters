@@ -17,6 +17,7 @@ from aeyes.analysis.directed_review_server import create_directed_review_server
 from aeyes.analysis.ollama import DEFAULT_OLLAMA_URL, LocalOllamaError
 from aeyes.analysis.review import load_review_session
 from aeyes.analysis.review_server import create_review_server
+from aeyes.analysis.selection_planner import SelectionRate
 from aeyes.video.sampler import MediaSamplingError
 
 from .database import connect_database
@@ -27,6 +28,10 @@ from .dsa_parity import compare_dsa_run
 from .frame_recovery import regenerate_frame_image
 from .navigation import list_project, open_block_revision
 from .operations import OperationConflictError
+from .pass1_handoff import pass1_plan_version, plan_pass1_handoff, save_native_pass1_revision
+from .pass1_native import create_native_pass1_scan
+from .pass1_native_execution import execute_native_pass1_scan
+from .pass1_native_review import NativePass1Review
 from .pass1_v3 import compare_pass1_v3
 from .pass2_editorial import export_pass2_editorial_result
 from .pass2_outputs import reconstruct_pass2_edl, reconstruct_pass2_preview
@@ -112,6 +117,21 @@ def create_project_server(database, *, asset_root=None):
                 with closing(open_pass2_readonly(database)) as db:
                     if url.path == "/api/project":
                         self.send_json(list_project(db, asset_root))
+                    elif url.path == "/api/analysis-progress":
+                        identity = args["id"][0]
+                        if args.get("kind") == ["pass1"]:
+                            row = _query_one(db, """
+                                SELECT count(*) AS assessed
+                                FROM model_run r JOIN run_frame_coverage c USING(model_run_id)
+                                WHERE r.workflow_type='pass1' AND c.status='completed'
+                                AND json_extract(r.configuration_json,'$.legacy_run_key')=?
+                            """, (identity,))
+                        else:
+                            row = _query_one(db, """
+                                SELECT count(*) AS assessed FROM run_frame_coverage
+                                WHERE model_run_id=? AND status='completed'
+                            """, (identity,))
+                        self.send_json(dict(row))
                     elif url.path == "/api/verify":
                         self.send_json(verify_database(db, asset_root=asset_root).to_dict())
                     elif url.path == "/api/editorial":
@@ -161,6 +181,65 @@ def create_project_server(database, *, asset_root=None):
                     with closing(connect_database(database)) as db:
                         state = execute_native_pass2(db, database, body["project_id"], body["run_id"])
                     self.send_json(state)
+                    return
+                if path == "/api/pass1-native/scan":
+                    try:
+                        frames, seconds = map(int, body.get("selection_rate", "1:1").split(":"))
+                        rate = SelectionRate(frames, seconds)
+                    except (AttributeError, ValueError) as exc:
+                        raise ValueError("Enter a selection rate as frames:seconds, for example 1:1") from exc
+                    with closing(connect_database(database)) as db:
+                        scan_id = create_native_pass1_scan(
+                            db, body["project_id"], model=body["model"], start=body.get("start", "0"),
+                            end=body.get("end"), rate=rate, decoder=body.get("decoder", "software"),
+                            fallback_model=body.get("fallback_model") or None,
+                            ollama_url=body.get("ollama_url", DEFAULT_OLLAMA_URL),
+                        )
+                    self.send_json({"scan_id": scan_id, "status": "queued"})
+                    return
+                if path == "/api/pass1-native/resume":
+                    with closing(connect_database(database)) as db:
+                        state = execute_native_pass1_scan(db, body["project_id"], body["scan_id"])
+                    self.send_json(state)
+                    return
+                if path == "/api/pass1-native/editorial":
+                    with closing(connect_database(database)) as db:
+                        identity = save_native_pass1_revision(
+                            db, body["project_id"], body["scan_id"], body["run_id"],
+                            body["overrides"], body["plan_version"],
+                        )
+                    self.send_json({"revision_id": identity}, 201)
+                    return
+                if path == "/api/pass1-native/handoff":
+                    overrides = body["overrides"]
+                    if not isinstance(overrides, dict):
+                        raise ValueError("Supply explicit frame decisions")
+                    with closing(open_pass2_readonly(database)) as db:
+                        run = _query_one(db, """
+                            SELECT project_id FROM model_run WHERE model_run_id=?
+                            AND json_extract(configuration_json,'$.legacy_run_key')=?
+                            AND workflow_type='pass1'
+                        """, (body["run_id"], body["scan_id"]))
+                        if run is None or run["project_id"] != body["project_id"]:
+                            raise ValueError("Select a completed window from this Pass 1 scan")
+                        plan = plan_pass1_handoff(db, body["run_id"], overrides)
+                    # Plan summaries contain display strings and counts only.
+                    self.send_json({
+                        "cut_frames": len(plan["block_builder"]["cut_frame_keys"]),
+                        "cut_blocks": len(plan["pass2_plan"]["blocks"]),
+                        "plan_version": pass1_plan_version(plan),
+                    })
+                    return
+                if path == "/api/pass1-native/review":
+                    review_key = ("native_pass1", body["project_id"], body["scan_id"])
+                    with lock:
+                        if review_key not in reviews:
+                            backend = NativePass1Review(database, body["project_id"], body["scan_id"])
+                            review = create_review_server(native=backend)
+                            threading.Thread(target=review.serve_forever, daemon=True).start()
+                            reviews[review_key] = review
+                        review = reviews[review_key]
+                    self.send_json({"url": f"http://127.0.0.1:{review.server_port}/?token={review.review_token}"})
                     return
                 if path.startswith("/api/dsa-native/"):
                     self.native_dsa_action(path, body)

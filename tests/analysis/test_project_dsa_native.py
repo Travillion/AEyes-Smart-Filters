@@ -539,6 +539,13 @@ p.execute_native_pass2(connect_database(sys.argv[1]), *sys.argv[1:])
         assert preview.path.stat().st_size > 0
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(preview.path),
                         "-f", "null", "-"], check=True, timeout=60)
+        # Remove the exported name by moving this disposable test preview aside.
+        preview.path.rename(tmp_path / "previous-preview.mp4")
+    with closing(connect_database(target)) as db:
+        regenerated = reconstruct_pass2_preview(db, state["result_id"], generated, tmp_path / "preview.mp4")
+        assert regenerated.path.stat().st_size > 0
+        assert reconstruct_pass2_edl(db, state["result_id"]) == expected_edl
+        assert json.loads(export_pass2_editorial_result(db, state["result_id"])) == native
 
 
 def test_native_hardware_pass2_replays_hardware_references_and_reuses_census(

@@ -50,8 +50,7 @@ FrameLoader = Callable[
 ]
 
 
-def _write_attempt_record(
-    output_directory: Path,
+def _attempt_record(
     *,
     run_id: str,
     processing: ProcessingMetadata,
@@ -60,29 +59,9 @@ def _write_attempt_record(
     attempt_number: int,
     validation_status: str,
     validation_error: dict[str, str] | None = None,
-) -> Path:
-    """Persist one raw model response and its validation outcome atomically."""
-    attempts_dir = output_directory / "attempts"
-    attempts_dir.mkdir(parents=True, exist_ok=True)
-    path = attempts_dir / (f"window-{window.index:06d}-attempt-{attempt_number:02d}.json")
-    submitted_frames = []
-    for entry in analyzer_result.manifest.entries:
-        frame = entry.frame
-        time_base = frame.time_base
-        submitted_frames.append(
-            {
-                "role": entry.role.value,
-                "frame_id": entry.frame_id,
-                "source_frame_index": frame.index,
-                "requested_timestamp": str(frame.requested_timestamp),
-                "actual_timestamp": str(frame.timestamp),
-                "pts": frame.pts,
-                "time_base_numerator": time_base.numerator,
-                "time_base_denominator": time_base.denominator,
-                "width": frame.width,
-                "height": frame.height,
-            }
-        )
+) -> dict:
+    """Construct the original response and its ordered submission evidence."""
+    submitted_frames = _submission_frames(analyzer_result.manifest)
     record = {
         "schema_version": "pass1-v3-attempt-1.0.0",
         "run_id": run_id,
@@ -113,6 +92,36 @@ def _write_attempt_record(
             "user_prompt": analyzer_result.user_prompt,
             "image_sha256": list(analyzer_result.image_sha256),
         }
+    return record
+
+
+def _submission_frames(manifest):
+    submitted_frames = []
+    for entry in manifest.entries:
+        frame = entry.frame
+        time_base = frame.time_base
+        submitted_frames.append(
+            {
+                "role": entry.role.value,
+                "frame_id": entry.frame_id,
+                "source_frame_index": frame.index,
+                "requested_timestamp": str(frame.requested_timestamp),
+                "actual_timestamp": str(frame.timestamp),
+                "pts": frame.pts,
+                "time_base_numerator": time_base.numerator,
+                "time_base_denominator": time_base.denominator,
+                "width": frame.width,
+                "height": frame.height,
+            }
+        )
+    return submitted_frames
+
+
+def _write_attempt_record(output_directory: Path, record: dict) -> None:
+    attempts_dir = output_directory / "attempts"
+    attempts_dir.mkdir(parents=True, exist_ok=True)
+    index, number = record["window"]["index"], record["attempt"]
+    path = attempts_dir / f"window-{index:06d}-attempt-{number:02d}.json"
     serialized = json.dumps(record, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".tmp", dir=attempts_dir
@@ -126,7 +135,6 @@ def _write_attempt_record(
     finally:
         if os.path.exists(temporary_name):
             os.unlink(temporary_name)
-    return path
 
 
 @dataclass(frozen=True)
@@ -158,7 +166,7 @@ class Pass1V3WindowProcessor:
         movie: MovieIdentity,
         processing: ProcessingMetadata,
         run_id: str,
-        output_directory: str | Path,
+        output_directory: str | Path | None,
         decoder: str = "d3d11va",
         budget: Pass1ImageBudget | None = None,
         frame_loader: FrameLoader = iter_scheduled_frames,
@@ -181,7 +189,7 @@ class Pass1V3WindowProcessor:
         self.movie = movie
         self.processing = processing
         self.run_id = run_id
-        self.output_directory = Path(output_directory)
+        self.output_directory = Path(output_directory) if output_directory is not None else None
         self.decoder = decoder
         self.budget = budget
         self.frame_loader = frame_loader
@@ -193,6 +201,8 @@ class Pass1V3WindowProcessor:
         planned_window: PlannedSelectionWindow,
         *,
         window_index: int | None = None,
+        first_attempt: int | None = None,
+        record_attempt: Callable[[dict], None] | None = None,
     ) -> Pass1V3WindowProcessResult:
         """Process one saved plan entry, using its exact global cadence indexes."""
         if not isinstance(plan, SelectionWindowPlan):
@@ -276,23 +286,29 @@ class Pass1V3WindowProcessor:
                 "decoded source frames fall inside its ownership boundary."
             )
 
-        attempts_directory = self.output_directory / "attempts"
-        existing_attempts = (
-            tuple(attempts_directory.glob(f"window-{artifact_index:06d}-attempt-*.json"))
-            if attempts_directory.is_dir()
-            else ()
-        )
-        attempt_number = (
-            max(
-                (
-                    int(path.stem.rsplit("-attempt-", 1)[1])
-                    for path in existing_attempts
-                    if path.stem.rsplit("-attempt-", 1)[-1].isdigit()
-                ),
-                default=0,
-            )
-            + 1
-        )
+        if record_attempt is None:
+            if self.output_directory is None or first_attempt is not None:
+                raise ValueError("A legacy Pass 1 window needs a run directory")
+            attempts_directory = self.output_directory / "attempts"
+            existing_attempts = attempts_directory.glob(f"window-{artifact_index:06d}-attempt-*.json")
+            attempt_number = max(
+                (int(path.stem.rsplit("-attempt-", 1)[1]) for path in existing_attempts
+                 if path.stem.rsplit("-attempt-", 1)[-1].isdigit()), default=0,
+            ) + 1
+
+            def record_attempt(record):
+                _write_attempt_record(self.output_directory, record)
+        else:
+            if type(first_attempt) is not int or first_attempt < 1:
+                raise ValueError("A database Pass 1 window needs a positive initial attempt number")
+            attempt_number = first_attempt
+
+        def save_attempt(status, error=None):
+            record_attempt(_attempt_record(
+                run_id=self.run_id, processing=attempt_processing,
+                window=analysis_window, analyzer_result=analyzer_result,
+                attempt_number=attempt_number, validation_status=status, validation_error=error,
+            ))
 
         # A strict contract failure gets one fresh request to the primary model,
         # then one fresh request to the explicitly configured fallback model.
@@ -313,15 +329,7 @@ class Pass1V3WindowProcessor:
                 self.processing,
                 model_id=getattr(attempt_analyzer, "model", self.processing.model_id),
             )
-            _write_attempt_record(
-                self.output_directory,
-                run_id=self.run_id,
-                processing=attempt_processing,
-                window=analysis_window,
-                analyzer_result=analyzer_result,
-                attempt_number=attempt_number,
-                validation_status="received",
-            )
+            save_attempt("received")
             if len(analyzer_result.manifest.frames) > self.budget.initial_assessment_capacity:
                 raise ValueError(
                     "Analyzer request exceeds the initial image budget: "
@@ -332,31 +340,14 @@ class Pass1V3WindowProcessor:
                 evidence = parse_pass1_v3_analyzer_result(analyzer_result)
             except AssessmentContractError as exc:
                 last_validation_error = exc
-                _write_attempt_record(
-                    self.output_directory,
-                    run_id=self.run_id,
-                    processing=attempt_processing,
-                    window=analysis_window,
-                    analyzer_result=analyzer_result,
-                    attempt_number=attempt_number,
-                    validation_status="failed",
-                    validation_error={
-                        "type": type(exc).__name__,
-                        "message": str(exc),
-                        "error_class": str(getattr(exc, "error_class", "")),
-                    },
-                )
+                save_attempt("failed", {
+                    "type": type(exc).__name__,
+                    "message": str(exc),
+                    "error_class": str(getattr(exc, "error_class", "")),
+                })
                 attempt_number += 1
                 continue
-            _write_attempt_record(
-                self.output_directory,
-                run_id=self.run_id,
-                processing=attempt_processing,
-                window=analysis_window,
-                analyzer_result=analyzer_result,
-                attempt_number=attempt_number,
-                validation_status="passed",
-            )
+            save_attempt("passed")
             successful_processing = attempt_processing
             break
 
@@ -381,6 +372,11 @@ class Pass1V3WindowProcessor:
             processing=successful_processing,
             attempt_number=attempt_number,
         )
+        if self.output_directory is None:
+            return Pass1V3WindowProcessResult(
+                artifact_index, "completed", analysis_window, artifact, None,
+            )
+
         # Persist only flagged target frames from the RGB arrays already decoded
         # and submitted to the model. Do this before publishing the canonical
         # artifact; the orchestrator marks the window complete only afterward.

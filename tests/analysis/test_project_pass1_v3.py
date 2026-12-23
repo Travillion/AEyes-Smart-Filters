@@ -1,8 +1,11 @@
 import json
+import os
 import shutil
 import subprocess
+import sys
 from contextlib import closing
 from decimal import Decimal
+from pathlib import Path
 from threading import Thread
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
@@ -25,8 +28,12 @@ from aeyes.project.creation import create_project_database, register_source_medi
 from aeyes.project.dashboard import check_review_target, create_project_server
 from aeyes.project.database import connect_database
 from aeyes.project.dsa_editorial import persist_dsa_editorial
-from aeyes.project.navigation import list_project
-from aeyes.project.pass1_handoff import plan_pass1_handoff
+from aeyes.project.navigation import list_project, open_block_revision
+from aeyes.project.pass1_handoff import (
+    pass1_plan_version,
+    plan_pass1_handoff,
+    save_native_pass1_revision,
+)
 from aeyes.project.pass1_v3 import compare_pass1_v3, persist_pass1_v3, pin_pass1_source
 from aeyes.project.paths import asset_root_for_project
 from aeyes.project.verification import verify_database
@@ -284,3 +291,168 @@ def _exercise_project_dashboard(root, database, source, monkeypatch):
         finally:
             server.shutdown()
             worker.join(timeout=10)
+
+
+def test_native_pass1_scan_plan_retry_fallback_and_resume(tmp_path, monkeypatch):
+    from urllib.error import HTTPError
+
+    from aeyes.analysis.ollama import LocalOllamaError
+    from aeyes.project.pass1_native import create_native_pass1_scan, load_native_pass1_scan
+    from aeyes.project.pass1_native_execution import execute_native_pass1_scan
+    from aeyes.project.pass1_native_review import NativePass1Review
+
+    if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        pytest.skip("FFmpeg and FFprobe are required")
+    movie = tmp_path / "native.mkv"
+    subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=4",
+        "-frames:v", "16", "-c:v", "ffv1", str(movie),
+    ], check=True, timeout=30)
+    database = tmp_path / "native.aeyes"
+    project = create_project_database(database, movie, include_full_sha256=True).project_id
+    budget = Pass1ImageBudget(image_bucket_size=3, follow_up_reserve=1)
+    calls = []
+
+    def respond(self, method, path, payload=None, *, capture_body=None):
+        if method == "GET":
+            return {"models": [{"name": self.model + ":latest", "digest": "fixture:" + self.model}]}
+        calls.append(self.model)
+        if len(calls) == 4:
+            raise LocalOllamaError("simulated lost response")
+        findings = [
+            {"category": "nudity", "assessment": "suspicious", "reason": "Synthetic fixture"},
+            {"category": "gore", "assessment": "qualifying", "reason": "Second synthetic fixture"},
+        ]
+        content = "invalid" if len(calls) <= 2 else json.dumps({"frame_assessments": [
+            {"frame_id": "F001", "category_assessments": findings if len(calls) == 3 else []},
+            {"frame_id": "F002", "category_assessments": []},
+        ]})
+        reply = {"message": {"content": content}}
+        capture_body(b" " + json.dumps(reply).encode() + b"\n")
+        return reply
+
+    monkeypatch.setattr(LocalOllamaPass1V3Analyzer, "_request_json", respond)
+    with closing(connect_database(database)) as db:
+        scan = create_native_pass1_scan(db, project, model="primary", fallback_model="fallback", budget=budget)
+        status, config, plan, restored_budget = load_native_pass1_scan(db, project, scan)
+        assert status == "queued" and restored_budget == budget
+        assert [plan.schedule.timestamp_at(i) for i in range(4)] == [0, 1, 2, 3]
+        assert [tuple(window.selection_indices) for window in plan.windows] == [(0, 1), (2, 3)]
+        with pytest.raises(ValueError, match="not found"):
+            load_native_pass1_scan(db, "wrong project", scan)
+        assert execute_native_pass1_scan(db, project, scan) == {
+            "status": "interrupted", "error": "simulated lost response",
+        }
+        nav = list_project(db, asset_root_for_project(database))
+        [summary] = nav["native_pass1"]
+        assert summary["completed_windows"] == 1
+        assert (summary["assessed_frames"], summary["unassessed_frames"]) == (2, 2)
+        assert db.execute("SELECT count(*) FROM model_assessment").fetchone()[0] == 2
+    with closing(connect_database(database)) as db:
+        assert execute_native_pass1_scan(db, project, scan)["status"] == "completed"
+        assert load_native_pass1_scan(db, project, scan)[1] == config
+        assert db.execute("SELECT count(*) FROM run_frame_coverage").fetchone()[0] == 4
+        assert db.execute("SELECT count(*) FROM model_assessment").fetchone()[0] == 2
+        assert db.execute("""
+            SELECT count(*) FROM dsa_original_evidence WHERE owner_id=? AND name LIKE '%/request'
+        """, (scan,)).fetchone()[0] == 5
+        assert db.execute("""
+            SELECT count(*) FROM dsa_original_evidence WHERE owner_id=? AND name LIKE '%/http-body'
+        """, (scan,)).fetchone()[0] == 4
+    backend = NativePass1Review(database, project, scan)
+    with create_review_server(native=backend) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        url = f"http://127.0.0.1:{server.server_port}"
+        token = server.review_token
+
+        def action(path, method="GET", body=None, head=None):
+            headers = {"X-AEyes-Token": token}
+            if head is not None:
+                headers["X-AEyes-Review-Head"] = head
+            request = Request(url + path, method=method, headers=headers,
+                              data=json.dumps(body).encode() if body is not None else None)
+            with urlopen(request, timeout=10) as response:
+                return response.read()
+
+        try:
+            data = json.loads(action("/api/session"))
+            first, second = data["items"]
+            assert first["category"] == "gore" and second["category"] == "nudity"
+            jpeg = action("/api/evidence/" + quote(first["id"], safe=""))
+            assert jpeg.startswith(b"\xff\xd8") and backend.image(first["id"]).matches_original
+            endpoint = "/api/decisions/" + quote(first["id"], safe="")
+            action(endpoint, "PUT", {"outcome": "keep", "corrected_category": "violence"}, head="")
+            with pytest.raises(HTTPError, match="400"):
+                action(endpoint, "PUT", {"outcome": "reject"}, head="")
+            action("/api/decisions/" + quote(second["id"], safe=""), "PUT", {"outcome": "reject"}, head="")
+            current = json.loads(action("/api/session"))["items"]
+            assert current[0]["decision"]["corrected_category"] == "violence"
+            assert current[1]["decision"]["outcome"] == "reject"
+
+            with closing(connect_database(database)) as db:
+                first_window = list_project(db, asset_root_for_project(database))["native_pass1"][0]["projected_windows"][0]
+                frame = first_window["findings"][0]["frame_id"]
+                with pytest.raises(ValueError, match="Opposing"):
+                    plan_pass1_handoff(db, first_window["model_run_id"], {frame: "cut"})
+            action(endpoint, "DELETE", head=current[0]["review_head"])
+            current = json.loads(action("/api/session"))["items"]
+            assert current[0]["decision"] is None and current[1]["decision"]["outcome"] == "reject"
+            with closing(connect_database(database)) as db:
+                handoff = plan_pass1_handoff(db, first_window["model_run_id"], {frame: "cut"})
+                assert handoff["block_builder"]["cut_frame_keys"] == [frame]
+                with pytest.raises(ValueError, match="frame choices changed"):
+                    save_native_pass1_revision(db, project, scan, first_window["model_run_id"],
+                                               {frame: "keep"}, pass1_plan_version(handoff))
+                revision = save_native_pass1_revision(db, project, scan, first_window["model_run_id"],
+                                                      {frame: "cut"}, pass1_plan_version(handoff))
+                assert db.execute("SELECT count(*) FROM human_assessment").fetchone()[0] == 3
+        finally:
+            server.shutdown()
+            thread.join(timeout=10)
+    with closing(connect_database(database)) as db:
+        saved = open_block_revision(db, revision)
+        assert saved["sealed_editorial"]["block"]["cut_frame_keys"] == [frame]
+        assert len(saved["sealed_editorial"]["handoff"]["observations"]) == 2
+        assert [row["decision"] for row in saved["frames"]] == ["CUT", "KEEP"]
+    assert calls == ["primary", "primary", "fallback", "primary", "primary"]
+    with closing(connect_database(database)) as db:
+        crash_scan = create_native_pass1_scan(db, project, model="primary", budget=budget)
+    child = """
+import json
+import os
+import sys
+from aeyes.project.database import connect_database
+from aeyes.project import pass1_native_execution as execution
+
+def fake(self, method, path, payload=None, *, capture_body=None):
+    if method == "GET":
+        return {"models": [{"name": "primary:latest", "digest": "fixture:primary"}]}
+    reply = {"message": {"content": json.dumps({"frame_assessments": [
+        {"frame_id": name, "category_assessments": []} for name in ("F001", "F002")
+    ]})}}
+    capture_body(json.dumps(reply).encode())
+    return reply
+
+commit = execution._project_completed
+def stop_after_checkpoint(*args, **kwargs):
+    commit(*args, **kwargs)
+    os._exit(77)
+
+execution._NativeAnalyzer._request_json = fake
+execution._project_completed = stop_after_checkpoint
+execution.execute_native_pass1_scan(connect_database(sys.argv[1]), *sys.argv[2:])
+"""
+    killed = subprocess.run(
+        [sys.executable, "-c", child, str(database), project, crash_scan],
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src")},
+        timeout=60, check=False,
+    )
+    assert killed.returncode == 77
+    with closing(connect_database(database)) as db:
+        scans = list_project(db, asset_root_for_project(database))["native_pass1"]
+        crashed, = (item for item in scans if item["scan_id"] == crash_scan)
+        assert crashed["status"] == "running" and crashed["completed_windows"] == 1
+        assert execute_native_pass1_scan(db, project, crash_scan)["status"] == "completed"
+    assert calls[5:] == ["primary"]
+    assert {path.name for path in tmp_path.iterdir() if path.is_file()} == {movie.name, database.name}
