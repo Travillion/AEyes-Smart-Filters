@@ -217,7 +217,7 @@ def _review_heads(db, scope_id, target_revision_id, frame_ids):
     rows = _rows(
         db,
         """
-        SELECT frame_id, decision, human_assessment_id, supersedes_assessment_id
+        SELECT frame_id, decision, human_assessment_id, supersedes_assessment_id, created_at
         FROM human_assessment WHERE review_scope_id=?
     """,
         (scope_id,),
@@ -226,7 +226,9 @@ def _review_heads(db, scope_id, target_revision_id, frame_ids):
     successors = {}
     roots = {}
     for row in rows:
-        frame, decision, event, parent = row
+        frame, decision, event, parent = (row[key] for key in (
+            "frame_id", "decision", "human_assessment_id", "supersedes_assessment_id",
+        ))
         if frame not in frame_ids or decision not in {"FLAG", "CLEAR", "WITHDRAW"}:
             raise ValueError("invalid DSA scene review event")
         if parent is None:

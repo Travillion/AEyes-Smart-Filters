@@ -11,6 +11,9 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from urllib.error import HTTPError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 
 import pytest
 
@@ -20,6 +23,7 @@ from aeyes.analysis.directed_scene import (
 )
 from aeyes.main import main
 from aeyes.project.creation import create_project_database
+from aeyes.project.dashboard import create_project_server
 from aeyes.project.database import connect_database
 from aeyes.project.dsa_native import create_native_run, create_native_scene, execute_native_run
 
@@ -166,6 +170,7 @@ import os
 import sys
 from contextlib import contextmanager
 from aeyes.project import dsa_native as native
+from aeyes.project.dashboard import create_project_server
 from aeyes.project.database import connect_database
 
 original = native._write_scope
@@ -232,3 +237,105 @@ def test_checkpoint_rollback_and_source_model_pins(tmp_path, generated, stub):
             "pending": 3,
         }
         assert execute_native_run(db, project, run) == "completed"
+
+def _action(url, token, path, *, method="GET", body=None, version=None):
+    headers = {"X-AEyes-Token": token, "Content-Type": "application/json"}
+    if version is not None:
+        headers["X-AEyes-Review-Version"] = version
+    data = None if body is None else json.dumps(body).encode()
+    try:
+        response = urlopen(Request(url + path, method=method, data=data, headers=headers), timeout=30)
+    except HTTPError as exc:
+        response = exc
+    with response:
+        payload = response.read()
+        if response.headers.get_content_type() == "application/json":
+            payload = json.loads(payload)
+        return response.status, payload, response.headers
+
+
+def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generated, stub):
+    url, _, _, replies, _ = stub
+    target = tmp_path / "native.aeyes"
+    project = create_project_database(target, generated, include_full_sha256=True).project_id
+    with create_project_server(target) as dashboard:
+        host, token = dashboard.dashboard_url.split("/?token=")
+        thread = Thread(target=dashboard.serve_forever, daemon=True)
+        thread.start()
+
+        def dashboard_action(path, body=None):
+            status, payload, _ = _action(host, token, path, method="GET" if body is None else "POST", body=body)
+            assert status < 300, payload
+            return payload
+
+        def start(scene_id):
+            created = dashboard_action("/api/dsa-native/run", {
+                "project_id": project, "scene_id": scene_id, "model": "stub",
+                "batch_size": 2, "ollama_url": url,
+            })
+            run_id = created["run_id"]
+            assert dashboard_action("/api/dsa-native/resume", {
+                "project_id": project, "run_id": run_id,
+            }) == {"status": "completed"}
+            return run_id
+
+        def browser(run_id):
+            opened = dashboard_action("/api/dsa-native/review", {"project_id": project, "run_id": run_id})
+            review_url, key = opened["url"].split("/?token=")
+            return lambda path, **options: _action(review_url, key, path, **options)
+
+        try:
+            first, other = [dashboard_action("/api/dsa-native/scene", {
+                "project_id": project, "specification": SPEC, "fps": 2,
+            })["scene_id"] for _ in range(2)]
+            assert first != other
+            scenes = dashboard_action("/api/project")["directed_scenes"]
+            assert [(s["scene_id"], s["runs"]) for s in scenes] == [(first, []), (other, [])]
+            run = start(first)
+            review = browser(run)
+            _, view, _ = review("/api/session")
+            _, other_view, _ = review("/api/session")
+            version = view["review_version"]
+            assert other_view["review_version"] == version
+            frame = view["groups"]["all"][0]["frames"][0]
+            key_path = quote(frame["frame_key"], safe="")
+            status, image, headers = review("/api/image/" + key_path)
+            assert status == 200 and image.startswith(b"\xff\xd8")
+            assert headers["X-AEyes-Original-Match"] == "true"
+            assert review("/api/decisions/" + key_path, method="PUT",
+                          body={"action": "confirm"}, version=version)[0] == 200
+            assert review("/api/decisions/" + key_path, method="PUT",
+                          body={"action": "reject"}, version=version)[0] == 409
+            assert review("/api/decisions/" + key_path, method="PUT",
+                          body={"action": "reject"})[0] == 409
+
+            replies.extend([False, False])
+            rerun = start(first)
+            changed_review = browser(rerun)
+            _, view, _ = changed_review("/api/session")
+            frame = view["groups"]["all"][0]["frames"][0]
+            assert frame["model_classification"] == "cleared" and frame["human_classification"] == "flagged"
+            assert changed_review("/api/decisions/" + key_path, method="PUT",
+                                  body={"action": "confirm"}, version=view["review_version"])[0] == 200
+            opposite = browser(start(other))
+            _, view, _ = opposite("/api/session")
+            assert view["counts"]["human_reviewed"] == 0
+            group = view["groups"]["all"][0]["id"]
+            assert opposite("/api/group-decisions", method="POST", version=view["review_version"],
+                            body={"group_id": group, "action": "mark_flagged", "filter": "all"})[0] == 200
+            assert opposite("/api/reference")[0] == 200
+            _, view, _ = changed_review("/api/session")
+            assert changed_review("/api/decisions/" + key_path, method="DELETE",
+                                  version=view["review_version"])[0] == 200
+            assert changed_review("/api/manifest", method="POST", body={})[0] == 404
+        finally:
+            dashboard.shutdown()
+            thread.join()
+    with closing(connect_database(target)) as db:
+        assert [row[0] for row in db.execute("""
+            SELECT decision FROM human_assessment WHERE review_scope_id=? ORDER BY rowid
+        """, (first,))] == ["FLAG", "CLEAR", "WITHDRAW"]
+        assert db.execute("SELECT count(*) FROM human_assessment WHERE review_scope_id=?",
+                          (other,)).fetchone()[0] == 3
+        assert {row[0] for row in db.execute("SELECT DISTINCT visible FROM model_assessment")} == {0, 1}
+    assert {p.name for p in tmp_path.iterdir() if p.is_file()} == {target.name, generated.name}

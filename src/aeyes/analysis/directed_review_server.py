@@ -6,6 +6,7 @@ import logging
 import mimetypes
 import secrets
 import shutil
+import sqlite3
 import tempfile
 import threading
 import webbrowser
@@ -37,6 +38,13 @@ from aeyes.analysis.directed_review import (
 from aeyes.analysis.pass2_models import Pass2Error
 from aeyes.analysis.pass2_orchestrator import Pass2RunConfig, run_pass2
 from aeyes.analysis.pass2_vision import BoundaryVisionConfig
+from aeyes.project.dsa_native_review import (
+    ReviewConflict,
+    apply_native_review,
+    load_native_review_state,
+    regenerate_native_review_image,
+)
+from aeyes.video.sampler import MediaSamplingError
 
 LOGGER = logging.getLogger(__name__)
 MAX_BODY = 20 * 1024 * 1024
@@ -115,7 +123,7 @@ const TOKEN=__TOKEN__;let data=null,filter='all',imageIndex=0,editorialOverrides
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function time(s){let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(n/3600),m=Math.floor(n%3600/60),v=(n%60).toFixed(3);return [h,m,v].map((x,i)=>String(x).padStart(i===2?6:2,'0')).join(':')}
-async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
+async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...(data?.review_version ? {'X-AEyes-Review-Version':data.review_version} : {}),...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
 function setFilter(next){filter=next;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.filter===filter));render()}
 function updateVisibilityControls(){const all=$('toggleAllFrames'),flagged=$('toggleFlaggedFrames');all.textContent=hideAllFrames?'Reveal all images':'Conceal all images';flagged.textContent=(filter==='blocks'?hideFlaggedInBlocks:hideFlaggedInReview)?'Reveal flagged images':'Conceal flagged images';flagged.disabled=hideAllFrames;if(filter==='blocks'){all.onclick=()=>{hideAllFrames=!hideAllFrames;loadBlockBuilder()};flagged.onclick=()=>{hideFlaggedInBlocks=!hideFlaggedInBlocks;loadBlockBuilder()}}else{all.onclick=()=>{hideAllFrames=!hideAllFrames;render()};flagged.onclick=()=>{hideFlaggedInReview=!hideFlaggedInReview;render()}}}
 function metric(value){return value===null||value===undefined?'N/A':(value*100).toFixed(1)+'%'}
@@ -168,7 +176,7 @@ function render(){
  }
  if(!host.childElementCount)host.innerHTML='<div class="empty">No frames in this view.</div>';
 }
-async function refresh(){const y=window.scrollY;data=await api('/api/session');$('run').textContent=data.movie_path+' · '+data.scene_title+' · '+time(data.scene_start)+'–'+time(data.scene_end)+' · '+data.model_id+' · '+data.sampling_rate+' · batch '+data.batch_size;render();window.scrollTo(0,y)}
+async function refresh(){const y=window.scrollY;data=await api('/api/session');$('manifestButton').hidden=Boolean(data.review_version);document.querySelector('[data-filter=blocks]').hidden=Boolean(data.review_version);$('run').textContent=data.movie_path+' · '+data.scene_title+' · '+time(data.scene_start)+'–'+time(data.scene_end)+' · '+data.model_id+' · '+data.sampling_rate+' · batch '+data.batch_size;render();window.scrollTo(0,y)}
 function blockThumbs(keys,frameMap){
  let html='<div class="thumbstrip">';
  for(const key of keys){
@@ -468,6 +476,7 @@ def create_directed_review_server(session, *, token=None):
     access_token = token or secrets.token_urlsafe(32)
     lock = threading.RLock()
     state = {"session": session, "pass2_job": None}
+    native = session.native_project_id is not None
     pass2_job_lock = threading.RLock()
 
     def start_pass2_job(
@@ -612,13 +621,16 @@ def create_directed_review_server(session, *, token=None):
         def log_message(self, fmt, *args):
             LOGGER.info("directed review server: " + fmt, *args)
 
-        def send_bytes(self, status, body, content_type, cache_control="no-store"):
+        def send_bytes(self, status, body, content_type, cache_control="no-store", *, image=None):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", cache_control)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
+            if image is not None:
+                self.send_header("X-AEyes-Image-SHA256", image.sha256)
+                self.send_header("X-AEyes-Original-Match", str(image.matches_original).lower())
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -653,11 +665,15 @@ def create_directed_review_server(session, *, token=None):
                 return
             if not self.authorized(query=True):
                 return
+            if native and parsed.path.startswith(("/api/blocks", "/api/pass2")):
+                self.send_json(404, {"error": "This action is unavailable in the native review editor."})
+                return
             if parsed.path == "/api/session":
                 try:
                     with lock:
                         active = state["session"]
-                        decisions = load_human_decisions(active)
+                        snapshot = load_native_review_state(active) if native else None
+                        decisions = snapshot.decisions if snapshot else load_human_decisions(active)
                         grouped = _session_groups(active, decisions)
                         output_groups = {}
                         for name, records in grouped.items():
@@ -729,9 +745,10 @@ def create_directed_review_server(session, *, token=None):
                                     },
                                 },
                                 "metrics": performance["metrics"],
+                                **({"review_version": snapshot.version} if snapshot else {}),
                             },
                         )
-                except DirectedReviewError as exc:
+                except (ValueError, sqlite3.Error, OSError) as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
             if parsed.path == "/api/pass2/status":
@@ -856,7 +873,8 @@ def create_directed_review_server(session, *, token=None):
                     with lock:
                         active = state["session"]
                         reference = export_human_reference(active)
-                        write_human_reference(active)
+                        if not native:
+                            write_human_reference(active)
                     self.send_json(200, reference)
                 except (DirectedReviewError, OSError) as exc:
                     self.send_json(409, {"error": str(exc)})
@@ -941,6 +959,18 @@ def create_directed_review_server(session, *, token=None):
                     self.send_json(500, {"error": f"Unable to stream scene context preview: {exc}"})
                 return
             if parsed.path.startswith("/api/image/"):
+                if native:
+                    key = unquote(parsed.path.removeprefix("/api/image/"))
+                    frame = next((item for item in session.frames if item.frame_key == key), None)
+                    if frame is None:
+                        self.send_json(404, {"error": "Frame image not found."})
+                        return
+                    try:
+                        image = regenerate_native_review_image(session, frame)
+                        self.send_bytes(200, image.payload, "image/jpeg", image=image)
+                    except (ValueError, OSError, sqlite3.Error, MediaSamplingError) as exc:
+                        self.send_json(409, {"error": str(exc)})
+                    return
                 with lock:
                     active = state["session"]
                     key = unquote(parsed.path.removeprefix("/api/image/"))
@@ -977,6 +1007,9 @@ def create_directed_review_server(session, *, token=None):
             if not self.authorized():
                 return
             path = urlparse(self.path).path
+            if native and path != "/api/group-decisions":
+                self.send_json(404, {"error": "This action is unavailable in the native review editor."})
+                return
             try:
                 body = self._read_body()
                 if path == "/api/manifest":
@@ -1173,7 +1206,10 @@ def create_directed_review_server(session, *, token=None):
                     filter_name = group_id.split(":", 1)[0]
                 with lock:
                     active = state["session"]
-                    decisions = load_human_decisions(active)
+                    snapshot = load_native_review_state(active) if native else None
+                    if snapshot and self.headers.get("X-AEyes-Review-Version") != snapshot.version:
+                        raise ReviewConflict("Review decisions changed. Refresh the editor before saving.")
+                    decisions = snapshot.decisions if snapshot else load_human_decisions(active)
                     groups = _session_groups(active, decisions)
                     records = {r["id"]: r for r in groups.get(filter_name, [])}
                     record = records.get(group_id)
@@ -1201,15 +1237,20 @@ def create_directed_review_server(session, *, token=None):
                                     "cleared" if classification == "flagged" else "flagged"
                                 )
                         classifications[frame.frame_key] = classification
-                    updated = (
-                        save_human_classifications(active, classifications)
-                        if classifications
-                        else {}
-                    )
+                    if native:
+                        updated = self.native_review_edit(active, {
+                            key: "FLAG" if label == "flagged" else "CLEAR"
+                            for key, label in classifications.items()
+                        })
+                    else:
+                        updated = save_human_classifications(active, classifications) if classifications else {}
                 self.send_json(
                     200, {"updated": len(updated), "preserved_existing_human_decisions": True}
                 )
+            except ReviewConflict as exc:
+                self.send_json(409, {"error": str(exc)})
             except (
+                sqlite3.Error,
                 ValueError,
                 TypeError,
                 DirectedReviewError,
@@ -1222,6 +1263,9 @@ def create_directed_review_server(session, *, token=None):
                     else 400
                 )
                 self.send_json(status, {"error": str(exc)})
+
+        def native_review_edit(self, active, changes):
+            return apply_native_review(active, changes, self.headers.get("X-AEyes-Review-Version"))
 
         def do_PUT(self):
             if not self.authorized():
@@ -1252,7 +1296,12 @@ def create_directed_review_server(session, *, token=None):
                         classification = frame.model_classification
                         if action == "reject":
                             classification = "cleared" if classification == "flagged" else "flagged"
-                    decision = save_human_classification(active, key, classification)
+                    if native:
+                        decision = self.native_review_edit(active, {
+                            key: "FLAG" if classification == "flagged" else "CLEAR",
+                        })[key]
+                    else:
+                        decision = save_human_classification(active, key, classification)
                 self.send_json(
                     200,
                     {
@@ -1260,7 +1309,9 @@ def create_directed_review_server(session, *, token=None):
                         "updated_at": decision.updated_at,
                     },
                 )
-            except (ValueError, TypeError, DirectedReviewError, json.JSONDecodeError) as exc:
+            except ReviewConflict as exc:
+                self.send_json(409, {"error": str(exc)})
+            except (ValueError, TypeError, OSError, sqlite3.Error) as exc:
                 self.send_json(400, {"error": str(exc)})
 
         def do_DELETE(self):
@@ -1274,9 +1325,14 @@ def create_directed_review_server(session, *, token=None):
             key = unquote(path.removeprefix(prefix))
             try:
                 with lock:
-                    clear_human_classification(state["session"], key)
+                    if native:
+                        self.native_review_edit(state["session"], {key: "WITHDRAW"})
+                    else:
+                        clear_human_classification(state["session"], key)
                 self.send_json(200, {"cleared": True})
-            except (DirectedReviewError, OSError) as exc:
+            except ReviewConflict as exc:
+                self.send_json(409, {"error": str(exc)})
+            except (ValueError, OSError, sqlite3.Error) as exc:
                 self.send_json(400, {"error": str(exc)})
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

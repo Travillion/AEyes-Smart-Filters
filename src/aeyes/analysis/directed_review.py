@@ -35,7 +35,7 @@ class DirectedFrame:
     pts: int
     time_base_numerator: int
     time_base_denominator: int
-    image_path: Path
+    image_path: Path | None
     model_classification: str
     reason: str
     model_id: str
@@ -46,7 +46,7 @@ class DirectedFrame:
 
 @dataclass(frozen=True)
 class DirectedReviewSession:
-    run_directory: Path
+    run_directory: Path | None
     run_id: str
     archive_id: str
     movie_path: str
@@ -63,6 +63,7 @@ class DirectedReviewSession:
     manifest_path: Path | None = None
     project_database: Path | None = None
     persist_editorial: bool = False
+    native_project_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -484,6 +485,10 @@ def _now() -> str:
 
 
 def load_human_decisions(session: DirectedReviewSession) -> dict[str, HumanFrameDecision]:
+    if session.native_project_id is not None:
+        from aeyes.project.dsa_native_review import load_native_review_state
+
+        return load_native_review_state(session).decisions
     path = archive_decisions_path(session)
     if not path.exists():
         return _migrate_legacy_run_decisions(session)

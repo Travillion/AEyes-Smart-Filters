@@ -70,6 +70,20 @@ def list_project(db, asset_root, project_id=None):
         """, sid)
 
     scenes = {}
+    if "dsa_original_evidence" in tables:
+        for row in _rows(db, """
+            SELECT scope.review_scope_id AS scene_id,v.source_revision_id,v.stream_id,
+                   t.target_revision_id,d.name AS target,t.prompt
+            FROM dsa_original_evidence e JOIN review_scope scope ON scope.review_scope_id=e.owner_id
+            JOIN dsa_target_revision t USING(target_revision_id) JOIN dsa_target d USING(target_id)
+            JOIN video_stream v ON v.stream_id=json_extract(CAST(e.payload AS TEXT),'$.stream_id')
+            WHERE e.kind='archive' AND e.name='archive-manifest.json'
+                  AND json_extract(CAST(e.payload AS TEXT),'$.native_version')=1
+                  AND d.project_id=? ORDER BY e.sequence
+        """, key):
+            archive = json.loads(latest_original(db, row["scene_id"], "archive"))
+            scenes[row["scene_id"]] = dict(row, scene=archive["scene"], sampling=archive["sampling"],
+                                           mode="native", runs=[])
     runs = _rows(db, """
         SELECT r.model_run_id,r.source_revision_id,r.model_name,r.status,
                r.configuration_json,r.target_revision_id,r.dsa_request_id,
@@ -91,10 +105,15 @@ def list_project(db, asset_root, project_id=None):
             "scene": archive.get("scene"), "sampling": archive.get("sampling"), "runs": [],
         })
         run["legacy_run_id"] = config.get("legacy_run_id")
-        run["review"] = "select legacy run directory" if run["legacy_run_id"] else "legacy run unknown"
+        if config.get("native_version") == 1:
+            run["review"] = "database review" if run["status"] == "completed" else "analysis incomplete"
+        else:
+            run["review"] = "select legacy run directory" if run["legacy_run_id"] else "legacy run unknown"
         run["coverage"] = dict(db.execute("""
             SELECT status,count(*) FROM run_frame_coverage WHERE model_run_id=? GROUP BY status
         """, (run["model_run_id"],)))
+        if config.get("native_version") == 1 and run["status"] == "pending":
+            run["coverage"] = {"pending": sum(len(batch["frame_ids"]) for batch in config["batches"])}
         run["attempts"] = dict(db.execute("""
             SELECT status,count(*) FROM model_invocation WHERE model_run_id=? GROUP BY status
         """, (run["model_run_id"],)))

@@ -14,6 +14,10 @@ a { color:#afebc4 } small, .meta { color:#b3c3b9; overflow-wrap:anywhere }
 details, .card { background:#1b241e; border:1px solid #34443a; padding:.9rem 1.1rem; border-radius:.65rem; margin:.65rem 0 }
 summary { cursor:pointer; font-weight:650 }
 button, .action { font:inherit; color:#e7f9eb; background:#284636; border:1px solid #527361; border-radius:.35rem; padding:.35rem .65rem; cursor:pointer; margin:.25rem .4rem .25rem 0 }
+form { display:grid; gap:.65rem; max-width:32rem }
+label { display:grid; gap:.15rem }
+input, select, textarea { font:inherit; color:inherit; background:#121715; border:1px solid #527361; border-radius:.25rem; padding:.35rem }
+form button { justify-self:start }
 pre { overflow:auto; padding:.5rem; white-space:pre-wrap; overflow-wrap:anywhere }
 img { display:block; max-width:100%; margin:.6rem 0 }
 #status { min-height:1.5rem; color:#ffe2ab }
@@ -80,6 +84,80 @@ function review(node, workflow, id, state) {
     } catch (error) { caption.textContent = 'Editor unavailable · ' + error.message; }
   });
 }
+function nativeForm(parent, fields, submitLabel, submit) {
+  const form = el('form', undefined, parent);
+  for (const [name, label, type, value, options] of fields) {
+    const row = el('label', label, form);
+    const input = el(type === 'select' || type === 'textarea' ? type : 'input', undefined, row);
+    if (input.tagName === 'INPUT') input.type = type;
+    if (type === 'select') for (const choice of options) el('option', choice, input);
+    input.name = name;
+    if (value !== undefined) input.value = value;
+    input.required = name !== 'exclusions';
+    if (name === 'batch_size') input.min = 1;
+  }
+  const action = el('button', submitLabel, form);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    action.disabled = true;
+    status.textContent = 'Working…';
+    try { await submit(Object.fromEntries(new FormData(form))); }
+    catch (error) { status.textContent = error.message; }
+    finally { action.disabled = false; }
+  };
+}
+function nativeSceneForm(parent, project_id) {
+  const node = detail(parent, 'Define a database-native scene');
+  nativeForm(node, [
+    ['title', 'Scene title', 'text'], ['description', 'Scene description', 'textarea'],
+    ['start_seconds', 'Start (seconds)', 'text'], ['end_seconds', 'End (seconds)', 'text'],
+    ['category', 'Filter category', 'text'], ['instructions', 'What should the model flag?', 'textarea'],
+    ['exclusions', 'Exclusions, one per line', 'textarea'],
+    ['fps', 'Sampling rate (fps)', 'select', '4', ['2','4','6','12']],
+    ['decoder', 'Decoder', 'select', 'software', ['software','d3d11va']],
+  ], 'Create scene', async values => {
+    const {title, description, start_seconds, end_seconds, category, instructions, exclusions} = values;
+    const specification = {schema_version:'1.0.0', scene:{
+      id:crypto.randomUUID(), title, description, start_seconds, end_seconds,
+      filters:[{category, instructions, exclusions:exclusions.split('\n').map(l=>l.trim()).filter(Boolean)}],
+    }};
+    await request('/api/dsa-native/scene', {project_id, specification, fps:Number(values.fps), decoder:values.decoder});
+    await render();
+    status.textContent = 'Scene created.';
+  });
+}
+function nativeRunForm(parent, project_id, scene_id) {
+  const node = detail(parent, 'Create an analysis run');
+  nativeForm(node, [
+    ['model', 'Installed Ollama model', 'text'],
+    ['batch_size', 'Images per request', 'number', '4'],
+    ['ollama_url', 'Local Ollama URL', 'url', 'http://127.0.0.1:11434'],
+  ], 'Create run', async values => {
+    await request('/api/dsa-native/run', {...values, project_id, scene_id, batch_size:Number(values.batch_size)});
+    await render();
+    status.textContent = 'Run created. Open the scene to start this run.';
+  });
+}
+function nativeRunActions(node, project_id, run) {
+  const run_id = run.model_run_id;
+  if (run.status === 'completed') {
+    button(node, 'Open human review', async () => {
+      const result = await (await request('/api/dsa-native/review', {project_id, run_id})).json();
+      let link = node.querySelector('a[data-review]');
+      if (!link) link = el('a', 'Continue to review', node);
+      link.dataset.review = '';
+      link.href = result.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    });
+  } else {
+    button(node, run.status === 'pending' ? 'Start analysis' : 'Resume analysis', async () => {
+      const result = await (await request('/api/dsa-native/resume', {project_id, run_id})).json();
+      await render();
+      status.textContent = result.status === 'completed' ? 'Analysis completed.' : 'Analysis incomplete. Resume this run to continue.';
+    });
+  }
+}
 function regenerate(node, id) {
   let display, objectUrl;
   button(node, 'Regenerate review image', async () => {
@@ -130,12 +208,17 @@ async function render() {
     });
   }
   const scenes = section('Directed scenes', 'scenes');
+  if (data.sources.some(source => source.selection === 'active' && source.full_sha256)) {
+    nativeSceneForm(scenes, data.project.project_id);
+  }
   for (const {runs, ...scene} of data.directed_scenes) {
     const node = detail(scenes, scene.scene?.title || scene.target, scene);
     for (const run of runs) {
       const entry = detail(node, run.model_name + ' · ' + run.status, run);
-      review(entry, 'dsa', run.model_run_id, run.review);
+      if (scene.mode === 'native') nativeRunActions(entry, data.project.project_id, run);
+      else review(entry, 'dsa', run.model_run_id, run.review);
     }
+    if (scene.mode === 'native') nativeRunForm(node, data.project.project_id, scene.scene_id);
   }
   const scans = section('Pass 1 scans', 'scans');
   for (const {projected_windows = [], ...scan} of data.pass1_scans) {

@@ -14,11 +14,14 @@ from urllib.parse import parse_qs, urlsplit
 
 from aeyes.analysis.directed_review import load_directed_review_session_from_archive
 from aeyes.analysis.directed_review_server import create_directed_review_server
+from aeyes.analysis.ollama import DEFAULT_OLLAMA_URL, LocalOllamaError
 from aeyes.analysis.review import load_review_session
 from aeyes.analysis.review_server import create_review_server
 from aeyes.video.sampler import MediaSamplingError
 
 from .database import connect_database
+from .dsa_native import create_native_run, create_native_scene, execute_native_run
+from .dsa_native_review import open_native_review
 from .dsa_parity import compare_dsa_run
 from .frame_recovery import regenerate_frame_image
 from .navigation import list_project, open_block_revision
@@ -130,7 +133,7 @@ def create_project_server(database, *, asset_root=None):
                                           Content_Disposition=f'attachment; filename="{name}"')
                     else:
                         self.send_json({"error": "Unknown project route"}, 404)
-            except (ValueError, OSError, sqlite3.Error, TypeError, KeyError, MediaSamplingError) as exc:
+            except (ValueError, OSError, sqlite3.Error, TypeError, KeyError, MediaSamplingError, LocalOllamaError) as exc:
                 self.send_json({"error": str(exc)}, 400)
 
         def do_POST(self):
@@ -149,6 +152,9 @@ def create_project_server(database, *, asset_root=None):
                     with closing(connect_database(database)) as db:
                         result = relocate_source_location(db, body["path"], source_revision_id=body["id"])
                     self.send_json({"source_revision_id": result.source_revision_id, "path": str(result.path)})
+                    return
+                if path.startswith("/api/dsa-native/"):
+                    self.native_dsa_action(path, body)
                     return
                 with closing(open_pass2_readonly(database)) as db:
                     if path == "/api/review":
@@ -176,8 +182,43 @@ def create_project_server(database, *, asset_root=None):
                         self.send_json({"path": str(result.path)})
                     else:
                         self.send_json({"error": "Unknown project action"}, 404)
-            except (ValueError, OSError, sqlite3.Error, TypeError, KeyError, MediaSamplingError) as exc:
+            except (ValueError, OSError, sqlite3.Error, TypeError, KeyError, MediaSamplingError, LocalOllamaError) as exc:
                 self.send_json({"error": str(exc)}, 400)
+
+        def native_dsa_action(self, path, body):
+            project_id = body["project_id"]
+            if path == "/api/dsa-native/scene":
+                with closing(connect_database(database)) as db:
+                    scene = create_native_scene(
+                        db, project_id, body["specification"], fps=body.get("fps", 4),
+                        decoder=body.get("decoder", "software"),
+                    )
+                self.send_json({"scene_id": scene}, 201)
+            elif path == "/api/dsa-native/run":
+                with closing(connect_database(database)) as db:
+                    run_id = create_native_run(
+                        db, project_id, body["scene_id"], model=body["model"],
+                        batch_size=body["batch_size"], ollama_url=body.get("ollama_url", DEFAULT_OLLAMA_URL),
+                    )
+                self.send_json({"run_id": run_id}, 201)
+            elif path == "/api/dsa-native/resume":
+                with closing(connect_database(database)) as db:
+                    status = execute_native_run(db, project_id, body["run_id"])
+                self.send_json({"status": status})
+            elif path == "/api/dsa-native/review":
+                review_key = ("dsa-native", project_id, body["run_id"])
+                with lock:
+                    if review_key not in reviews:
+                        with closing(open_pass2_readonly(database)) as db:
+                            session = open_native_review(db, database, project_id, body["run_id"])
+                        review = create_directed_review_server(session)
+                        threading.Thread(target=review.serve_forever, daemon=True).start()
+                        reviews[review_key] = review
+                    review = reviews[review_key]
+                self.send_json({"url":
+                                f"http://127.0.0.1:{review.server_port}/?token={review.review_token}"})
+            else:
+                self.send_json({"error": "Unknown database-native DSA action"}, 404)
 
     class ProjectServer(ThreadingHTTPServer):
         def server_close(self):

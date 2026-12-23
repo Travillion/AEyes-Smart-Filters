@@ -58,3 +58,20 @@ source and model pins, rollback and process exit before and after a response
 checkpoint. D3D11VA uses the existing qualified acquisition and replay route.
 Native execution on physical D3D11VA is a distinct check if that route later
 requires qualification.
+
+## Stage 2 DSA review qualification
+
+The project dashboard opens the existing Directed Scene Review editor by
+project and completed native run ID. The editor reads the original model
+verdicts from completed coverage and the effective human decisions from the
+scene's append-only review chains. The browser sends the heads it displayed
+with each edit. The writer compares those heads within the transaction and
+rejects stale edits. Corrections and withdrawals append events. A new model
+run in the same scene retains the review state. A separately defined scene
+has an independent scope even when frames overlap.
+
+The dashboard and editor tests use only the generated source and the project
+file. They exercise individual and bulk decisions, correction, withdrawal,
+stale browser edits, overlapping scene scopes and image regeneration. A
+visual response reports its regenerated digest separately from the
+acquisition pin. Original model evidence remains immutable.

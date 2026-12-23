@@ -637,14 +637,21 @@ def write_dsa_review(database, session, before, after, changed_keys):
             decision = {"flagged": "FLAG", "cleared": "CLEAR"}[label.classification] if label else (
                 "WITHDRAW"
             )
-            db.execute(
-                """
-                INSERT INTO human_assessment(human_assessment_id,frame_id,review_scope_id,decision,
-                                             notes,supersedes_assessment_id,created_at)
-                VALUES (?,?,?,?,?,?,?)
-                """,
-                (_id("review", scope, key, digest), frame_id, scope, decision,
-                 json.dumps({"legacy_frame_key": key, "review_sha256": digest}),
-                 head["human_assessment_id"] if head else None,
-                 label.updated_at if label else _object(after)["updated_at"]),
+            append_dsa_review_event(
+                db, _id("review", scope, key, digest), scope, frame_id, decision, head,
+                notes={"legacy_frame_key": key, "review_sha256": digest},
+                created_at=label.updated_at if label else _object(after)["updated_at"],
             )
+
+
+def append_dsa_review_event(db, event_id, scope, frame_id, decision, head, *, notes, created_at):
+    """Append a scene-local decision from a head read in the current write transaction."""
+    db.execute(
+        """
+        INSERT INTO human_assessment(human_assessment_id,frame_id,review_scope_id,decision,
+                                     notes,supersedes_assessment_id,created_at)
+        VALUES (?,?,?,?,?,?,?)
+        """,
+        (event_id, frame_id, scope, decision, json.dumps(notes),
+         head["human_assessment_id"] if head else None, created_at),
+    )

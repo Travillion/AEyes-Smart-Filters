@@ -10,8 +10,10 @@ The authority roadmap was endorsed at `83a0429`. The first opt-in
 [database-native DSA checkpoint](project-database-authority-transition.md#stage-1-dsa-qualification)
 now creates scenes and runs and resumes by project/run ID using only SQLite
 and verified media. The generated-media tests cover legacy request parity,
-response evidence, crash recovery, retries and source/model pins. Review,
-editorial and Pass 2 retain their previous paths at this checkpoint.
+response evidence, crash recovery, retries and source/model pins. The project
+dashboard defines native scenes, creates and resumes runs, and opens the
+[existing review editor backed by SQLite](project-database-authority-transition.md#stage-2-dsa-review-qualification).
+Editorial and Pass 2 are the next native stages.
 The user's accepted physical Windows qualifications carry forward.
 
 ## Physical follow-up after `a00c882`
