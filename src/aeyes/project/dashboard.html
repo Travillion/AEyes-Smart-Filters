@@ -267,6 +267,7 @@ async function render() {
     download(node, 'Exact interval JSON', 'exact', {id:row.result_id}, 'cut-intervals.json');
     if (row.schema_version !== 2) continue;
     download(node, 'Kodi EDL', 'edl', {id:row.result_id}, 'cuts.edl');
+    if (!row.intervals.length && data.native_pass2.some(run=>run.result_id===row.result_id)) continue;
     button(node, 'Render approximate preview', async () => {
       const source = prompt('Source path for this result', currentPaths[row.source_revision_id] || '');
       if (!source) return;

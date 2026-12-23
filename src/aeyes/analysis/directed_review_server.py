@@ -392,7 +392,7 @@ async function showNativePass2(host,revision_id){
   button.disabled=true;notice.textContent='Resolving boundaries…';
   try{
    const state=await api('/api/pass2/native',{method:'POST',body:JSON.stringify({revision_id,...body})});
-   notice.textContent=state.result_id?'Pass 2 completed. Exact intervals, Kodi EDL and preview are available in the project dashboard.':state.error||'Pass 2 incomplete.';
+   notice.textContent=state.result_id?'Pass 2 completed. Open the project dashboard for the results.':state.error||'Pass 2 incomplete.';
    await refreshRuns();
   }catch(error){notice.textContent=error.message}
   finally{button.disabled=false}
