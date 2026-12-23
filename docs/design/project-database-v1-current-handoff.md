@@ -1,9 +1,25 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** Read-only project dashboard and explicit frame recovery
+**Updated:** Pass 1 browser withdrawal parity and Windows qualification
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
+
+## Physical follow-up after `a00c882`
+
+- The user confirmed that the generated nonzero-origin H.264 fixture passed
+  on physical Windows. The accepted 4K HDR HEVC production result, which
+  used zero origin and irregular PTS, remains a separate result.
+- The user resumed an interrupted Pass 1 v3 scan to completion and reported
+  positive findings in a second short scan with local Gemma 4 12B. Category
+  correction, keeping and rejecting worked in review. Clearing a decision
+  exposed a missing mirror call in the browser clear action. The save and
+  clear actions now use the same opt-in checkpoint. The loopback regression
+  verifies that parity matches after clearing and that the independent reject
+  and the original category correction remain in history. Physical Windows
+  confirmation of the fixed clear path remains pending.
+- Optimization of repeated full-source hashing is deferred. A compatible
+  timing census can already be reused independently of source verification.
 
 ## Development since `101897e`
 
@@ -54,7 +70,7 @@ show CI for the current tip.
   match. Bounded hardware metadata and JPEG replay qualify a new archive.
   Unknown, repeat or inconsistent PTS block projection. The production
   Windows result below covers 4K HDR 10-bit HEVC MKV, irregular PTS, and
-  reuse across two scenes. A nonzero timestamp origin remains pending.
+  reuse across two scenes. The later generated nonzero-origin fixture also passed.
 - Pass 1 v3 has a [read-only parity command and opt-in persistence contract](project-database-pass1-v3-parity.md).
   Durable legacy checkpoints remain the resume authority. Completed windows
   use shared model and coverage tables. Positive observations use independent
@@ -261,9 +277,9 @@ archives. Missing managed JPEG copies may be reported as warnings.
 The source fingerprint check still reads the full movie during acquisition
 and parity, even when the occurrence census is reused.
 
-The remaining [production Windows procedure](project-database-hardware-windows-run.md)
-case is a representative source with a nonzero timestamp origin. Carry forward
-the two-scene reuse result and the prior accepted Pass 2 and hardware fixtures.
+The [Windows hardware procedure](project-database-hardware-windows-run.md)
+also describes the separate nonzero-origin fixture. Carry forward the
+two-scene reuse result and the prior accepted Pass 2 and hardware fixtures.
 
 ## Audit remediation and second review
 
@@ -607,7 +623,7 @@ connections, and process termination immediately before and after disposition.
 
 ## Remaining work
 
-1. Qualify a production D3D11VA source with a nonzero timestamp origin.
+1. Confirm Pass 1 withdrawal parity on physical Windows after the browser checkpoint fix.
 2. Review the proposed read-only project entry point and authority boundaries.
 3. Obtain approval before combining scenes. Linux cleanup remains gated on
    equivalent handle-based deletion.

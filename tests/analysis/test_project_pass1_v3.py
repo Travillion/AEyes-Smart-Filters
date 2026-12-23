@@ -4,7 +4,7 @@ import subprocess
 from contextlib import closing
 from decimal import Decimal
 from threading import Thread
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 import pytest
@@ -16,7 +16,8 @@ from aeyes.analysis.directed_review import load_directed_review_session_from_arc
 from aeyes.analysis.ollama_pass1_v3 import LocalOllamaPass1V3Analyzer
 from aeyes.analysis.pass1_v3_movie_orchestrator import run_pass1_v3_movie
 from aeyes.analysis.pass1_v3_window_processor import Pass1V3WindowProcessor
-from aeyes.analysis.review import clear_review_decision, save_review_decision
+from aeyes.analysis.review import save_review_decision
+from aeyes.analysis.review_server import create_review_server
 from aeyes.analysis.review_v3 import load_review_session_v3
 from aeyes.analysis.selection_planner import SelectionRate, SelectionSchedule
 from aeyes.analysis.window_budget import Pass1ImageBudget, derive_non_overlapping_pass1_window_plan
@@ -182,8 +183,21 @@ def test_pass1_projection_resume_positive_only_and_independent_review(tmp_path, 
         with pytest.raises(ValueError, match="Opposing observation decisions"):
             plan_pass1_handoff(db, model_run, {frame_id: "cut"})
         assert database.read_bytes() == before
-        clear_review_decision(session, first.observation_id)
-        assert persist_pass1_v3(db, output)["reviewed_observations"] == 1
+        with create_review_server(session, project_database=database) as server:
+            worker = Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                url = f"http://127.0.0.1:{server.server_port}/api/decisions/{quote(first.observation_id)}"
+                request = Request(url, method="DELETE", headers={"X-AEyes-Token": server.review_token})
+                with urlopen(request, timeout=10) as response:
+                    assert json.load(response) == {"cleared": True}
+            finally:
+                server.shutdown()
+                worker.join(timeout=10)
+                server.evidence_manager.close()
+        after_clear = compare_pass1_v3(db, output)
+        assert after_clear["status"] == "matched"
+        assert after_clear["reviewed_observations"] == 1
         heads = db.execute(
             "SELECT frame_id,review_scope_id,decision,notes FROM human_assessment ORDER BY rowid"
         ).fetchall()

@@ -722,6 +722,14 @@ def create_review_server(session, *, token=None, project_database=None):
                 manifest_signature = signature
             return session_state["value"]
 
+    def checkpoint_review_change(active_session):
+        if project_database is not None:
+            from aeyes.project.pass1_v3 import checkpoint_pass1_v3
+
+            checkpoint_pass1_v3(project_database, active_session.run_directory)
+        if evidence_manager is not None:
+            evidence_manager.update_session(active_session)
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "AEyesReview/1.0"
 
@@ -920,12 +928,7 @@ def create_review_server(session, *, token=None, project_database=None):
                     note=body.get("note", ""),
                     corrected_category=category,
                 )
-                if project_database is not None:
-                    from aeyes.project.pass1_v3 import checkpoint_pass1_v3
-
-                    checkpoint_pass1_v3(project_database, active_session.run_directory)
-                if evidence_manager is not None:
-                    evidence_manager.update_session(active_session)
+                checkpoint_review_change(active_session)
                 self.send_json(
                     200,
                     {
@@ -954,8 +957,7 @@ def create_review_server(session, *, token=None, project_database=None):
             try:
                 active_session = refresh_session()
                 clear_review_decision(active_session, observation_id)
-                if evidence_manager is not None:
-                    evidence_manager.update_session(active_session)
+                checkpoint_review_change(active_session)
                 self.send_json(200, {"cleared": True})
             except ReviewDataError as exc:
                 self.send_json(400, {"error": str(exc)})

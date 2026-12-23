@@ -228,8 +228,9 @@ after the later review edit and save. D3D11VA source qualification is separate.
 
 **Status:** Accepted opt-in scope. Physical Windows qualification passed on
 4K HDR10 HEVC MKV with irregular PTS and zero origin. Two independent scenes
-matched using the same occurrence census. Nonzero-origin hardware and physical
-Pass 1 with local Ollama remain pending.
+matched using the same occurrence census. The separate nonzero-origin H.264
+fixture passed on physical Windows. Pass 1 withdrawal parity on physical
+Windows awaits confirmation after the browser checkpoint fix.
 
 Keep exact acquisition and decoder provenance. Hardware census and packet
 multiplicity evidence can be reused for the same fully verified source stream
