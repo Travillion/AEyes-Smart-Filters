@@ -80,6 +80,54 @@ Implementation order and acceptance criteria:
 5. Pass 1 configuration, regression suites, hosted Ubuntu/Windows CI and a
    focused physical requalification procedure for changed Windows workflows.
 
+### Production readiness implementation
+
+- Native DSA, Pass 1 and shared Pass 2 now hold per-operation worker locks
+  across local processes. Locks release on process exit. The dashboard combines
+  live ownership with SQLite coverage and blocks a duplicate Resume. File
+  locks live in a hidden sibling worker directory; they carry no project
+  evidence. Interrupted workers leave their committed batches, windows and
+  blocks available for resume. Cancellation is cooperative; an in-flight local
+  model request can finish before the worker stops.
+- DSA saves scene definitions before media access. The preparation operation
+  can be retried by ID. Index eligibility is established before extraction.
+  The automatic route prefers a compatible hardware index for primary-stream
+  software images. Explicitly selecting an index decoder pins the route.
+  The preparation log records reuse or generation, decode ID, image count,
+  and phase timings. Software extraction separately times the lossless NUT
+  input and system FFmpeg normalization. Exact frame and digest requirements
+  are unchanged.
+- The previous native archive computed JPEG digests without saving the image
+  bytes. Its artifact rows described absent managed copies. DSA now saves all
+  selected JPEGs, and Pass 1 saves at most the images with committed positive
+  findings on the ordinary execution path. The cache uses relative, source-
+  revision and digest-keyed paths. Valid original JPEGs bypass regeneration.
+  Missing or mismatched bytes can be regenerated from the pinned acquisition.
+  The project and sibling assets move together by default. Movie settings
+  support an explicit relink to an existing assets folder.
+- D-025 records the registered file snapshot at creation, registration and
+  verified relocation. Existing projects with no snapshot are qualified once
+  when their next writable native workflow establishes it. A read-only legacy
+  qualification stays read-only. On-demand full verification reports whether
+  it matched an earlier full digest or established one. Media changes retain
+  revision semantics. Native preparation, analysis, review, Block Builder and
+  Pass 2 use metadata checks by default. Full verification remains available
+  in the Movie settings and as a stricter routine policy.
+- Dashboard sections follow the Movie, Directed scenes, Full-movie analysis
+  and Artifacts workflows. Scene runs, revisions and boundary results stay
+  associated with their owners. Export destinations are editable and
+  replacement requires confirmation. The EDL label identifies its editorial
+  result scope. Cached JPEGs are excluded from the primary Artifacts view.
+- The shared Pass 2 exact-shot filter rejects end-side shots without a
+  following KEEP, and vision needs a KEEP reference. Under D-010 the terminal
+  CUT fallback ends at the decoded successor or verified EOF. This can yield
+  a single removed frame. The existing search and fallback semantics remain
+  in effect.
+- [Focused Windows requalification](project-database-native-production-requalification.md)
+  covers the affected paths. The real production project was not opened in
+  Cloud. The [branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
+  report hosted verification independently of workstation requalification.
+
 ## Production indexing and resume
 
 A project now reuses compatible source-level occurrence evidence across
