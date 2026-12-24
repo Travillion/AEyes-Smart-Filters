@@ -14,7 +14,12 @@ from typing import Any
 from aeyes.project.database import connect_database, install_schema
 from aeyes.project.fingerprint import SourceChangedError, SourceFingerprint, fingerprint_file
 from aeyes.project.paths import ensure_project_asset_root
-from aeyes.project.source import _write_scope, relocate_source_location
+from aeyes.project.source import (
+    _write_scope,
+    record_source_snapshot,
+    relocate_source_location,
+    set_source_verification_policy,
+)
 from aeyes.video.probe import MediaInfo, VideoStreamInfo, probe_media
 
 
@@ -158,6 +163,7 @@ def create_project_database(
                 "INSERT INTO project(project_id,format_version,name) VALUES (?,?,?)",
                 (project_id, 1, project_name),
             )
+            set_source_verification_policy(connection, project_id, "registered-metadata")
             _insert_revision(connection, project_id, source_revision_id, 1, None,
                              media, fingerprint, duration_num, duration_den, location_id, verified_at,
                              stream_ids, media_info)
@@ -381,6 +387,7 @@ def _insert_revision(connection, project_id, source_revision_id, revision_number
            ) VALUES (?,?,?,?,?)""",
         (location_id, source_revision_id, str(media), 1, verified_at),
     )
+    record_source_snapshot(connection, location_id, media.stat(), fingerprint)
     for stream_id, stream in zip(stream_ids, media_info.video_streams, strict=True):
         time_base_num, time_base_den = _fraction_pair(
             stream.time_base, f"video stream {stream.index} time base"
