@@ -71,7 +71,7 @@ def save_frame(root, revision, data):
 
 
 def store_acquired_frame(db, revision, data):
-    save_frame(managed_asset_root(db), revision, data)
+    remember_frame(managed_asset_root(db), revision, data)
 
 
 def remember_frame(root, revision, data):

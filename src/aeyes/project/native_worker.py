@@ -76,7 +76,7 @@ def worker_status(db, operation_id, stored_status):
             if "phase_started" in progress:
                 progress["elapsed_seconds"] = monotonic() - progress.pop("phase_started")
             return "running", dict(progress, cancellation_requested=signal.is_set())
-    if stored_status == "running" and path is not None:
+    if stored_status in {"pending", "queued", "running", "interrupted"} and path is not None:
         lock_path = _lock_path(path, operation_id)
         if lock_path.exists():
             with _exclusive(lock_path, create=False) as available:

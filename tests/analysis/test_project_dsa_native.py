@@ -865,6 +865,12 @@ def test_saved_scene_retries_preparation_and_reuses_relocated_images(tmp_path, g
         assert image.matches_original and len(regenerated) == 1 and first.is_file()
         regenerate_native_review_image(session, session.frames[0], verifier)
         assert len(regenerated) == 1
+        first.write_bytes(b"corrupt fixture JPEG")
+        assert regenerate_native_review_image(session, session.frames[0], verifier).matches_original
+        assert first.read_bytes() == b"corrupt fixture JPEG"
+        assert len(regenerated) == 2
+        regenerate_native_review_image(session, session.frames[0], verifier)
+        assert len(regenerated) == 2
 
 
 def test_native_dsa_cancellation_keeps_committed_inference(tmp_path, generated, stub):

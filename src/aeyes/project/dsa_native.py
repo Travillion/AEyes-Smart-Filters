@@ -31,7 +31,7 @@ from aeyes.analysis.ollama import (
 from aeyes.video.d3d11va_occurrences import ffmpeg_build
 from aeyes.video.probe import probe_media
 from aeyes.video.sampler import MediaSamplingError, iter_scheduled_frames, scheduled_source_timing
-from aeyes.video.sampling import SamplingSchedule
+from aeyes.video.sampling import SamplingSchedule, UniformFpsPolicy
 
 from .dsa_evidence import install_dsa_evidence, latest_original, original, preserve, verify_original
 from .dsa_parity import _check_source, _object, dsa_schedule
@@ -91,9 +91,14 @@ def define_native_scene(db, project_id, specification, *, fps=4, decoder="softwa
     spec = validate_scene_specification(_object(_json(specification)))
     if len(spec["scene"]["filters"]) != 1:
         raise ValueError("Database-native DSA requires a single filter per scene")
-    if (type(fps) is not int or fps < 1 or type(image_max_side) is not int or image_max_side < 1
+    if type(fps) is not int:
+        raise ValueError("Enter a whole-number sampling rate")
+    UniformFpsPolicy(fps)
+    if (type(image_max_side) is not int or image_max_side < 1
             or type(jpeg_quality) is not int or not 1 <= jpeg_quality <= 100):
-        raise ValueError("Enter valid sampling and JPEG settings")
+        raise ValueError("Enter valid JPEG settings")
+    if video_stream_index is not None and (type(video_stream_index) is not int or video_stream_index < 0):
+        raise ValueError("Enter a non-negative stream index")
     if decoder not in {"software", "d3d11va"} or occurrence_decoder not in {None, "software", "d3d11va"}:
         raise ValueError("Select a supported image or occurrence decoder")
     if decoder == "d3d11va" and (occurrence_decoder == "software" or video_stream_index is not None):

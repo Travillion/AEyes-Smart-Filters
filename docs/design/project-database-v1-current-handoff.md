@@ -96,7 +96,13 @@ Implementation order and acceptance criteria:
   The preparation log records reuse or generation, decode ID, image count,
   and phase timings. Software extraction separately times the lossless NUT
   input and system FFmpeg normalization. Exact frame and digest requirements
-  are unchanged.
+  are unchanged. On a generated 1080p SDR H.264 Cloud fixture, software
+  extraction of eight images took 5.17 s cold and 4.77 s after reopen.
+  Lossless input writing and FFmpeg normalization together accounted for
+  3.66 s and 2.89 s respectively. The warm preparation reused the exact
+  stored decode ID and did no full hash. These measurements isolate phases on
+  the fixture. The production HDR timings still require a comparable Windows
+  repeat. Reusing JPEGs eliminates these phases for cache hits.
 - The previous native archive computed JPEG digests without saving the image
   bytes. Its artifact rows described absent managed copies. DSA now saves all
   selected JPEGs, and Pass 1 saves at most the images with committed positive

@@ -302,6 +302,16 @@ def list_project(db, asset_root, project_id=None):
             JOIN source_media_revision r USING(source_revision_id)
             WHERE r.project_id=? ORDER BY s.stream_index,d.rowid
         """, key)
+    operations = _rows(db, """
+        SELECT operation_id,operation_type,status,attempt_number FROM project_operation
+        WHERE project_id=? ORDER BY created_at,operation_id
+    """, key)
+    for operation in operations:
+        if operation["operation_type"].startswith(("dsa_native.", "pass1_native.")):
+            stored = operation["status"]
+            operation["status"], _ = worker_status(db, operation["operation_id"], stored)
+            if stored != operation["status"]:
+                operation["checkpoint_status"] = stored
     return {
         "project": project, "asset_root": str(asset_root), "sources": sources,
         "native_pass2": native_pass2_runs(db, key),
@@ -311,10 +321,7 @@ def list_project(db, asset_root, project_id=None):
         "ungrouped_pass1_windows": ungrouped, "handoffs": handoffs,
         "block_builder_revisions": revisions, "pass2_runs": results, "pass2_results": qualified,
         "artifacts": artifacts, "exports": exports, "reconstruction": recipes,
-        "operations": _rows(db, """
-            SELECT operation_id,operation_type,status,attempt_number FROM project_operation
-            WHERE project_id=? ORDER BY created_at,operation_id
-        """, key),
+        "operations": operations,
     }
 
 

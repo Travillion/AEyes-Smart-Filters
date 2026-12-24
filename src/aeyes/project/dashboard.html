@@ -185,8 +185,17 @@ function trackRun(node, id, run, label) {
   const update = row => {
     const progress = row.progress || {};
     summary.textContent = label(row);
+    const metrics = [];
+    if (row.status === 'running') {
+      metrics.push(progress.phase || 'Starting…');
+      if (progress.elapsed_seconds !== undefined) metrics.push(progress.elapsed_seconds.toFixed(1) + ' s');
+      if (progress.total_bytes && progress.bytes_read !== undefined) {
+        metrics.push(Math.floor(100 * progress.bytes_read / progress.total_bytes) + '% read');
+      }
+      if (progress.decoded_frames !== undefined) metrics.push(progress.decoded_frames + ' frames decoded');
+    }
     phase.textContent = progress.cancellation_requested ? 'Cancellation requested. Finishing current work.'
-      : progress.phase || (row.status === 'running' ? 'Starting…' : '');
+      : metrics.join(' · ');
   };
   const entry = {run, status:run.status, update};
   currentRuns.set(id, entry);

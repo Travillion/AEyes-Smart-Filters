@@ -18,6 +18,7 @@ from aeyes.analysis.ffmpeg_scdet_runner import ScdetRunResult, ScdetStreamTiming
 from aeyes.analysis.ollama import LocalOllamaAnalyzer
 from aeyes.analysis.pass2_orchestrator import Pass2RunConfig
 from aeyes.analysis.pass2_vision import BoundaryVisionConfig
+from aeyes.analysis.selection_planner import SelectionRate
 from aeyes.analysis.window_budget import Pass1ImageBudget
 from aeyes.project import dsa_writer
 from aeyes.project.creation import create_project_database
@@ -81,9 +82,11 @@ def test_pass1_pass2_uses_shot_vision_and_exact_fallback(
         prompt = payload["messages"][1]["content"]
         if self.model == "assessment":
             findings = [{"category": "gore", "assessment": "suspicious", "reason": "Fixture"}]
+            count = len(payload["messages"][1]["images"])
+            cut_index = count - 1 if mode.get("terminal_cut") else 1
             content = {"frame_assessments": [
-                {"frame_id": f"F{index + 1:03d}", "category_assessments": findings if index == 1 else []}
-                for index in range(len(payload["messages"][1]["images"]))
+                {"frame_id": f"F{index + 1:03d}", "category_assessments": findings if index == cut_index else []}
+                for index in range(count)
             ]}
         else:
             assert "Locate synthetic test content" in prompt
@@ -179,5 +182,28 @@ def test_pass1_pass2_uses_shot_vision_and_exact_fallback(
         assert events == ["shot:0", "vision", "shot:1", "vision"]
         assert all(boundary["vision_error"] for boundary in outcome["workflow"]["blocks"][0]["boundaries"].values())
         assert db.execute("SELECT count(*) FROM pass2_decode_evidence").fetchone()[0] == 1
+    if decoder == "software" and occurrence_decoder is None:
+        mode["terminal_cut"] = True
+        with closing(connect_database(target)) as db:
+            scan = create_native_pass1_scan(
+                db, project, model="assessment", end="2", rate=SelectionRate(4, 1),
+                budget=Pass1ImageBudget(9, 1),
+            )
+            assert execute_native_pass1_scan(db, project, scan)["status"] == "completed"
+            scans = list_project(db, asset_root_for_project(target))["native_pass1"]
+            [window] = next(scan_row for scan_row in scans if scan_row["scan_id"] == scan)["projected_windows"]
+            [finding] = window["findings"]
+            model_run = window["model_run_id"]
+            decisions = {finding["frame_id"]: "cut"}
+            plan = plan_pass1_handoff(db, model_run, decisions)
+            revision = save_native_pass1_revision(db, project, scan, model_run, decisions, pass1_plan_version(plan))
+            run = create_native_pass2(db, target, project, revision, settings, vision_target=vision_target)
+            state = execute_native_pass2(db, target, project, run)
+            exact = json.loads(export_pass2_editorial_result(db, state["result_id"]))
+            [interval] = exact["intervals"]
+            assert (interval["start_pts"], interval["end_pts"]) == (1750, 2000)
+            end = exact["workflow"]["blocks"][0]["boundaries"]["end"]
+            assert end["keep_reference"]["frame_key"] is None
+            assert end["vision"]["attempts"] == []
     assert len(census_calls) == int((occurrence_decoder or decoder) == "d3d11va")
     assert {path.name for path in tmp_path.iterdir() if path.is_file()} == {source.name, target.name}
