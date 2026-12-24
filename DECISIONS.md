@@ -294,6 +294,18 @@ Pin a directed vision target supplied for the run. Observation-level decisions
 retain their original categories, corrections, withdrawals and scopes.
 D-005 and D-017 continue to apply.
 
+### D-025 — Routine source verification for the managed movie library
+
+**Status:** Accepted by the user for production readiness. This qualifies the
+routine full-read requirement in earlier source verification guidance.
+
+Default native processing to the registered source with inexpensive existence
+and metadata checks. Surface unexpected metadata changes and require explicit
+resolution before processing. Offer full cryptographic verification at
+registration and on demand. Record what was actually checked. Preserve
+verified relocation, distinct revisions for changed media, exact frame identity
+and source provenance under D-003 and D-007.
+
 ## Recording future decisions
 
 For each material new choice, append an entry with an ID, date, status,

@@ -1,6 +1,6 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** Native occurrence indexing, source verification and resume performance
+**Updated:** Production qualification and workflow refinement
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
@@ -22,7 +22,8 @@ block, and exposes exact intervals, Kodi EDL and an optional approximate MP4
 preview through the project dashboard.
 The user's accepted physical Windows qualifications carry forward.
 The [native Windows procedure and report](project-database-native-dsa-windows-run.md)
-cover the new dashboard workflow in one run. Its physical result is pending.
+cover the native dashboard workflow in one run. See the production qualification
+reported below.
 D3D11VA Pass 2 reuses the hardware census for exact successors and checks
 bounded software candidates against it. Model references use regenerated
 hardware JPEGs and must match the original acquisition digests. The
@@ -42,6 +43,43 @@ Pass 2 from saved Pass 1 windows. A run pins one explicit vision target.
 Eligible shots take precedence, with vision and exact fallback used when
 needed. It uses the same checkpoints and exports as native DSA.
 
+## Production qualification and readiness plan
+
+The user reports that the database-native pipeline passed physical qualification
+on Windows with a production movie, including project relocation and interrupted
+Pass 1 resume. Production-readiness findings include an apparent interruption
+when opening a separate review, stale or missing progress, repeated preparation
+and source reads, inaccessible frame caches after relocation, and workflow
+navigation and export friction. The detailed December 24 handoff attributes
+the suspected review idle timeout to stopping the dashboard. It records
+46.5–52.6 seconds per routine hash of the approximately 55.9 GB source,
+578.5 seconds for the cold hardware occurrence census, and 504.1 seconds
+for warm software image extraction after restart. Warm extraction was about
+91% of its run. The scenes differed in duration, so those measurements do
+not establish a controlled comparison between image decoders. The reported
+index reuse and Pass 1 resume succeeded. Exact decode IDs and the number of
+skipped committed windows were not independently measured on that workstation.
+
+Implementation order and acceptance criteria:
+
+1. Native worker ownership and progress. A second caller cannot displace a
+   live worker. Refresh shows committed coverage, active phases, interruptions
+   and results. Review stays available while another scene runs. Cancellation
+   preserves committed checkpoints.
+2. Durable preparation and cache. Scene definitions survive a failed extraction;
+   resume reuses compatible occurrence evidence. Confirm decoder selection and
+   measure extraction phases. DSA retains all selected images; Pass 1 retains
+   flagged images. Missing images can be regenerated, and moving the assets
+   folder together with the project preserves cache resolution.
+3. Source verification. Routine processing follows D-025. Trace each native
+   workflow to prevent unintended full reads while retaining explicit
+   verification and relocation provenance.
+4. Workflow dashboard and exports. Keep DSA actions and saved editorial work
+   together, surface real exports, prefill Windows-compatible destinations
+   and confirm overwrites. Retain exact editorial intent per D-017.
+5. Pass 1 configuration, regression suites, hosted Ubuntu/Windows CI and a
+   focused physical requalification procedure for changed Windows workflows.
+
 ## Production indexing and resume
 
 A project now reuses compatible source-level occurrence evidence across
@@ -60,10 +98,8 @@ The follow-up adds a bounded successor check to cross-decoder acquisition.
 Its current hosted results are linked from the
 [branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation).
 
-The two-hour workstation delay has not been attributed to a phase. Complete
-the [consolidated physical DSA, Pass 1 and performance procedure](project-database-native-dsa-windows-run.md)
-on the previously qualified 4K HDR HEVC source before considering production
-cutover. Cold index interruption restarts from the beginning. Bounded acquisition
+The earlier indexing delay was about two hours. The later physical qualification
+reports the timings above. Cold index interruption restarts from the beginning. Bounded acquisition
 is supported with a qualified whole-stream index. The current global ambiguity
 and EOF guarantees still require whole-stream evidence for initial qualification.
 
