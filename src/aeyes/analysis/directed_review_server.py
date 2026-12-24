@@ -738,6 +738,10 @@ def create_directed_review_server(session, *, token=None):
         def log_message(self, fmt, *args):
             LOGGER.info("directed review server: " + fmt, *args)
 
+        def log_request(self, code="-", size="-"):
+            path = urlparse(self.path).path
+            self.log_message('"%s %s %s" %s %s', self.command, path, self.request_version, code, size)
+
         def send_bytes(self, status, body, content_type, cache_control="no-store", *, image=None):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
@@ -752,8 +756,11 @@ def create_directed_review_server(session, *, token=None):
                 "Content-Security-Policy",
                 "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
             )
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.end_headers()
+                self.wfile.write(body)
+            except ConnectionError:
+                self.close_connection = True
 
         def send_json(self, status, payload):
             self.send_bytes(
@@ -1108,9 +1115,10 @@ def create_directed_review_server(session, *, token=None):
                         return
                     try:
                         image = regenerate_native_review_image(session, frame, review_source)
-                        self.send_bytes(200, image.payload, "image/jpeg", image=image)
                     except (ValueError, OSError, sqlite3.Error, MediaSamplingError) as exc:
                         self.send_json(409, {"error": str(exc)})
+                    else:
+                        self.send_bytes(200, image.payload, "image/jpeg", image=image)
                     return
                 with lock:
                     active = state["session"]

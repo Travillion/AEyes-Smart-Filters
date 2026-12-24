@@ -16,6 +16,7 @@ from aeyes.analysis.directed_scene import _archive_image
 from aeyes.analysis.ollama import _encode_image
 from aeyes.video.d3d11va_occurrences import ffmpeg_build
 from aeyes.video.sampler import (
+    MediaSamplingError,
     iter_scheduled_frames,
     movie_relative_timestamp,
     scheduled_source_timing,
@@ -175,25 +176,32 @@ def regenerate_frame_image(db, acquisition_id, source_path=None, *, review_sourc
         if Decimal(provenance["actual_timestamp"]) != movie_relative_timestamp(row["pts"], base, origin):
             raise ValueError("Movie timeline origin differs from the submitted frame")
 
-    schedule = SamplingSchedule(time_range, (target,), "explicit_timestamps")
-    with closing(iter_scheduled_frames(source, schedule, decoder, **options)) as samples:
-        sample = next(samples, None)
-    if sample is None or (sample.pts, sample.time_base) != (row["pts"], base):
+    target_decimal = Decimal(target.numerator) / Decimal(target.denominator)
+    actual = movie_relative_timestamp(row["pts"], base, origin)
+    bounded = TimeRange(max(time_range.start, min(target_decimal, actual) - 1),
+                        min(time_range.end, max(target_decimal, actual) + 1))
+    windows = (bounded, time_range) if review_source is not None and bounded != time_range else (time_range,)
+    for window in windows:
+        schedule = SamplingSchedule(window, (target,), "explicit_timestamps")
+        try:
+            with closing(iter_scheduled_frames(source, schedule, decoder, **options)) as samples:
+                sample = next(samples, None)
+        except MediaSamplingError:
+            if window == time_range:
+                raise
+            continue
+        if sample is not None and (sample.pts, sample.time_base) == (row["pts"], base):
+            payload = _review_jpeg(sample, native_pass1, sampling)
+            digest = sha256(payload).hexdigest()
+            if original_sha256 is None or original_sha256 == digest or window == time_range:
+                break
+    else:
         raise ValueError("Regeneration did not select the acquired frame")
     if not _same_snapshot(before, source.stat()):
         raise ValueError("Source changed during image regeneration")
     if decoder == "d3d11va" and ffmpeg_build() != census["ffmpeg_build"]:
         raise ValueError("FFmpeg build changed during image regeneration")
 
-    if native_pass1:
-        payload = b64decode(_encode_image(sample.image, native_pass1["max_side"], native_pass1["jpeg_quality"]))
-    else:
-        image = _archive_image(sample.image, sampling["image_max_side"] if sampling else 960)
-        encoded = io.BytesIO()
-        image.save(encoded, format="JPEG", quality=sampling["jpeg_quality"] if sampling else 90,
-                   optimize=False)
-        payload = encoded.getvalue()
-    digest = sha256(payload).hexdigest()
     flagged = native_pass1 is None or db.execute("""
         SELECT 1 FROM invocation_frame f JOIN model_assessment a USING(invocation_frame_id)
         WHERE f.acquisition_id=? AND a.assessment_type='pass1'
@@ -202,3 +210,14 @@ def regenerate_frame_image(db, acquisition_id, source_path=None, *, review_sourc
         remember_frame(root, stream["source_revision_id"], payload)
     return RegeneratedImage(acquisition_id, row["frame_id"], row["pts"], base,
                             original_sha256, digest, payload)
+
+
+
+def _review_jpeg(sample, native_pass1, sampling):
+    if native_pass1:
+        return b64decode(_encode_image(sample.image, native_pass1["max_side"], native_pass1["jpeg_quality"]))
+    image = _archive_image(sample.image, sampling["image_max_side"] if sampling else 960)
+    encoded = io.BytesIO()
+    image.save(encoded, format="JPEG", quality=sampling["jpeg_quality"] if sampling else 90,
+               optimize=False)
+    return encoded.getvalue()

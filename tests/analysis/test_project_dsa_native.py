@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import socketserver
 import sqlite3
 import subprocess
 import sys
@@ -10,6 +11,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from decimal import Decimal
+from http.client import IncompleteRead
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
@@ -330,7 +332,7 @@ def _action(url, token, path, *, method="GET", body=None, version=None):
         return response.status, payload, response.headers
 
 
-def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generated, stub, monkeypatch):
+def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generated, stub, monkeypatch, caplog):
     from aeyes.project import pass2_evidence
     url, _, _, replies, _ = stub
     target = tmp_path / "native.aeyes"
@@ -429,6 +431,25 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             status, image, headers = review("/api/image/" + key_path)
             assert status == 200 and image.startswith(b"\xff\xd8")
             assert headers["X-AEyes-Original-Match"] == "true"
+            write = socketserver._SocketWriter.write
+            jpeg_writes = []
+
+            def disconnect(writer, payload):
+                if payload.startswith(b"\xff\xd8"):
+                    jpeg_writes.append(payload)
+                    raise ConnectionAbortedError("fixture browser disconnected while receiving a JPEG")
+                return write(writer, payload)
+
+            caplog.clear()
+            with monkeypatch.context() as disconnected, caplog.at_level("INFO"):
+                disconnected.setattr(socketserver._SocketWriter, "write", disconnect)
+                with pytest.raises(IncompleteRead):
+                    review("/api/image/" + key_path)
+            assert len(jpeg_writes) == 1
+            requests = [record.message for record in caplog.records
+                        if 'GET /api/image/' in record.message]
+            assert len(requests) == 1 and ' 200 ' in requests[0] and '?token=' not in requests[0]
+            assert review("/api/image/" + key_path)[0] == 200
             source_bytes = generated.read_bytes()
             generated.write_bytes(source_bytes + b"changed")
             assert review("/api/image/" + key_path)[0] == 409
@@ -813,7 +834,7 @@ def test_saved_scene_retries_preparation_and_reuses_relocated_images(tmp_path, g
     target = tmp_path / "native.aeyes"
     creation = create_project_database(target, generated)
     project = creation.project_id
-    scene_spec = {**SPEC, "scene": {**SPEC["scene"], "end_seconds": "00:00:01.500"}}
+    scene_spec = {**SPEC, "scene": {**SPEC["scene"], "end_seconds": "00:00:01.750"}}
     with closing(connect_database(target)) as db:
         draft = define_native_scene(db, project, scene_spec, fps=2)
     def unavailable(*_args, **_kwargs):
@@ -825,12 +846,12 @@ def test_saved_scene_retries_preparation_and_reuses_relocated_images(tmp_path, g
             prepare_native_scene(db, project, draft)
         [row] = list_project(db, managed_asset_root(db))["scene_preparations"]
         assert row["status"] == "failed"
-        assert row["specification"]["scene"]["end_seconds"] == "1.500"
+        assert row["specification"]["scene"]["end_seconds"] == "1.750"
     with closing(connect_database(target)) as db:
         scene = prepare_native_scene(db, project, draft)
         assert prepare_native_scene(db, project, draft) == scene
         root = managed_asset_root(db)
-        assert len(list((root / "frames").glob("*.jpg"))) == 3
+        assert len(list((root / "frames").glob("*.jpg"))) == 4
     moved = tmp_path / "moved"
     moved.mkdir()
     target.rename(moved / target.name)
@@ -840,7 +861,7 @@ def test_saved_scene_retries_preparation_and_reuses_relocated_images(tmp_path, g
     regenerated = []
 
     def count_frames(*args, **kwargs):
-        regenerated.extend(args[1].targets)
+        regenerated.append(args[1])
         yield from actual(*args, **kwargs)
 
     def unexpected_decode(*args, **kwargs):
@@ -857,19 +878,20 @@ def test_saved_scene_retries_preparation_and_reuses_relocated_images(tmp_path, g
         relink_asset_root(db, relinked)
         session = open_native_review(db, target, project, run)
     with ReviewSourceVerifier() as verifier:
-        image = regenerate_native_review_image(session, session.frames[0], verifier)
+        image = regenerate_native_review_image(session, session.frames[-1], verifier)
         assert image.matches_original and not regenerated
         first = next((relinked / "frames").glob(f"*-{image.sha256}.jpg"))
         first.unlink()
-        image = regenerate_native_review_image(session, session.frames[0], verifier)
+        image = regenerate_native_review_image(session, session.frames[-1], verifier)
         assert image.matches_original and len(regenerated) == 1 and first.is_file()
-        regenerate_native_review_image(session, session.frames[0], verifier)
+        assert regenerated[0].time_range.start == Decimal("0.5")
+        regenerate_native_review_image(session, session.frames[-1], verifier)
         assert len(regenerated) == 1
         first.write_bytes(b"corrupt fixture JPEG")
-        assert regenerate_native_review_image(session, session.frames[0], verifier).matches_original
+        assert regenerate_native_review_image(session, session.frames[-1], verifier).matches_original
         assert first.read_bytes() == b"corrupt fixture JPEG"
         assert len(regenerated) == 2
-        regenerate_native_review_image(session, session.frames[0], verifier)
+        regenerate_native_review_image(session, session.frames[-1], verifier)
         assert len(regenerated) == 2
 
 

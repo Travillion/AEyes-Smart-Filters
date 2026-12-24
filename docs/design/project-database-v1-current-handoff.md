@@ -134,6 +134,21 @@ Implementation order and acceptance criteria:
   Cloud. The [branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
   report hosted verification independently of workstation requalification.
 
+### Windows follow-up while reopening historical review
+
+The supplied workstation log recorded a 46.125 s full verification of the
+previously registered 55.9 GB source. The first JPEG responses then met closed
+client connections during the response write. The subsequent 409s were attempts
+to send a second response on those sockets. Saved decisions remained visible by
+user report. Directed review treats an interrupted send as a disconnected
+client and omits local access tokens from access logs. Native regeneration
+tries a bounded interval around the pinned frame before falling back to the
+original interval. It still checks the exact PTS and can cache matching bytes.
+
+For an older project, **Movie → Verify source in full** records the checked
+snapshot for subsequent metadata checks. Reopen review once the explicit
+verification finishes. Historical snapshots may need per-frame regeneration.
+
 ## Production indexing and resume
 
 A project now reuses compatible source-level occurrence evidence across
