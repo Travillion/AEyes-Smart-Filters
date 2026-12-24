@@ -119,7 +119,8 @@ def dsa_schedule(archive):
     )
 
 
-def _check_source(db, stream_id, decode_id, source_path, archive, *, verified=None):
+def _check_source(db, stream_id, decode_id, source_path, archive, *, verified=None,
+                  registered_source=False):
     if not check_pass2_editorial_schema(db):
         raise ValueError("DSA comparison requires an existing sequential decode observation")
     stream = _stream(db, stream_id)
@@ -137,7 +138,7 @@ def _check_source(db, stream_id, decode_id, source_path, archive, *, verified=No
         or fingerprint.algorithm != stream["fingerprint_algorithm"]
         or fingerprint.file_size != stream["file_size"]
         or movie["file_size_bytes"] != stream["file_size"]
-        or movie["fingerprint"] != _movie_fingerprint(source_path)
+        or (not registered_source and movie["fingerprint"] != _movie_fingerprint(source_path))
         or not _same_snapshot(before, source_path.stat())
     ):
         raise ValueError("DSA source does not match the registered revision and archive")

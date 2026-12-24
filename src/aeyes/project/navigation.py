@@ -7,10 +7,14 @@ from pathlib import Path
 
 from .database import read_snapshot
 from .dsa_evidence import latest_original, original
+from .dsa_native import pending_native_scenes
 from .dsa_native_pass2 import native_pass2_runs
+from .native_exports import export_destinations
+from .native_worker import worker_status
 from .pass1_native import native_pass1_scans
 from .reconstruction import _artifact_states, _query_all, plan_reconstruction
 from .reconstruction_dispatch import TRUSTED_HANDLER_SPECS
+from .source import source_verification_policy
 
 
 def _rows(db, sql, *args):
@@ -54,6 +58,7 @@ def list_project(db, asset_root, project_id=None):
         raise ValueError("Select one registered project")
     project = projects[0]
     key = project["project_id"]
+    project["source_policy"] = source_verification_policy(db, key)
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     sources = _rows(db, """
         SELECT * FROM source_media_revision WHERE project_id=? ORDER BY revision_number
@@ -111,13 +116,14 @@ def list_project(db, asset_root, project_id=None):
         })
         run["legacy_run_id"] = config.get("legacy_run_id")
         if config.get("native_version") == 1:
+            run["status"], run["progress"] = worker_status(db, run["model_run_id"], run["status"])
             run["review"] = "database review" if run["status"] == "completed" else "analysis incomplete"
         else:
             run["review"] = "select legacy run directory" if run["legacy_run_id"] else "legacy run unknown"
         run["coverage"] = dict(db.execute("""
             SELECT status,count(*) FROM run_frame_coverage WHERE model_run_id=? GROUP BY status
         """, (run["model_run_id"],)))
-        if config.get("native_version") == 1 and run["status"] == "pending":
+        if config.get("native_version") == 1 and not run["coverage"]:
             run["coverage"] = {"pending": sum(len(batch["frame_ids"]) for batch in config["batches"])}
         run["attempts"] = dict(db.execute("""
             SELECT status,count(*) FROM model_invocation WHERE model_run_id=? GROUP BY status
@@ -251,6 +257,22 @@ def list_project(db, asset_root, project_id=None):
                 for field in ("start_pts", "end_pts"):
                     interval[field] = str(interval[field])
             result.update(intervals=intervals, time_base=json.loads(result["time_base"]))
+    source_paths = {item["source_revision_id"]: location["path"] for item in sources
+                    for location in item["locations"] if location["is_current"]}
+    scene_titles = {item["block_builder_revision_id"]: scenes.get(item.get("review_scope_id"), {})
+                    .get("scene", {}).get("title") for item in revisions
+                    if scenes.get(item.get("review_scope_id"), {}).get("scene")}
+    for result in qualified:
+        title = scene_titles.get(result["block_builder_revision_id"]) or "Pass 1"
+        result["destinations"] = export_destinations(source_paths.get(result["source_revision_id"]),
+                                                     asset_root, title)
+    exports = []
+    if "dashboard_export" in tables:
+        exports = _rows(db, "SELECT * FROM dashboard_export ORDER BY created_at DESC")
+        for item in exports:
+            if item.pop("asset_relative"):
+                item["path"] = str(Path(asset_root) / item["path"])
+            item["availability"] = _present(item["path"])
     states = _artifact_states(db, key, asset_root, False, None)
     artifacts = _rows(db, """
         SELECT a.*,f.acquisition_id FROM artifact a LEFT JOIN frame_acquisition f USING(artifact_id)
@@ -273,7 +295,7 @@ def list_project(db, asset_root, project_id=None):
                    json_extract(d.evidence_json,'$.census.status') AS status,
                    json_extract(d.evidence_json,'$.pyav_version') AS pyav_version,
                    json_array_length(d.evidence_json,'$.pts') AS occurrences,
-                   json_extract(d.evidence_json,'$.source_full_sha256')=r.full_sha256
+                   json_extract(d.evidence_json,'$.source_full_sha256') IS r.full_sha256
                    AND json_extract(d.evidence_json,'$.source_sampled_sha256')=r.sampled_fingerprint
                    AND r.verification_status='verified' AS registered_source_matches
             FROM pass2_decode_evidence d JOIN video_stream s USING(stream_id)
@@ -284,15 +306,48 @@ def list_project(db, asset_root, project_id=None):
         "project": project, "asset_root": str(asset_root), "sources": sources,
         "native_pass2": native_pass2_runs(db, key),
         "native_pass1": native_scans, "occurrence_indexes": indexes,
-        "directed_scenes": list(scenes.values()), "pass1_scans": scans,
+        "directed_scenes": list(scenes.values()),
+        "scene_preparations": pending_native_scenes(db, key), "pass1_scans": scans,
         "ungrouped_pass1_windows": ungrouped, "handoffs": handoffs,
         "block_builder_revisions": revisions, "pass2_runs": results, "pass2_results": qualified,
-        "artifacts": artifacts, "reconstruction": recipes,
+        "artifacts": artifacts, "exports": exports, "reconstruction": recipes,
         "operations": _rows(db, """
             SELECT operation_id,operation_type,status,attempt_number FROM project_operation
             WHERE project_id=? ORDER BY created_at,operation_id
         """, key),
     }
+
+
+@read_snapshot
+def native_activity(db):
+    """Poll small native checkpoints without walking artifacts or rebuilding the catalog."""
+    project_id = db.execute("SELECT project_id FROM project").fetchone()[0]
+    runs = _rows(db, """
+        SELECT r.model_run_id,r.status,r.model_name,s.member_count AS total,
+               COUNT(c.frame_id) AS assessed
+        FROM model_run r JOIN frame_set s ON s.frame_set_id=r.input_frame_set_id
+        LEFT JOIN run_frame_coverage c ON c.model_run_id=r.model_run_id AND c.status='completed'
+        WHERE r.project_id=? AND r.workflow_type='dsa'
+        AND json_extract(r.configuration_json,'$.native_version')=1 GROUP BY r.model_run_id
+    """, project_id)
+    for row in runs:
+        row["status"], row["progress"] = worker_status(db, row["model_run_id"], row["status"])
+        row["coverage"] = {"completed": row.pop("assessed")}
+        row["coverage"]["pending"] = row.pop("total") - row["coverage"]["completed"]
+    scans = _rows(db, """
+        SELECT operation_id AS scan_id,status FROM project_operation
+        WHERE project_id=? AND operation_type='pass1_native.scan'
+    """, project_id)
+    for scan in scans:
+        scan["status"], scan["progress"] = worker_status(db, scan["scan_id"], scan["status"])
+        windows, assessed = db.execute("""
+            SELECT COUNT(DISTINCT r.model_run_id),COUNT(c.frame_id)
+            FROM model_run r JOIN run_frame_coverage c USING(model_run_id)
+            WHERE r.workflow_type='pass1' AND json_extract(r.configuration_json,'$.legacy_run_key')=?
+            AND c.status='completed'
+        """, (scan["scan_id"],)).fetchone()
+        scan.update(completed_windows=windows, assessed_frames=assessed)
+    return runs + scans + native_pass2_runs(db, project_id) + pending_native_scenes(db, project_id)
 
 
 @read_snapshot

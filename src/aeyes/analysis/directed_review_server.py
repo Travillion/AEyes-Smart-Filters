@@ -57,7 +57,9 @@ from aeyes.project.dsa_native_review import (
     regenerate_native_review_image,
 )
 from aeyes.project.frame_recovery import ReviewSourceVerifier
+from aeyes.project.native_worker import request_cancellation
 from aeyes.project.operations import OperationConflictError
+from aeyes.project.pass2_editorial import export_pass2_editorial_result
 from aeyes.video.sampler import MediaSamplingError
 
 LOGGER = logging.getLogger(__name__)
@@ -388,28 +390,51 @@ async function showNativePass2(host,revision_id){
   '<button class="confirm">Run Pass 2</button></form><p role="status"></p><div class="native-pass2-runs"></div>';
  const form=section.querySelector('form'),notice=section.querySelector('[role=status]');
  form.elements.model.value=data.pass2_default_model;
+ let submitting=false;
  async function run(body,button){
-  button.disabled=true;notice.textContent='Resolving boundaries…';
+  submitting=true;button.disabled=true;notice.textContent='Resolving boundaries…';
   try{
    const state=await api('/api/pass2/native',{method:'POST',body:JSON.stringify({revision_id,...body})});
-   notice.textContent=state.result_id?'Pass 2 completed. Open the project dashboard for the results.':state.error||'Pass 2 incomplete.';
-   await refreshRuns();
+   notice.textContent=state.result_id?'Pass 2 completed. Results are available in the project dashboard.':state.error||'Pass 2 incomplete.';
   }catch(error){notice.textContent=error.message}
-  finally{button.disabled=false}
+  finally{submitting=false;button.disabled=false;await refreshRuns()}
  }
  async function refreshRuns(){
   const result=await api('/api/pass2/native?'+new URLSearchParams({revision_id}));
   const list=section.querySelector('.native-pass2-runs');list.replaceChildren();
+  const running=result.runs.some(job=>job.status==='running');
+  form.querySelector('button').disabled=submitting||running;
   for(const job of result.runs){
    const row=document.createElement('div');list.append(row);
-   row.textContent=job.status+' · '+job.completed_blocks+'/'+job.total_blocks+' blocks ';
-   if(job.status==='completed')continue;
-   const resume=document.createElement('button');resume.textContent='Resume';row.append(resume);
-   resume.onclick=()=>run({run_id:job.run_id},resume);
+   row.textContent=job.status+' · '+job.completed_blocks+'/'+job.total_blocks+' blocks'+
+    (job.progress.phase?' · '+job.progress.phase:'')+(job.error?' · '+job.error:'')+' ';
+   if(job.result_id){
+    const exportLink=document.createElement('a');row.append(exportLink);
+    exportLink.textContent='Exact interval JSON';
+    exportLink.href='/api/pass2/native?'+new URLSearchParams({revision_id,result_id:job.result_id,token:TOKEN});
+    exportLink.download='cut-intervals.json';
+   }
+   if(job.status==='running'){
+    const stop=document.createElement('button');row.append(stop);
+    stop.textContent=job.progress.cancellation_requested?'Cancellation requested':'Cancel Pass 2';
+    stop.disabled=Boolean(job.progress.cancellation_requested);
+    stop.onclick=async()=>{stop.disabled=true;try{
+     await api('/api/pass2/native',{method:'POST',body:JSON.stringify({revision_id,run_id:job.run_id,cancel:true})});
+    }catch(error){notice.textContent=error.message}};
+   }else if(['queued','interrupted'].includes(job.status)){
+    const resume=document.createElement('button');resume.textContent='Resume';row.append(resume);
+    resume.disabled=submitting||running;
+    resume.onclick=()=>run({run_id:job.run_id},resume);
+   }
   }
  }
  form.onsubmit=event=>{event.preventDefault();run(Object.fromEntries(new FormData(form)),form.querySelector('button'))};
- await refreshRuns();
+ async function poll(){
+  if(!section.isConnected)return;
+  try{await refreshRuns()}catch(error){notice.textContent=error.message}
+  if(section.isConnected)setTimeout(poll,1500);
+ }
+ await poll();
 }
 async function refreshPass2Status(poll=true){const host=$('pass2Status');if(!host)return;try{const result=await api('/api/pass2/status'),job=result.job;if(!job){host.textContent='Save or select a Block Builder revision to enable Pass 2.';return}host.innerHTML='Run '+esc(job.run_id)+' · '+esc(job.status)+' · '+job.completed_blocks+'/'+job.total_blocks+' blocks completed'+(job.failed_blocks?' · '+job.failed_blocks+' failed':'')+(job.current_block_id?' · '+esc(job.current_block_id)+' ('+esc(job.phase)+')':'')+(job.error?' · '+esc(job.error):'')+(job.output_directory?' · Output: '+esc(job.output_directory):'')+(job.cut_preview_status==='failed'?' · Cut preview generation failed; see run-summary.json.':'');const button=$('runPass2');if(button){const active=job.status==='running';button.disabled=active||!$('savedBlockRevision')?.value;button.textContent=active?'Pass 2 running…':job.status==='completed'?'Run Pass 2 again':'Run Pass 2 for this Directed Scene'}if(job.status==='completed'||job.status==='completed_with_failures')await loadPass2Results();if(poll&&job.status==='running')setTimeout(()=>refreshPass2Status(true),1500)}catch(error){host.textContent='Unable to read Pass 2 status: '+error.message}}
 async function refreshSavedBlockRevisions(){const select=$('savedBlockRevision');if(!select)return;try{const result=await api('/api/blocks/revisions');select.innerHTML='<option value="">Choose saved revision…</option>'+result.revisions.map(item=>'<option value="'+item.revision+'">Revision '+String(item.revision).padStart(3,'0')+' · '+esc(item.created_at)+' · '+item.cut_count+' cut</option>').join('')}catch(error){select.innerHTML='<option value="">Could not load saved revisions</option>'}}
@@ -759,10 +784,17 @@ def create_directed_review_server(session, *, token=None):
                 return
             if native and parsed.path == "/api/pass2/native":
                 try:
-                    revision_id = parse_qs(parsed.query).get("revision_id", [""])[0]
+                    query = parse_qs(parsed.query)
+                    revision_id = query.get("revision_id", [""])[0]
                     with closing(connect_database(session.project_database)) as db:
                         self.check_native_revision(db, revision_id)
                         runs = native_pass2_runs(db, session.native_project_id, revision_id)
+                        if "result_id" in query:
+                            result_id = query["result_id"][0]
+                            if not any(run.get("result_id") == result_id for run in runs):
+                                raise ValueError("Select a completed result for this revision")
+                            self.send_bytes(200, export_pass2_editorial_result(db, result_id), "application/json")
+                            return
                     self.send_json(200, {"runs": runs})
                 except (ValueError, OSError, sqlite3.Error) as exc:
                     self.send_json(400, {"error": str(exc)})
@@ -1405,6 +1437,10 @@ def create_directed_review_server(session, *, token=None):
                     run_id = body["run_id"]
                     if run_id not in {row["run_id"] for row in native_pass2_runs(db, project, revision_id)}:
                         raise DirectedReviewError("Select a Pass 2 run for this saved revision.")
+                    if body.get("cancel") is True:
+                        request_cancellation(db, run_id)
+                        self.send_json(202, {"status": "cancellation requested"})
+                        return
                 else:
                     try:
                         padding = Decimal(str(body.get("cut_preview_padding_seconds", "5")))

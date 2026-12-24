@@ -89,6 +89,11 @@ class StagingTree:
         self._chain.append((path, info))
         return _Directory(path, fd)
 
+    def shared_child(self, parent: _Directory, name: str) -> _Directory:
+        if not _safe_windows_path_component(name):
+            raise ValueError("unsafe directory component")
+        return self._open(parent.path / name, parent, create=True, shared=True)
+
     def child_for_read(self, parent: _Directory, part: str) -> _Directory:
         if not _safe_windows_path_component(part):
             raise ValueError("unsafe directory component")

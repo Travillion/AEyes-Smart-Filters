@@ -1,6 +1,7 @@
 """Explicit database-native DSA scene, model run and recovery services."""
 
 import json
+import logging
 import os
 from base64 import b64encode
 from contextlib import closing, nullcontext
@@ -9,6 +10,7 @@ from decimal import Decimal
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+from subprocess import SubprocessError
 from uuid import uuid4
 
 from aeyes.analysis.directed_scene import (
@@ -31,7 +33,7 @@ from aeyes.video.probe import probe_media
 from aeyes.video.sampler import MediaSamplingError, iter_scheduled_frames, scheduled_source_timing
 from aeyes.video.sampling import SamplingSchedule
 
-from .dsa_evidence import install_dsa_evidence, latest_original, preserve, verify_original
+from .dsa_evidence import install_dsa_evidence, latest_original, original, preserve, verify_original
 from .dsa_parity import _check_source, _object, dsa_schedule
 from .dsa_writer import (
     _has_ambiguous_members,
@@ -41,15 +43,22 @@ from .dsa_writer import (
     open_dsa_invocation,
     qualify_native_occurrences,
 )
+from .frame_cache import load_frame, remember_frame, save_frame
+from .native_worker import native_worker, worker_status
+from .operations import claim_operation, finish_operation
 from .pass2_evidence import (
     _read_decode,
     _stream,
     install_pass2_editorial_schema,
-    verify_occurrence_source,
+    preferred_occurrence_decoder,
 )
 from .pass2_outputs import verify_pass2_source
-from .progress import phase_event, timed_phase
-from .source import _same_snapshot, _write_scope
+from .paths import managed_asset_root
+from .progress import NativeOperationCancelled, check_cancelled, phase_event, timed_phase
+from .source import _same_snapshot, _write_scope, verify_registered_source
+
+_LOG = logging.getLogger(__name__)
+_PREPARATION = "dsa_native.prepare"
 
 
 def _json(value):
@@ -69,91 +78,174 @@ def _source_location(db, revision_id):
     return Path(row[0]).resolve(strict=True)
 
 
-def create_native_scene(db, project_id, specification, *, fps=4, decoder="software",
+def create_native_scene(db, project_id, specification, **options):
+    """Compatibility entry point that defines and prepares a scene in one call."""
+    preparation_id = define_native_scene(db, project_id, specification, **options)
+    return prepare_native_scene(db, project_id, preparation_id)
+
+
+def define_native_scene(db, project_id, specification, *, fps=4, decoder="software",
                         image_max_side=DEFAULT_IMAGE_MAX_SIDE, jpeg_quality=DEFAULT_JPEG_QUALITY,
                         video_stream_index=None, occurrence_decoder=None):
-    """Define one independent scene and seal its exact frame and acquisition inputs."""
+    """Save the definition and source revision without opening the media."""
     spec = validate_scene_specification(_object(_json(specification)))
     if len(spec["scene"]["filters"]) != 1:
         raise ValueError("Database-native DSA requires a single filter per scene")
-    source = db.execute("""
-        SELECT s.source_revision_id,s.full_sha256 FROM project p
-        JOIN source_media_revision s ON s.source_revision_id=p.active_source_revision_id
-        WHERE p.project_id=? AND p.status='active' AND s.verification_status='verified'
-    """, (project_id,)).fetchone()
-    if source is None or not source["full_sha256"]:
-        raise ValueError("Database-native DSA requires a project with a fully hashed source")
-    media = _source_location(db, source["source_revision_id"])
-    # Keep the verified movie open without write/delete sharing while scenes are sealed on Windows.
-    if os.name == "nt":
-        from .windows_staging import open_payload
+    if (type(fps) is not int or fps < 1 or type(image_max_side) is not int or image_max_side < 1
+            or type(jpeg_quality) is not int or not 1 <= jpeg_quality <= 100):
+        raise ValueError("Enter valid sampling and JPEG settings")
+    if decoder not in {"software", "d3d11va"} or occurrence_decoder not in {None, "software", "d3d11va"}:
+        raise ValueError("Select a supported image or occurrence decoder")
+    if decoder == "d3d11va" and (occurrence_decoder == "software" or video_stream_index is not None):
+        raise ValueError("D3D11VA images require hardware indexing of the primary stream")
+    preparation_id = f"dsa-prepare:{uuid4()}"
+    with _write_scope(db):
+        source = db.execute("""
+            SELECT s.source_revision_id,s.duration_num,s.duration_den FROM project p
+            JOIN source_media_revision s ON s.source_revision_id=p.active_source_revision_id
+            WHERE p.project_id=? AND p.status='active' AND s.verification_status='verified'
+        """, (project_id,)).fetchone()
+        if source is None:
+            raise ValueError("Database-native DSA requires a registered source")
+        if (source["duration_num"] is not None and
+                Decimal(spec["scene"]["end_seconds"]) * source["duration_den"] > source["duration_num"]):
+            raise ValueError("Scene end boundary exceeds the registered movie duration")
+        install_dsa_evidence(db)
+        db.execute("""
+            INSERT INTO project_operation(operation_id,project_id,operation_type,state_json)
+            VALUES (?,?,?,'{}')
+        """, (preparation_id, project_id, _PREPARATION))
+        preserve(db, preparation_id, "scene", "preparation-definition", _json({
+            "source_revision_id": source["source_revision_id"], "specification": spec, "fps": fps,
+            "decoder": decoder, "occurrence_decoder": occurrence_decoder,
+            "image_max_side": image_max_side, "jpeg_quality": jpeg_quality,
+            "video_stream_index": video_stream_index,
+        }))
+    return preparation_id
 
-        guard = open_payload(media, create=False)
-    else:
-        guard = nullcontext()
-    with guard:
-        return _seal_scene(
-            db, source, media, spec, fps, decoder, occurrence_decoder, image_max_side,
-            jpeg_quality, video_stream_index,
-        )
+
+def pending_native_scenes(db, project_id):
+    rows = db.execute("""
+        SELECT operation_id,status,state_json FROM project_operation
+        WHERE project_id=? AND operation_type=? AND status<>'completed'
+        ORDER BY created_at,operation_id
+    """, (project_id, _PREPARATION))
+    scenes = []
+    for identity, stored_status, state_json in rows:
+        definition = _object(original(db, identity, "scene", "preparation-definition"))
+        status, progress = worker_status(db, identity, stored_status)
+        state = json.loads(state_json)
+        if status == "interrupted":
+            status = state.get("outcome", status)
+        scenes.append(dict(definition, preparation_id=identity, status=status, progress=progress,
+                           error=state.get("error")))
+    return scenes
 
 
-def _seal_scene(db, source, media, spec, fps, decoder, occurrence_decoder,
-                image_max_side, jpeg_quality, video_stream_index):
+@native_worker("preparation_id")
+def prepare_native_scene(db, project_id, preparation_id):
+    """Retry preparation of a saved scene, preserving committed index work."""
+    with _write_scope(db):
+        row = db.execute("""
+            SELECT status,state_json FROM project_operation
+            WHERE project_id=? AND operation_type=? AND operation_id=?
+        """, (project_id, _PREPARATION, preparation_id)).fetchone()
+        if row is None:
+            raise ValueError("Select a saved scene definition")
+        if row["status"] == "completed":
+            return json.loads(row["state_json"])["scene_id"]
+        definition = _object(original(db, preparation_id, "scene", "preparation-definition"))
+        if row["status"] == "running":
+            db.execute("""
+                UPDATE project_operation SET status='interrupted',lease_owner=NULL,
+                    lease_expires_at=NULL,heartbeat_at=NULL WHERE operation_id=?
+            """, (preparation_id,))
+        lease = claim_operation(db, preparation_id, str(uuid4()), lease_seconds=86400,
+                                resume_validated=True)
+
+    def end(status, state):
+        db.execute("UPDATE project_operation SET state_json=? WHERE operation_id=?",
+                   (_json(state).decode(), preparation_id))
+        finish_operation(db, preparation_id, lease.worker_id, status, attempt_number=lease.attempt_number)
+
+    try:
+        media = _source_location(db, definition["source_revision_id"])
+        if os.name == "nt":
+            from .windows_staging import open_payload
+
+            guard = open_payload(media, create=False)
+        else:
+            guard = nullcontext()
+        with guard, timed_phase("Prepare directed scene"):
+            return _seal_scene(db, media, definition, preparation_id, end)
+    except (NativeOperationCancelled, ValueError, OSError, MediaSamplingError, SubprocessError) as exc:
+        with _write_scope(db):
+            outcome = "cancelled" if isinstance(exc, NativeOperationCancelled) else "failed"
+            end("interrupted", {"outcome": outcome, "error": str(exc)})
+        raise
+
+
+def _seal_scene(db, media, definition, preparation_id, end):
+    spec, fps, decoder = (definition[key] for key in ("specification", "fps", "decoder"))
+    video_stream_index = definition["video_stream_index"]
+    streams = dict(db.execute("""
+        SELECT stream_index,stream_id FROM video_stream WHERE source_revision_id=?
+    """, (definition["source_revision_id"],)))
+    if not streams or (video_stream_index is not None and video_stream_index not in streams):
+        raise ValueError("The selected stream is absent from the registered project")
+    registered = _stream(db, next(iter(streams.values())))
+    media, before, fingerprint = verify_registered_source(db, registered, media, establish=True)
     index, _, _ = scheduled_source_timing(media, video_stream_index)
-    row = db.execute("""
-        SELECT stream_id FROM video_stream WHERE source_revision_id=? AND stream_index=?
-    """, (source["source_revision_id"], index)).fetchone()
-    if row is None:
-        raise ValueError("The selected stream is absent from the verified project")
-    stream_id = row[0]
+    if index not in streams:
+        raise ValueError("The selected stream is absent from the registered project")
+    stream_id = streams[index]
     stream = _stream(db, stream_id)
-    media, before, fingerprint = verify_occurrence_source(stream, media, require_full=True)
-    index_decoder = occurrence_decoder if occurrence_decoder is not None else decoder
-    if decoder == "d3d11va" and index_decoder != decoder:
-        raise ValueError("D3D11VA images require a D3D11VA occurrence index")
-    if index_decoder not in {"software", "d3d11va"}:
-        raise ValueError("Select software or D3D11VA occurrence indexing")
-    decode = None
-    qualified_pts = None
     install_pass2_editorial_schema(db)
-    if index_decoder == "d3d11va" and decoder == "software":
-        info = probe_media(media)
-        if (info.primary_video is None or info.duration is None or video_stream_index is not None
-                or info.primary_video.index != index):
+    check_cancelled()
+    info = probe_media(media)
+    primary = info.primary_video is not None and info.primary_video.index == index
+    qualification = {"primary_video": primary, "explicit_stream_selection": video_stream_index is not None}
+    index_decoder = preferred_occurrence_decoder(
+        db, stream, decoder, definition["occurrence_decoder"], primary=primary and video_stream_index is None,
+    )
+    if index_decoder == "d3d11va":
+        if not primary or video_stream_index is not None:
             raise ValueError("Hardware occurrence indexing requires the default primary video stream")
-        if Decimal(spec["scene"]["end_seconds"]) > info.duration:
-            raise ValueError("Scene end boundary exceeds the movie duration.")
-        if type(fps) is not int or fps < 1:
-            raise ValueError("fps must be a positive integer.")
-        index_build = ffmpeg_build()
-        decode = qualify_native_occurrences(db, stream, media, before, index_decoder, {
-            "primary_video": True, "explicit_stream_selection": False, "ffmpeg_build": index_build,
-        })
-        qualified_pts = _read_decode(db, decode)[1]["pts"]
+        qualification["ffmpeg_build"] = ffmpeg_build()
+    decode = qualify_native_occurrences(db, stream, media, before, index_decoder, qualification)
+    qualified_pts = _read_decode(db, decode)[1]["pts"] if decoder == "software" and index_decoder == "d3d11va" else None
+    check_cancelled()
+    root = managed_asset_root(db)
+
+    def cache_image(data):
+        save_frame(root, definition["source_revision_id"], data)
+
     with timed_phase("Extract scene frames", decoder=decoder):
         archive = acquire_directed_scene(
-            media, spec, fps=fps, decoder=decoder, image_max_side=image_max_side,
-            jpeg_quality=jpeg_quality, qualify_database=True, video_stream_index=video_stream_index,
-            verified_source=(before, fingerprint), qualified_pts=qualified_pts,
+            media, spec, fps=fps, decoder=decoder, image_max_side=definition["image_max_side"],
+            jpeg_quality=definition["jpeg_quality"], qualify_database=True, video_stream_index=video_stream_index,
+            verified_source=(before, fingerprint), qualified_pts=qualified_pts, check_stop=check_cancelled,
+            cache_image=cache_image,
         )
     qualification = archive["database_sampling"]
     archive["occurrence_decoder"] = index_decoder
     if not _same_snapshot(before, media.stat()):
         raise ValueError("Source changed during DSA acquisition")
-    if decode is None:
-        decode = qualify_native_occurrences(db, stream, media, before, index_decoder, qualification)
-    else:
-        archive["occurrence_ffmpeg_build"] = index_build
+    if index_decoder == "d3d11va" and decoder != index_decoder:
+        archive["occurrence_ffmpeg_build"] = _read_decode(db, decode)[1]["census"]["ffmpeg_build"]
+    _LOG.info("Extracted %d scene images using %s with occurrence index %s",
+              len(archive["frames"]), decoder, decode)
+    check_cancelled()
     stream, _, _ = _check_source(
-        db, stream_id, decode, media, archive, verified=(before, fingerprint),
+        db, stream_id, decode, media, archive, verified=(before, fingerprint), registered_source=True,
     )
     if decoder == "d3d11va" and ffmpeg_build() != qualification["ffmpeg_build"]:
         raise ValueError("FFmpeg build changed during DSA acquisition")
     # This structured evidence is stored directly in SQLite. There is no filesystem locator
     # for a manifest and no managed JPEG to preserve or clean up.
-    archive.update(native_version=1, stream_id=stream_id, decode_id=decode)
-    archive["archive_id"] = f"dsa-native-scene:{uuid4()}"
+    archive.update(native_version=1, stream_id=stream_id, decode_id=decode,
+                   managed_frames=root is not None, source_verification=fingerprint.verification)
+    archive["archive_id"] = f"dsa-native-scene:{preparation_id.split(':', 1)[1]}"
     with _write_scope(db):
         if not _same_snapshot(before, media.stat()):
             raise ValueError("Source changed during DSA scene creation")
@@ -161,6 +253,7 @@ def _seal_scene(db, source, media, spec, fps, decoder, occurrence_decoder,
         scope, _, frame_set, _ = _register_scene(db, _json(archive), archive, stream, decode, _json(spec))
         if _has_ambiguous_members(db, frame_set):
             raise ValueError("DSA scene contains ambiguous frame occurrences")
+        end("completed", {"scene_id": scope})
     return scope
 
 
@@ -303,6 +396,7 @@ def _start_session(db, run_id, digest, timeout, limits, frames):
 
 
 def _attempt(db, run_id, session, index, plan, images, frames, analyzer):
+    check_cancelled()
     with _write_scope(db):
         _check_session(db, run_id, session)
         ordinal, attempt = db.execute("""
@@ -341,41 +435,66 @@ def _attempt(db, run_id, session, index, plan, images, frames, analyzer):
 
 def _regenerate_batches(db, scene, archive, config, pending):
     path = _source_location(db, scene["source_revision_id"])
-    source, before = verify_pass2_source(db, archive["stream_id"], path)
+    source, before = verify_pass2_source(db, archive["stream_id"], path, native=True, establish=True)
     pin = archive["database_sampling"]
     decoder = archive["sampling"]["decoder"]
     stream_index = pin["stream_index"] if pin["explicit_stream_selection"] else None
-    index, base, origin = scheduled_source_timing(source, stream_index)
-    if (index != pin["stream_index"] or [base.numerator, base.denominator] != pin["time_base"]
-            or origin != Decimal(pin["movie_timeline_origin_seconds"])):
-        raise ValueError("DSA source timing differs from the sealed scene")
-    if decoder == "d3d11va" and ffmpeg_build() != pin["ffmpeg_build"]:
-        raise ValueError("DSA analysis requires the original qualified FFmpeg build")
     if _has_ambiguous_members(db, scene["frame_set_id"]):
         raise ValueError("DSA scene frame occurrences are ambiguous")
     schedule = dsa_schedule(archive)
     size = config["batch_size"]
-    targets = tuple(target for i in pending for target in schedule.targets[i * size:(i + 1) * size])
-    replay = SamplingSchedule(schedule.time_range, targets, schedule.strategy)
+    root = managed_asset_root(db)
+    revision = scene["source_revision_id"]
     frame_inputs = {frame["frame_id"]: frame for frame in archive["frames"]}
-    options = {"stream_index": stream_index}
-    if decoder == "software" and archive.get("occurrence_decoder") == "d3d11va":
-        options["qualified_pts"] = _read_decode(db, archive["decode_id"])[1]["pts"]
-    with closing(iter_scheduled_frames(source, replay, decoder, **options)) as samples:
-        for i in pending:
-            plan = config["batches"][i]
-            with timed_phase("Extract DSA batch frames", decoder=decoder, batch=i + 1):
-                images = _encode_batch(samples, frame_inputs, plan, archive, base)
+    extraction = None
+
+    def extraction_setup():
+        index, base, origin = scheduled_source_timing(source, stream_index)
+        if (index != pin["stream_index"] or [base.numerator, base.denominator] != pin["time_base"]
+                or origin != Decimal(pin["movie_timeline_origin_seconds"])):
+            raise ValueError("DSA source timing differs from the sealed scene")
+        if decoder == "d3d11va" and ffmpeg_build() != pin["ffmpeg_build"]:
+            raise ValueError("DSA analysis requires the original qualified FFmpeg build")
+        options = {"stream_index": stream_index}
+        if decoder == "software" and archive.get("occurrence_decoder") == "d3d11va":
+            options["qualified_pts"] = _read_decode(db, archive["decode_id"])[1]["pts"]
+        return base, options
+
+    # Work one batch at a time to bound image memory. A complete cache hit
+    # needs no decoder. A miss opens one decoder for just the missing targets.
+    for i in pending:
+        check_cancelled()
+        plan = config["batches"][i]
+        images = [load_frame(root, revision, digest) for digest in plan["submitted_image_sha256"]]
+        missing = [slot for slot, image in enumerate(images) if image is None]
+        if missing:
+            if extraction is None:
+                extraction = extraction_setup()
+            base, options = extraction
+            replay = SamplingSchedule(schedule.time_range,
+                                      tuple(schedule.targets[i * size + slot] for slot in missing),
+                                      schedule.strategy)
+            replay_plan = {key: [plan[key][slot] for slot in missing]
+                           for key in ("frame_ids", "submitted_image_sha256")}
+            with (timed_phase("Extract DSA batch frames", decoder=decoder, batch=i + 1),
+                  closing(iter_scheduled_frames(source, replay, decoder, **options)) as samples):
+                rebuilt = _encode_batch(samples, frame_inputs, replay_plan, archive, base)
             if not _same_snapshot(before, source.stat()):
                 raise ValueError("DSA source changed during regeneration")
             if decoder == "d3d11va" and ffmpeg_build() != pin["ffmpeg_build"]:
                 raise ValueError("FFmpeg build changed during DSA regeneration")
-            yield i, images
+            for slot, raw in zip(missing, rebuilt, strict=True):
+                images[slot] = raw
+                remember_frame(root, revision, raw)
+        if not _same_snapshot(before, source.stat()):
+            raise ValueError("DSA source changed during analysis")
+        yield i, [b64encode(raw).decode("ascii") for raw in images]
 
 
 def _encode_batch(samples, frame_inputs, plan, archive, base):
     images = []
     for label, digest in zip(plan["frame_ids"], plan["submitted_image_sha256"], strict=True):
+        check_cancelled()
         expected = frame_inputs[label]
         sample = next(samples, None)
         if (sample is None or sample.pts != expected["pts"] or sample.time_base != base
@@ -389,10 +508,11 @@ def _encode_batch(samples, frame_inputs, plan, archive, base):
         raw = encoded.getvalue()
         if sha256(raw).hexdigest() != digest:
             raise ValueError("Regenerated JPEG differs from the pinned model input")
-        images.append(b64encode(raw).decode("ascii"))
+        images.append(raw)
     return images
 
 
+@native_worker("run_id")
 def execute_native_run(db, project_id, run_id, *, timeout_seconds=900,
                        max_consecutive_unresolved=3, max_total_unresolved=10):
     """Execute or explicitly resume the pinned run. Completed batches are never resubmitted."""
@@ -404,6 +524,8 @@ def execute_native_run(db, project_id, run_id, *, timeout_seconds=900,
     run, config = _load_run(db, project_id, run_id)
     if run["status"] == "completed":
         return "completed"
+    if run["status"] not in {"pending", "running", "interrupted"}:
+        raise ValueError(f"DSA run cannot start from status {run['status']}")
     scope = config["review_scope_id"]
     scene, archive, frames = _load_scene(db, project_id, scope)
     if (run["input_frame_set_id"] != scene["frame_set_id"]
@@ -441,6 +563,8 @@ def execute_native_run(db, project_id, run_id, *, timeout_seconds=900,
                     total += 1
                     if consecutive >= limits[0] or total >= limits[1]:
                         break
+    except NativeOperationCancelled:
+        return _finish_session(db, run_id, session, cancelled=True)
     except _SupersededRun:
         raise
     except (ValueError, OSError, MediaSamplingError) as exc:
@@ -449,18 +573,18 @@ def execute_native_run(db, project_id, run_id, *, timeout_seconds=900,
     return _finish_session(db, run_id, session)
 
 
-def _finish_session(db, run_id, session, *, error=None):
+def _finish_session(db, run_id, session, *, error=None, cancelled=False):
     with _write_scope(db):
         _check_session(db, run_id, session)
         missing = db.execute("""
             SELECT count(*) FROM run_frame_coverage WHERE model_run_id=? AND status<>'completed'
         """, (run_id,)).fetchone()[0]
-        status = "interrupted" if missing or error else "completed"
+        status = "cancelled" if cancelled else "interrupted" if missing or error else "completed"
         ended = _now()
         preserve(db, run_id, "run", f"session-{session}-end", _json({
             "session_number": session, "ended_at": ended, "status": status,
             "unresolved_frame_count": missing, **({"error": error} if error else {}),
         }))
         db.execute("UPDATE model_run SET status=?,completed_at=? WHERE model_run_id=?",
-                   (status, ended if status == "completed" else None, run_id))
+                   (status, ended if status in {"completed", "cancelled"} else None, run_id))
     return status

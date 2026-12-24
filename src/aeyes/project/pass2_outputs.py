@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
@@ -14,13 +13,18 @@ from aeyes.analysis.pass2_cut_preview import write_cut_preview
 from aeyes.analysis.pass2_kodi_edl import render_kodi_edl
 from aeyes.video.sampler import _fraction_to_decimal
 
+from .native_exports import publish_export
 from .pass2_editorial import export_pass2_editorial_result
 from .pass2_evidence import _stream, verify_occurrence_source
-from .source import _same_snapshot
+from .source import _same_snapshot, verify_registered_source
 
 
-def verify_pass2_source(db, stream_id, source_path):
-    source, before, _ = verify_occurrence_source(_stream(db, stream_id), source_path, require_full=True)
+def verify_pass2_source(db, stream_id, source_path, *, native=False, establish=False):
+    stream = _stream(db, stream_id)
+    if native:
+        source, before, _ = verify_registered_source(db, stream, source_path, establish=establish)
+    else:
+        source, before, _ = verify_occurrence_source(stream, source_path, require_full=True)
     return source, before
 
 
@@ -51,14 +55,15 @@ def reconstruct_pass2_edl(db, result_id):
     return render_kodi_edl(visible) if visible else ""
 
 
-def reconstruct_pass2_preview(db, result_id, source_path, destination, *, padding_seconds=None):
+def reconstruct_pass2_preview(db, result_id, source_path, destination, *, padding_seconds=None,
+                              overwrite=False, native=False):
     """Render an approximate preview from the pinned source and publish to a new file."""
     result, origin, intervals = _load_intervals(db, result_id)
-    source, before = verify_pass2_source(db, result["stream_id"], source_path)
+    source, before = verify_pass2_source(db, result["stream_id"], source_path, native=native)
     output = Path(destination).expanduser().absolute()
     if output.suffix.lower() != ".mp4":
         raise ValueError("Pass 2 preview destination must end in .mp4")
-    if output.exists() or output.is_symlink():
+    if output.is_symlink() or (output.exists() and not overwrite):
         raise FileExistsError(f"Pass 2 preview destination already exists: {output}")
     if padding_seconds is None:
         padding_seconds = result["workflow"]["manifest"]["configuration"]["cut_preview"][
@@ -73,5 +78,5 @@ def reconstruct_pass2_preview(db, result_id, source_path, destination, *, paddin
         )
         if not _same_snapshot(before, source.stat()):
             raise ValueError("Source changed while rendering the Pass 2 preview")
-        os.link(preview.path, output)
+        publish_export(preview.path, output, overwrite=overwrite)
     return replace(preview, path=output)

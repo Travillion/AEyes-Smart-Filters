@@ -77,17 +77,20 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     actions = native.add_subparsers(dest="dsa_action", required=True)
     scene = actions.add_parser("scene", help="seal a scene definition and selected frames")
+    prepare = actions.add_parser("prepare", help="prepare a saved native scene definition")
     run = actions.add_parser("run", help="create a model run for a sealed scene")
     resume = actions.add_parser("resume", help="start or resume an existing native run")
-    for action in (scene, run, resume):
+    for action in (scene, prepare, run, resume):
         action.add_argument("database", type=Path)
         action.add_argument("project_id")
     scene.add_argument("specification", type=Path)
     scene.add_argument("--fps", type=int, default=4)
     scene.add_argument("--decoder", choices=("software", "d3d11va"), default="software")
     scene.add_argument("--occurrence-decoder", choices=("software", "d3d11va"),
-                       help="indexing route (defaults to the image decoder; no automatic fallback)")
+                       help="indexing route (defaults to a compatible saved index when available)")
     scene.add_argument("--stream-index", type=int)
+    scene.add_argument("--define-only", action="store_true", help="save the definition without decoding")
+    prepare.add_argument("preparation_id")
     run.add_argument("scene_id")
     run.add_argument("--model", required=True)
     run.add_argument("--batch-size", type=int, required=True)
@@ -108,17 +111,28 @@ def _dsa_native(args: argparse.Namespace) -> int:
 
     from aeyes.analysis.directed_scene import load_scene_specification
     from aeyes.analysis.ollama import LocalOllamaError
-    from aeyes.project.dsa_native import create_native_run, create_native_scene, execute_native_run
+    from aeyes.project.dsa_native import (
+        create_native_run,
+        create_native_scene,
+        define_native_scene,
+        execute_native_run,
+        prepare_native_scene,
+    )
+    from aeyes.project.operations import OperationConflictError
+    from aeyes.project.progress import NativeOperationCancelled
     from aeyes.video.sampler import MediaSamplingError
 
     try:
         with closing(connect_database(args.database.resolve(strict=True))) as db:
             if args.dsa_action == "scene":
-                print(create_native_scene(
+                create = define_native_scene if args.define_only else create_native_scene
+                print(create(
                     db, args.project_id, load_scene_specification(args.specification),
                     fps=args.fps, decoder=args.decoder, video_stream_index=args.stream_index,
                     occurrence_decoder=args.occurrence_decoder,
                 ))
+            elif args.dsa_action == "prepare":
+                print(prepare_native_scene(db, args.project_id, args.preparation_id))
             elif args.dsa_action == "run":
                 print(create_native_run(
                     db, args.project_id, args.scene_id, model=args.model,
@@ -130,7 +144,8 @@ def _dsa_native(args: argparse.Namespace) -> int:
                 )
                 print(status)
                 return int(status != "completed")
-    except (OSError, ValueError, sqlite3.Error, LocalOllamaError, MediaSamplingError, SubprocessError) as exc:
+    except (OSError, ValueError, sqlite3.Error, LocalOllamaError, MediaSamplingError, SubprocessError,
+            OperationConflictError, NativeOperationCancelled) as exc:
         print(f"Unable to run database-native DSA: {exc}", file=sys.stderr)
         return 1
     return 0
@@ -160,14 +175,16 @@ def _navigate_project(args: argparse.Namespace) -> int:
             with closing(open_pass2_readonly(database)) as db:
                 print(json.dumps(plan_pass1_handoff(db, args.model_run_id, choices), indent=2, default=str))
             return 0
-        root = args.assets_root or asset_root_for_project(database)
         if args.project_command == "list":
+            from aeyes.project.paths import managed_asset_root
+
             with closing(open_pass2_readonly(database)) as db:
+                root = args.assets_root or managed_asset_root(db)
                 print(json.dumps(list_project(db, root), indent=2))
         else:
             from aeyes.project.dashboard import serve_project
 
-            serve_project(database, asset_root=root, open_browser=not args.no_browser)
+            serve_project(database, asset_root=args.assets_root, open_browser=not args.no_browser)
     except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
         print(f"Unable to open project: {exc}", file=sys.stderr)
         return 2

@@ -7,6 +7,7 @@ from decimal import Decimal
 from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
+from subprocess import SubprocessError
 from uuid import uuid4
 
 import av
@@ -41,6 +42,7 @@ from .dsa_native_review import open_native_review
 from .dsa_parity import _object
 from .frame_recovery import ReviewSourceVerifier, regenerate_frame_image
 from .hashing import canonical_json_bytes
+from .native_worker import native_worker, worker_status
 from .operations import claim_operation, finish_operation, heartbeat_operation
 from .pass1_pass2_input import pass1_review_session, pass1_vision_scene
 from .pass2_editorial import _frame_index
@@ -53,7 +55,7 @@ from .pass2_workflow import (
     validate_hardware_boundary_evidence,
     verify_boundary_references,
 )
-from .progress import phase_event, timed_phase
+from .progress import NativeOperationCancelled, check_cancelled, phase_event, timed_phase
 from .source import _same_snapshot, _write_scope
 
 _OPERATION = "dsa_native.pass2"
@@ -65,10 +67,11 @@ def _load_input(db, database, project_id, revision_id, *, review_source=None):
     pass1 = "pass1_scan_id" in pins
     if pins["project_id"] != project_id or not (pass1 or "review_version" in handoff):
         raise ValueError("Select a native Block Builder revision from this project")
-    verify_source = review_source.verify if review_source else verify_pass2_source
-    source, verified = verify_source(
-        db, pins["stream_id"], _source_location(db, pins["source_revision_id"]),
-    )
+    path = _source_location(db, pins["source_revision_id"])
+    if review_source:
+        source, verified = review_source.verify(db, pins["stream_id"], path)
+    else:
+        source, verified = verify_pass2_source(db, pins["stream_id"], path, native=True, establish=True)
     if pass1:
         config = handoff["pass1_config"]
         session = pass1_review_session(handoff, revision, source)
@@ -81,7 +84,7 @@ def _load_input(db, database, project_id, revision_id, *, review_source=None):
             "decode_id": pins["decode_id"], "scene": None,
             "occurrence_decoder": config.get("occurrence_decoder", config["decoder"]),
             "occurrence_ffmpeg_build": config.get("occurrence_ffmpeg_build", config.get("ffmpeg_build")),
-            "movie": {"fingerprint": config["source_full_sha256"],
+            "movie": {"fingerprint": config["source_full_sha256"] or config["source_revision_id"],
                       "duration_seconds": config["movie_duration_seconds"]},
         }
         index, base, origin = scheduled_source_timing(source)
@@ -195,8 +198,7 @@ def _claim(db, project_id, run_id):
         run = _operation(db, project_id, run_id)
         if run["status"] == "completed":
             return None
-        # An explicit resume supersedes a prior worker. Its lease is checked again
-        # inside every block and finalization transaction.
+        # The worker lock is held before a previous owner's checkpoint is reclaimed.
         if run["status"] == "running":
             db.execute("""
                 UPDATE project_operation SET status='interrupted',lease_owner=NULL,
@@ -393,11 +395,13 @@ def native_pass2_runs(db, project_id, revision_id=None):
         plan = _object(original(db, identity, "run", "pass2-plan"))
         completed = sum(original(db, identity, "attempt", f"pass2/{key}") is not None
                         for key in plan["block_ids"])
-        runs.append(dict(state, run_id=identity, status=row["status"],
+        status, progress = worker_status(db, identity, row["status"])
+        runs.append(dict(state, run_id=identity, status=status, progress=progress,
                          completed_blocks=completed, total_blocks=len(plan["block_ids"])))
     return runs
 
 
+@native_worker("run_id")
 def execute_native_pass2(db, database, project_id, run_id, *, review_source=None):
     """Checkpoint each CUT block, then seal one exact result from the committed blocks."""
     if db.in_transaction:
@@ -406,60 +410,66 @@ def execute_native_pass2(db, database, project_id, run_id, *, review_source=None
     revision_id = json.loads(run["state_json"])["revision_id"]
     if run["status"] == "completed":
         return json.loads(run["state_json"])
+    if run["status"] not in {"queued", "running", "interrupted"}:
+        raise ValueError(f"Pass 2 run cannot start from status {run['status']}")
     plan = _object(original(db, run_id, "run", "pass2-plan"))
     pending_blocks = [key for key in plan["block_ids"]
                       if original(db, run_id, "attempt", f"pass2/{key}") is None]
     phase_event("Pass 2 pending work", remaining_windows=len(pending_blocks))
-    if not pending_blocks:
-        lease = _claim(db, project_id, run_id)
-        if lease is None:
-            return json.loads(_operation(db, project_id, run_id)["state_json"])
-        return _finish_pass2(db, lease, revision_id, plan)
-
-    verifier = review_source if review_source is not None else ReviewSourceVerifier()
-    inputs, archive, handoff, qualification, before, thresholds, revision = _load_input(
-        db, database, project_id, revision_id, review_source=verifier,
-    )
-    boundary_plan = plan_pass2_boundaries(inputs)
-    if (plan["algorithm_version"] != PASS2_ALGORITHM_VERSION
-            or plan["input"] != _input_identity(inputs)
-            or plan["database_editorial"] != qualification
-            or plan["block_thresholds"] != thresholds
-            or plan["block_ids"] != [block.block_id for block in boundary_plan.blocks]):
-        raise ValueError("Pass 2 input changed from the durable plan")
-    settings = _settings(plan["configuration"])
-    hardware = _uses_hardware_index(archive)
-    pass1 = "pass1_scan_id" in qualification["pins"]
-    if pass1:
-        scene = plan["vision_scene"]
-        target = scene["filters"][0] if scene else None
-        if pass1_vision_scene(handoff, revision, target) != scene:
-            raise ValueError("Pass 1 vision target differs from the durable plan")
-    else:
-        scene = archive["scene"]
-    exact_shot_eligibility = plan.get("exact_shot_eligibility", False)
-    shot_allowed = None
-    if hardware or exact_shot_eligibility:
-        with timed_phase("Load Pass 2 occurrence index"):
-            stream, observation = _read_decode(db, archive["decode_id"])
-        ambiguous = {row[0] for row in db.execute(
-            "SELECT pts FROM pass2_ambiguous_pts WHERE stream_id=?", (stream,),
-        )}
-        base = Fraction(*observation["time_base"])
-        if exact_shot_eligibility:
-            shot_allowed = _exact_shot_filter(inputs.session.frames, observation["pts"], base, ambiguous)
-    if hardware:
-        if plan.get("boundary_processing") != _boundary_processing(archive):
-            raise ValueError("Pass 2 decoder provenance changed from the durable plan")
-        provider = _CensusBoundaryProvider(
-            inputs.movie, observation["pts"], base,
-            Decimal(handoff["movie_timeline_origin_seconds"]), ambiguous,
-        )
-    else:
-        provider = _TimedBoundaryProvider(inputs.movie, decoder="software")
     lease = _claim(db, project_id, run_id)
     if lease is None:
         return json.loads(_operation(db, project_id, run_id)["state_json"])
+    if not pending_blocks:
+        return _finish_pass2(db, lease, revision_id, plan)
+
+    try:
+        check_cancelled()
+        verifier = review_source if review_source is not None else ReviewSourceVerifier()
+        inputs, archive, handoff, qualification, before, thresholds, revision = _load_input(
+            db, database, project_id, revision_id, review_source=verifier,
+        )
+        boundary_plan = plan_pass2_boundaries(inputs)
+        if (plan["algorithm_version"] != PASS2_ALGORITHM_VERSION
+                or plan["input"] != _input_identity(inputs)
+                or plan["database_editorial"] != qualification
+                or plan["block_thresholds"] != thresholds
+                or plan["block_ids"] != [block.block_id for block in boundary_plan.blocks]):
+            raise ValueError("Pass 2 input changed from the durable plan")
+        settings = _settings(plan["configuration"])
+        hardware = _uses_hardware_index(archive)
+        pass1 = "pass1_scan_id" in qualification["pins"]
+        if pass1:
+            scene = plan["vision_scene"]
+            target = scene["filters"][0] if scene else None
+            if pass1_vision_scene(handoff, revision, target) != scene:
+                raise ValueError("Pass 1 vision target differs from the durable plan")
+        else:
+            scene = archive["scene"]
+        exact_shot_eligibility = plan.get("exact_shot_eligibility", False)
+        shot_allowed = None
+        if hardware or exact_shot_eligibility:
+            with timed_phase("Load Pass 2 occurrence index"):
+                stream, observation = _read_decode(db, archive["decode_id"])
+            ambiguous = {row[0] for row in db.execute(
+                "SELECT pts FROM pass2_ambiguous_pts WHERE stream_id=?", (stream,),
+            )}
+            base = Fraction(*observation["time_base"])
+            if exact_shot_eligibility:
+                shot_allowed = _exact_shot_filter(inputs.session.frames, observation["pts"], base, ambiguous)
+        if hardware:
+            if plan.get("boundary_processing") != _boundary_processing(archive):
+                raise ValueError("Pass 2 decoder provenance changed from the durable plan")
+            provider = _CensusBoundaryProvider(
+                inputs.movie, observation["pts"], base,
+                Decimal(handoff["movie_timeline_origin_seconds"]), ambiguous,
+            )
+        else:
+            provider = _TimedBoundaryProvider(inputs.movie, decoder="software")
+    except NativeOperationCancelled as exc:
+        return _finish_pass2(db, lease, revision_id, plan, error=str(exc), cancelled=True)
+    except (ValueError, OSError, MediaSamplingError, SubprocessError) as exc:
+        _finish_pass2(db, lease, revision_id, plan, error=str(exc))
+        raise
 
     vision = _PinnedVisionAnalyzer(db, lease, settings.vision)
     error = None
@@ -472,6 +482,7 @@ def execute_native_pass2(db, database, project_id, run_id, *, review_source=None
         _block_checkpoint(db, lease, block.block_id, "started", {"started_at": _now()})
         payload = None
         try:
+            check_cancelled()
             block_settings = settings
             if block.block_id in plan["block_thresholds"]:
                 threshold = Decimal(plan["block_thresholds"][block.block_id])
@@ -505,6 +516,8 @@ def execute_native_pass2(db, database, project_id, run_id, *, review_source=None
             if not _same_snapshot(before, Path(inputs.movie.source_path).stat()):
                 raise ValueError("Source changed during Pass 2 boundary resolution")
             payload.update(database_editorial=qualification, qualification_run_id=run_id)
+        except NativeOperationCancelled as exc:
+            return _finish_pass2(db, lease, revision_id, plan, error=str(exc), cancelled=True)
         except (OSError, ValueError, BoundaryFrameError, MediaSamplingError) as exc:
             error = f"{type(exc).__name__}: {exc}"
             _block_checkpoint(db, lease, block.block_id, "failed", {
@@ -518,14 +531,14 @@ def execute_native_pass2(db, database, project_id, run_id, *, review_source=None
     return _finish_pass2(db, lease, revision_id, plan, error=error)
 
 
-def _finish_pass2(db, lease, revision_id, plan, *, error=None):
+def _finish_pass2(db, lease, revision_id, plan, *, error=None, cancelled=False):
     run_id = lease.operation_id
     with _write_scope(db):
         _checkpoint(db, lease)
         workflow = _completed_workflow(db, run_id, plan)
         state = {"revision_id": revision_id}
-        status = "interrupted"
-        if workflow is not None:
+        status = "cancelled" if cancelled else "interrupted"
+        if workflow is not None and not cancelled:
             try:
                 result = rebuild_qualified_result(db, revision_id, workflow)
             except ValueError as exc:

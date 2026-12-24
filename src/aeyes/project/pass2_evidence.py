@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.resources
 import json
+import logging
 import sqlite3
 from bisect import bisect_left
 from collections import Counter
@@ -17,7 +18,7 @@ from .database import _statements, schema_text
 from .editorial import _rows
 from .fingerprint import SourceChangedError, fingerprint_file
 from .hashing import canonical_json_bytes, semantic_sha256
-from .progress import timed_phase
+from .progress import check_cancelled, phase_event, timed_phase
 from .source import _same_snapshot, _write_scope
 
 _TABLES = (
@@ -234,6 +235,24 @@ def _find_occurrence_index(db, stream, decoder, *, build=None, pinned_id=None):
     return None
 
 
+def preferred_occurrence_decoder(db, stream, image_decoder, requested=None, *, primary=True):
+    """Prefer a compatible saved hardware census for primary-stream software images."""
+    if requested is not None or image_decoder != "software" or not primary:
+        return requested or image_decoder
+    if not check_pass2_editorial_schema(db):
+        return image_decoder
+    if not db.execute("""
+        SELECT 1 FROM pass2_decode_evidence WHERE stream_id=?
+        AND json_extract(evidence_json,'$.decoder')='ffmpeg-d3d11va'
+        AND json_extract(evidence_json,'$.census.status')='compatible'
+    """, (stream["stream_id"],)).fetchone():
+        return image_decoder
+
+    from aeyes.video.d3d11va_occurrences import ffmpeg_build
+
+    return "d3d11va" if _find_occurrence_index(db, stream, "d3d11va", build=ffmpeg_build()) else image_decoder
+
+
 def _compatible_hardware_census(stream, evidence, build, *, status="compatible"):
     census = evidence.get("census", {})
     return (
@@ -250,10 +269,13 @@ def _software_index(db, stream, path, before):
     with timed_phase("Load and validate occurrence index", decoder="software"):
         prior = _find_occurrence_index(db, stream, "software")
     if prior:
+        logging.getLogger(__name__).info("Reusing software occurrence index %s", prior[0])
+        phase_event("Reuse software occurrence index", state="completed", decode_id=prior[0])
         if not _same_snapshot(before, path.stat()):
             raise SourceChangedError("source changed while loading the occurrence index")
         return prior[0]
     base = Fraction(stream["time_base_num"], stream["time_base_den"])
+    logging.getLogger(__name__).info("Generating software occurrence index for stream %s", stream["stream_id"])
     with timed_phase("Index decoded occurrences to EOF", decoder="software") as progress:
         evidence = _software_decode_timing(path, stream["stream_index"], base, progress=progress)
         if not _same_snapshot(before, path.stat()):
@@ -280,6 +302,7 @@ def _software_decode_timing(path, stream_index, base, *, frame_limit=None, progr
         start, duration = video.start_time, video.duration
         codec = video.codec_context.name
         for frame in container.decode(video):
+            check_cancelled()
             if frame_limit is not None and len(pts) >= frame_limit:
                 raise ValueError("Software occurrence reference exceeded its fixture frame limit")
             if frame.is_corrupt or frame.time_base != base:

@@ -15,6 +15,7 @@ import av
 import numpy as np
 from numpy.typing import NDArray
 
+from aeyes.project.progress import check_cancelled, run_cancellable
 from aeyes.video.ffmpeg_normalization import normalize_selected_frames
 from aeyes.video.sampling import (
     SUPPORTED_SAMPLE_RATES,
@@ -211,6 +212,7 @@ def _iter_pyav_selected_source_frames(
             selected_timestamp = None
             selected_time_base = None
             for frame in decoded_frames:
+                check_cancelled()
                 timing = _frame_timestamp(frame, stream, origin)
                 if timing is None:
                     continue
@@ -710,7 +712,7 @@ def _iter_d3d11va_scheduled_frames(
     # normalized frames, not the source movie, then decode the temporary NUT.
     with tempfile.TemporaryDirectory(prefix="aeyes-d3d11va-") as temp_dir:
         output_path = Path(temp_dir) / "normalized.nut"
-        result = subprocess.run(
+        result = run_cancellable(
             command + ["-y", str(output_path)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,

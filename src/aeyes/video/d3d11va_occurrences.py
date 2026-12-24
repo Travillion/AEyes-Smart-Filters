@@ -15,7 +15,7 @@ from time import monotonic
 
 from aeyes.project.fingerprint import fingerprint_file
 from aeyes.project.pass2_evidence import _software_decode_timing
-from aeyes.project.progress import timed_phase
+from aeyes.project.progress import check_cancelled, run_cancellable, timed_phase
 from aeyes.project.source import _same_snapshot
 from aeyes.video.d3d11va_metadata import _SHOWINFO_TIME_BASE
 from aeyes.video.probe import probe_media
@@ -93,7 +93,7 @@ def observe_d3d11va_occurrences(
         raise ValueError("Occurrence census requires a primary video stream")
 
     with timed_phase("Read compressed packet metadata", decoder="d3d11va"):
-        packet_run = subprocess.run([
+        packet_run = run_cancellable([
             ffprobe, "-v", "error", "-select_streams", str(stream.index),
             "-show_entries", "stream=index,time_base:packet=pts", "-show_packets",
             "-of", "json", str(source),
@@ -139,6 +139,7 @@ def observe_d3d11va_occurrences(
             deadline = monotonic() + timeout
             try:
                 while process.poll() is None:
+                    check_cancelled()
                     remaining = deadline - monotonic()
                     if remaining <= 0:
                         raise subprocess.TimeoutExpired(command, timeout)

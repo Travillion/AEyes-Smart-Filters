@@ -18,6 +18,7 @@ from aeyes.analysis.ffmpeg_scdet_runner import ScdetRunResult, ScdetStreamTiming
 from aeyes.analysis.ollama import LocalOllamaAnalyzer
 from aeyes.analysis.pass2_orchestrator import Pass2RunConfig
 from aeyes.analysis.pass2_vision import BoundaryVisionConfig
+from aeyes.analysis.window_budget import Pass1ImageBudget
 from aeyes.project import dsa_writer
 from aeyes.project.creation import create_project_database
 from aeyes.project.dashboard import create_project_server
@@ -116,9 +117,11 @@ def test_pass1_pass2_uses_shot_vision_and_exact_fallback(
     with closing(connect_database(target)) as db:
         scan = create_native_pass1_scan(
             db, project, model="assessment", decoder=decoder, occurrence_decoder=occurrence_decoder,
+            budget=Pass1ImageBudget(9, 3),
         )
         assert execute_native_pass1_scan(db, project, scan)["status"] == "completed"
         [window] = list_project(db, asset_root_for_project(target))["native_pass1"][0]["projected_windows"]
+        assert len(list((asset_root_for_project(target) / "frames").glob("*.jpg"))) == 1
         model_run = window["model_run_id"]
         [finding] = window["findings"]
         decisions = {finding["frame_id"]: "cut"}

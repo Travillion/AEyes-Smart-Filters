@@ -32,6 +32,7 @@ from .dsa_parity import (
     dsa_scene_scope_id,
     dsa_schedule,
 )
+from .frame_cache import frame_locator
 from .hashing import semantic_sha256
 from .pass2_evidence import (
     _compatible_hardware_census,
@@ -42,7 +43,7 @@ from .pass2_evidence import (
     install_pass2_editorial_schema,
     verify_occurrence_source,
 )
-from .progress import timed_phase
+from .progress import phase_event, timed_phase
 from .semantics import frame_set_hash
 from .source import _same_snapshot, _write_scope
 
@@ -169,15 +170,19 @@ def _register_scene(db, archive_raw, archive, stream, decode, scene_raw, *, arch
             db.execute("INSERT INTO canonical_frame VALUES (?,?,?,?,?)", (
                 frame_id, owner, source, stream_id, pts
             ))
-        # The JPEG lives in the legacy archive. This locator describes the absent managed copy.
+        managed = archive.get("managed_frames", False)
+        locator = (frame_locator(source, frame["image_sha256"]) if managed
+                   else f"dsa/{acquisition.split(':')[1]}.jpg")
+        artifact_id = _id("dsa-image", source, frame["image_sha256"]) if managed else acquisition
         db.execute(
             """
             INSERT INTO artifact(artifact_id,project_id,source_revision_id,role,relative_path,
                                  media_type,byte_length,sha256,availability_status)
-            VALUES (?,?,?,'dsa_frame',?,'image/jpeg',?,?,'missing')
+            SELECT ?,?,?,'dsa_frame',?,'image/jpeg',?,?,?
+            WHERE NOT EXISTS (SELECT 1 FROM artifact WHERE artifact_id=?)
             """,
-            (acquisition, owner, source, f"dsa/{acquisition.split(':')[1]}.jpg",
-             byte_length, frame["image_sha256"]),
+            (artifact_id, owner, source, locator, byte_length, frame["image_sha256"],
+             "available" if managed else "missing", artifact_id),
         )
         db.execute(
             """
@@ -191,7 +196,7 @@ def _register_scene(db, archive_raw, archive, stream, decode, scene_raw, *, arch
              json.dumps({"decode_id": decode,
                          **({"legacy_image_path": frame["image_path"]} if archive_root else {}),
                          "sampling": archive["sampling"],
-                         "database_sampling": archive.get("database_sampling")}), acquisition),
+                         "database_sampling": archive.get("database_sampling")}), artifact_id),
         )
         db.execute("INSERT INTO frame_set_member VALUES (?,?,?)", (frame_set, ordinal, frame_id))
     if not already_registered:
@@ -361,14 +366,17 @@ def observe_hardware_decode(db, stream_id, movie, full_sha256, qualification, *,
         movie, before, _ = verify_occurrence_source(stream, movie, require_full=True)
     else:
         before = verified
-    if stream["verification_status"] != "verified" or not full_sha256 or stream["full_sha256"] != full_sha256:
+    if stream["verification_status"] != "verified" or stream["full_sha256"] != full_sha256:
         raise ValueError("D3D11VA source differs from the registered revision")
     with timed_phase("Load and validate occurrence index", decoder="d3d11va"):
         prior = _find_occurrence_index(db, stream, "d3d11va", build=build)
     if prior:
+        _LOG.info("Reusing D3D11VA occurrence index %s", prior[0])
+        phase_event("Reuse D3D11VA occurrence index", state="completed", decode_id=prior[0])
         if not _same_snapshot(before, movie.stat()):
             raise ValueError("Source changed while loading the hardware occurrence index")
         return prior[0]
+    _LOG.info("Generating D3D11VA occurrence index for stream %s", stream_id)
     pts, census = observe_d3d11va_occurrences(movie)
     evidence = {
         "decoder": "ffmpeg-d3d11va",

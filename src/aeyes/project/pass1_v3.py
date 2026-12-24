@@ -42,7 +42,7 @@ from .pass2_evidence import (
     verify_occurrence_source,
 )
 from .semantics import frame_set_hash
-from .source import _same_snapshot, _write_scope
+from .source import _same_snapshot, _write_scope, verify_registered_source
 from .verification import LegacyResponseTarget, compare_legacy_response
 
 _LOG = logging.getLogger(__name__)
@@ -250,7 +250,10 @@ def _qualified_ticks(db, stream, manifest, before, path, *, pinned_id=None):
     config = manifest["configuration"]
     pin = config["project_source_pin"]
     decoder = config["decoder"]
-    path, verified, fingerprint = verify_occurrence_source(stream, path, require_full=True)
+    if "native_image_encoding" in config:
+        path, verified, fingerprint = verify_registered_source(db, stream, path, establish=True)
+    else:
+        path, verified, fingerprint = verify_occurrence_source(stream, path, require_full=True)
     if pin_pass1_source(path, decoder, verified=(verified, fingerprint)) != pin:
         raise ValueError("Pass 1 source or decoder differs from the acquisition pin")
     index_decoder = config.get("occurrence_decoder", decoder)

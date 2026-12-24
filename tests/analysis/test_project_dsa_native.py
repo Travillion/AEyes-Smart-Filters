@@ -33,17 +33,33 @@ from aeyes.project.creation import create_project_database
 from aeyes.project.dashboard import create_project_server
 from aeyes.project.database import connect_database
 from aeyes.project.dsa_editorial import persist_dsa_editorial
-from aeyes.project.dsa_native import create_native_run, create_native_scene, execute_native_run
+from aeyes.project.dsa_native import (
+    create_native_run,
+    create_native_scene,
+    define_native_scene,
+    execute_native_run,
+    prepare_native_scene,
+)
 from aeyes.project.dsa_native_editorial import save_native_block_revision
 from aeyes.project.dsa_native_pass2 import (
     create_native_pass2,
     execute_native_pass2,
     native_pass2_runs,
 )
-from aeyes.project.dsa_native_review import load_native_review_state, open_native_review
+from aeyes.project.dsa_native_review import (
+    load_native_review_state,
+    open_native_review,
+    regenerate_native_review_image,
+)
+from aeyes.project.frame_recovery import ReviewSourceVerifier
+from aeyes.project.native_worker import request_cancellation, worker_status
+from aeyes.project.navigation import list_project
+from aeyes.project.operations import OperationConflictError
 from aeyes.project.pass2_editorial import export_pass2_editorial_result
 from aeyes.project.pass2_outputs import reconstruct_pass2_edl, reconstruct_pass2_preview
 from aeyes.project.pass2_workflow import compare_pass2_workflow
+from aeyes.project.paths import managed_asset_root, relink_asset_root
+from aeyes.project.source import verify_source_in_full
 
 SPEC = {"schema_version": "1.0.0", "scene": {
     "id": "synthetic", "title": "Fixture", "description": "Generated movie.",
@@ -218,6 +234,7 @@ native.execute_native_run(connect_database(sys.argv[1]), sys.argv[2], sys.argv[3
     assert result.returncode == (71 if kill_at == "before-commit" else 72)
     with closing(connect_database(target)) as db:
         assert db.execute("SELECT status FROM model_run").fetchone()[0] == "running"
+        assert worker_status(db, run, "running") == ("interrupted", {})
         statuses = [row[0] for row in db.execute("SELECT status FROM model_invocation ORDER BY attempt_number")]
         assert statuses == ["completed", "submitted" if kill_at == "before-commit" else "completed"]
         assert execute_native_run(db, project, run) == "completed"
@@ -255,6 +272,7 @@ def test_checkpoint_rollback_and_source_model_pins(tmp_path, generated, stub):
         with pytest.raises(ValueError, match="pinned"):
             execute_native_run(db, project, run)
         generated.write_bytes(original)
+        verify_source_in_full(db, db.execute("SELECT source_revision_id FROM source_media_revision").fetchone()[0])
         replies.extend(["http-error", None])
         assert execute_native_run(db, project, run, max_consecutive_unresolved=1) == "interrupted"
         assert dict(db.execute("SELECT status,count(*) FROM run_frame_coverage GROUP BY status")) == {
@@ -262,7 +280,7 @@ def test_checkpoint_rollback_and_source_model_pins(tmp_path, generated, stub):
         }
         assert execute_native_run(db, project, run) == "completed"
 
-def test_native_resume_fences_an_inflight_worker(tmp_path, generated, stub):
+def test_native_resume_cannot_displace_an_inflight_worker(tmp_path, generated, stub):
     url, requests, _, replies, _ = stub
     target = tmp_path / "native.aeyes"
     project, run = _create_run(target, generated, url)
@@ -271,8 +289,8 @@ def test_native_resume_fences_an_inflight_worker(tmp_path, generated, stub):
     def wait_for_resume():
         entered.set()
         if not release.wait(45):
-            raise TimeoutError("test did not release the superseded worker")
-        return False
+            raise TimeoutError("test did not release the active worker")
+        return True
 
     replies.append(wait_for_resume)
 
@@ -281,23 +299,19 @@ def test_native_resume_fences_an_inflight_worker(tmp_path, generated, stub):
             return execute_native_run(db, project, run)
 
     with ThreadPoolExecutor() as executor:
-        old = executor.submit(execute)
+        original = executor.submit(execute)
         try:
             assert entered.wait(30)
-            assert execute() == "completed"
+            with pytest.raises(OperationConflictError, match="already running"):
+                execute()
         finally:
             release.set()
-        with pytest.raises(ValueError, match="superseded"):
-            old.result(timeout=30)
+        assert original.result(timeout=30) == "completed"
     with closing(connect_database(target)) as db:
         assert [tuple(row) for row in db.execute("""
             SELECT status,count(*) FROM model_invocation GROUP BY status ORDER BY status
-        """)] == [("completed", 3), ("execution_failed", 1)]
-        assert [row[0] for row in db.execute("SELECT DISTINCT visible FROM model_assessment")] == [1]
-        assert db.execute("""
-            SELECT count(*) FROM dsa_original_evidence WHERE name LIKE '%/late/http-body'
-        """).fetchone()[0] == 1
-    assert len(requests) == 4
+        """)] == [("completed", 3)]
+    assert len(requests) == 3
 
 
 def _action(url, token, path, *, method="GET", body=None, version=None):
@@ -331,12 +345,14 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             assert status < 300, payload
             return payload
 
-        def start(scene_id):
+        def start(scene_id, *, create_only=False):
             created = dashboard_action("/api/dsa-native/run", {
                 "project_id": project, "scene_id": scene_id, "model": "stub",
                 "batch_size": 2, "ollama_url": url,
             })
             run_id = created["run_id"]
+            if create_only:
+                return run_id
             assert dashboard_action("/api/dsa-native/resume", {
                 "project_id": project, "run_id": run_id,
             }) == {"status": "completed"}
@@ -381,7 +397,29 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             assert catalog["occurrence_indexes"][0]["registered_source_matches"]
             assert {s["decode_id"] for s in scenes} == {catalog["occurrence_indexes"][0]["decode_id"]}
             run = start(first)
-            review = browser(run)
+            background = start(other, create_only=True)
+            entered, unblock = Event(), Event()
+
+            def pause_second_batch():
+                entered.set()
+                assert unblock.wait(20)
+                return True
+
+            replies.extend([True, pause_second_batch])
+            with ThreadPoolExecutor() as worker:
+                job = worker.submit(dashboard_action, "/api/dsa-native/resume",
+                                    {"project_id": project, "run_id": background})
+                try:
+                    assert entered.wait(20)
+                    review = browser(run)
+                    assert review("/api/session")[0] == 200
+                    active = dashboard_action("/api/project")["directed_scenes"][1]["runs"][0]
+                    assert active["status"] == "running"
+                    assert active["coverage"] == {"completed": 2, "pending": 1}
+                    assert active["progress"]["phase"] == "DSA inference"
+                finally:
+                    unblock.set()
+                assert job.result(timeout=20) == {"status": "completed"}
             _, view, _ = review("/api/session")
             _, other_view, _ = review("/api/session")
             version = view["review_version"]
@@ -395,6 +433,9 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             generated.write_bytes(source_bytes + b"changed")
             assert review("/api/image/" + key_path)[0] == 409
             generated.write_bytes(source_bytes)
+            source_id = catalog["sources"][0]["source_revision_id"]
+            with closing(connect_database(target)) as db:
+                verify_source_in_full(db, source_id)
             assert review("/api/image/" + key_path)[0] == 200
             assert review("/api/decisions/" + key_path, method="PUT",
                           body={"action": "confirm"}, version=version)[0] == 200
@@ -467,6 +508,18 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             assert completed[0]["result_id"] == result["result_id"]
             exported = dashboard_action("/api/exact?id=" + quote(result["result_id"], safe=""))
             assert exported["intervals"] == []
+            [record] = dashboard_action("/api/project")["pass2_results"]
+            output = Path(record["destinations"]["edl"])
+            assert output == generated.with_suffix(".edl")
+            assert Path(record["destinations"]["preview"]).name == "Fixture-preview.mp4"
+            output.write_text("existing movie edits", encoding="utf-8")
+            body = {"id": result["result_id"], "output": str(output), "kind": "edl"}
+            assert _action(host, token, "/api/export", method="POST", body=body)[0] == 400
+            assert output.read_text(encoding="utf-8") == "existing movie edits"
+            assert dashboard_action("/api/export", {**body, "overwrite": True})["path"] == str(output)
+            assert dashboard_action("/api/project")["exports"][0]["path"] == str(output)
+            assert output.read_bytes() == b""
+            output.unlink()
         finally:
             dashboard.shutdown()
             thread.join()
@@ -520,7 +573,7 @@ p.execute_native_pass2(connect_database(sys.argv[1]), *sys.argv[1:])
     assert result.returncode == 77
     with closing(connect_database(target)) as db:
         running, = native_pass2_runs(db, project)
-        assert running["status"] == "running" and running["completed_blocks"] == 1
+        assert running["status"] == "interrupted" and running["completed_blocks"] == 1
         state = execute_native_pass2(db, target, project, pass2)
         assert state.get("result_id"), state
         assert execute_native_pass2(db, target, project, pass2) == state
@@ -634,7 +687,7 @@ def test_native_hardware_pass2_replays_hardware_references_and_reuses_census(
     with closing(connect_database(target)) as db:
         scene = create_native_scene(db, project, spec, decoder="d3d11va", fps=2)
         other = create_native_scene(
-            db, project, SPEC, decoder="software", occurrence_decoder="d3d11va", fps=2,
+            db, project, SPEC, decoder="software", fps=2,
         )
         assert scene != other and len(census_calls) == 1
         run = create_native_run(db, project, scene, model="stub", batch_size=1, ollama_url=url)
@@ -647,6 +700,8 @@ def test_native_hardware_pass2_replays_hardware_references_and_reuses_census(
         saved = save_native_block_revision(session, overrides, {}, load_native_review_state(session).version)
         pass2 = create_native_pass2(db, target, project, saved["revision_id"], settings)
         replay["alter"] = True
+        for jpeg in (target.with_suffix(".assets") / "frames").glob("*.jpg"):
+            jpeg.unlink()
         state = execute_native_pass2(db, target, project, pass2)
         assert "differs from its pinned acquisition" in state["error"]
         assert len(requests) == 4
@@ -694,13 +749,13 @@ def test_occurrence_index_reused_across_scenes_and_pass1_after_reopening(
 ):
     import os
 
-    from aeyes.project import pass1_native_execution, pass2_evidence
+    from aeyes.project import pass1_native_execution, pass2_evidence, source
     from aeyes.project.pass1_native import create_native_pass1_scan
 
     target = tmp_path / "reuse.aeyes"
     project = create_project_database(target, generated, include_full_sha256=True).project_id
     software_decode = pass2_evidence._software_decode_timing
-    fingerprint_file = pass2_evidence.fingerprint_file
+    fingerprint_file = source.fingerprint_file
     actual_provenance = pass2_evidence._software_provenance
     decodes, hashes = [], []
 
@@ -715,20 +770,21 @@ def test_occurrence_index_reused_across_scenes_and_pass1_after_reopening(
 
     monkeypatch.setattr(pass2_evidence, "_software_decode_timing", decode)
     monkeypatch.setattr(pass2_evidence, "fingerprint_file", fingerprint)
+    monkeypatch.setattr(source, "fingerprint_file", fingerprint)
     with closing(connect_database(target)) as db:
         first = create_native_scene(db, project, SPEC, fps=2)
     with closing(connect_database(target)) as db:
         other = create_native_scene(db, project, SPEC, fps=2)
         scan = create_native_pass1_scan(db, project, model="stub", end="1")
         config, = db.execute("SELECT decode_id FROM pass2_decode_evidence").fetchall()
-        assert first != other and len(decodes) == 1 and len(hashes) == 3
+        assert first != other and len(decodes) == 1 and len(hashes) == 0
         # Stop at the first window after qualification to avoid requiring a model.
         def stop(*args, **kwargs):
             raise ValueError("fixture stopped before inference")
 
         monkeypatch.setattr(pass1_native_execution.Pass1V3WindowProcessor, "process", stop)
         state = pass1_native_execution.execute_native_pass1_scan(db, project, scan)
-        assert state["status"] == "interrupted" and len(hashes) == 4
+        assert state["status"] == "interrupted" and len(hashes) == 0
         assert len(decodes) == 1
 
         with monkeypatch.context() as incompatible:
@@ -745,7 +801,142 @@ def test_occurrence_index_reused_across_scenes_and_pass1_after_reopening(
             first_byte = handle.read(1)
             handle.seek(0)
             handle.write(bytes([first_byte[0] ^ 1]))
-        os.utime(generated, ns=(before.st_atime_ns, before.st_mtime_ns))
+        os.utime(generated, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
         with pytest.raises(ValueError, match="pinned source revision"):
             pass1_native_execution.execute_native_pass1_scan(db, project, scan)
         assert len(decodes) == 1
+
+
+def test_saved_scene_retries_preparation_and_reuses_relocated_images(tmp_path, generated, stub, monkeypatch):
+    from aeyes.project import dsa_native, frame_recovery
+
+    target = tmp_path / "native.aeyes"
+    creation = create_project_database(target, generated)
+    project = creation.project_id
+    scene_spec = {**SPEC, "scene": {**SPEC["scene"], "end_seconds": "00:00:01.500"}}
+    with closing(connect_database(target)) as db:
+        draft = define_native_scene(db, project, scene_spec, fps=2)
+    def unavailable(*_args, **_kwargs):
+        raise FileNotFoundError("Fixture source temporarily unavailable")
+
+    with monkeypatch.context() as failure, closing(connect_database(target)) as db:
+        failure.setattr(dsa_native, "_source_location", unavailable)
+        with pytest.raises(FileNotFoundError):
+            prepare_native_scene(db, project, draft)
+        [row] = list_project(db, managed_asset_root(db))["scene_preparations"]
+        assert row["status"] == "failed"
+        assert row["specification"]["scene"]["end_seconds"] == "1.500"
+    with closing(connect_database(target)) as db:
+        scene = prepare_native_scene(db, project, draft)
+        assert prepare_native_scene(db, project, draft) == scene
+        root = managed_asset_root(db)
+        assert len(list((root / "frames").glob("*.jpg"))) == 3
+    moved = tmp_path / "moved"
+    moved.mkdir()
+    target.rename(moved / target.name)
+    root.rename(moved / root.name)
+    target = moved / target.name
+    actual = frame_recovery.iter_scheduled_frames
+    regenerated = []
+
+    def count_frames(*args, **kwargs):
+        regenerated.extend(args[1].targets)
+        yield from actual(*args, **kwargs)
+
+    def unexpected_decode(*args, **kwargs):
+        raise AssertionError("A cache hit must use the original JPEG")
+
+    monkeypatch.setattr(dsa_native, "iter_scheduled_frames", unexpected_decode)
+    monkeypatch.setattr(frame_recovery, "iter_scheduled_frames", count_frames)
+    with closing(connect_database(target)) as db:
+        run = create_native_run(db, project, scene, model="stub", batch_size=2, ollama_url=stub[0])
+        assert execute_native_run(db, project, run) == "completed"
+        root = managed_asset_root(db)
+        relinked = moved / "relinked"
+        root.rename(relinked)
+        relink_asset_root(db, relinked)
+        session = open_native_review(db, target, project, run)
+    with ReviewSourceVerifier() as verifier:
+        image = regenerate_native_review_image(session, session.frames[0], verifier)
+        assert image.matches_original and not regenerated
+        first = next((relinked / "frames").glob(f"*-{image.sha256}.jpg"))
+        first.unlink()
+        image = regenerate_native_review_image(session, session.frames[0], verifier)
+        assert image.matches_original and len(regenerated) == 1 and first.is_file()
+        regenerate_native_review_image(session, session.frames[0], verifier)
+        assert len(regenerated) == 1
+
+
+def test_native_dsa_cancellation_keeps_committed_inference(tmp_path, generated, stub):
+    url, requests, _, replies, _ = stub
+    target = tmp_path / "native.aeyes"
+    project, run = _create_run(target, generated, url)
+    entered, release = Event(), Event()
+
+    def finish_current():
+        entered.set()
+        assert release.wait(20)
+        return True
+
+    replies.extend([True, finish_current])
+
+    def execute():
+        with closing(connect_database(target)) as db:
+            return execute_native_run(db, project, run)
+
+    with ThreadPoolExecutor() as executor:
+        task = executor.submit(execute)
+        try:
+            assert entered.wait(20)
+            with closing(connect_database(target)) as db:
+                request_cancellation(db, run)
+        finally:
+            release.set()
+        assert task.result(timeout=20) == "cancelled"
+    with closing(connect_database(target)) as db:
+        [scene] = list_project(db, managed_asset_root(db))["directed_scenes"]
+        [row] = scene["runs"]
+        assert row["status"] == "cancelled"
+        assert row["coverage"] == {"completed": 2, "pending": 1}
+    assert len(requests) == 2
+
+
+def test_cancelled_scene_preparation_reuses_qualified_index(tmp_path, generated, monkeypatch):
+    from aeyes.analysis import directed_scene
+    from aeyes.project.progress import NativeOperationCancelled
+
+    target = tmp_path / "native.aeyes"
+    project = create_project_database(target, generated).project_id
+    with closing(connect_database(target)) as db:
+        draft = define_native_scene(db, project, SPEC, fps=2)
+
+    begun, release = Event(), Event()
+    original = directed_scene.iter_scheduled_frames
+
+    def stop_after_extraction_starts(*args, **kwargs):
+        begun.set()
+        assert release.wait(20)
+        yield from original(*args, **kwargs)
+
+    def prepare():
+        with closing(connect_database(target)) as db:
+            return prepare_native_scene(db, project, draft)
+
+    with monkeypatch.context() as pause, ThreadPoolExecutor() as executor:
+        pause.setattr(directed_scene, "iter_scheduled_frames", stop_after_extraction_starts)
+        future = executor.submit(prepare)
+        try:
+            assert begun.wait(20)
+            with closing(connect_database(target)) as db:
+                request_cancellation(db, draft)
+                [identity] = db.execute("SELECT decode_id FROM pass2_decode_evidence").fetchone()
+        finally:
+            release.set()
+        with pytest.raises(NativeOperationCancelled):
+            future.result(timeout=20)
+    with closing(connect_database(target)) as db:
+        [row] = list_project(db, managed_asset_root(db))["scene_preparations"]
+        assert row["status"] == "cancelled"
+        prepare_native_scene(db, project, draft)
+        [index] = list_project(db, managed_asset_root(db))["occurrence_indexes"]
+        assert index["decode_id"] == identity

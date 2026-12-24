@@ -8,6 +8,8 @@ from pathlib import Path
 
 import av
 
+from aeyes.project.progress import check_cancelled, run_cancellable, timed_phase
+
 
 class FFmpegNormalizationError(RuntimeError):
     """Raised when selected frames cannot be safely normalized by system FFmpeg."""
@@ -145,7 +147,8 @@ def normalize_selected_frames(
         normalized_nut = Path(directory) / "normalized.nut"
 
         try:
-            with av.open(str(source_nut), mode="w", format="nut") as output:
+            with (timed_phase("Write lossless normalization input", image_count=len(frames)),
+                  av.open(str(source_nut), mode="w", format="nut") as output):
                 stream = output.add_stream("ffv1", rate=Fraction(1, 1))
                 stream.width = first.width
                 stream.height = first.height
@@ -153,6 +156,7 @@ def normalize_selected_frames(
                 stream.codec_context.time_base = source_time_base
                 stream.time_base = source_time_base
                 for frame in frames:
+                    check_cancelled()
                     for packet in stream.encode(frame):
                         output.mux(packet)
                 for packet in stream.encode(None):
@@ -192,12 +196,13 @@ def normalize_selected_frames(
             "nut",
             str(normalized_nut),
         ]
-        result = subprocess.run(
-            command,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            check=False,
-        )
+        with timed_phase("Normalize selected frames with FFmpeg", image_count=len(frames)):
+            result = run_cancellable(
+                command,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
         if result.returncode:
             details = result.stderr.decode("utf-8", errors="replace").strip()
             raise FFmpegNormalizationError(

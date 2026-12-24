@@ -22,11 +22,10 @@ pre { overflow:auto; padding:.5rem; white-space:pre-wrap; overflow-wrap:anywhere
 img { display:block; max-width:100%; margin:.6rem 0 }
 #status { min-height:1.5rem; color:#ffe2ab }
 </style>
-<header><div><small>AEyes Smart Filters</small><h1 id="title">Project</h1><p id="identity" class="meta"></p></div>
-<div><button id="refresh">Refresh</button><button id="verify">Verify project</button></div></header>
+<header><div><small>AEyes Smart Filters</small><h1 id="title">Project</h1></div>
+<div><button id="refresh">Refresh</button></div></header>
 <nav id="navigation" aria-label="Project sections"></nav>
 <div id="status" role="status"></div>
-<div id="preparation" role="status"></div>
 <main id="content"></main>
 <script>
 const token = new URLSearchParams(location.search).get('token');
@@ -34,47 +33,10 @@ const content = document.querySelector('#content');
 const status = document.querySelector('#status');
 const headers = {'X-AEyes-Token': token, 'Content-Type': 'application/json'};
 async function request(path, body) {
-  const monitored = body !== undefined &&
-    /^(\/api\/(?:dsa-native\/(?:scene|resume)|pass1-native\/(?:scan|resume)|pass2-native\/(?:run|resume)))$/.test(path);
-  const progress = document.querySelector('#preparation');
-  let timer, line;
-  let active = monitored;
-  if (monitored) {
-    const id = crypto.randomUUID();
-    body = {...body, progress_id:id};
-    line = el('p', 'Preparing project operation…', progress);
-    const tick = async () => {
-      try {
-        const row = await (await request('/api/preparation?' + new URLSearchParams({id}))).json();
-        const parts = [];
-        if (row.phase) parts.push(row.phase + (row.decoder ? ' · ' + row.decoder : ''));
-        if (row.elapsed_seconds !== undefined) parts.push(row.elapsed_seconds.toFixed(1) + ' s');
-        if (row.bytes_read !== undefined) {
-          parts.push(Math.min(100, Math.floor(100 * row.bytes_read / row.total_bytes)) + '% read');
-        }
-        if (row.decoded_frames !== undefined) {
-          parts.push(row.decoded_frames.toLocaleString() + ' decoded' +
-            (row.packet_count ? ' · ' + row.packet_count.toLocaleString() + ' source packets' : ''));
-        }
-        if (row.remaining_windows !== undefined) parts.push(row.remaining_windows + ' remaining');
-        if (active && parts.length) line.textContent = parts.join(' · ');
-      } catch {
-        // The action response reports any failure.
-      }
-      if (active) timer = setTimeout(tick, 1000);
-    };
-    timer = setTimeout(tick, 300);
-  }
-  try {
-    const response = await fetch(path, body === undefined ? {headers} :
-      {headers, method:'POST', body:JSON.stringify(body)});
-    if (!response.ok) throw Error((await response.json()).error);
-    return response;
-  } finally {
-    active = false;
-    clearTimeout(timer);
-    line?.remove();
-  }
+  const response = await fetch(path, body === undefined ? {headers} :
+    {headers, method:'POST', body:JSON.stringify(body)});
+  if (!response.ok) throw Error((await response.json()).error);
+  return response;
 }
 function el(tag, value, parent) {
   const element = document.createElement(tag);
@@ -86,14 +48,32 @@ function button(parent, label, action) {
   const control = el('button', label, parent);
   control.onclick = async () => {
     control.disabled = true;
-    status.textContent = 'Working…';
-    try { await action(); if (status.textContent === 'Working…') status.textContent = ''; }
-    catch (error) { status.textContent = error.message; }
-    finally { control.disabled = false; }
+    control.textContent = 'Working…';
+    const feedback = el('span', '', parent);
+    feedback.setAttribute('role', 'status');
+    try { await action(); }
+    catch (error) { feedback.textContent = error.message; }
+    finally {
+      if (!feedback.textContent) feedback.remove();
+      control.disabled = false;
+      control.textContent = label;
+    }
   };
 }
-function detail(parent, title, data) {
+const openDetails = new Set();
+let revealRun;
+let currentRuns = new Map();
+let catalogRuns = new Set();
+let renderVersion = 0;
+function detail(parent, title, data, identity=title) {
   const node = el('details', undefined, parent);
+  node.dataset.detailKey = (parent.closest('details')?.dataset.detailKey || parent.closest('section')?.querySelector('h2')?.id || '') + '/' + identity;
+  node.open = openDetails.has(node.dataset.detailKey);
+  node.ontoggle = () => {
+    if (!node.isConnected) return;
+    if (node.open) openDetails.add(node.dataset.detailKey);
+    else openDetails.delete(node.dataset.detailKey);
+  };
   el('summary', title, node);
   if (data !== undefined) {
     const record = el('details', undefined, node);
@@ -145,34 +125,43 @@ function nativeForm(parent, fields, submitLabel, submit) {
   form.onsubmit = async event => {
     event.preventDefault();
     action.disabled = true;
-    status.textContent = 'Working…';
+    action.textContent = 'Working…';
+    const feedback = el('span', '', form);
+    feedback.setAttribute('role', 'status');
     try { await submit(Object.fromEntries(new FormData(form))); }
-    catch (error) { status.textContent = error.message; }
-    finally { action.disabled = false; }
+    catch (error) { feedback.textContent = error.message; }
+    finally {
+      if (!feedback.textContent) feedback.remove();
+      action.disabled = false;
+      action.textContent = submitLabel;
+    }
   };
 }
 function nativeSceneForm(parent, project_id) {
   const node = detail(parent, 'Define a database-native scene');
   nativeForm(node, [
     ['title', 'Scene title', 'text'], ['description', 'Scene description', 'textarea'],
-    ['start_seconds', 'Start (seconds)', 'text'], ['end_seconds', 'End (seconds)', 'text'],
+    ['start_seconds', 'Start (seconds or HH:MM:SS)', 'text'], ['end_seconds', 'End (seconds or HH:MM:SS)', 'text'],
     ['category', 'Filter category', 'text'], ['instructions', 'What should the model flag?', 'textarea'],
     ['exclusions', 'Exclusions, one per line', 'textarea'],
     ['fps', 'Sampling rate (fps)', 'select', '4', ['2','4','6','12']],
     ['decoder', 'Image decoder', 'select', 'software', ['software','d3d11va']],
     ['occurrence_decoder', 'Occurrence indexing', 'select', '', [
-      ['', 'Match image decoder'], ['d3d11va', 'Intel D3D11VA (qualified Windows)'],
+      ['', 'Prefer a compatible saved index'], ['d3d11va', 'Intel D3D11VA (qualified Windows)'],
       ['software', 'Software (full decode if no reusable index)'],
     ]],
-  ], 'Create scene', async values => {
+  ], 'Save scene definition', async values => {
     const {title, description, start_seconds, end_seconds, category, instructions, exclusions} = values;
     const specification = {schema_version:'1.0.0', scene:{
       id:crypto.randomUUID(), title, description, start_seconds, end_seconds,
       filters:[{category, instructions, exclusions:exclusions.split('\n').map(l=>l.trim()).filter(Boolean)}],
     }};
-    await request('/api/dsa-native/scene', {project_id, specification, fps:Number(values.fps), decoder:values.decoder, occurrence_decoder:values.occurrence_decoder});
+    const record = await (await request('/api/dsa-native/define', {
+      project_id, specification, fps:Number(values.fps), decoder:values.decoder,
+      occurrence_decoder:values.occurrence_decoder,
+    })).json();
+    revealRun = record.preparation_id;
     await render();
-    status.textContent = 'Scene created.';
   });
 }
 function nativeRunForm(parent, project_id, scene_id) {
@@ -182,31 +171,33 @@ function nativeRunForm(parent, project_id, scene_id) {
     ['batch_size', 'Images per request', 'number', '4'],
     ['ollama_url', 'Local Ollama URL', 'url', 'http://127.0.0.1:11434'],
   ], 'Create run', async values => {
-    await request('/api/dsa-native/run', {...values, project_id, scene_id, batch_size:Number(values.batch_size)});
+    const result = await (await request('/api/dsa-native/run', {
+      ...values, project_id, scene_id, batch_size:Number(values.batch_size),
+    })).json();
+    revealRun = result.run_id;
     await render();
-    status.textContent = 'Run created. Open the scene to start this run.';
   });
 }
-async function runAnalysis(path, body, identity, kind, total) {
-  const query = new URLSearchParams({id:identity, kind});
-  let active = true;
-  let timer;
-  const tick = async () => {
-    try {
-      const row = await (await request('/api/analysis-progress?' + query)).json();
-      if (active) status.textContent = row.assessed + '/' + total + ' frames assessed';
-    } catch {
-      if (active) status.textContent = 'Analysis running…';
-    }
-    if (active) timer = setTimeout(tick, 2000);
+function trackRun(node, id, run, label) {
+  const summary = node.querySelector('summary');
+  const phase = el('p', '', node);
+  phase.setAttribute('role', 'status');
+  const update = row => {
+    const progress = row.progress || {};
+    summary.textContent = label(row);
+    phase.textContent = progress.cancellation_requested ? 'Cancellation requested. Finishing current work.'
+      : progress.phase || (row.status === 'running' ? 'Starting…' : '');
   };
-  timer = setTimeout(tick, 300);
-  try {
-    return await (await request(path, body)).json();
-  } finally {
-    active = false;
-    clearTimeout(timer);
-  }
+  const entry = {run, status:run.status, update};
+  currentRuns.set(id, entry);
+  update(run);
+  if (run.status === 'running') button(node, 'Cancel operation', async () => {
+    await request('/api/cancel', {id});
+    phase.textContent = 'Cancellation requested. Finishing current work.';
+  });
+}
+function runAnalysis(path, body) {
+  return request(path, body).then(response => response.json());
 }
 function nativeRunActions(node, project_id, run) {
   const run_id = run.model_run_id;
@@ -220,12 +211,12 @@ function nativeRunActions(node, project_id, run) {
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
     });
-  } else {
+  } else if (['pending', 'interrupted'].includes(run.status)) {
     button(node, run.status === 'pending' ? 'Start analysis' : 'Resume analysis', async () => {
-      const total = Object.values(run.coverage).reduce((sum, count) => sum + count, 0);
-      const result = await runAnalysis('/api/dsa-native/resume', {project_id, run_id}, run_id, 'dsa', total);
+      const result = await runAnalysis('/api/dsa-native/resume', {project_id, run_id});
       await render();
-      status.textContent = result.status === 'completed' ? 'Analysis completed.' : 'Analysis incomplete. Resume this run to continue.';
+      status.textContent = result.status === 'completed' ? 'Analysis completed.' : result.status === 'cancelled'
+        ? 'Analysis cancelled. Committed assessments were saved.' : 'Analysis incomplete. Resume this run to continue.';
     });
   }
 }
@@ -306,21 +297,44 @@ function download(parent, label, kind, id, filename) {
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   });
 }
-async function render() {
-  const data = await (await request('/api/project')).json();
+function exportForm(parent, row, kind, label) {
+  const panel = detail(parent, label);
+  nativeForm(panel, [['output', 'Destination', 'text', row.destinations[kind]]], label, async values => {
+    const body = {id:row.result_id, kind, output:values.output};
+    let result;
+    try {
+      result = await (await request('/api/export', body)).json();
+    } catch (error) {
+      if (!error.message.startsWith('Destination exists.')) throw error;
+      if (!confirm('Replace the existing file at ' + values.output + '?')) return;
+      result = await (await request('/api/export', {...body, overwrite:true})).json();
+    }
+    await render();
+    status.textContent = 'Saved ' + result.path;
+  });
+}
+async function render(data) {
+  const version = ++renderVersion;
+  data ??= await (await request('/api/project')).json();
+  if (version !== renderVersion) return;
+  currentRuns = new Map();
+  catalogRuns = new Set(data.native_pass2.map(row => row.run_id));
   document.querySelector('#title').textContent = data.project.name;
-  document.querySelector('#identity').textContent = data.project.project_id + ' · ' + data.asset_root;
   content.replaceChildren();
   document.querySelector('#navigation').replaceChildren();
-  const sources = section('Sources', 'sources');
-  const currentPaths = {};
+  const sources = section('Movie', 'movie');
+  const sceneNodes = new Map(), scanNodes = new Map(), revisionNodes = new Map();
   const mediaPresent = new Set();
   for (const source of data.sources) {
     const current = source.locations.find(item => item.is_current);
-    if (current) currentPaths[source.source_revision_id] = current.path;
     if (current?.availability === 'present (identity unchecked)') mediaPresent.add(source.source_revision_id);
     const node = detail(sources, 'Revision ' + source.revision_number + ' · ' + source.selection +
       ' · ' + (current?.availability || 'no current location'), source);
+    if (current) el('p', current.path, node);
+    button(node, 'Verify source in full', async () => {
+      const result = await (await request('/api/verify-source', {id:source.source_revision_id})).json();
+      el('p', (result.matched_prior_full_digest ? 'Full SHA-256 matched · ' : 'Full SHA-256 recorded · ') + result.sha256, node);
+    });
     button(node, 'Relocate this source revision', async () => {
       const path = prompt('Enter the new media path for revision ' + source.revision_number);
       if (!path) return;
@@ -329,8 +343,31 @@ async function render() {
       status.textContent = 'Location verified for revision ' + source.revision_number;
     });
   }
+  const settings = detail(sources, 'Project settings');
+  el('p', 'Assets folder · ' + data.asset_root, settings);
+  button(settings, 'Relink assets folder', async () => {
+    const path = prompt('Directory containing this project’s assets', data.asset_root);
+    if (!path) return;
+    await request('/api/relink-assets', {path});
+    await render();
+  });
+  nativeForm(settings, [['policy', 'Routine source verification', 'select', data.project.source_policy, [
+    ['registered-metadata', 'Trust registered source and check metadata'],
+    ['full-sha256', 'Verify full SHA-256'],
+  ]]], 'Save verification setting', async values => {
+    await request('/api/source-policy', {...values, project_id:data.project.project_id});
+    el('p', 'Setting saved.', settings);
+  });
+  const advanced = detail(sources, 'Advanced diagnostics');
+  button(advanced, 'Verify project', async () => {
+    const result = await (await request('/api/verify')).json();
+    advanced.querySelector('#verification-result')?.remove();
+    const node = detail(advanced, 'Project verification · ' + (result.ok ? 'passed' : 'needs attention'), result);
+    node.id = 'verification-result';
+    node.open = true;
+  });
   const activeSource = data.sources.find(source => source.selection === 'active');
-  const indexes = section('Occurrence indexes', 'occurrences');
+  const indexes = detail(advanced, 'Occurrence indexes');
   const activeIndexes = data.occurrence_indexes.filter(row => row.source_revision_id === activeSource?.source_revision_id);
   if (!activeIndexes.length) el('p', 'The active source has no saved occurrence index.', indexes);
   for (const index of activeIndexes) {
@@ -341,11 +378,40 @@ async function render() {
   }
   el('p', 'Intel D3D11VA indexing is available for qualified Windows sources. If it fails, select software indexing explicitly. A new software index decodes the full selected stream.', indexes);
   const scenes = section('Directed scenes', 'scenes');
-  if (activeSource?.full_sha256 && mediaPresent.has(activeSource.source_revision_id)) {
-    nativeSceneForm(scenes, data.project.project_id);
-  } else if (activeSource) {
-    el('p', activeSource.full_sha256 ? 'Relocate the active movie in Sources to define a scene.'
-      : 'Native scene creation requires a source registered with a full SHA-256.', scenes);
+  if (activeSource) nativeSceneForm(scenes, data.project.project_id);
+  for (const draft of data.scene_preparations) {
+    const label = row => row.specification.scene.title + ' · ' +
+      (row.status === 'queued' ? 'Ready to prepare' : row.status);
+    const node = detail(scenes, label(draft), draft, draft.preparation_id);
+    trackRun(node, draft.preparation_id, draft, label);
+    if (revealRun === draft.preparation_id) {
+      node.open = true;
+      revealRun = undefined;
+      node.scrollIntoView({block:'nearest'});
+    }
+    if (draft.error && draft.status !== 'running') el('p', draft.error, node);
+    if (draft.status !== 'running' && mediaPresent.has(draft.source_revision_id)) {
+      const matching = activeIndexes.some(index => index.registered_source_matches &&
+        index.source_revision_id === draft.source_revision_id &&
+        (draft.occurrence_decoder === 'software' ? index.decoder === 'pyav-software' :
+         draft.decoder === 'd3d11va' || draft.occurrence_decoder === 'd3d11va'
+          ? index.decoder === 'ffmpeg-d3d11va' && index.status === 'compatible'
+          : index.status !== 'unsupported'));
+      el('p', matching ? 'A saved index is available for compatibility checks.'
+        : 'No saved index for this selection. Preparing can require a whole-stream decode.', node);
+      button(node, draft.status === 'queued' ? 'Prepare scene' : 'Resume preparation', async () => {
+        try {
+          const result = await (await request('/api/dsa-native/prepare', {
+            project_id:data.project.project_id, preparation_id:draft.preparation_id,
+          })).json();
+          revealRun = result.scene_id;
+        } finally {
+          await render();
+        }
+      });
+    } else if (!mediaPresent.has(draft.source_revision_id)) {
+      el('p', 'Relocate the source in Movie to prepare this scene.', node);
+    }
   }
   const sceneByScope = new Map(data.directed_scenes.map(scene => [scene.scene_id, scene]));
   const revisionById = new Map(data.block_builder_revisions.map(row => [row.block_builder_revision_id, row]));
@@ -353,22 +419,35 @@ async function render() {
   for (const {runs, ...scene} of data.directed_scenes) {
     const sceneLabel = scene.scene?.title || scene.target;
     const decoder = scene.sampling?.decoder === 'd3d11va' ? 'D3D11VA' : 'Software';
-    const node = detail(scenes, scene.mode === 'native' ? sceneLabel + ' · ' + decoder : sceneLabel, scene);
+    const node = detail(scenes, scene.mode === 'native' ? sceneLabel + ' · ' + decoder : sceneLabel, scene, scene.scene_id);
+    sceneNodes.set(scene.scene_id, node);
+    if (revealRun === scene.scene_id) {
+      node.open = true;
+      revealRun = undefined;
+      node.scrollIntoView({block:'nearest'});
+    }
     const hasMedia = mediaPresent.has(scene.source_revision_id);
     if (scene.mode === 'native' && !hasMedia) el('p', 'Source unavailable. Relocate it in Sources.', node);
     for (const run of runs) {
-      const completed = run.coverage.completed || 0;
-      const total = Object.values(run.coverage).reduce((sum, count) => sum + count, 0);
-      const progress = scene.mode === 'native' ? ' · ' + completed + '/' + total + ' frames assessed' : '';
-      const entry = detail(node, run.model_name + ' · ' + run.status + progress, run);
+      const entry = detail(node, run.model_name + ' · ' + run.status, run, run.model_run_id);
       if (scene.mode === 'native') {
+        trackRun(entry, run.model_run_id, run, row => {
+          const total = Object.values(row.coverage).reduce((sum, count) => sum + count, 0);
+          const label = row.status === 'pending' ? 'Ready to start' : row.status;
+          return row.model_name + ' · ' + label + ' · ' + (row.coverage.completed || 0) + '/' + total + ' frames assessed';
+        });
+        if (revealRun === run.model_run_id) {
+          node.open = entry.open = true;
+          revealRun = undefined;
+          entry.scrollIntoView({block:'nearest'});
+        }
         if (hasMedia || run.status === 'completed') nativeRunActions(entry, data.project.project_id, run);
       } else review(entry, 'dsa', run.model_run_id, run.review);
     }
     if (scene.mode === 'native' && hasMedia) nativeRunForm(node, data.project.project_id, scene.scene_id);
   }
-  const scans = section('Pass 1 scans', 'scans');
-  if (activeSource?.full_sha256 && mediaPresent.has(activeSource.source_revision_id)) {
+  const scans = section('Full-movie analysis', 'scans');
+  if (activeSource && mediaPresent.has(activeSource.source_revision_id)) {
     const setup = detail(scans, 'Plan a database-native Pass 1 scan');
     nativeForm(setup, [
       ['model', 'Installed Ollama model', 'text'],
@@ -376,9 +455,11 @@ async function render() {
       ['start', 'Start (seconds)', 'text', '0'],
       ['end', 'End (blank for end of movie)', 'text'],
       ['selection_rate', 'Selection rate (frames:seconds)', 'text', '1:1'],
+      ['image_bucket_size', 'Images per window, including reserve', 'number', '20'],
+      ['follow_up_reserve', 'Images reserved for follow-up', 'number', '4'],
       ['decoder', 'Image decoder', 'select', 'software', ['software','d3d11va']],
       ['occurrence_decoder', 'Occurrence indexing', 'select', '', [
-        ['', 'Match image decoder'], ['d3d11va', 'Intel D3D11VA (qualified Windows)'],
+        ['', 'Prefer a compatible saved index'], ['d3d11va', 'Intel D3D11VA (qualified Windows)'],
         ['software', 'Software (full decode if no reusable index)'],
       ]],
       ['ollama_url', 'Local Ollama URL', 'url', 'http://127.0.0.1:11434'],
@@ -389,10 +470,14 @@ async function render() {
     });
   }
   for (const scan of data.native_pass1) {
-    const node = detail(scans, scan.model + ' · ' + scan.start_seconds + '–' + scan.end_seconds +
-      ' sec · ' + scan.completed_windows + '/' + scan.planned_windows + ' windows completed · ' +
-      scan.assessed_frames + '/' + scan.planned_frames + ' frames assessed · ' +
-      (scan.planned_windows - scan.completed_windows) + ' remaining · ' + scan.status, scan);
+    const label = row => row.model + ' · ' + row.start_seconds + '–' + row.end_seconds +
+      ' sec · ' + row.completed_windows + '/' + row.planned_windows + ' windows completed · ' +
+      row.assessed_frames + '/' + row.planned_frames + ' frames assessed · ' + row.status;
+    const node = detail(scans, label(scan), scan, scan.scan_id);
+    scanNodes.set(scan.scan_id, node);
+    trackRun(node, scan.scan_id, scan, label);
+    if (scan.image_budget) el('p', scan.image_budget.image_bucket_size + ' images per window · ' +
+      scan.image_budget.follow_up_reserve + ' reserved · ' + scan.selection_rate + ' selection rate', node);
     if (scan.completed_windows > 0) {
       button(node, 'Open Pass 1 review', async () => {
         const result = await (await request('/api/pass1-native/review', {
@@ -414,11 +499,11 @@ async function render() {
     if (scan.error) el('p', scan.error, node);
     if (!mediaPresent.has(scan.source_revision_id)) {
       el('p', 'Source unavailable. Relocate it in Sources.', node);
-    } else if (scan.status !== 'completed') {
+    } else if (['queued', 'interrupted'].includes(scan.status)) {
       button(node, scan.status === 'queued' ? 'Start Pass 1' : 'Resume Pass 1', async () => {
         const result = await runAnalysis('/api/pass1-native/resume', {
           project_id:data.project.project_id, scan_id:scan.scan_id,
-        }, scan.scan_id, 'pass1', scan.planned_frames);
+        });
         await render();
         status.textContent = result.status === 'completed' ? 'Pass 1 completed.' : result.error || 'Pass 1 incomplete.';
       });
@@ -439,13 +524,15 @@ async function render() {
     }
   }
   for (const window of data.ungrouped_pass1_windows) detail(scans, 'Legacy run unknown', window);
-  const editorial = section('Editorial revisions', 'editorial');
+  const editorial = detail(advanced, 'Editorial diagnostics');
   for (const row of data.handoffs) detail(editorial, 'Handoff · ' + row.status, row);
   for (const row of data.block_builder_revisions) {
     const scene = sceneByScope.get(row.review_scope_id);
     const prefix = scene?.scene?.title ? scene.scene.title + ' · ' : row.workflow === 'pass1' ? 'Pass 1 · ' : '';
-    const node = detail(editorial, prefix + 'Block Builder revision ' + (row.legacy_revision || row.revision_number) +
-      ' · ' + (row.selection || row.status), row);
+    const parent = sceneNodes.get(row.review_scope_id) || scanNodes.get(row.scan_id) || editorial;
+    const node = detail(parent, prefix + 'Block Builder revision ' + (row.legacy_revision || row.revision_number) +
+      ' · ' + (row.selection || row.status), row, row.block_builder_revision_id);
+    revisionNodes.set(row.block_builder_revision_id, node);
     if (scene?.mode === 'native') {
       nativeRunActions(node, data.project.project_id, {model_run_id:row.model_run_id, status:'completed'});
     }
@@ -462,16 +549,18 @@ async function render() {
       loaded.open = true;
     });
   }
-  const results = section('Pass 2 results', 'results');
+  const results = detail(advanced, 'Pass 2 records');
   for (const run of data.native_pass2.filter(run=>run.status!=='completed')) {
-    const node = detail(results, 'Pass 2 · ' + run.status + ' · ' + run.completed_blocks +
-      '/' + run.total_blocks + ' blocks completed', run);
+    const label = row => 'Pass 2 · ' + row.status + ' · ' + row.completed_blocks +
+      '/' + row.total_blocks + ' blocks completed';
+    const node = detail(revisionNodes.get(run.revision_id) || results, label(run), run, run.run_id);
+    trackRun(node, run.run_id, run, label);
     if (run.error) el('p', run.error, node);
     if (!mediaPresent.has(revisionById.get(run.revision_id)?.source_revision_id)) {
       el('p', 'Relocate the source in Sources to resume Pass 2.', node);
       continue;
     }
-    button(node, 'Resume Pass 2', async () => {
+    if (['queued', 'interrupted'].includes(run.status)) button(node, 'Resume Pass 2', async () => {
       const state = await (await request('/api/pass2-native/resume', {
         project_id:data.project.project_id, run_id:run.run_id,
       })).json();
@@ -485,51 +574,67 @@ async function render() {
     const scene = sceneByScope.get(revision?.review_scope_id);
     const prefix = scene?.scene?.title ? scene.scene.title + ' · revision ' + revision.legacy_revision + ' · '
       : revision?.workflow === 'pass1' ? 'Pass 1 · revision ' + revision.revision_number + ' · ' : '';
-    const node = detail(results, prefix + row.intervals.length + ' exact cut intervals', row);
+    const node = detail(revisionNodes.get(row.block_builder_revision_id) || results,
+      prefix + row.intervals.length + ' exact cut intervals', row, row.result_id);
+    for (const interval of row.intervals) {
+      const startMethod = interval.start_boundary?.method || 'saved boundary';
+      const endMethod = interval.end_boundary?.method || 'saved boundary';
+      el('p', 'Start · ' + startMethod.replaceAll('_', ' ') + ' · End · ' + endMethod.replaceAll('_', ' '), node);
+    }
     download(node, 'Exact interval JSON', 'exact', {id:row.result_id}, 'cut-intervals.json');
     if (row.schema_version !== 2) continue;
-    download(node, 'Kodi EDL', 'edl', {id:row.result_id}, 'cuts.edl');
+    el('p', 'This EDL contains cuts from this editorial result only.', node);
+    exportForm(node, row, 'edl', 'Save Kodi EDL');
+    exportForm(node, row, 'exact', 'Save exact interval JSON');
     const native = nativeResultIds.has(row.result_id);
     if (native && !row.intervals.length) continue;
-    if (native && !mediaPresent.has(row.source_revision_id)) {
-      el('p', 'Relocate the source in Sources to render a preview.', node);
+    if (!mediaPresent.has(row.source_revision_id)) {
+      el('p', 'Relocate the source in Movie to render a preview.', node);
       continue;
     }
-    button(node, 'Render approximate preview', async () => {
-      const source = native ? currentPaths[row.source_revision_id]
-        : prompt('Source path for this result', currentPaths[row.source_revision_id] || '');
-      if (!source) return;
-      const output = prompt('New MP4 destination');
-      if (!output) return;
-      const result = await (await request('/api/preview', {id:row.result_id, source, output})).json();
-      status.textContent = 'Preview created at ' + result.path;
-    });
+    exportForm(node, row, 'preview', 'Render approximate preview');
   }
-  const assets = section('Artifacts and recovery', 'artifacts');
-  for (const row of data.artifacts) {
-    const node = detail(assets, row.role + ' · ' + row.observed_status, row);
-    if (row.acquisition_id) regenerate(node, row.acquisition_id);
+  const assets = section('Artifacts', 'artifacts');
+  for (const item of data.exports) {
+    el('p', item.kind.toUpperCase() + ' · ' + item.path + ' · ' + item.availability, assets);
   }
+  for (const row of data.artifacts.filter(row => !row.acquisition_id)) {
+    detail(assets, row.role + ' · ' + row.observed_status, row, row.artifact_id);
+  }
+  const recovery = detail(advanced, 'Recovery and operation history');
   for (const row of data.reconstruction) {
-    const node = detail(assets, row.recipe_type + ' · ' + row.status, row);
+    const node = detail(recovery, row.recipe_type + ' · ' + row.status, row);
     if (row.status === 'ready') download(node, 'Download rebuilt JSON', 'reconstruction',
       {project:data.project.project_id, recipe:row.recipe_id, artifact:row.output_artifact_id},
       'rebuilt-intervals.json');
   }
-  for (const row of data.operations) detail(assets, row.operation_type + ' · ' + row.status, row);
+  for (const row of data.operations) detail(recovery, row.operation_type + ' · ' + row.status, row);
   for (const area of content.children) if (area.children.length === 1) el('p', 'No records yet.', area);
 }
 document.querySelector('#refresh').onclick = () => render().catch(error => status.textContent = error.message);
-document.querySelector('#verify').onclick = async () => {
+async function pollRuns() {
   try {
-    const result = await (await request('/api/verify')).json();
-    document.querySelector('#verification-result')?.remove();
-    const node = detail(content, 'Project verification · ' + (result.ok ? 'passed' : 'needs attention'), result);
-    node.id = 'verification-result';
-    node.open = true;
-    node.scrollIntoView();
-  } catch (error) { status.textContent = error.message; }
-};
-render().catch(error => status.textContent = error.message);
+    const version = renderVersion;
+    const runs = await (await request('/api/activity')).json();
+    if (version !== renderVersion) return;
+    const ids = new Set(runs.map(row => row.model_run_id || row.scan_id || row.run_id || row.preparation_id));
+    if ([...currentRuns.keys()].some(id => !ids.has(id))) { await render(); return; }
+    for (const row of runs) {
+      const id = row.model_run_id || row.scan_id || row.run_id || row.preparation_id;
+      const old = currentRuns.get(id);
+      if (old && old.status === row.status) {
+        old.update({...old.run, ...row});
+      } else if (old || !catalogRuns.has(id)) {
+        await render();
+        break;
+      }
+    }
+  } catch {
+    // Explicit refresh and action responses report request failures.
+  } finally {
+    setTimeout(pollRuns, 2000);
+  }
+}
+render().catch(error => status.textContent = error.message).finally(() => setTimeout(pollRuns, 1500));
 </script>
 </html>

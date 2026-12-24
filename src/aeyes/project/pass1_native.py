@@ -29,8 +29,9 @@ from .dsa_evidence import install_dsa_evidence, original, preserve
 from .dsa_native import _now, _source_location
 from .dsa_parity import _object
 from .hashing import canonical_json_bytes
-from .pass2_outputs import verify_pass2_source
-from .source import _same_snapshot, _write_scope
+from .native_worker import worker_status
+from .pass2_evidence import _stream, preferred_occurrence_decoder
+from .source import _same_snapshot, _write_scope, verify_registered_source
 
 _OPERATION = "pass1_native.scan"
 _PLAN = "pass1-v3-plan"
@@ -60,11 +61,18 @@ def create_native_pass1_scan(
         ON r.source_revision_id=p.active_source_revision_id AND r.project_id=p.project_id
         WHERE p.project_id=? AND p.status='active' AND r.verification_status='verified'
     """, (project_id,)).fetchone()
-    if row is None or not row["full_sha256"]:
-        raise ValueError("Native Pass 1 requires an active source with a full SHA-256")
+    if row is None:
+        raise ValueError("Native Pass 1 requires an active registered source")
     source_id = row["active_source_revision_id"]
     source = _source_location(db, source_id)
-    before = source.stat()
+    registered = db.execute("""
+        SELECT stream_id FROM video_stream WHERE source_revision_id=? ORDER BY stream_index LIMIT 1
+    """, (source_id,)).fetchone()
+    if registered is None:
+        raise ValueError("The registered source has no video stream")
+    source, before, verification = verify_registered_source(
+        db, _stream(db, registered[0]), source, establish=True,
+    )
     info = probe_media(source)
     video = info.primary_video
     if video is None or info.duration is None or info.duration <= 0:
@@ -78,7 +86,9 @@ def create_native_pass1_scan(
     """, (source_id, index)).fetchone()
     if stream is None or tuple(stream)[1:] != (base.numerator, base.denominator):
         raise ValueError("Pass 1 source timing differs from the registered project stream")
-    verify_pass2_source(db, stream["stream_id"], source)
+    index_decoder = preferred_occurrence_decoder(
+        db, _stream(db, stream["stream_id"]), decoder, occurrence_decoder,
+    )
 
     if not isinstance(start, (str, Decimal)) or not (end is None or isinstance(end, (str, Decimal))):
         raise ValueError("Pass 1 timestamps must be exact decimal strings")
@@ -97,7 +107,7 @@ def create_native_pass1_scan(
         "source_full_sha256": row["full_sha256"], "stream_id": stream["stream_id"],
         "stream_index": index, "time_base": [base.numerator, base.denominator],
         "origin_seconds": str(origin), "decoder": decoder,
-        "movie_duration_seconds": str(info.duration),
+        "movie_duration_seconds": str(info.duration), "source_verification": verification.verification,
         "image_encoding": {"max_side": DEFAULT_IMAGE_MAX_SIDE, "jpeg_quality": DEFAULT_JPEG_QUALITY},
         "model": primary.model, "fallback_model": fallback, "ollama_url": primary.base_url,
         "processing": {
@@ -153,16 +163,17 @@ def native_pass1_scans(db, project_id):
         SELECT operation_id,state_json FROM project_operation WHERE project_id=? AND operation_type=?
         ORDER BY created_at,operation_id
     """, (project_id, _OPERATION)):
-        status, config, plan, _ = load_native_pass1_scan(db, project_id, scan_id)
+        status, config, plan, budget = load_native_pass1_scan(db, project_id, scan_id)
+        status, progress = worker_status(db, scan_id, status)
         scans.append({
-            "scan_id": scan_id, "status": status, "model": config["model"],
+            "scan_id": scan_id, "status": status, "progress": progress, "model": config["model"],
             "error": json.loads(state).get("error"),
             "fallback_model": config["fallback_model"], "decoder": config["decoder"],
             "occurrence_decoder": config.get("occurrence_decoder", config["decoder"]),
             "source_revision_id": config["source_revision_id"],
             "start_seconds": str(plan.schedule.time_range.start),
             "end_seconds": str(plan.schedule.time_range.end),
-            "selection_rate": str(plan.schedule.rate),
+            "selection_rate": str(plan.schedule.rate), "image_budget": budget.to_dict(),
             "planned_windows": sum(bool(window.selection_indices) for window in plan.windows),
             "planned_frames": plan.schedule.selection_count,
         })

@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
 from subprocess import SubprocessError
+from tempfile import TemporaryDirectory
 from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 
@@ -22,15 +23,24 @@ from aeyes.analysis.pass2_vision import BoundaryVisionConfig
 from aeyes.analysis.review import load_review_session
 from aeyes.analysis.review_server import create_review_server
 from aeyes.analysis.selection_planner import SelectionRate
+from aeyes.analysis.window_budget import Pass1ImageBudget
 from aeyes.video.sampler import MediaSamplingError
 
 from .database import connect_database
-from .dsa_native import create_native_run, create_native_scene, execute_native_run
+from .dsa_native import (
+    create_native_run,
+    create_native_scene,
+    define_native_scene,
+    execute_native_run,
+    prepare_native_scene,
+)
 from .dsa_native_pass2 import create_native_pass2, execute_native_pass2
 from .dsa_native_review import open_native_review
 from .dsa_parity import compare_dsa_run
 from .frame_recovery import ReviewSourceVerifier, regenerate_frame_image
-from .navigation import list_project, open_block_revision
+from .native_exports import export_target, publish_export, record_export
+from .native_worker import request_cancellation
+from .navigation import list_project, native_activity, open_block_revision
 from .operations import OperationConflictError
 from .pass1_handoff import pass1_plan_version, plan_pass1_handoff, save_native_pass1_revision
 from .pass1_native import create_native_pass1_scan
@@ -40,11 +50,11 @@ from .pass1_v3 import compare_pass1_v3
 from .pass2_editorial import export_pass2_editorial_result
 from .pass2_outputs import reconstruct_pass2_edl, reconstruct_pass2_preview
 from .pass2_workflow import open_pass2_readonly
-from .paths import asset_root_for_project
-from .progress import listener
+from .paths import asset_root_for_project, managed_asset_root, relink_asset_root
+from .progress import NativeOperationCancelled, listener
 from .reconstruction import _query_one
 from .reconstruction_dispatch import build_reconstruction_output
-from .source import relocate_source_location
+from .source import relocate_source_location, set_source_verification_policy, verify_source_in_full
 from .verification import verify_database
 
 
@@ -76,7 +86,10 @@ def check_review_target(db, workflow, identity, directory):
 
 def create_project_server(database, *, asset_root=None):
     database = Path(database).expanduser().resolve(strict=True)
-    asset_root = Path(asset_root).expanduser().absolute() if asset_root else asset_root_for_project(database)
+    asset_override = Path(asset_root).expanduser().absolute() if asset_root else None
+
+    def project_assets(db):
+        return asset_override or managed_asset_root(db) or asset_root_for_project(database)
     token = secrets.token_urlsafe(32)
     page = files("aeyes.project").joinpath("dashboard.html").read_bytes()
     reviews = {}
@@ -129,7 +142,9 @@ def create_project_server(database, *, asset_root=None):
                     return
                 with closing(open_pass2_readonly(database)) as db:
                     if url.path == "/api/project":
-                        self.send_json(list_project(db, asset_root))
+                        self.send_json(list_project(db, project_assets(db)))
+                    elif url.path == "/api/activity":
+                        self.send_json(native_activity(db))
                     elif url.path == "/api/analysis-progress":
                         identity = args["id"][0]
                         if args.get("kind") == ["pass1"]:
@@ -146,13 +161,13 @@ def create_project_server(database, *, asset_root=None):
                             """, (identity,))
                         self.send_json(dict(row))
                     elif url.path == "/api/verify":
-                        self.send_json(verify_database(db, asset_root=asset_root).to_dict())
+                        self.send_json(verify_database(db, asset_root=project_assets(db)).to_dict())
                     elif url.path == "/api/editorial":
                         self.send_json(open_block_revision(db, args["id"][0]))
                     elif url.path == "/api/reconstruction":
                         result = build_reconstruction_output(
                             db, args["project"][0], args["recipe"][0], args["artifact"][0],
-                            asset_root=asset_root,
+                            asset_root=project_assets(db),
                         )
                         self.send_payload(200, result.payload, result.media_type,
                                           Content_Disposition='attachment; filename="rebuilt-intervals.json"')
@@ -214,6 +229,30 @@ def create_project_server(database, *, asset_root=None):
                                     state.pop("phase_started", None)
 
                     context = listener.set(report)
+                if path == "/api/cancel":
+                    with closing(open_pass2_readonly(database)) as db:
+                        request_cancellation(db, body["id"])
+                    self.send_json({"status": "cancellation requested"}, 202)
+                    return
+                if path == "/api/relink-assets":
+                    with closing(connect_database(database)) as db:
+                        root = relink_asset_root(db, body["path"])
+                    self.send_json({"path": str(root)})
+                    return
+                if path == "/api/source-policy":
+                    with closing(connect_database(database)) as db:
+                        set_source_verification_policy(db, body["project_id"], body["policy"])
+                    self.send_json({"policy": body["policy"]})
+                    return
+                if path == "/api/verify-source":
+                    with closing(connect_database(database)) as db:
+                        result, compared = verify_source_in_full(db, body["id"])
+                    self.send_json({"sha256": result.full_sha256, "verification": "full-sha256",
+                                    "matched_prior_full_digest": compared})
+                    return
+                if path == "/api/export":
+                    self.export_file(body)
+                    return
                 if path == "/api/relocate":
                     with closing(connect_database(database)) as db:
                         result = relocate_source_location(db, body["path"], source_revision_id=body["id"])
@@ -251,10 +290,17 @@ def create_project_server(database, *, asset_root=None):
                         rate = SelectionRate(frames, seconds)
                     except (AttributeError, ValueError) as exc:
                         raise ValueError("Enter a selection rate as frames:seconds, for example 1:1") from exc
+                    bucket = body.get("image_bucket_size", 20)
+                    reserve = body.get("follow_up_reserve", 4)
+                    if isinstance(bucket, str) and bucket.isdecimal():
+                        bucket = int(bucket)
+                    if isinstance(reserve, str) and reserve.isdecimal():
+                        reserve = int(reserve)
+                    budget = Pass1ImageBudget(bucket, reserve)
                     with closing(connect_database(database)) as db:
                         scan_id = create_native_pass1_scan(
                             db, body["project_id"], model=body["model"], start=body.get("start", "0"),
-                            end=body.get("end"), rate=rate, decoder=body.get("decoder", "software"),
+                            end=body.get("end"), rate=rate, budget=budget, decoder=body.get("decoder", "software"),
                             fallback_model=body.get("fallback_model") or None,
                             occurrence_decoder=body.get("occurrence_decoder") or None,
                             ollama_url=body.get("ollama_url", DEFAULT_OLLAMA_URL),
@@ -334,7 +380,7 @@ def create_project_server(database, *, asset_root=None):
                         self.send_json({"path": str(result.path)})
                     else:
                         self.send_json({"error": "Unknown project action"}, 404)
-            except OperationConflictError as exc:
+            except (NativeOperationCancelled, OperationConflictError) as exc:
                 self.send_json({"error": str(exc)}, 409)
             except (ValueError, OSError, sqlite3.Error, TypeError, KeyError, MediaSamplingError,
                     LocalOllamaError, SubprocessError) as exc:
@@ -345,16 +391,52 @@ def create_project_server(database, *, asset_root=None):
                     with lock:
                         active.pop(progress_id, None)
 
+        def export_file(self, body):
+            kind = body["kind"]
+            suffix = {"edl": ".edl", "preview": ".mp4", "exact": ".json"}[kind]
+            overwrite = body.get("overwrite") is True
+            target = export_target(body["output"], suffix, overwrite)
+            result_id = body["id"]
+            with closing(connect_database(database)) as db:
+                for (registered,) in db.execute("SELECT path FROM source_media_location"):
+                    source_path = Path(registered)
+                    if target.resolve() == source_path.resolve() or (
+                        target.exists() and source_path.exists() and target.samefile(source_path)
+                    ):
+                        raise ValueError("Export destination is a registered movie source")
+                if kind == "preview":
+                    from .dsa_native import _source_location
+
+                    result = json.loads(export_pass2_editorial_result(db, result_id))
+                    source = body.get("source") or _source_location(db, result["source_revision_id"])
+                    reconstruct_pass2_preview(db, result_id, source, target,
+                                              overwrite=overwrite, native=True)
+                else:
+                    payload = (reconstruct_pass2_edl(db, result_id).encode() if kind == "edl"
+                               else export_pass2_editorial_result(db, result_id))
+                    with TemporaryDirectory(prefix=".aeyes-export-", dir=target.parent) as temporary:
+                        staged = Path(temporary) / "output"
+                        staged.write_bytes(payload)
+                        publish_export(staged, target, overwrite=overwrite)
+                record_export(db, result_id, kind, target, project_assets(db))
+            self.send_json({"path": str(target)}, 201)
+
         def native_dsa_action(self, path, body):
             project_id = body["project_id"]
-            if path == "/api/dsa-native/scene":
+            if path in {"/api/dsa-native/scene", "/api/dsa-native/define"}:
+                define = path.endswith("/define")
+                create = define_native_scene if define else create_native_scene
                 with closing(connect_database(database)) as db:
-                    scene = create_native_scene(
+                    identity = create(
                         db, project_id, body["specification"], fps=body.get("fps", 4),
                         decoder=body.get("decoder", "software"),
                         occurrence_decoder=body.get("occurrence_decoder") or None,
                     )
-                self.send_json({"scene_id": scene}, 201)
+                self.send_json({"preparation_id" if define else "scene_id": identity}, 201)
+            elif path == "/api/dsa-native/prepare":
+                with closing(connect_database(database)) as db:
+                    scene = prepare_native_scene(db, project_id, body["preparation_id"])
+                self.send_json({"scene_id": scene})
             elif path == "/api/dsa-native/run":
                 with closing(connect_database(database)) as db:
                     run_id = create_native_run(

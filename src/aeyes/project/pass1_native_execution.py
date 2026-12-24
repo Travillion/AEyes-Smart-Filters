@@ -6,6 +6,7 @@ from collections import Counter
 from decimal import Decimal
 from fractions import Fraction
 from hashlib import sha256
+from subprocess import SubprocessError
 from uuid import uuid4
 
 from aeyes.analysis.artifacts import MovieIdentity, ProcessingMetadata
@@ -19,12 +20,14 @@ from aeyes.video.sampler import MediaSamplingError, iter_scheduled_frames
 from .dsa_evidence import original, preserve, verify_original
 from .dsa_native import _model_digest, _now, _source_location
 from .dsa_parity import _object
+from .frame_cache import store_acquired_frame
 from .hashing import canonical_json_bytes
+from .native_worker import native_worker
 from .operations import claim_operation, finish_operation, heartbeat_operation
 from .pass1_native import load_native_pass1_scan
 from .pass1_v3 import CompletedWindow, _project_window, _qualified_ticks
 from .pass2_evidence import _stream, install_pass2_editorial_schema, require_census_selection
-from .progress import phase_event, timed_phase
+from .progress import NativeOperationCancelled, check_cancelled, phase_event, timed_phase
 from .source import _same_snapshot, _write_scope
 
 _LEASE_SECONDS = 86400
@@ -46,7 +49,7 @@ def _attempt_name(index, number):
 
 
 class _NativeAnalyzer(LocalOllamaPass1V3Analyzer):
-    def __init__(self, db, lease, *, model, config, capacity):
+    def __init__(self, db, lease, *, model, config, capacity, image_buffers):
         super().__init__(
             base_url=config["ollama_url"], model=model, max_images=capacity,
             image_max_side=config["image_encoding"]["max_side"],
@@ -55,8 +58,10 @@ class _NativeAnalyzer(LocalOllamaPass1V3Analyzer):
         self.db = db
         self.lease = lease
         self.model_pin = None
+        self.image_buffers = image_buffers
 
     def _submit_assessment(self, payload, manifest, window_index):
+        check_cancelled()
         scan = self.lease.operation_id
         attempt_prefix = f"pass1/window-{window_index}/attempt-"
         if self.model_pin is None:
@@ -64,6 +69,10 @@ class _NativeAnalyzer(LocalOllamaPass1V3Analyzer):
         model_key = "pass1/model-" + sha256(self.model.encode()).hexdigest()
         messages = payload["messages"]
         images = messages[1]["images"]
+        raw_images = [b64decode(image) for image in images]
+        digests = [sha256(image).hexdigest() for image in raw_images]
+        self.image_buffers.clear()
+        self.image_buffers.update(zip(digests, raw_images, strict=True))
         with _write_scope(self.db):
             _checkpoint(self.db, self.lease)
             digest = canonical_json_bytes({"model": self.model, "digest": self.model_pin})
@@ -84,7 +93,7 @@ class _NativeAnalyzer(LocalOllamaPass1V3Analyzer):
                 "session": self.lease.attempt_number, "model_digest": self.model_pin,
                 "request": request, "input_manifest": manifest.to_dict(),
                 "submitted_frames": _submission_frames(manifest),
-                "image_sha256": [sha256(b64decode(image)).hexdigest() for image in images],
+                "image_sha256": digests,
             }))
 
         def capture(raw):
@@ -102,7 +111,8 @@ class _NativeAnalyzer(LocalOllamaPass1V3Analyzer):
             raise
 
 
-def _project_completed(db, lease, artifact, schedule, stream, base, configuration, decode, ticks):
+def _project_completed(db, lease, artifact, schedule, stream, base, configuration, decode, ticks,
+                       image_buffers):
     index = artifact.window_index
     attempt = _object(original(db, lease.operation_id, "attempt",
                                 _attempt_name(index, artifact.attempt_number) + "/passed"))
@@ -114,6 +124,9 @@ def _project_completed(db, lease, artifact, schedule, stream, base, configuratio
         artifact, attempt, json.loads(artifact.raw_response)["frame_assessments"],
         {frame["frame_id"]: schedule.timestamp_at(frame["source_frame_index"]) for frame in frames},
     )
+    for assessment, digest in zip(window.response, attempt["submission"]["image_sha256"], strict=True):
+        if assessment["category_assessments"]:
+            store_acquired_frame(db, stream["source_revision_id"], image_buffers[digest])
     with _write_scope(db):
         _checkpoint(db, lease)
         _project_window(db, lease.operation_id, stream, base, {"configuration": configuration},
@@ -122,6 +135,7 @@ def _project_completed(db, lease, artifact, schedule, stream, base, configuratio
                  canonical_json_bytes(artifact.to_dict()))
 
 
+@native_worker("scan_id")
 def execute_native_pass1_scan(db, project_id, scan_id):
     """Resume by project and scan identity, skipping committed window projections."""
     if db.in_transaction:
@@ -129,6 +143,8 @@ def execute_native_pass1_scan(db, project_id, scan_id):
     status, config, plan, budget = load_native_pass1_scan(db, project_id, scan_id)
     if status == "completed":
         return {"status": status}
+    if status not in {"queued", "running", "interrupted"}:
+        raise ValueError(f"Pass 1 scan cannot start from status {status}")
     if (config["system_prompt"] != PASS1_V3_SYSTEM_PROMPT
             or config["taxonomy"] != [item.value for item in FindingCategory]):
         raise ValueError("Installed Pass 1 v3 contract differs from the sealed scan")
@@ -143,49 +159,6 @@ def execute_native_pass1_scan(db, project_id, scan_id):
     phase_event("Pass 1 pending work", remaining_windows=len(pending))
     prior = original(db, scan_id, "run", "pass1/occurrences")
     decode = _object(prior)["decode_id"] if prior is not None else None
-    if pending:
-        source = _source_location(db, config["source_revision_id"])
-        before = source.stat()
-        source_pin = {
-            "full_sha256": config["source_full_sha256"], "stream_index": config["stream_index"],
-            "time_base": config["time_base"], "origin": config["origin_seconds"],
-            "primary_video": True, "explicit_stream_selection": False,
-        }
-        if config["decoder"] == "d3d11va":
-            source_pin["ffmpeg_build"] = config["ffmpeg_build"]
-        projection = {
-            "decoder": config["decoder"], "project_source_pin": source_pin,
-            "native_image_encoding": config["image_encoding"],
-        }
-        if "occurrence_decoder" in config:
-            projection.update(occurrence_decoder=config["occurrence_decoder"],
-                              occurrence_ffmpeg_build=config["occurrence_ffmpeg_build"])
-        install_pass2_editorial_schema(db)
-        decode, pts = _qualified_ticks(
-            db, stream, {"configuration": projection}, before, source, pinned_id=decode,
-        )
-        ticks = Counter(pts)
-        base = Fraction(*source_pin["time_base"])
-        origin = Decimal(config["origin_seconds"])
-        ambiguous = {row[0] for row in db.execute(
-            "SELECT pts FROM pass2_ambiguous_pts WHERE stream_id=?", (stream["stream_id"],),
-        )}
-
-        def load_frames(path, schedule, decoder):
-            with timed_phase("Extract Pass 1 window frames", decoder=decoder):
-                options = {"qualified_pts": pts} if config.get("occurrence_decoder") == "d3d11va" else {}
-                frames = tuple(iter_scheduled_frames(path, schedule, decoder, **options))
-                if (len({frame.pts for frame in frames}) != len(frames)
-                        or any(ticks[frame.pts] != 1 or frame.pts in ambiguous
-                               or frame.time_base != base for frame in frames)):
-                    raise ValueError("Pass 1 window has unsupported frame identity")
-                if config.get("occurrence_decoder") == "d3d11va":
-                    for target, frame in zip(schedule.targets, frames, strict=True):
-                        require_census_selection(pts, base, origin, target, frame.pts)
-                if not _same_snapshot(before, source.stat()):
-                    raise ValueError("Source changed during Pass 1 frame extraction")
-                return frames
-
     with _write_scope(db):
         status, _, _, _ = load_native_pass1_scan(db, project_id, scan_id)
         if status == "completed":
@@ -197,14 +170,65 @@ def execute_native_pass1_scan(db, project_id, scan_id):
             """, (scan_id,))
         lease = claim_operation(db, scan_id, str(uuid4()), lease_seconds=_LEASE_SECONDS,
                                 resume_validated=True)
-        preserve(db, scan_id, "run", f"pass1/session-{lease.attempt_number}-start", canonical_json_bytes({
-            "started_at": _now(), "decode_id": decode,
-        }))
-        if original(db, scan_id, "run", "pass1/occurrences") is None:
-            preserve(db, scan_id, "run", "pass1/occurrences", canonical_json_bytes({"decode_id": decode}))
-        else:
-            verify_original(db, scan_id, "run", "pass1/occurrences", canonical_json_bytes({"decode_id": decode}))
+    try:
+        if pending:
+            source = _source_location(db, config["source_revision_id"])
+            before = source.stat()
+            source_pin = {
+                "full_sha256": config["source_full_sha256"], "stream_index": config["stream_index"],
+                "time_base": config["time_base"], "origin": config["origin_seconds"],
+                "primary_video": True, "explicit_stream_selection": False,
+            }
+            if config["decoder"] == "d3d11va":
+                source_pin["ffmpeg_build"] = config["ffmpeg_build"]
+            projection = {
+                "decoder": config["decoder"], "project_source_pin": source_pin,
+                "native_image_encoding": config["image_encoding"],
+            }
+            if "occurrence_decoder" in config:
+                projection.update(occurrence_decoder=config["occurrence_decoder"],
+                                  occurrence_ffmpeg_build=config["occurrence_ffmpeg_build"])
+            install_pass2_editorial_schema(db)
+            decode, pts = _qualified_ticks(
+                db, stream, {"configuration": projection}, before, source, pinned_id=decode,
+            )
+            ticks = Counter(pts)
+            base = Fraction(*source_pin["time_base"])
+            origin = Decimal(config["origin_seconds"])
+            ambiguous = {row[0] for row in db.execute(
+                "SELECT pts FROM pass2_ambiguous_pts WHERE stream_id=?", (stream["stream_id"],),
+            )}
 
+            def load_frames(path, schedule, decoder):
+                with timed_phase("Extract Pass 1 window frames", decoder=decoder):
+                    options = {"qualified_pts": pts} if config.get("occurrence_decoder") == "d3d11va" else {}
+                    frames = tuple(iter_scheduled_frames(path, schedule, decoder, **options))
+                    if (len({frame.pts for frame in frames}) != len(frames)
+                            or any(ticks[frame.pts] != 1 or frame.pts in ambiguous
+                                   or frame.time_base != base for frame in frames)):
+                        raise ValueError("Pass 1 window has unsupported frame identity")
+                    if config.get("occurrence_decoder") == "d3d11va":
+                        for target, frame in zip(schedule.targets, frames, strict=True):
+                            require_census_selection(pts, base, origin, target, frame.pts)
+                    if not _same_snapshot(before, source.stat()):
+                        raise ValueError("Source changed during Pass 1 frame extraction")
+                    return frames
+        with _write_scope(db):
+            _checkpoint(db, lease)
+            preserve(db, scan_id, "run", f"pass1/session-{lease.attempt_number}-start", canonical_json_bytes({
+                "started_at": _now(), "decode_id": decode,
+            }))
+            if original(db, scan_id, "run", "pass1/occurrences") is None:
+                preserve(db, scan_id, "run", "pass1/occurrences", canonical_json_bytes({"decode_id": decode}))
+            else:
+                verify_original(db, scan_id, "run", "pass1/occurrences", canonical_json_bytes({"decode_id": decode}))
+    except NativeOperationCancelled as exc:
+        return _finish_scan(db, lease, "cancelled", str(exc))
+    except (ValueError, OSError, MediaSamplingError, SubprocessError) as exc:
+        _finish_scan(db, lease, "interrupted", str(exc))
+        raise
+
+    image_buffers = {}
     if pending:
         processor = Pass1V3WindowProcessor(
             media_path=source, run_id=scan_id, movie=MovieIdentity(
@@ -214,10 +238,10 @@ def execute_native_pass1_scan(db, project_id, scan_id):
             processing=ProcessingMetadata(**config["processing"]), output_directory=None,
             decoder=config["decoder"], budget=budget, frame_loader=load_frames,
             analyzer=_NativeAnalyzer(db, lease, model=config["model"], config=config,
-                                     capacity=budget.initial_assessment_capacity),
+                                     capacity=budget.initial_assessment_capacity, image_buffers=image_buffers),
             fallback_analyzer=(
                 _NativeAnalyzer(db, lease, model=config["fallback_model"], config=config,
-                                capacity=budget.initial_assessment_capacity)
+                                capacity=budget.initial_assessment_capacity, image_buffers=image_buffers)
                 if config["fallback_model"] else None
             ),
         )
@@ -243,6 +267,7 @@ def execute_native_pass1_scan(db, project_id, scan_id):
             _record(db, lease, "attempt", f"{name}/{phase}", canonical_json_bytes(record))
 
         try:
+            check_cancelled()
             first = db.execute("""
                 SELECT count(*)+1 FROM dsa_original_evidence WHERE owner_id=? AND kind='attempt'
                 AND name GLOB ?
@@ -253,7 +278,7 @@ def execute_native_pass1_scan(db, project_id, scan_id):
                 raise ValueError("Source changed during Pass 1 window processing")
             if result.artifact is not None:
                 _project_completed(db, lease, result.artifact, plan.schedule,
-                                   stream, base, projection, decode, ticks)
+                                   stream, base, projection, decode, ticks, image_buffers)
                 remaining -= 1
                 phase_event("Pass 1 pending work", remaining_windows=remaining)
                 consecutive = 0
@@ -266,6 +291,9 @@ def execute_native_pass1_scan(db, project_id, scan_id):
                 consecutive += 1
                 if consecutive >= 3 or total >= 10:
                     break
+        except NativeOperationCancelled as exc:
+            status, error = "cancelled", str(exc)
+            break
         except (ValueError, OSError, LocalOllamaError, MediaSamplingError) as exc:
             status, error = "interrupted", str(exc)
             _record(db, lease, "attempt", event + "/failed", canonical_json_bytes({
@@ -273,6 +301,11 @@ def execute_native_pass1_scan(db, project_id, scan_id):
             }))
             break
 
+    return _finish_scan(db, lease, status, error)
+
+
+def _finish_scan(db, lease, status, error):
+    scan_id = lease.operation_id
     with _write_scope(db):
         _checkpoint(db, lease)
         state = {"status": status, "error": error}

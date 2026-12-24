@@ -26,7 +26,7 @@ from aeyes.analysis.ollama import (
 from aeyes.video.probe import probe_media
 from aeyes.video.sampler import iter_scheduled_frames, scheduled_source_timing
 from aeyes.video.sampling import UniformFpsPolicy
-from aeyes.video.timestamps import TimeRange
+from aeyes.video.timestamps import TimeRange, parse_timestamp
 
 if TYPE_CHECKING:
     from aeyes.project.dsa_writer import DsaWriter
@@ -93,6 +93,10 @@ def validate_scene_specification(spec: dict[str, Any]) -> dict[str, Any]:
     for field in ("id", "title", "description"):
         if not isinstance(scene.get(field), str) or not scene[field].strip():
             raise DirectedSceneError(f"Scene specification scene.{field} must be non-empty text.")
+    for key in ("start_seconds", "end_seconds"):
+        value = scene.get(key)
+        if isinstance(value, str) and ":" in value:
+            scene[key] = str(parse_timestamp(value))
     start = _decimal(scene.get("start_seconds"), "scene.start_seconds")
     end = _decimal(scene.get("end_seconds"), "scene.end_seconds")
     if start < 0 or end <= start:
@@ -209,6 +213,8 @@ def acquire_directed_scene(
     store_image: Callable[[str, bytes], Any] | None = None,
     verified_source=None,
     qualified_pts=None,
+    check_stop: Callable[[], None] | None = None,
+    cache_image: Callable[[bytes], None] | None = None,
 ) -> dict[str, Any]:
     """Acquire the legacy sampling schedule and encode each frame with the shared JPEG settings."""
     media = Path(media_path).expanduser().resolve()
@@ -275,6 +281,8 @@ def acquire_directed_scene(
     if qualified_pts is not None:
         stream_options["qualified_pts"] = qualified_pts
     for frame in iter_scheduled_frames(media, schedule, decoder, **stream_options):
+        if check_stop is not None:
+            check_stop()
         frame_id = f"frame_{frame.index + 1:06d}"
         image_name = f"{frame_id}.jpg"
         image = _archive_image(frame.image, image_max_side)
@@ -283,6 +291,8 @@ def acquire_directed_scene(
         raw = encoded.getvalue()
         if store_image:
             store_image(image_name, raw)
+        if cache_image is not None:
+            cache_image(raw)
         requested = frame.requested_timestamp
         time_base_numerator = frame.time_base.numerator
         time_base_denominator = frame.time_base.denominator

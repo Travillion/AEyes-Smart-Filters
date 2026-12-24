@@ -15,6 +15,7 @@ from aeyes.analysis.ffmpeg_scdet import (
     consolidate_scdet_detections,
     parse_scdet_metadata,
 )
+from aeyes.project.progress import run_cancellable
 
 
 class ScdetRunnerError(RuntimeError):
@@ -225,7 +226,7 @@ def run_scdet(
         os.devnull,
     )
     try:
-        result = subprocess.run(
+        result = run_cancellable(
             list(command),
             capture_output=True,
             text=True,

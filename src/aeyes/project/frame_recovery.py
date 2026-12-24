@@ -24,10 +24,12 @@ from aeyes.video.sampling import SamplingSchedule
 from aeyes.video.timestamps import TimeRange
 
 from .database import read_snapshot
+from .frame_cache import load_frame, remember_frame
 from .pass2_evidence import _read_decode, _stream, require_census_selection
 from .pass2_outputs import verify_pass2_source
+from .paths import managed_asset_root
 from .reconstruction import _query_one
-from .source import _same_snapshot
+from .source import _same_snapshot, source_verification_policy
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,7 +71,8 @@ class ReviewSourceVerifier:
     def verify(self, db, stream_id, source_path):
         source = Path(source_path).resolve(strict=True)
         stream = _stream(db, stream_id)
-        key = stream_id, source, stream["source_revision_id"], stream["full_sha256"]
+        key = (stream_id, source, stream["source_revision_id"], stream["full_sha256"],
+               source_verification_policy(db, stream["project_id"]))
         with self._lock:
             if self._key != key or not _same_snapshot(self._verified, source.stat()):
                 if self._pin_windows_source and (self._held_source is None or self._key != key):
@@ -78,7 +81,7 @@ class ReviewSourceVerifier:
                     if self._held_source is not None:
                         self._held_source.close()
                     self._held_source = open_payload(source, create=False)
-                source, before = verify_pass2_source(db, stream_id, source)
+                source, before = verify_pass2_source(db, stream_id, source, native=True)
                 self._key, self._verified = key, before
             return source, self._verified
 
@@ -100,21 +103,41 @@ def regenerate_frame_image(db, acquisition_id, source_path=None, *, review_sourc
     if not provenance.get("decode_id") or row["requested_time_num"] is None:
         raise ValueError("Acquisition lacks a qualified decoder or requested time")
     stream = _stream(db, row["stream_id"])
-    decode_stream, decode = _read_decode(db, provenance["decode_id"])
-    if (
-        decode_stream != row["stream_id"]
-        or decode["source_full_sha256"] != stream["full_sha256"]
-        or decode["pts"].count(row["pts"]) != 1
-        or db.execute("SELECT 1 FROM pass2_ambiguous_pts WHERE stream_id=? AND pts=?",
-                      (decode_stream, row["pts"])).fetchone()
-    ):
-        raise ValueError("Frame occurrence is absent, ambiguous or from a different source")
+    base = Fraction(stream["time_base_num"], stream["time_base_den"])
+    native_pass1 = provenance.get("pass1_native_image")
+    original_sha256 = row["original_sha256"]
+    if native_pass1:
+        invocation = _query_one(db, """
+            SELECT i.request_json FROM invocation_frame f JOIN model_invocation i USING(invocation_id)
+            WHERE acquisition_id=?
+        """, (acquisition_id,))
+        if invocation:
+            attempt = json.loads(invocation["request_json"])
+            if submission := attempt.get("submission"):
+                for frame, digest in zip(attempt["submitted_frames"], submission["image_sha256"], strict=True):
+                    if frame["frame_id"] == provenance["frame_id"]:
+                        original_sha256 = digest
+                        break
+
+    if db.execute("SELECT 1 FROM pass2_ambiguous_pts WHERE stream_id=? AND pts=?",
+                  (row["stream_id"], row["pts"])).fetchone():
+        raise ValueError("Frame occurrence is ambiguous")
 
     source_path = source_path or row["current_path"]
     if not source_path:
         raise ValueError("Select a verified source location for this revision")
     verify_source = review_source.verify if review_source is not None else verify_pass2_source
-    source, before = verify_source(db, decode_stream, Path(source_path))
+    source, before = verify_source(db, row["stream_id"], Path(source_path))
+    root = managed_asset_root(db) if review_source is not None else None
+    if original_sha256 and (cached := load_frame(root, stream["source_revision_id"], original_sha256)):
+        return RegeneratedImage(acquisition_id, row["frame_id"], row["pts"], base,
+                                original_sha256, original_sha256, cached)
+    decode_stream, decode = _read_decode(db, provenance["decode_id"])
+    if (decode_stream != row["stream_id"]
+            or decode["source_full_sha256"] != stream["full_sha256"]
+            or decode["pts"].count(row["pts"]) != 1):
+        raise ValueError("Frame occurrence is absent, ambiguous or from a different source")
+
     decoder = row["decoder"]
     index = stream["stream_index"]
     if decoder == "d3d11va":
@@ -136,8 +159,6 @@ def regenerate_frame_image(db, acquisition_id, source_path=None, *, review_sourc
         require_census_selection(decode["pts"], base, origin, target, row["pts"])
         options["qualified_pts"] = decode["pts"]
     sampling = provenance.get("sampling")
-    native_pass1 = provenance.get("pass1_native_image")
-    original_sha256 = row["original_sha256"]
     if sampling:
         bounds = sampling["time_range"]
         time_range = TimeRange(Decimal(bounds["start_seconds"]), Decimal(bounds["end_seconds"]))
@@ -153,18 +174,6 @@ def regenerate_frame_image(db, acquisition_id, source_path=None, *, review_sourc
         )
         if Decimal(provenance["actual_timestamp"]) != movie_relative_timestamp(row["pts"], base, origin):
             raise ValueError("Movie timeline origin differs from the submitted frame")
-        invocation = _query_one(db, """
-            SELECT i.request_json FROM invocation_frame f JOIN model_invocation i USING(invocation_id)
-            WHERE acquisition_id=?
-        """, (acquisition_id,))
-        if invocation:
-            attempt = json.loads(invocation["request_json"])
-            submission = attempt.get("submission")
-            if submission:
-                for frame, digest in zip(attempt["submitted_frames"], submission["image_sha256"], strict=True):
-                    if frame["frame_id"] == provenance["frame_id"]:
-                        original_sha256 = digest
-                        break
 
     schedule = SamplingSchedule(time_range, (target,), "explicit_timestamps")
     with closing(iter_scheduled_frames(source, schedule, decoder, **options)) as samples:
@@ -184,5 +193,12 @@ def regenerate_frame_image(db, acquisition_id, source_path=None, *, review_sourc
         image.save(encoded, format="JPEG", quality=sampling["jpeg_quality"] if sampling else 90,
                    optimize=False)
         payload = encoded.getvalue()
+    digest = sha256(payload).hexdigest()
+    flagged = native_pass1 is None or db.execute("""
+        SELECT 1 FROM invocation_frame f JOIN model_assessment a USING(invocation_frame_id)
+        WHERE f.acquisition_id=? AND a.assessment_type='pass1'
+    """, (acquisition_id,)).fetchone()
+    if original_sha256 == digest and flagged:
+        remember_frame(root, stream["source_revision_id"], payload)
     return RegeneratedImage(acquisition_id, row["frame_id"], row["pts"], base,
-                            original_sha256, sha256(payload).hexdigest(), payload)
+                            original_sha256, digest, payload)

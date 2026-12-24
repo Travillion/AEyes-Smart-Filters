@@ -8,7 +8,7 @@ from pathlib import Path
 from time import monotonic
 from typing import BinaryIO
 
-from .progress import timed_phase
+from .progress import check_cancelled, timed_phase
 
 SAMPLE_BLOCK_SIZE = 65_536
 SAMPLE_COUNT = 10
@@ -96,6 +96,7 @@ def fingerprint_file(
             with timed_phase("Source verification (full SHA-256)", total_bytes=size) as progress:
                 report_at = monotonic() + 1
                 while chunk := handle.read(1024 * 1024):
+                    check_cancelled()
                     full.update(chunk)
                     if monotonic() >= report_at:
                         progress(bytes_read=handle.tell())

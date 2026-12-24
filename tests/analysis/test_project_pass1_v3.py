@@ -272,7 +272,7 @@ def _exercise_project_dashboard(root, database, source, monkeypatch):
         try:
             url = urlsplit(server.dashboard_url)
             with urlopen(server.dashboard_url, timeout=10) as response:
-                assert b"Artifacts and recovery" in response.read()
+                assert b"Full-movie analysis" in response.read()
             headers = {"X-AEyes-Token": url.query.removeprefix("token="), "Content-Type": "application/json"}
             with urlopen(Request(url._replace(path="/api/project", query="").geturl(),
                                  headers=headers), timeout=10) as response:
@@ -452,7 +452,7 @@ execution.execute_native_pass1_scan(connect_database(sys.argv[1]), *sys.argv[2:]
     with closing(connect_database(database)) as db:
         scans = list_project(db, asset_root_for_project(database))["native_pass1"]
         crashed, = (item for item in scans if item["scan_id"] == crash_scan)
-        assert crashed["status"] == "running" and crashed["completed_windows"] == 1
+        assert crashed["status"] == "interrupted" and crashed["completed_windows"] == 1
         assert execute_native_pass1_scan(db, project, crash_scan)["status"] == "completed"
     assert calls[5:] == ["primary"]
     assert {path.name for path in tmp_path.iterdir() if path.is_file()} == {movie.name, database.name}
