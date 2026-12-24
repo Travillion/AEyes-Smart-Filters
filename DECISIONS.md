@@ -306,6 +306,19 @@ registration and on demand. Record what was actually checked. Preserve
 verified relocation, distinct revisions for changed media, exact frame identity
 and source provenance under D-003 and D-007.
 
+### D-026 — Explicit, scoped snapshot stewardship
+
+**Status:** Accepted by user request.
+
+Project browsing and native snapshot reads only display available images.
+Each interface can explicitly regenerate or delete its own snapshots.
+Regeneration defaults to the Intel D3D11VA route, with software selectable.
+A display copy carries its own decoder and digest and is tied to an exact
+pinned frame. The original acquisition and inference evidence retain their
+own provenance. A view can remove its display copy and suppress the shared
+prepared image in that view. Prepared evidence and snapshots shared with
+observations outside a Pass 1 selection remain available to their owners.
+
 ## Recording future decisions
 
 For each material new choice, append an entry with an ID, date, status,

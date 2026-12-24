@@ -54,6 +54,7 @@ from .paths import asset_root_for_project, managed_asset_root, relink_asset_root
 from .progress import NativeOperationCancelled, listener
 from .reconstruction import _query_one
 from .reconstruction_dispatch import build_reconstruction_output
+from .snapshots import snapshot_image, update_snapshots
 from .source import relocate_source_location, set_source_verification_policy, verify_source_in_full
 from .verification import verify_database
 
@@ -110,7 +111,7 @@ def create_project_server(database, *, asset_root=None):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Security-Policy",
                              "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                             "connect-src 'self'; img-src blob:; base-uri 'none'; frame-ancestors 'none'")
+                             "connect-src 'self'; img-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'")
             for name, value in headers.items():
                 self.send_header(name.replace("_", "-"), value)
             self.end_headers()
@@ -118,6 +119,15 @@ def create_project_server(database, *, asset_root=None):
 
         def send_json(self, payload, status=200):
             self.send_payload(status, json.dumps(payload).encode(), "application/json")
+
+        @staticmethod
+        def finding_snapshot_scope(db, acquisition):
+            if not db.execute("""
+                SELECT 1 FROM invocation_frame f JOIN model_assessment a USING(invocation_frame_id)
+                WHERE f.acquisition_id=? AND a.assessment_type='pass1'
+            """, (acquisition,)).fetchone():
+                raise ValueError("Select a saved Pass 1 finding")
+            return "dashboard-findings"
 
         def authorized(self, supplied):
             return (self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
@@ -143,6 +153,15 @@ def create_project_server(database, *, asset_root=None):
                 with closing(open_pass2_readonly(database)) as db:
                     if url.path == "/api/project":
                         self.send_json(list_project(db, project_assets(db)))
+                    elif url.path == "/api/frame-snapshot":
+                        acquisition = args["id"][0]
+                        scope = self.finding_snapshot_scope(db, acquisition)
+                        image = snapshot_image(db, scope, acquisition)
+                        if image is None:
+                            self.send_json({"error": "Snapshot missing. Use Regenerate frames."}, 404)
+                        else:
+                            self.send_payload(200, image.payload, "image/jpeg",
+                                              X_AEyes_Original_Match=str(image.matches_original).lower())
                     elif url.path == "/api/activity":
                         self.send_json(native_activity(db))
                     elif url.path == "/api/analysis-progress":
@@ -229,6 +248,16 @@ def create_project_server(database, *, asset_root=None):
                                     state.pop("phase_started", None)
 
                     context = listener.set(report)
+                if path == "/api/frame-snapshot":
+                    action = body["action"]
+                    if action == "delete" and body.get("confirmed") is not True:
+                        raise ValueError("Confirm deletion of this finding snapshot")
+                    with closing(connect_database(database)) as db:
+                        scope = self.finding_snapshot_scope(db, body["id"])
+                        result = update_snapshots(db, scope, [body["id"]], action,
+                                                  decoder=body.get("decoder", "d3d11va"))
+                    self.send_json(result)
+                    return
                 if path == "/api/cancel":
                     with closing(open_pass2_readonly(database)) as db:
                         request_cancellation(db, body["id"])
@@ -362,7 +391,8 @@ def create_project_server(database, *, asset_root=None):
                                 session = check_review_target(db, *review_key)
                                 if body["workflow"] == "dsa":
                                     review = create_directed_review_server(
-                                        replace(session, project_database=database, persist_editorial=True)
+                                        replace(session, project_database=database, persist_editorial=True),
+                                        snapshot_run_id=body["id"],
                                     )
                                 else:
                                     review = create_review_server(session, project_database=database)

@@ -2,6 +2,7 @@
 
 import logging
 import os
+import stat
 from hashlib import sha256
 from tempfile import NamedTemporaryFile
 
@@ -80,3 +81,33 @@ def remember_frame(root, revision, data):
         save_frame(root, revision, data)
     except (OSError, ValueError) as exc:
         logging.getLogger(__name__).warning("Regenerated JPEG could not be cached: %s", exc)
+
+
+def delete_frame(root, namespace, digest):
+    """Delete a verified, uniquely linked display JPEG from the pinned assets directory."""
+    filename = frame_locator(namespace, digest).split("/")[1]
+    try:
+        with pinned_root(root) as tree:
+            frames = tree.child_for_read(tree.root, "frames")
+            for name in (filename, "recovered-" + filename):
+                try:
+                    if frames.fd is None:
+                        from .windows_staging import delete_payload, open_cleanup_payload
+                        handle = open_cleanup_payload(frames.path, name)
+                    else:
+                        handle = frames.open_read(name)
+                except FileNotFoundError:
+                    continue
+                with handle:
+                    info = os.fstat(handle.fileno())
+                    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                            or sha256(handle.read()).hexdigest() != digest):
+                        raise ValueError("Snapshot file differs from the registered display copy")
+                    frames.check_file(info, name)
+                    tree.check()
+                    if frames.fd is None:
+                        delete_payload(handle)
+                    else:
+                        os.unlink(name, dir_fd=frames.fd)
+    except FileNotFoundError:
+        pass

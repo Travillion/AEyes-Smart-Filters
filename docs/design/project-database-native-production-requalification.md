@@ -46,9 +46,11 @@ Report PASS, FAIL, or SKIPPED for the checks below.
 
 1. Confirm DSA preparation populated the assets folder with the selected JPEGs.
    Reopen review, run a second model assessment, and open Block Builder. Check
-   that valid images are reused. Remove one JPEG from the scratch copy and
-   confirm the matching review image alone is regenerated. The previous model
-   outcomes, human decisions and saved revisions should still be available.
+   that valid images are reused. Use **Delete frames** for one snapshot in the
+   enlarged review view. Reopen and confirm it stays missing in Review and
+   remains available to Block Builder if already prepared. Use **Regenerate
+   frames** and confirm the hardware option is selected. Check that the
+   previous model outcomes, human decisions and saved revisions still appear.
 2. Close the dashboard, move the database and sibling assets directory together,
    and reopen. Confirm the cached image and saved work both resolve. Then move
    the assets directory separately and relink it in **Movie**. Reopen once more

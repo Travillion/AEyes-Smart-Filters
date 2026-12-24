@@ -11,9 +11,9 @@ from aeyes.analysis.review_v3 import Pass1V3ReviewItem, Pass1V3ReviewSession
 from .database import connect_database, read_snapshot
 from .dsa_native import _now
 from .dsa_native_review import ReviewConflict
-from .frame_recovery import ReviewSourceVerifier, regenerate_frame_image
 from .pass1_native import load_native_pass1_scan
 from .pass1_v3 import _id, _json
+from .snapshots import snapshot_available, snapshot_image, update_snapshots
 from .source import _write_scope
 
 
@@ -22,14 +22,14 @@ class NativePass1Review:
         self.database = database
         self.project = project
         self.scan = scan
-        self.verifier = ReviewSourceVerifier()
+        self.snapshot_scope = f"pass1-review:{scan}"
 
     @staticmethod
     @read_snapshot
     def _read(db, project, scan):
         status, config, plan, _ = load_native_pass1_scan(db, project, scan)
         rows = db.execute("""
-            SELECT r.model_name, a.frame_id,a.normalization_json,
+            SELECT r.model_name, a.acquisition_id,a.frame_id,a.normalization_json,
                    json_extract(r.configuration_json,'$.window_index') AS window_index,
                    t.name,t.taxonomy_revision_id,t.category_id, finding.raw_json
             FROM model_run r JOIN run_frame_coverage c USING(model_run_id)
@@ -67,7 +67,7 @@ class NativePass1Review:
                      WHERE child.supersedes_assessment_id=h.human_assessment_id)
             """, (row["frame_id"], scope)).fetchone()
             bindings[observation] = (row["frame_id"], scope, row["taxonomy_revision_id"],
-                                     row["category_id"])
+                                     row["category_id"], row["acquisition_id"])
             heads[observation] = head["human_assessment_id"] if head else None
             if head and head["decision"] != "WITHDRAW":
                 decision = json.loads(head["notes"])
@@ -87,9 +87,15 @@ class NativePass1Review:
             tuple(items), len(indexes), len(bounds), frozenset(indexes), tuple(analyzed),
         ), bindings, heads, decisions)
 
-    def read(self):
+    def read(self, *, include_snapshots=False):
         with closing(connect_database(self.database)) as db:
-            session, _, heads, decisions = self._read(db, self.project, self.scan)
+            session, bindings, heads, decisions = self._read(db, self.project, self.scan)
+            if include_snapshots:
+                acquisitions = {binding[-1] for binding in bindings.values()}
+                present = {key: snapshot_available(db, self.snapshot_scope, key) for key in acquisitions}
+                return session, heads, decisions, {
+                    observation: present[binding[-1]] for observation, binding in bindings.items()
+                }
         return session, heads, decisions
 
     def image(self, observation):
@@ -109,7 +115,24 @@ class NativePass1Review:
             """, (self.project, self.scan, int(index), label, category)).fetchone()
             if row is None:
                 raise ReviewDataError("Unknown Pass 1 observation")
-            return regenerate_frame_image(db, row["acquisition_id"], review_source=self.verifier)
+            return snapshot_image(db, self.snapshot_scope, row["acquisition_id"])
+
+    def snapshots(self, observations, action, decoder):
+        with closing(connect_database(self.database)) as db:
+            _, bindings, _, _ = self._read(db, self.project, self.scan)
+            if not isinstance(observations, list) or not all(isinstance(item, str) for item in observations):
+                raise ValueError("Select observations from this scan")
+            wanted = set(observations)
+            if not wanted <= bindings.keys():
+                raise ValueError("Select observations from this scan")
+            acquisitions = list(dict.fromkeys(bindings[item][-1] for item in observations))
+            preserved = set()
+            if action == "delete":
+                outside = {binding[-1] for key, binding in bindings.items() if key not in wanted}
+                preserved = set(acquisitions) & outside
+                acquisitions = [item for item in acquisitions if item not in preserved]
+            result = update_snapshots(db, self.snapshot_scope, acquisitions, action, decoder=decoder)
+            return {**result, "preserved": len(preserved)}
 
     def save(self, observation, expected_head, outcome=None, note="", corrected_category=None):
         if not isinstance(note, str):
@@ -123,7 +146,7 @@ class NativePass1Review:
                 raise ReviewConflict("Pass 1 review changed. Refresh before saving this observation.")
             if outcome is None and observation not in decisions:
                 return None
-            frame, scope, taxonomy, category = bindings[observation]
+            frame, scope, taxonomy, category, _ = bindings[observation]
             decision = (ReviewDecision(observation, outcome, _now(), note, corrected_category)
                         if outcome is not None else None)
             wanted = (outcome.value, _json(_decision_to_dict(decision))) if decision else ("WITHDRAW", None)

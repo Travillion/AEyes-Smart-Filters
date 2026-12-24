@@ -162,11 +162,11 @@ def reopen_published(path: Path) -> BinaryIO:
     return _stream(handle, os.O_RDONLY, "rb")
 
 
-def open_cleanup_payload(attempt: Path) -> BinaryIO:
+def open_cleanup_payload(attempt: Path, name: str = "payload.tmp") -> BinaryIO:
     """Request DELETE without setting a disposition. Deny write and delete sharing."""
     require_local_ntfs(attempt)
     handle = _open(
-        attempt / "payload.tmp", 0x80010000, _OPEN_EXISTING, directory=False, share=0,
+        attempt / name, 0x80010000, _OPEN_EXISTING, directory=False, share=0,
     )
     return _stream(handle, os.O_RDONLY, "rb")
 

@@ -381,6 +381,18 @@ def test_native_pass1_scan_plan_retry_fallback_and_resume(tmp_path, monkeypatch)
             assert first["category"] == "gore" and second["category"] == "nudity"
             jpeg = action("/api/evidence/" + quote(first["id"], safe=""))
             assert jpeg.startswith(b"\xff\xd8") and backend.image(first["id"]).matches_original
+            snapshot_path = "/api/evidence/" + quote(first["id"], safe="")
+            body = {"observation_ids": [first["id"], second["id"]], "confirmed": True}
+            result = json.loads(action("/api/snapshots", "POST", {**body, "action": "delete"}))
+            assert result["changed"] >= 1
+            with pytest.raises(HTTPError, match="404"):
+                action(snapshot_path)
+            current = json.loads(action("/api/session"))["items"]
+            assert not any(item["has_evidence"] for item in current)
+            assert json.loads(action("/api/snapshots", "POST", {
+                **body, "action": "regenerate", "decoder": "software",
+            }))["changed"] >= 1
+            assert action(snapshot_path).startswith(b"\xff\xd8")
             endpoint = "/api/decisions/" + quote(first["id"], safe="")
             action(endpoint, "PUT", {"outcome": "keep", "corrected_category": "violence"}, head="")
             with pytest.raises(HTTPError, match="400"):

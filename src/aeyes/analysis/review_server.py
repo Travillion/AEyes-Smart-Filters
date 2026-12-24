@@ -44,8 +44,9 @@ def _default(value):
 class _V3EvidenceManager:
     """Manage v3 review evidence; reconstruction occurs only after explicit user action."""
 
-    def __init__(self, session):
+    def __init__(self, session, *, decoder=None):
         self._session = session
+        self._decoder_options = {"decoder": decoder} if decoder is not None else {}
         self._lock = threading.RLock()
         self._work_lock = threading.Lock()
         self._queue = queue.Queue()
@@ -253,7 +254,7 @@ class _V3EvidenceManager:
         with self._work_lock:
             with self._lock:
                 session = self._session
-            path = rebuild_review_evidence_v3(session, observation_id)
+            path = rebuild_review_evidence_v3(session, observation_id, **self._decoder_options)
             with self._lock:
                 self._failed.pop(path.resolve(), None)
                 self._pending.pop(path.resolve(), None)
@@ -351,6 +352,7 @@ class _V3EvidenceManager:
                                 session,
                                 tuple(observation_id for _, observation_id in active),
                                 progress_callback=report_progress,
+                                **self._decoder_options,
                             )
                         # Keep the worker alive for unexpected third-party decoder errors.
                         except Exception as exc:  # noqa: BLE001
@@ -596,7 +598,8 @@ function list(){
 function field(label,value,wide=false){let d=document.createElement('div');d.className='field'+(wide?' wide':'');let l=document.createElement('label');l.textContent=label;let p=document.createElement('p');p.textContent=value??'—';d.append(l,p);return d}
 function detail(){let x=current(),host=$('detail');if(!x){host.innerHTML='<div class="empty">No observations match these filters.</div>';return}let root=document.createElement('div');
 let h=document.createElement('h2');h.textContent=time(x.timestamp);let sub=document.createElement('div');sub.className='sub';sub.textContent=(x.category||'Uncategorized')+(x.subcategory?' / '+x.subcategory:'')+' · '+x.status+' · '+x.id;root.append(h,sub);
-let controls=document.createElement('div');controls.className='snapshot-controls';let group=currentGroup();let members=group?(group.visible_items||groupItems(group)):[];let currentIndex=members.findIndex(frame=>frame.id===x.id);let previous=document.createElement('button');previous.type='button';previous.textContent='‹';previous.setAttribute('aria-label','Previous frame');previous.title='Previous frame';previous.disabled=currentIndex<=0;previous.onclick=()=>navigateFrame(-1);let next=document.createElement('button');next.type='button';next.textContent='›';next.setAttribute('aria-label','Next frame');next.title='Next frame';next.disabled=currentIndex<0||currentIndex>=members.length-1;next.onclick=()=>navigateFrame(1);let spacer=document.createElement('span');spacer.className='spacer';let reveal=document.createElement('button');reveal.className='snapshot-toggle';let ev=document.createElement('div');ev.className='evidence';let snapshotOpen=showAllSnapshots;ev.hidden=!snapshotOpen;reveal.textContent=snapshotOpen?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(snapshotOpen));const loadSnapshot=()=>{if(ev.hasChildNodes())return;if(x.has_evidence){let img=document.createElement('img');img.alt='Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);ev.append(img);if(x.shared_categories?.length){let note=document.createElement('div');note.className='shared-note';note.textContent='This image is also flagged for other content: '+x.shared_categories.join(', ')+'. It is retained because another finding still references it.';ev.append(note)}}else{let m=document.createElement('div');m.className='missing';m.textContent='Evidence snapshot is being prepared or is missing.';ev.append(m);if(x.can_rebuild_evidence){let b=document.createElement('button');b.textContent='Rebuild snapshot';b.onclick=()=>rebuildSnapshot(x,b,ev);ev.append(b)}}};reveal.onclick=()=>{snapshotOpen=ev.hidden;ev.hidden=!snapshotOpen;reveal.textContent=snapshotOpen?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(snapshotOpen));if(snapshotOpen)loadSnapshot()};if(snapshotOpen)loadSnapshot();controls.append(previous,next,spacer,reveal);root.append(controls,ev);
+let controls=document.createElement('div');controls.className='snapshot-controls';let group=currentGroup();let members=group?(group.visible_items||groupItems(group)):[];let currentIndex=members.findIndex(frame=>frame.id===x.id);let previous=document.createElement('button');previous.type='button';previous.textContent='‹';previous.setAttribute('aria-label','Previous frame');previous.title='Previous frame';previous.disabled=currentIndex<=0;previous.onclick=()=>navigateFrame(-1);let next=document.createElement('button');next.type='button';next.textContent='›';next.setAttribute('aria-label','Next frame');next.title='Next frame';next.disabled=currentIndex<0||currentIndex>=members.length-1;next.onclick=()=>navigateFrame(1);let spacer=document.createElement('span');spacer.className='spacer';let reveal=document.createElement('button');reveal.className='snapshot-toggle';let ev=document.createElement('div');ev.className='evidence';let snapshotOpen=showAllSnapshots;ev.hidden=!snapshotOpen;reveal.textContent=snapshotOpen?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(snapshotOpen));const loadSnapshot=()=>{if(ev.hasChildNodes())return;if(x.has_evidence){let img=document.createElement('img');img.alt='Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);ev.append(img);if(x.shared_categories?.length){let note=document.createElement('div');note.className='shared-note';note.textContent='This image is also flagged for other content: '+x.shared_categories.join(', ')+'. It is retained because another finding still references it.';ev.append(note)}}else{let m=document.createElement('div');m.className='missing';m.textContent=data.native_snapshots?'Snapshot missing. Use Regenerate frames.':'Evidence snapshot is being prepared or is missing.';ev.append(m);if(x.can_rebuild_evidence){let b=document.createElement('button');b.textContent='Rebuild snapshot';b.onclick=()=>rebuildSnapshot(x,b,ev);ev.append(b)}}};reveal.onclick=()=>{snapshotOpen=ev.hidden;ev.hidden=!snapshotOpen;reveal.textContent=snapshotOpen?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(snapshotOpen));if(snapshotOpen)loadSnapshot()};if(snapshotOpen)loadSnapshot();controls.append(previous,next,spacer,reveal);root.append(controls,ev);
+ if(data.native_snapshots)nativeSnapshotControls(controls,[x.id]);
 let scrollTarget=null;
 if(group){
  let overview=document.createElement('section');overview.className='frame-overview';let selectedRow=null;
@@ -616,7 +619,10 @@ if(group){
   if(frame.id===x.id)selectedRow=row;
  }
  let evidenceActions=document.createElement('div');evidenceActions.className='actions group-evidence-actions';
- for(let [label,action] of [['Build missing','build'],['Delete snapshots','delete'],['Show snapshots','show'],['Hide snapshots','hide']]){
+ if(data.native_snapshots)nativeSnapshotControls(evidenceActions,members.map(frame=>frame.id));
+ const groupActionsList=data.native_snapshots?[]:[['Build missing','build'],['Delete snapshots','delete']];
+ groupActionsList.push(['Show snapshots','show'],['Hide snapshots','hide']);
+ for(let [label,action] of groupActionsList){
   let b=document.createElement('button');b.textContent=label;b.disabled=group.rejected_only&&action==='build';b.onclick=()=>groupEvidenceAction(action,group);evidenceActions.append(b);
  }
  overview.insertBefore(evidenceActions,overview.children[1]||null);
@@ -647,6 +653,33 @@ function scrollFrameRowToTop(container,row,stickyHeading){
 }
 function navigateFrame(direction){let group=currentGroup();if(!group)return;let members=group.visible_items||groupItems(group);let index=members.findIndex(frame=>frame.id===selected);let next=members[index+direction];if(!next)return;selected=next.id;list();detail()}
 async function rebuildSnapshot(x,button,host){button.disabled=true;button.textContent='Rebuilding…';try{await api('/api/evidence/'+encodeURIComponent(x.id)+'/rebuild',{method:'POST'});x.has_evidence=true;host.replaceChildren();let img=document.createElement('img');img.alt='Rebuilt Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);host.append(img);if(x.shared_categories?.length){let note=document.createElement('div');note.className='shared-note';note.textContent='This image is also flagged for other content: '+x.shared_categories.join(', ')+'. It is retained because another finding still references it.';host.append(note)}}catch(e){button.disabled=false;button.textContent='Rebuild snapshot';alert('Could not rebuild snapshot: '+e.message)}}
+function nativeSnapshotControls(host,ids){
+ const decoder=document.createElement('select');decoder.setAttribute('aria-label','Snapshot decoder');
+ const setting=document.createElement('label');setting.textContent='Snapshot decoder ';setting.append(decoder);
+ for(const [value,label] of [['d3d11va','Hardware (D3D11VA)'],['software','Software']]){
+  const option=document.createElement('option');option.value=value;option.textContent=label;decoder.append(option);
+ }
+ host.append(setting);
+ const status=document.createElement('span');status.setAttribute('role','status');
+ for(const [action,title] of [['regenerate','Regenerate frames'],['delete','Delete frames']]){
+  const button=document.createElement('button');button.textContent=title;
+  button.disabled=!ids.length;host.append(button);
+  button.onclick=async()=>{
+   if(action==='delete'&&!confirm('Delete selected snapshots? Snapshots shared with other findings stay available.'))return;
+   button.disabled=true;status.textContent=action==='delete'?'Deleting snapshots…':'Regenerating missing snapshots…';
+   try{
+    const result=await api('/api/snapshots',{method:'POST',body:JSON.stringify({
+     observation_ids:ids,action,decoder:decoder.value,confirmed:action==='delete',
+    })});
+    data=await api('/api/session');normalizeSelection();list();detail();
+    $('evidenceStatus').hidden=false;
+    $('evidenceStatus').textContent=result.changed+' snapshots updated · '+result.preserved+' shared snapshots retained.';
+   }catch(error){status.textContent=error.message}
+   finally{button.disabled=false}
+  };
+ }
+ host.append(status);
+}
 async function groupEvidenceAction(action,group){
  const ids=group.item_ids.slice();
  if(action==='show'){shownEvidenceGroups.add(group.id);list();detail();return}
@@ -685,7 +718,7 @@ function updateEvidenceStatus(){let e=data.evidence_management||{enabled:false};
 function updateCategories(){for(let c of [...new Set(data.items.map(x=>x.category).filter(Boolean))]){if(![...$('category').options].some(o=>o.value===c)){let o=document.createElement('option');o.value=c;o.textContent=c;$('category').append(o)}}}
 function updateHeader(){$('movie').textContent=data.movie_path+' · '+data.run_status}
 function init(){updateSummary();updateHeader();updateCategories();normalizeSelection();list();detail();for(let id of ['filter','category','statusfilter'])$(id).onchange=()=>{normalizeSelection();list();detail()};$('buildAll').onclick=buildAllSnapshots;$('deleteAll').onclick=deleteAllSnapshots;$('showAll').onclick=()=>{showAllSnapshots=true;list();detail()};$('hideAll').onclick=()=>{showAllSnapshots=false;list();detail()}}
-async function refreshSession(){if(document.hidden||!data)return;try{let fresh=await api('/api/session');let previous=data;data=fresh;normalizeSelection();updateSummary();updateHeader();updateCategories();list();let oldItem=previous.items.find(x=>x.id===selected);if(!current()){detail()}else if(current().has_evidence&&!oldItem?.has_evidence||JSON.stringify(current().shared_categories)!==JSON.stringify(oldItem?.shared_categories)){detail()}}catch(e){console.warn('Review refresh failed:',e.message)}}
+async function refreshSession(){if(document.hidden||!data)return;try{let fresh=await api('/api/session');let previous=data;data=fresh;normalizeSelection();updateSummary();updateHeader();updateCategories();list();let oldItem=previous.items.find(x=>x.id===selected);if(!current()){detail()}else if(current().has_evidence!==oldItem?.has_evidence||JSON.stringify(current().shared_categories)!==JSON.stringify(oldItem?.shared_categories)){detail()}}catch(e){console.warn('Review refresh failed:',e.message)}}
 async function start(){try{data=await api('/api/session');init();setInterval(refreshSession,5000)}catch(e){$('detail').textContent='Unable to load review session: '+e.message}}start();
 </script></body></html>"""
     return page.replace("__TOKEN__", token_json).encode("utf-8")
@@ -703,7 +736,8 @@ def create_review_server(session=None, *, token=None, project_database=None, nat
     manifest_signature = (initial_stat.st_mtime_ns, initial_stat.st_size) if initial_stat else None
     refresh_lock = threading.RLock()
     evidence_manager = (
-        _V3EvidenceManager(session) if native is None and hasattr(session, "completed_window_indices") else None
+        _V3EvidenceManager(session, decoder="d3d11va" if project_database is not None else None)
+        if native is None and hasattr(session, "completed_window_indices") else None
     )
 
     def refresh_session():
@@ -749,8 +783,11 @@ def create_review_server(session=None, *, token=None, project_database=None, nat
                 "Content-Security-Policy",
                 "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
             )
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.end_headers()
+                self.wfile.write(body)
+            except ConnectionError:
+                self.close_connection = True
 
         def send_json(self, status, payload):
             self.send_bytes(
@@ -782,11 +819,11 @@ def create_review_server(session=None, *, token=None, project_database=None, nat
             if parsed.path == "/api/session":
                 try:
                     if native is not None:
-                        active_session, heads, decisions = native.read()
+                        active_session, heads, decisions, snapshots = native.read(include_snapshots=True)
                         data = _payload(active_session, decisions)
-                        media = native.media_available(active_session)
+                        data["native_snapshots"] = True
                         for item in data["items"]:
-                            item.update(review_head=heads[item["id"]], has_evidence=media)
+                            item.update(review_head=heads[item["id"]], has_evidence=snapshots[item["id"]])
                         self.send_json(200, data)
                         return
                     active_session = refresh_session()
@@ -806,7 +843,10 @@ def create_review_server(session=None, *, token=None, project_database=None, nat
                     observation_id = unquote(parsed.path.removeprefix("/api/evidence/"))
                     try:
                         image = native.image(observation_id)
-                        self.send_bytes(200, image.payload, "image/jpeg")
+                        if image is None:
+                            self.send_json(404, {"error": "Snapshot missing. Use Regenerate frames."})
+                        else:
+                            self.send_bytes(200, image.payload, "image/jpeg")
                     except (ValueError, OSError, RuntimeError) as exc:
                         self.send_json(409, {"error": str(exc)})
                     return
@@ -837,7 +877,21 @@ def create_review_server(session=None, *, token=None, project_database=None, nat
                 return
             path = urlparse(self.path).path
             if native is not None:
-                self.send_json(405, {"error": "Native Pass 1 serves regenerated evidence on demand."})
+                try:
+                    if path != "/api/snapshots":
+                        self.send_json(404, {"error": "Unknown native snapshot action"})
+                        return
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= MAX_BODY:
+                        raise ValueError("Expected a snapshot action")
+                    body = json.loads(self.rfile.read(length))
+                    if body["action"] == "delete" and body.get("confirmed") is not True:
+                        raise ValueError("Confirm deletion of the selected snapshots")
+                    result = native.snapshots(body["observation_ids"], body["action"],
+                                              body.get("decoder", "d3d11va"))
+                    self.send_json(200, result)
+                except (KeyError, TypeError, ValueError, OSError, RuntimeError) as exc:
+                    self.send_json(400, {"error": str(exc)})
                 return
             try:
                 if path == "/api/evidence/build-all":

@@ -147,7 +147,21 @@ original interval. It still checks the exact PTS and can cache matching bytes.
 
 For an older project, **Movie → Verify source in full** records the checked
 snapshot for subsequent metadata checks. Reopen review once the explicit
-verification finishes. Historical snapshots may need per-frame regeneration.
+verification finishes. Use the explicit snapshot controls below for missing historical images.
+
+### Explicit snapshot controls
+
+D-026 supersedes automatic native review-image regeneration on a cache miss.
+Directed Scene review, its enlarged image view and Block Builder, native Pass 1
+review, and dashboard finding images read only existing snapshots. The
+project-linked legacy Directed Scene editor also uses scoped display copies,
+leaving its original archive files available to the legacy workflow. Each view
+owns its generated display snapshots. Use **Regenerate frames** to fill
+missing snapshots with hardware decoding by default, or choose software.
+**Delete frames** removes a view-owned copy and hides its shared prepared
+image in that view. Native Pass 1 preserves snapshots referenced by other
+findings outside the selection. Evidence replay by analysis and Pass 2 still
+uses the acquisition route and original digest requirements.
 
 ## Production indexing and resume
 

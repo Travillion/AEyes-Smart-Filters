@@ -450,14 +450,64 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
                         if 'GET /api/image/' in record.message]
             assert len(requests) == 1 and ' 200 ' in requests[0] and '?token=' not in requests[0]
             assert review("/api/image/" + key_path)[0] == 200
+            action = {"view": "review", "keys": [frame["frame_key"]]}
+            assert review("/api/snapshots", method="POST", body={**action, "action": "delete"})[0] == 400
+            assert review("/api/snapshots", method="POST", body={
+                **action, "action": "delete", "confirmed": True,
+            })[0] == 200
+            assert review("/api/image/" + key_path)[0] == 404
+            assert review("/api/image/" + key_path + "?view=blocks")[0] == 200
+            assert review("/api/snapshots", method="POST", body={
+                **action, "keys": ["outside-this-scene"], "action": "regenerate",
+            })[0] == 400
             source_bytes = generated.read_bytes()
             generated.write_bytes(source_bytes + b"changed")
-            assert review("/api/image/" + key_path)[0] == 409
+            assert review("/api/snapshots", method="POST", body={
+                **action, "action": "regenerate", "decoder": "software",
+            })[0] == 400
+            assert review("/api/image/" + key_path)[0] == 404
             generated.write_bytes(source_bytes)
             source_id = catalog["sources"][0]["source_revision_id"]
             with closing(connect_database(target)) as db:
                 verify_source_in_full(db, source_id)
-            assert review("/api/image/" + key_path)[0] == 200
+
+            from aeyes.project import frame_recovery
+
+            decode = frame_recovery.iter_scheduled_frames
+            decoders = []
+
+            def hardware(path, schedule, decoder, **options):
+                decoders.append(decoder)
+                return decode(path, schedule, "software", **options)
+
+            with monkeypatch.context() as simulated:
+                simulated.setattr(frame_recovery, "iter_scheduled_frames", hardware)
+                assert review("/api/image/" + key_path)[0] == 404
+                assert not decoders
+                assert review("/api/snapshots", method="POST", body={
+                    **action, "action": "regenerate",
+                })[0] == 200
+                assert review("/api/image/" + key_path)[0] == 200
+                assert decoders == ["d3d11va"]
+            with closing(connect_database(target)) as db:
+                pin = db.execute("SELECT digest,decoder FROM review_snapshot").fetchone()
+                assert pin["digest"] and pin["decoder"] == "d3d11va"
+            assert review("/api/snapshots", method="POST", body={
+                **action, "action": "delete", "confirmed": True,
+            })[0] == 200
+            with closing(connect_database(target)) as db:
+                assert db.execute("SELECT digest FROM review_snapshot").fetchone()[0] is None
+                from aeyes.project.frame_cache import frame_locator
+
+                acquisition = load_native_review_state(
+                    open_native_review(db, target, project, run),
+                ).frames[frame["frame_key"]][1]
+                snapshot_file = frame_locator(f"display:dsa-review:{run}:{acquisition}", pin["digest"])
+                assert not (managed_asset_root(db) / snapshot_file).exists()
+            assert review("/api/image/" + key_path)[0] == 404
+            assert review("/api/snapshots", method="POST", body={
+                **action, "action": "regenerate", "decoder": "software",
+            })[0] == 200
             assert review("/api/decisions/" + key_path, method="PUT",
                           body={"action": "confirm"}, version=version)[0] == 200
             assert review("/api/decisions/" + key_path, method="PUT",

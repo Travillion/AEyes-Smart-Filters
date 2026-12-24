@@ -54,12 +54,11 @@ from aeyes.project.dsa_native_review import (
     ReviewConflict,
     apply_native_review,
     load_native_review_state,
-    regenerate_native_review_image,
 )
-from aeyes.project.frame_recovery import ReviewSourceVerifier
 from aeyes.project.native_worker import request_cancellation
 from aeyes.project.operations import OperationConflictError
 from aeyes.project.pass2_editorial import export_pass2_editorial_result
+from aeyes.project.snapshots import archived_snapshot, snapshot_image, update_snapshots
 from aeyes.video.sampler import MediaSamplingError
 
 LOGGER = logging.getLogger(__name__)
@@ -142,6 +141,47 @@ function time(s){let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floo
 async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...(data?.review_version ? {'X-AEyes-Review-Version':data.review_version} : {}),...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
 function setFilter(next){filter=next;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.filter===filter));render()}
 function updateVisibilityControls(){const all=$('toggleAllFrames'),flagged=$('toggleFlaggedFrames');all.textContent=hideAllFrames?'Reveal all images':'Conceal all images';flagged.textContent=(filter==='blocks'?hideFlaggedInBlocks:hideFlaggedInReview)?'Reveal flagged images':'Conceal flagged images';flagged.disabled=hideAllFrames;if(filter==='blocks'){all.onclick=()=>{hideAllFrames=!hideAllFrames;loadBlockBuilder()};flagged.onclick=()=>{hideFlaggedInBlocks=!hideFlaggedInBlocks;loadBlockBuilder()}}else{all.onclick=()=>{hideAllFrames=!hideAllFrames;render()};flagged.onclick=()=>{hideFlaggedInReview=!hideFlaggedInReview;render()}}}
+let snapshotRefresh=0;
+function snapshotUrl(key,view='review',revision){
+ const query=new URLSearchParams({token:TOKEN,view,v:snapshotRefresh});
+ if(revision)query.set('revision',revision);
+ return '/api/image/'+encodeURIComponent(key)+'?'+query;
+}
+function snapshotControls(parent,keys,view,revision,refresh){
+ if(!data.manages_snapshots||!keys.length)return;
+ const controls=document.createElement('div');controls.className='groupactions';
+ const decoder=document.createElement('select');decoder.setAttribute('aria-label','Snapshot decoder');
+ for(const [value,label] of [['d3d11va','Hardware (D3D11VA)'],['software','Software']]){
+  const option=document.createElement('option');option.value=value;option.textContent=label;decoder.append(option);
+ }
+ const label=document.createElement('label');label.textContent='Snapshot decoder ';label.append(decoder);controls.append(label);
+ const status=document.createElement('span');status.setAttribute('role','status');
+ for(const [action,title] of [['regenerate','Regenerate frames'],['delete','Delete frames']]){
+  const button=document.createElement('button');button.textContent=title;controls.append(button);
+  button.onclick=async()=>{
+   if(action==='delete'&&!confirm('Delete snapshots for these '+keys.length+' frames in this view?'))return;
+   controls.querySelectorAll('button').forEach(b=>b.disabled=true);
+   status.textContent=action==='delete'?'Deleting snapshots…':'Regenerating missing snapshots…';
+   try{
+    const result=await api('/api/snapshots',{method:'POST',body:JSON.stringify({
+     keys,view,revision,action,decoder:decoder.value,confirmed:action==='delete',
+    })});
+    status.textContent=result.changed+' snapshots updated.';
+   }catch(error){status.textContent=error.message}
+   finally{
+    snapshotRefresh++;
+    refresh();
+    controls.querySelectorAll('button').forEach(b=>b.disabled=false);
+   }
+  };
+ }
+ controls.append(status);parent.prepend(controls);return controls;
+}
+function refreshSnapshots(parent){
+ parent.querySelectorAll('img[src^="/api/image/"]').forEach(img=>{
+  const url=new URL(img.src);url.searchParams.set('v',snapshotRefresh);img.src=url;
+ });
+}
 function metric(value){return value===null||value===undefined?'N/A':(value*100).toFixed(1)+'%'}
 function renderMetrics(){
  if(data.model_id==='No model loaded'){$('metricContent').textContent='Load a model run manifest to calculate performance against the human review.';return}
@@ -176,7 +216,7 @@ function render(){
   const grid=document.createElement('div');grid.className='frames';
   for(const frame of visibleFrames){
    const card=document.createElement('article');card.className='frame'+(frame.human_classification?' human':'')+(frame.review_status==='agreement'?' agreement':frame.review_status==='disagreement'?' disagreement':'')+(frame.window_start?' window-start':'');
-   const image=document.createElement('img');image.loading='lazy';image.alt='Frame '+frame.frame_id;image.src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);const imageHidden=hideAllFrames||(hideFlaggedInReview&&(frame.human_classification||frame.model_classification)==='flagged');if(imageHidden)image.className='image-hidden';image.tabIndex=imageHidden?-1:0;image.style.cursor=imageHidden?'default':'zoom-in';image.onclick=()=>{if(!imageHidden)openImage(frame.frame_key)};image.onkeydown=e=>{if(!imageHidden&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openImage(frame.frame_key)}};
+   const image=document.createElement('img');image.loading='lazy';image.alt='Snapshot unavailable · '+frame.frame_id;image.src=snapshotUrl(frame.frame_key);const imageHidden=hideAllFrames||(hideFlaggedInReview&&(frame.human_classification||frame.model_classification)==='flagged');if(imageHidden)image.className='image-hidden';image.tabIndex=imageHidden?-1:0;image.style.cursor=imageHidden?'default':'zoom-in';image.onclick=()=>{if(!imageHidden)openImage(frame.frame_key)};image.onkeydown=e=>{if(!imageHidden&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openImage(frame.frame_key)}};
    const timestamp=document.createElement('div');timestamp.className='time';timestamp.textContent='Requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp);
    const labels=document.createElement('div');labels.className='labels';const model=document.createElement('span');model.className='pill '+frame.model_classification;model.textContent='Model: '+frame.model_classification;labels.append(model);
    if(frame.window_start){const window=document.createElement('span');window.className='pill window';window.textContent='Window '+(frame.batch_index+1);labels.append(window)}
@@ -191,6 +231,7 @@ function render(){
   section.append(grid);host.append(section);
  }
  if(!host.childElementCount)host.innerHTML='<div class="empty">No frames in this view.</div>';
+ snapshotControls(host,activeFrames().map(frame=>frame.frame_key),'review',null,()=>refreshSnapshots(host));
 }
 async function refresh(){const y=window.scrollY;data=await api('/api/session');$('manifestButton').hidden=Boolean(data.review_version);$('run').textContent=data.movie_path+' · '+data.scene_title+' · '+time(data.scene_start)+'–'+time(data.scene_end)+' · '+data.model_id+' · '+data.sampling_rate+' · batch '+data.batch_size;render();window.scrollTo(0,y)}
 function blockThumbs(keys,frameMap){
@@ -198,7 +239,7 @@ function blockThumbs(keys,frameMap){
  for(const key of keys){
   const frame=frameMap.get(key);
   if(!frame)continue;
-  html+='<button class="thumb" data-frame-key="'+esc(key)+'"><img loading="lazy" src="/api/image/'+encodeURIComponent(key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"><span>'+time(frame.requested_timestamp)+'</span></button>';
+  html+='<button class="thumb" data-frame-key="'+esc(key)+'"><img loading="lazy" src="'+esc(snapshotUrl(key,'blocks',savedNativeBuild?.revision_id))+'" alt="Frame '+esc(frame.frame_id)+'"><span>'+time(frame.requested_timestamp)+'</span></button>';
  }
  return html+'</div>';
 }
@@ -241,7 +282,7 @@ async function loadBlockBuilder(){
    const imageHidden=hideAllFrames||(hideFlaggedInBlocks&&item.content_classification==='flagged');
    const status=item.editorial_status;
    frameHtml+='<article class="editorial-frame '+status+'">'+
-    '<button class="editorial-image" data-open-frame="'+esc(item.frame_key)+'" title="'+(imageHidden?'Image concealed':'Open full-size image')+'" '+(imageHidden?'disabled':'')+'><img class="'+(imageHidden?'image-hidden':'')+'" loading="lazy" src="/api/image/'+encodeURIComponent(item.frame_key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"></button>'+
+    '<button class="editorial-image" data-open-frame="'+esc(item.frame_key)+'" title="'+(imageHidden?'Image concealed':'Open full-size image')+'" '+(imageHidden?'disabled':'')+'><img class="'+(imageHidden?'image-hidden':'')+'" loading="lazy" src="'+esc(snapshotUrl(item.frame_key,'blocks',savedNativeBuild?.revision_id))+'" alt="Frame '+esc(frame.frame_id)+'"></button>'+
     '<div class="editorial-time">'+time(item.requested_timestamp)+'</div>'+
     '<div class="editorial-meta">Content: '+esc(item.content_classification)+' · '+(item.decision_source==='human'?'Human review':'Model')+'</div>'+
     '<button class="editorial-toggle '+status+'" data-toggle-frame="'+esc(item.frame_key)+'" '+(readOnly?'disabled':'')+'>'+
@@ -280,6 +321,7 @@ async function loadBlockBuilder(){
    if(input.value)blockThresholds[input.dataset.threshold]=input.value;
    else delete blockThresholds[input.dataset.threshold];
   });
+  snapshotControls(host,d.frames.map(frame=>frame.frame_key),'blocks',result.revision_id,()=>refreshSnapshots(host));
   await refreshSavedBlockRevisions();
   if(readOnly)$('savedBlockRevision').value=String(result.revision);
   const edit=$('editBlockDraft');
@@ -446,10 +488,13 @@ $('manifestButton').onclick=()=>$('manifestFile').click();
 $('manifestFile').onchange=async()=>{const file=$('manifestFile').files[0];if(!file)return;try{const manifest=JSON.parse(await file.text());editorialOverrides={};await api('/api/manifest',{method:'POST',body:JSON.stringify({manifest})});await refresh();}catch(e){alert('Could not load model manifest: '+e.message)}finally{$('manifestFile').value=''}};
 function activeFrames(){return (data?.groups?.[filter]||[]).flatMap(group=>group.frames)}
 let imageFrames=null;
-function showImageAt(index,frames=activeFrames()){if(!frames.length)return;imageFrames=frames;imageIndex=(index+frames.length)%frames.length;const frame=frames[imageIndex];$('largeImage').src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);$('largeCaption').textContent=frame.frame_id+' · requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp)+' · '+(imageIndex+1)+' of '+frames.length;$('previousImage').disabled=frames.length<2;$('nextImage').disabled=frames.length<2}
-function openImage(key,frames=activeFrames()){const index=frames.findIndex(x=>x.frame_key===key);if(index<0)return;showImageAt(index,frames);$('imageDialog').showModal()}
+let imageView='review',imageRevision;
+function showImageAt(index,frames=activeFrames()){if(!frames.length)return;imageFrames=frames;imageIndex=(index+frames.length)%frames.length;const frame=frames[imageIndex];const dialog=$('imageDialog');$('largeImage').src=snapshotUrl(frame.frame_key,imageView,imageRevision);
+ dialog.querySelector('.groupactions')?.remove();
+ snapshotControls(dialog,[frame.frame_key],imageView,imageRevision,()=>refreshSnapshots(dialog));$('largeCaption').textContent=frame.frame_id+' · requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp)+' · '+(imageIndex+1)+' of '+frames.length;$('previousImage').disabled=frames.length<2;$('nextImage').disabled=frames.length<2}
+function openImage(key,frames=activeFrames(),view='review',revision){imageView=view;imageRevision=revision;const index=frames.findIndex(x=>x.frame_key===key);if(index<0)return;showImageAt(index,frames);$('imageDialog').showModal()}
 function allArchiveFrames(){return (data?.groups?.all||[]).flatMap(group=>group.frames)}
-function openBlockImage(key){openImage(key,allArchiveFrames())}
+function openBlockImage(key){openImage(key,allArchiveFrames(),'blocks',savedNativeBuild?.revision_id)}
 $('previousImage').onclick=()=>showImageAt(imageIndex-1,imageFrames||activeFrames());$('nextImage').onclick=()=>showImageAt(imageIndex+1,imageFrames||activeFrames());$('closeImage').onclick=()=>$('imageDialog').close();
 $('imageDialog').addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){e.preventDefault();showImageAt(imageIndex-1)}if(e.key==='ArrowRight'){e.preventDefault();showImageAt(imageIndex+1)}});
 refresh().catch(e=>{$('groups').innerHTML='<div class="empty">Unable to load review session: '+esc(e.message)+'</div>'});
@@ -588,12 +633,12 @@ def _performance(session, decisions):
     }
 
 
-def create_directed_review_server(session, *, token=None):
+def create_directed_review_server(session, *, token=None, snapshot_run_id=None):
     access_token = token or secrets.token_urlsafe(32)
     lock = threading.RLock()
     state = {"session": session, "pass2_job": None}
     native = session.native_project_id is not None
-    review_source = ReviewSourceVerifier() if native else None
+    manages_snapshots = native or snapshot_run_id is not None
     pass2_job_lock = threading.RLock()
 
     def start_pass2_job(
@@ -886,6 +931,7 @@ def create_directed_review_server(session, *, token=None):
                                     },
                                 },
                                 "metrics": performance["metrics"],
+                                "manages_snapshots": manages_snapshots,
                                 **({"review_version": snapshot.version} if snapshot else {}),
                             },
                         )
@@ -1107,18 +1153,30 @@ def create_directed_review_server(session, *, token=None):
                     self.send_json(500, {"error": f"Unable to stream scene context preview: {exc}"})
                 return
             if parsed.path.startswith("/api/image/"):
-                if native:
+                if manages_snapshots:
                     key = unquote(parsed.path.removeprefix("/api/image/"))
                     frame = next((item for item in session.frames if item.frame_key == key), None)
                     if frame is None:
                         self.send_json(404, {"error": "Frame image not found."})
                         return
                     try:
-                        image = regenerate_native_review_image(session, frame, review_source)
+                        query = parse_qs(parsed.query)
+                        view = query.get("view", ["review"])[0]
+                        revision = query.get("revision", [None])[0]
+                        with closing(connect_database(session.project_database)) as db:
+                            scope = self.snapshot_scope(db, view, revision)
+                            acquisition = self.snapshot_bindings(db, [key])[0]
+                            image = snapshot_image(db, scope, acquisition)
+                            if image is None and not native and frame.image_path is not None:
+                                image = archived_snapshot(db, scope, acquisition, frame.image_path,
+                                                          session.archive_directory or session.run_directory)
                     except (ValueError, OSError, sqlite3.Error, MediaSamplingError) as exc:
                         self.send_json(409, {"error": str(exc)})
                     else:
-                        self.send_bytes(200, image.payload, "image/jpeg", image=image)
+                        if image is None:
+                            self.send_json(404, {"error": "Snapshot missing. Use Regenerate frames for this view."})
+                        else:
+                            self.send_bytes(200, image.payload, "image/jpeg", image=image)
                     return
                 with lock:
                     active = state["session"]
@@ -1157,12 +1215,23 @@ def create_directed_review_server(session, *, token=None):
                 return
             path = urlparse(self.path).path
             if native and path not in {
-                "/api/group-decisions", "/api/blocks", "/api/blocks/load", "/api/pass2/native",
+                "/api/group-decisions", "/api/blocks", "/api/blocks/load", "/api/pass2/native", "/api/snapshots",
             }:
                 self.send_json(404, {"error": "This action is unavailable in the native review editor."})
                 return
             try:
                 body = self._read_body()
+                if manages_snapshots and path == "/api/snapshots":
+                    action = body["action"]
+                    if action == "delete" and body.get("confirmed") is not True:
+                        raise ValueError("Confirm deletion of the selected snapshots")
+                    with closing(connect_database(session.project_database)) as db:
+                        scope = self.snapshot_scope(db, body["view"], body.get("revision"))
+                        acquisitions = self.snapshot_bindings(db, body["keys"])
+                        result = update_snapshots(db, scope, acquisitions, action,
+                                                  decoder=body.get("decoder", "d3d11va"))
+                    self.send_json(200, result)
+                    return
                 if native and path == "/api/pass2/native":
                     self.native_pass2_action(body)
                     return
@@ -1430,6 +1499,32 @@ def create_directed_review_server(session, *, token=None):
                     else 400
                 )
                 self.send_json(status, {"error": str(exc)})
+
+        def snapshot_scope(self, db, view, revision):
+            if view == "review" and revision is None:
+                return f"dsa-review:{snapshot_run_id or session.run_id}"
+            if view == "blocks":
+                if revision is not None:
+                    self.check_native_revision(db, revision)
+                return f"dsa-blocks:{revision or snapshot_run_id or session.run_id}"
+            raise ValueError("Unknown snapshot view")
+
+        def snapshot_bindings(self, db, keys):
+            from aeyes.project.dsa_native import _load_run
+            from aeyes.project.dsa_writer import _id
+
+            if not isinstance(keys, list) or not all(isinstance(key, str) for key in keys):
+                raise ValueError("Select snapshots from this scene")
+            bindings = {frame.frame_key: frame.frame_id for frame in session.frames}
+            if not set(keys) <= bindings.keys():
+                raise ValueError("Select snapshots from this scene")
+            if native:
+                _, config = _load_run(db, session.native_project_id, session.run_id)
+            else:
+                config = json.loads(db.execute("""
+                    SELECT configuration_json FROM model_run WHERE model_run_id=?
+                """, (snapshot_run_id,)).fetchone()[0])
+            return [_id("acquisition", config["review_scope_id"], bindings[key]) for key in keys]
 
         def check_native_revision(self, db, revision_id):
             if revision_id not in {row["revision_id"] for row in native_block_revisions(db, session)}:
