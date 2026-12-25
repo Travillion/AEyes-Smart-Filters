@@ -411,6 +411,11 @@ def test_native_pass1_scan_plan_retry_fallback_and_resume(tmp_path, monkeypatch)
             current = json.loads(action("/api/session"))["items"]
             assert current[0]["decision"]["corrected_category"] == "violence"
             assert current[1]["decision"]["outcome"] == "reject"
+            result = json.loads(action("/api/snapshots", "POST", {
+                "action": "delete", "rejected_only": True, "confirmed": True,
+            }))
+            assert result == {"changed": 0, "preserved": 1}
+            assert action(snapshot_path).startswith(b"\xff\xd8")
 
             with closing(connect_database(database)) as db:
                 first_window = list_project(db, asset_root_for_project(database))["native_pass1"][0]["projected_windows"][0]

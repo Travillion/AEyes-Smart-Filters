@@ -12,7 +12,7 @@ from aeyes.analysis.pass2_planner import plan_block_boundaries
 from aeyes.video.sampler import _fraction_to_decimal
 
 from .database import read_snapshot
-from .dsa_editorial import seal_block_collection
+from .dsa_editorial import retired_revision_number, seal_block_collection
 from .dsa_evidence import original, preserve
 from .dsa_parity import _object
 from .hashing import canonical_json_bytes, semantic_sha256
@@ -168,6 +168,7 @@ def save_native_pass1_revision(db, project_id, scan_id, model_run_id, overrides,
             WHERE e.kind='run' AND e.name='pass1-editorial'
             AND json_extract(CAST(e.payload AS TEXT),'$.handoff.model_run_id')=?
         """, (model_run_id,)).fetchone()[0]
+        number = max(number, retired_revision_number(db, model_run_id) + 1)
         revision_id = _id("block-revision", handoff_id, number)
         block["revision"] = number
         seal_block_collection(db, handoff_id, revision_id, number, handoff, block)

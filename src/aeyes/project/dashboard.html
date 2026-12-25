@@ -22,6 +22,11 @@ pre { overflow:auto; padding:.5rem; white-space:pre-wrap; overflow-wrap:anywhere
 img { display:block; max-width:100%; margin:.6rem 0 }
 #status { min-height:1.5rem; color:#ffe2ab }
 .warning { color:#ffe2ab; overflow-wrap:anywhere }
+dialog { width:min(44rem, 94vw); background:#1b241e; color:inherit; border:1px solid #527361; border-radius:.65rem }
+dialog::backdrop { background:#0009 }
+.path-entries { display:grid; max-height:45vh; overflow:auto; margin:.5rem 0 }
+.path-entries button { text-align:left; overflow-wrap:anywhere }
+.path-location { overflow-wrap:anywhere }
 </style>
 <header><div><small>AEyes Smart Filters</small><h1 id="title">Project</h1></div>
 <div><button id="refresh">Refresh</button></div></header>
@@ -108,11 +113,85 @@ async function openReview(path, body) {
     throw error;
   }
 }
+function browsePath(title, {initial, mode = 'file'} = {}) {
+  return new Promise(resolve => {
+    const dialog = el('dialog', undefined, document.body);
+    dialog.setAttribute('aria-label', title);
+    el('h2', title, dialog);
+    const places = el('select', undefined, dialog);
+    places.setAttribute('aria-label', 'Places');
+    const location = el('p', '', dialog);
+    location.className = 'path-location';
+    const up = el('button', 'Parent folder', dialog);
+    const entries = el('div', undefined, dialog);
+    entries.className = 'path-entries';
+    const feedback = el('p', '', dialog);
+    feedback.setAttribute('role', 'status');
+    let selection, listing;
+    let filename;
+    if (mode === 'save') {
+      const label = el('label', 'File name', dialog);
+      filename = el('input', undefined, label);
+      filename.value = initial?.split(/[\\/]/).at(-1) || '';
+    }
+    const choose = el('button', mode === 'folder' ? 'Use this folder' : 'Use this file name', dialog);
+    choose.hidden = mode === 'file';
+    choose.disabled = true;
+    const cancel = el('button', 'Cancel', dialog);
+    const select = path => { selection = path; dialog.close(); };
+    let requestNumber = 0;
+    async function navigate(path) {
+      const requestId = ++requestNumber;
+      feedback.textContent = 'Loading folder…';
+      up.disabled = choose.disabled = true;
+      entries.replaceChildren();
+      try {
+        const query = new URLSearchParams({directories:mode === 'folder' ? '1' : '0'});
+        if (path) query.set('path', path);
+        const result = await (await request('/api/path-browser?' + query)).json();
+        if (!dialog.open || requestId !== requestNumber) return;
+        listing = result;
+        places.replaceChildren(el('option', 'Choose a location'));
+        for (const place of new Set(result.places)) el('option', place, places).value = place;
+        location.textContent = result.directory;
+        up.disabled = !result.parent;
+        choose.disabled = false;
+        for (const entry of result.entries) {
+          const row = el('button', entry.name + (entry.directory ? result.separator : ''), entries);
+          row.onclick = () => {
+            if (entry.directory) navigate(entry.path);
+            else if (filename) filename.value = entry.name;
+            else select(entry.path);
+          };
+        }
+        feedback.textContent = '';
+      } catch (error) {
+        if (dialog.open && requestId === requestNumber) feedback.textContent = error.message;
+      }
+    }
+    up.onclick = () => navigate(listing.parent);
+    places.onchange = () => navigate(places.value);
+    choose.onclick = () => {
+      if (!filename) return select(listing.directory);
+      const name = filename.value.trim();
+      if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) {
+        feedback.textContent = 'Enter a file name within this folder.';
+        return;
+      }
+      const {directory, separator} = listing;
+      select(directory + (directory.endsWith(separator) ? '' : separator) + name);
+    };
+    cancel.onclick = () => dialog.close();
+    dialog.addEventListener('close', () => { dialog.remove(); resolve(selection); }, {once:true});
+    dialog.showModal();
+    navigate(initial);
+  });
+}
 function review(node, workflow, id, state) {
   el('p', state, node);
   if (state === 'legacy run unknown') return;
   button(node, 'Check legacy files and open editor', async () => {
-    const path = prompt('Enter the legacy run directory on this computer');
+    const path = await browsePath('Select the legacy run folder', {mode:'folder'});
     if (path) await openReview('/api/review', {workflow, id, path});
   });
 }
@@ -157,6 +236,7 @@ function nativeForm(parent, fields, submitLabel, submit) {
       action.textContent = submitLabel;
     }
   };
+  return form;
 }
 function nativeSceneForm(parent, project_id) {
   const node = detail(parent, 'Define a database-native scene');
@@ -363,7 +443,7 @@ function download(parent, label, kind, id, filename) {
 }
 function exportForm(parent, row, kind, label) {
   const panel = detail(parent, label);
-  nativeForm(panel, [['output', 'Destination', 'text', row.destinations[kind]]], label, async values => {
+  const form = nativeForm(panel, [['output', 'Destination', 'text', row.destinations[kind]]], label, async values => {
     const body = {id:row.result_id, kind, output:values.output};
     let result;
     try {
@@ -376,6 +456,13 @@ function exportForm(parent, row, kind, label) {
     await render();
     status.textContent = 'Saved ' + result.path;
   });
+  const output = form.elements.output;
+  output.readOnly = true;
+  const browse = button(panel, 'Browse destination', async () => {
+    const path = await browsePath('Select export destination', {initial:output.value, mode:'save'});
+    if (path) output.value = path;
+  });
+  form.before(browse);
 }
 async function render(data) {
   const version = ++renderVersion;
@@ -413,7 +500,8 @@ async function render(data) {
       el('p', (result.matched_prior_full_digest ? 'Full SHA-256 matched · ' : 'Full SHA-256 recorded · ') + result.sha256, node);
     });
     button(node, 'Relocate this source revision', async () => {
-      const path = prompt('Enter the new media path for revision ' + source.revision_number);
+      const path = await browsePath('Select the movie file for revision ' + source.revision_number,
+        {initial:current?.path});
       if (!path) return;
       await request('/api/relocate', {id:source.source_revision_id, path});
       await render();
@@ -423,7 +511,7 @@ async function render(data) {
   const settings = detail(sources, 'Project settings');
   if (!missingAssets) el('p', 'Assets folder · ' + data.asset_root, settings);
   button(assetNotice || settings, 'Relink assets folder', async () => {
-    const path = prompt('Directory containing this project’s assets', data.asset_root);
+    const path = await browsePath('Select the assets folder', {initial:data.asset_root, mode:'folder'});
     if (!path) return;
     await request('/api/relink-assets', {path});
     await render();
@@ -621,6 +709,10 @@ async function render(data) {
     const node = detail(parent, prefix + 'Block Builder revision ' + (row.legacy_revision || row.revision_number) +
       ' · ' + (row.selection || row.status), row, row.block_builder_revision_id);
     revisionNodes.set(row.block_builder_revision_id, node);
+    if (row.workflow === 'pass1' || scene?.mode === 'native') {
+      trashButton(node, projectId, 'editorial', row.block_builder_revision_id,
+        'Block Builder revision ' + (row.legacy_revision || row.revision_number));
+    }
     if (scene?.mode === 'native') {
       nativeRunActions(node, data.project.project_id, {model_run_id:row.model_run_id, status:'completed'});
     }
@@ -702,11 +794,12 @@ async function render(data) {
   for (const row of data.operations) detail(recovery, row.operation_type + ' · ' + row.status, row);
   const trash = section('Trash', 'trash');
   for (const item of data.trash ?? []) {
-    const kind = {scene:'Scene', preparation:'Scene draft', dsa:'Analysis run', pass1:'Pass 1', pass2:'Pass 2'}[item.kind];
+    const kind = {scene:'Scene', preparation:'Scene draft', dsa:'Analysis run', pass1:'Pass 1', pass2:'Pass 2',
+      editorial:'Editorial'}[item.kind];
     const row = el('div', undefined, trash);
     el('span', kind + ' · ' + item.label + ' ', row);
     trashButton(row, projectId, item.kind, item.item_id, item.label, false);
-    button(row, 'Delete permanently', async () => {
+    const remove = button(row, 'Delete permanently', async () => {
       if (!confirm('Permanently delete ' + item.label + '? This cannot be undone.')) return;
       await request('/api/trash/delete', {
         project_id:projectId, kind:item.kind, item_id:item.item_id, confirmed:true,
@@ -714,6 +807,16 @@ async function render(data) {
       await render();
       status.textContent = item.label + ' permanently deleted.';
     });
+    const dependencies = data.trash_blockers?.[item.item_id] ?? [];
+    if (dependencies.length) {
+      remove.disabled = true;
+      el('p', 'Permanently delete the dependent work first.', row);
+      const list = el('ul', undefined, row);
+      for (const entry of dependencies) {
+        const child = el('li', entry.label + (entry.trashed ? ' · In Trash' : ' '), list);
+        if (!entry.trashed) trashButton(child, projectId, entry.kind, entry.item_id, entry.label);
+      }
+    }
   }
   for (const area of content.children) if (area.children.length === 1) el('p', 'No records yet.', area);
 }

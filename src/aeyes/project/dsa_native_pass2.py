@@ -175,6 +175,11 @@ def create_native_pass2(db, database, project_id, revision_id, settings, *, visi
     if _uses_hardware_index(archive):
         plan["boundary_processing"] = _boundary_processing(archive)
     with _write_scope(db):
+        if not db.execute("""
+            SELECT 1 FROM block_builder_revision JOIN handoff USING(handoff_id)
+            WHERE block_builder_revision_id=? AND project_id=?
+        """, (revision_id, project_id)).fetchone():
+            raise ValueError("The Block Builder revision was deleted")
         db.execute("""
             INSERT INTO project_operation(operation_id,project_id,operation_type,state_json)
             VALUES (?,?,?,?)

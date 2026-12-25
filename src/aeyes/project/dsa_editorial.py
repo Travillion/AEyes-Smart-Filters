@@ -218,6 +218,25 @@ def seal_dsa_editorial(db, handoff, block, block_thresholds):
     return revision_id
 
 
+def retired_revision_number(db, owner):
+    if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='retired_editorial_revision'").fetchone():
+        return 0
+    row = db.execute("SELECT revision_number FROM retired_editorial_revision WHERE owner_id=?", (owner,)).fetchone()
+    return row[0] if row else 0
+
+
+def retire_revision_number(db, owner, number):
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS retired_editorial_revision(
+            owner_id TEXT PRIMARY KEY, revision_number INTEGER NOT NULL
+        )
+    """)
+    db.execute("""
+        INSERT INTO retired_editorial_revision VALUES (?,?)
+        ON CONFLICT(owner_id) DO UPDATE SET revision_number=max(revision_number,excluded.revision_number)
+    """, (owner, number))
+
+
 def seal_block_collection(db, handoff_id, revision_id, number, handoff, block):
     """Write the shared Handoff and finalized ordered CUT/KEEP collection."""
     prior = db.execute(

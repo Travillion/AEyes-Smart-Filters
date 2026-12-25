@@ -1,7 +1,7 @@
 """Observation-level SQLite backend for the existing Pass 1 review editor."""
 
 import json
-from contextlib import closing
+from contextlib import closing, nullcontext
 from decimal import Decimal
 from pathlib import Path
 
@@ -117,15 +117,21 @@ class NativePass1Review:
                 raise ReviewDataError("Unknown Pass 1 observation")
             return snapshot_image(db, self.snapshot_scope, row["acquisition_id"])
 
-    def snapshots(self, observations, action, decoder, *, progress=None, request_id=None, qualifying_only=False):
-        with closing(connect_database(self.database)) as db:
+    def snapshots(self, observations, action, decoder, *, progress=None, request_id=None, qualifying_only=False,
+                  rejected_only=False):
+        with closing(connect_database(self.database)) as db, (_write_scope(db) if rejected_only else nullcontext()):
             if action == "stop":
                 return stop_snapshot_update(db, self.snapshot_scope, request_id)
-            session, bindings, _, _ = self._read(db, self.project, self.scan)
+            session, bindings, _, decisions = self._read(db, self.project, self.scan)
             if qualifying_only:
                 if action != "regenerate" or observations is not None:
                     raise ValueError("Build all selects qualifying findings from this scan")
                 observations = [item.observation_id for item in session.items if item.status == "qualifying"]
+            if rejected_only:
+                if action != "delete" or observations is not None:
+                    raise ValueError("Delete all selects rejected findings from this scan")
+                observations = [key for key, decision in decisions.items()
+                                if decision.outcome == ReviewOutcome.REJECT]
             if not isinstance(observations, list) or not all(isinstance(item, str) for item in observations):
                 raise ValueError("Select observations from this scan")
             wanted = set(observations)
@@ -137,6 +143,9 @@ class NativePass1Review:
                 outside = {binding[-1] for key, binding in bindings.items() if key not in wanted}
                 preserved = set(acquisitions) & outside
                 acquisitions = [item for item in acquisitions if item not in preserved]
+                if rejected_only:
+                    acquisitions = [item for item in acquisitions if snapshot_available(db, self.snapshot_scope, item)]
+                    preserved = {item for item in outside if snapshot_available(db, self.snapshot_scope, item)}
             display_ids = {}
             if progress is not None:
                 for observation, binding in bindings.items():

@@ -770,7 +770,27 @@ async function buildAllSnapshots(){
   return;
  }
  try{let r=await api('/api/evidence/build-all?qualifying_only=1',{method:'POST'});data.evidence_management=r.evidence_management;updateEvidenceStatus();$('evidenceStatus').textContent='Queued '+r.queued+' missing snapshots for building.'}catch(e){alert('Could not queue snapshots: '+e.message)}}
-async function deleteAllSnapshots(){if(!confirm('Delete saved snapshots only when every finding that references them has been rejected? Snapshots still needed by pending or kept findings will be preserved. Findings and decisions will not be changed.'))return;try{let r=await api('/api/evidence/delete-all',{method:'POST'});for(let x of data.items){if(r.deleted_observation_ids.includes(x.id))x.has_evidence=false}data.evidence_management=r.evidence_management;list();detail();updateEvidenceStatus();$('evidenceStatus').textContent='Deleted '+r.deleted+' snapshots; preserved '+r.preserved+' still referenced by kept or unreviewed findings.'}catch(e){alert('Could not delete snapshots: '+e.message)}}
+async function deleteAllSnapshots(){
+ if(nativeSnapshotRequests||!confirm('Delete snapshots only when every finding that references them has been rejected?'))return;
+ nativeSnapshotRequests++;$('deleteAll').disabled=true;
+ try{
+  let result;
+  if(data.native_snapshots){
+   result=await api('/api/snapshots',{method:'POST',body:JSON.stringify({
+    action:'delete',rejected_only:true,confirmed:true,
+   })});
+   data=await api('/api/session');
+  }else{
+   result=await api('/api/evidence/delete-all',{method:'POST'});
+   for(const item of data.items)if(result.deleted_observation_ids.includes(item.id))item.has_evidence=false;
+   data.evidence_management=result.evidence_management;
+  }
+  normalizeSelection();list();detail();updateEvidenceStatus();
+  $('evidenceStatus').textContent='Deleted '+(result.changed??result.deleted)+' snapshots · '+
+   result.preserved+' retained for kept or unreviewed findings.';
+ }catch(error){$('evidenceStatus').textContent='Could not delete snapshots: '+error.message}
+ finally{nativeSnapshotRequests--;$('deleteAll').disabled=false}
+}
 function laterFindings(group, id){
  const index=data.groups.findIndex(row=>row.id===group?.id);
  if(index<0)return [];
@@ -831,7 +851,7 @@ function updateSummary(){let kept=data.items.filter(x=>x.decision?.outcome==='ke
 function updateEvidenceStatus(){
  if(data.native_snapshots){
   document.querySelector('.bulk-actions').hidden=false;
-  $('bulkDecoderSetting').hidden=false;$('deleteAll').hidden=true;
+  $('bulkDecoderSetting').hidden=false;
   $('evidenceStatus').hidden=false;
   return;
  }
@@ -1025,6 +1045,7 @@ def create_review_server(session=None, *, token=None, project_database=None, nat
                         body.get("observation_ids"), body["action"], body.get("decoder", "d3d11va"),
                         progress=progress, request_id=body.get("request_id"),
                         qualifying_only=body.get("qualifying_only") is True,
+                        rejected_only=body.get("rejected_only") is True,
                     ))
                     if result is not None:
                         self.send_json(200, result)

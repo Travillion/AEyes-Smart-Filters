@@ -52,6 +52,7 @@ from .pass1_v3 import compare_pass1_v3
 from .pass2_editorial import export_pass2_editorial_result
 from .pass2_outputs import reconstruct_pass2_edl, reconstruct_pass2_preview
 from .pass2_workflow import open_pass2_readonly
+from .path_browser import browse_paths
 from .paths import asset_root_for_project, managed_asset_root, relink_asset_root
 from .progress import NativeOperationCancelled, listener
 from .reconstruction import _query_one
@@ -148,6 +149,10 @@ def create_project_server(database, *, asset_root=None):
             try:
                 if url.path == "/":
                     self.send_payload(200, page, "text/html; charset=utf-8")
+                    return
+                if url.path == "/api/path-browser":
+                    self.send_json(browse_paths(database, args.get("path", [None])[0],
+                                                directories_only=args.get("directories") == ["1"]))
                     return
                 if url.path == "/api/preparation":
                     with lock:

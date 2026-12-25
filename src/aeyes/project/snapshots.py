@@ -90,6 +90,10 @@ def update_snapshots(db, scope, acquisitions, action, *, decoder="d3d11va", prog
     if (view in {"dsa-review", "dsa-blocks"} and owner.startswith("dsa-native-run:")
             and not db.execute("SELECT 1 FROM model_run WHERE model_run_id=?", (owner,)).fetchone()):
         raise ValueError("This analysis run has been deleted")
+    if (view == "dsa-blocks" and owner.startswith("dsa-block-revision-v1:")
+            and not db.execute("SELECT 1 FROM block_builder_revision WHERE block_builder_revision_id=?",
+                               (owner,)).fetchone()):
+        raise ValueError("This Block Builder revision has been deleted")
     if (view == "pass1-review" and owner.startswith("pass1-native:")
             and not db.execute("SELECT 1 FROM project_operation WHERE operation_id=?", (owner,)).fetchone()):
         raise ValueError("This Pass 1 scan has been deleted")

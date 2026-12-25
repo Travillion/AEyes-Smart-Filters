@@ -215,6 +215,14 @@ frame selected when there is no later pending finding. **Build all** fills in
 missing qualifying snapshots, and native reviews opened from the dashboard can
 open the selected window’s Block Builder plan directly.
 
+Project path selection uses the local file browser for legacy run folders,
+movie relocation, asset relinking, and export destinations. Pass 1 **Delete
+all** removes display copies whose associated findings were all rejected.
+The Trash lists saved Block Builder revisions that block deletion of a scan or
+analysis run. Remove dependent Pass 2 runs before permanently deleting a
+revision. Shared handoffs, source images and human review decisions are retained
+when other work still uses them.
+
 ## Production indexing and resume
 
 A project now reuses compatible source-level occurrence evidence across

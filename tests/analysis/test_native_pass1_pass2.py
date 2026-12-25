@@ -23,10 +23,12 @@ from aeyes.analysis.window_budget import Pass1ImageBudget
 from aeyes.project import dsa_writer
 from aeyes.project.creation import create_project_database
 from aeyes.project.dashboard import create_project_server
+from aeyes.project.dashboard_trash import dashboard_catalog, set_trashed
 from aeyes.project.database import connect_database
 from aeyes.project.dsa_native_pass2 import create_native_pass2, execute_native_pass2
 from aeyes.project.fingerprint import fingerprint_file
 from aeyes.project.navigation import list_project
+from aeyes.project.operations import OperationConflictError
 from aeyes.project.pass1_handoff import (
     pass1_plan_version,
     plan_pass1_handoff,
@@ -37,6 +39,7 @@ from aeyes.project.pass1_native_execution import execute_native_pass1_scan
 from aeyes.project.pass2_editorial import export_pass2_editorial_result
 from aeyes.project.pass2_outputs import reconstruct_pass2_edl
 from aeyes.project.paths import asset_root_for_project
+from aeyes.project.trash_purge import purge_trash_item
 from aeyes.video import sampler
 
 
@@ -205,5 +208,26 @@ def test_pass1_pass2_uses_shot_vision_and_exact_fallback(
             end = exact["workflow"]["blocks"][0]["boundaries"]["end"]
             assert end["keep_reference"]["frame_key"] is None
             assert end["vision"]["attempts"] == []
+            root = asset_root_for_project(target)
+            set_trashed(db, root, project, "pass1", scan, trashed=True)
+            with pytest.raises(OperationConflictError, match="Block Builder revision"):
+                purge_trash_item(db, project, "pass1", scan, confirmed=True)
+            [dependency] = dashboard_catalog(db, root)["trash_blockers"][scan]
+            assert dependency["item_id"] == revision and not dependency["trashed"]
+            set_trashed(db, root, project, "editorial", revision, trashed=True)
+            with pytest.raises(OperationConflictError, match="Pass 2 runs"):
+                purge_trash_item(db, project, "editorial", revision, confirmed=True)
+            assert dashboard_catalog(db, root)["trash_blockers"][revision][0]["item_id"] == run
+            set_trashed(db, root, project, "pass2", run, trashed=True)
+            purge_trash_item(db, project, "pass2", run, confirmed=True)
+            purge_trash_item(db, project, "editorial", revision, confirmed=True)
+            assert not dashboard_catalog(db, root)["trash_blockers"][scan]
+            replacement = save_native_pass1_revision(db, project, scan, model_run, decisions, pass1_plan_version(plan))
+            assert replacement != revision
+            set_trashed(db, root, project, "editorial", replacement, trashed=True)
+            purge_trash_item(db, project, "editorial", replacement, confirmed=True)
+            purge_trash_item(db, project, "pass1", scan, confirmed=True)
+            assert not dashboard_catalog(db, root).get("trash")
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
     assert len(census_calls) == int((occurrence_decoder or decoder) == "d3d11va")
     assert {path.name for path in tmp_path.iterdir() if path.is_file()} == {source.name, target.name}

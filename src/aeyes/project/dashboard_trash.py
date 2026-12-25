@@ -28,6 +28,40 @@ def _items(data):
         yield "pass1", scan["run_key"], scan["legacy_run_id"]
     for run in data["native_pass2"]:
         yield "pass2", run["run_id"], f"Pass 2 · {run['completed_blocks']}/{run['total_blocks']} blocks"
+    for revision in _native_revisions(data):
+        yield "editorial", revision["block_builder_revision_id"], _revision_label(revision)
+
+
+def _native_revisions(data):
+    native_scenes = {row["scene_id"] for row in data["directed_scenes"] if row.get("mode") == "native"}
+    return [row for row in data["block_builder_revisions"]
+            if row.get("workflow") == "pass1" or row.get("review_scope_id") in native_scenes]
+
+
+def _revision_label(revision):
+    return f"Block Builder revision {revision.get('legacy_revision', revision['revision_number'])}"
+
+
+def _blockers(data, trash):
+    revisions = _native_revisions(data)
+    tagged = {(row["kind"], row["item_id"]) for row in trash}
+    result = {}
+    for item in trash:
+        kind, identity = item["kind"], item["item_id"]
+        field = {"pass1": "scan_id", "dsa": "model_run_id"}.get(kind)
+        if field:
+            dependencies = [("editorial", row["block_builder_revision_id"], _revision_label(row))
+                            for row in revisions if row.get(field) == identity]
+        elif kind == "editorial":
+            dependencies = [("pass2", row["run_id"], f"Pass 2 · {row['status']}")
+                            for row in data["native_pass2"] if row["revision_id"] == identity]
+        else:
+            continue
+        result[identity] = [
+            {"kind": kind, "item_id": child, "label": label, "trashed": (kind, child) in tagged}
+            for kind, child, label in dependencies
+        ]
+    return result
 
 
 def _scene_label(scene):
@@ -42,7 +76,8 @@ def _hidden(data, trash):
             if scene["scene_id"] in scenes or ("dsa", run["model_run_id"]) in tagged}
     scans = {identity for kind, identity in tagged if kind == "pass1"}
     revisions = {row["block_builder_revision_id"] for row in data["block_builder_revisions"]
-                 if row.get("review_scope_id") in scenes or row.get("model_run_id") in runs
+                 if ("editorial", row["block_builder_revision_id"]) in tagged
+                 or row.get("review_scope_id") in scenes or row.get("model_run_id") in runs
                  or row.get("scan_id") in scans}
     pass2 = {row["run_id"] for row in data["native_pass2"]
              if ("pass2", row["run_id"]) in tagged or row["revision_id"] in revisions}
@@ -60,7 +95,7 @@ def dashboard_catalog(db, asset_root):
     results = {row.get("result_id") for row in data["native_pass2"] if row["run_id"] in pass2}
     hidden = runs | scans | pass2 | preparations
     data.update(
-        trash=trash, hidden_activity_ids=sorted(hidden),
+        trash=trash, trash_blockers=_blockers(data, trash), hidden_activity_ids=sorted(hidden),
         directed_scenes=[dict(scene, runs=[run for run in scene["runs"] if run["model_run_id"] not in runs])
                          for scene in data["directed_scenes"] if scene["scene_id"] not in scenes],
         scene_preparations=[row for row in data["scene_preparations"] if row["preparation_id"] not in preparations],

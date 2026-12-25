@@ -5,8 +5,11 @@ from sqlite3 import IntegrityError
 
 from .dashboard_trash import _entries
 from .database import _statements, reference_schema
+from .dsa_editorial import _SCHEMA as _EDITORIAL_SCHEMA
+from .dsa_editorial import retire_revision_number
 from .dsa_evidence import _SCHEMA as _DSA_SCHEMA
 from .dsa_native import _load_scene
+from .dsa_writer import _id
 from .frame_cache import delete_frame
 from .native_worker import native_operation_lock
 from .operations import OperationConflictError
@@ -26,7 +29,7 @@ def _allow_deletes(db, guards):
     expected.update(_extension_catalog())
     expected.update({
         sql.split()[5]: sql.strip().rstrip(";").replace(" IF NOT EXISTS", "", 1)
-        for sql in _statements(_DSA_SCHEMA) if sql.startswith("CREATE TRIGGER")
+        for sql in _statements(_DSA_SCHEMA + _EDITORIAL_SCHEMA) if sql.startswith("CREATE TRIGGER")
     })
     restore = []
     for name in guards:
@@ -164,11 +167,62 @@ def _delete_pass1_projections(db, project, identity):
             db.executemany("DELETE FROM frame_acquisition WHERE acquisition_id=?", acquisitions)
 
 
+def _delete_editorial(db, project, identity, locks):
+    row = db.execute("""
+        SELECT handoff_id,range_revision_id,revision_number FROM block_builder_revision JOIN handoff USING(handoff_id)
+        WHERE block_builder_revision_id=? AND project_id=?
+    """, (identity, project)).fetchone()
+    if row is None:
+        raise ValueError("Select a saved Block Builder revision")
+    pass1 = db.execute("""
+        SELECT json_extract(CAST(payload AS TEXT),'$.handoff.model_run_id')
+        FROM dsa_original_evidence WHERE owner_id=? AND kind='run' AND name='pass1-editorial'
+    """, (identity,)).fetchone()
+    native_dsa = _has_table(db, "dsa_editorial_revision") and db.execute("""
+        SELECT review_scope_id FROM dsa_editorial_revision JOIN model_run USING(model_run_id)
+        WHERE block_builder_revision_id=? AND json_extract(configuration_json,'$.native_version')=1
+    """, (identity,)).fetchone()
+    if not (pass1 or native_dsa):
+        raise ValueError("Permanent deletion is available for database-native work")
+    if db.execute("""
+        SELECT 1 FROM project_operation WHERE project_id=? AND operation_type='dsa_native.pass2'
+        AND json_extract(state_json,'$.revision_id')=?
+    """, (project, identity)).fetchone():
+        raise OperationConflictError("Delete the Pass 2 runs that use this Block Builder revision first")
+    snapshots = _take_snapshots(db, locks, (f"dsa-blocks:{identity}",)) if native_dsa else []
+    guards = ("finalized_decision_immutable_delete", "finalized_block_builder_immutable_delete",
+              "ready_handoff_immutable_delete", "handoff_frame_ready_delete", "handoff_range_ready_delete",
+              "range_selection_revision_immutable_delete_guard", "range_selection_entry_immutable_delete_guard",
+              "dsa_original_evidence_delete")
+    if native_dsa:
+        guards = (*guards, "dsa_editorial_revision_delete")
+    handoff = row["handoff_id"]
+    retire_revision_number(db, (pass1 or native_dsa)[0], row["revision_number"])
+    with _allow_deletes(db, guards):
+        if native_dsa:
+            db.execute("DELETE FROM dsa_editorial_revision WHERE block_builder_revision_id=?", (identity,))
+        db.execute("DELETE FROM block_builder_decision WHERE block_builder_revision_id=?", (identity,))
+        db.execute("DELETE FROM block_builder_revision WHERE block_builder_revision_id=?", (identity,))
+        db.execute("DELETE FROM dsa_original_evidence WHERE owner_id=?", (identity,))
+        if not db.execute("SELECT 1 FROM block_builder_revision WHERE handoff_id=?", (handoff,)).fetchone():
+            db.execute("DELETE FROM handoff_frame_range WHERE handoff_id=?", (handoff,))
+            db.execute("DELETE FROM handoff_frame WHERE handoff_id=?", (handoff,))
+            db.execute("DELETE FROM handoff WHERE handoff_id=?", (handoff,))
+            range_revision = _id("range", handoff)
+            if row["range_revision_id"] == range_revision and not db.execute(
+                "SELECT 1 FROM handoff WHERE range_revision_id=?", (range_revision,),
+            ).fetchone():
+                db.execute("DELETE FROM range_selection_entry WHERE range_revision_id=?", (range_revision,))
+                db.execute("DELETE FROM range_selection_revision WHERE range_revision_id=?", (range_revision,))
+                db.execute("DELETE FROM range_selection WHERE range_selection_id=?", (_id("selection", handoff),))
+    return snapshots
+
+
 def purge_trash_item(db, project, kind, identity, *, confirmed):
     """Delete one explicitly confirmed native item and its exclusively scoped display copies."""
     if confirmed is not True or not isinstance(identity, str) or not isinstance(kind, str):
         raise ValueError("Confirm permanent deletion of the selected Trash item")
-    if kind not in {*_NATIVE_OPERATIONS, "dsa"}:
+    if kind not in {*_NATIVE_OPERATIONS, "dsa", "editorial"}:
         raise ValueError("Select a saved scene or run in Trash")
     # Validate membership before creating an operation lock for a client-supplied ID.
     if (kind, identity) not in {(row["kind"], row["item_id"]) for row in _entries(db, project)}:
@@ -181,6 +235,8 @@ def purge_trash_item(db, project, kind, identity, *, confirmed):
             snapshots = []
             if kind == "dsa":
                 snapshots = _delete_dsa_run(db, project, identity, locks)
+            elif kind == "editorial":
+                snapshots = _delete_editorial(db, project, identity, locks)
             else:
                 operation = _operation(db, project, kind, identity)
                 owner = operation["operation_id"]

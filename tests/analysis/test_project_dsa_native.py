@@ -377,6 +377,12 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             original_root = Path(catalog["asset_root"])
             moved_root = tmp_path / "moved-assets"
             original_root.rename(moved_root)
+            files = dashboard_action("/api/path-browser?path=" + quote(str(generated), safe=""))
+            assert Path(files["directory"]) == generated.parent
+            assert any(row["name"] == generated.name and not row["directory"] for row in files["entries"])
+            folders = dashboard_action("/api/path-browser?directories=1&path=" + quote(str(original_root), safe=""))
+            assert any(Path(row["path"]) == moved_root for row in folders["entries"])
+            assert all(row["directory"] for row in folders["entries"])
             catalog = dashboard_action("/api/project")
             assert catalog["asset_root_availability"] == "missing"
             assert Path(catalog["asset_root"]) == original_root and not original_root.exists()
@@ -752,6 +758,9 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             move("pass1", scan)
             assert delete("pass1", scan)[0] == 200
             assert not dashboard_action("/api/project")["native_pass1"]
+            move("editorial", saved["revision_id"])
+            assert delete("editorial", saved["revision_id"])[0] == 200
+            assert dashboard_action("/api/project")["pass2_results"][0]["result_id"] == result["result_id"]
         finally:
             dashboard.shutdown()
             thread.join()

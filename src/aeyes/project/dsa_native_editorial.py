@@ -6,7 +6,12 @@ from itertools import pairwise
 from aeyes.analysis.directed_blocks import block_draft_payload, build_block_draft
 
 from .database import connect_database, read_snapshot
-from .dsa_editorial import dsa_handoff_frames, reopen_dsa_editorial, seal_dsa_editorial
+from .dsa_editorial import (
+    dsa_handoff_frames,
+    reopen_dsa_editorial,
+    retired_revision_number,
+    seal_dsa_editorial,
+)
 from .dsa_evidence import latest_original
 from .dsa_native import _load_run, _load_scene, _object
 from .dsa_native_review import ReviewConflict, native_review_state
@@ -59,7 +64,8 @@ def save_native_block_revision(session, overrides, block_thresholds, expected_ve
         handoff = _native_handoff(db, session, snapshot)
         draft = block_draft_payload(build_block_draft(session, snapshot.decisions, overrides))
         revisions = _native_revisions(db, handoff["review_scope_id"])
-        draft["revision"] = max((item["revision"] for item in revisions), default=0) + 1
+        draft["revision"] = max(max((item["revision"] for item in revisions), default=0),
+                                retired_revision_number(db, handoff["review_scope_id"])) + 1
         revision_id = seal_dsa_editorial(db, handoff, draft, block_thresholds)
         return {"draft": draft, "revision_id": revision_id, "review_version": snapshot.version,
                 "block_thresholds": reopen_dsa_editorial(db, revision_id)["block_thresholds"]}
