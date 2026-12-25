@@ -17,9 +17,8 @@ Intel FFmpeg build.
 - **PASS** for moving the database and sibling assets together and for moving
   and relinking the assets independently through the dashboard.
 - **PASS** for the default Kodi EDL and preview MP4 destinations.
-- **FAIL** for Pass 2 cancellation before the fix. Two attempts on a small
-  block finished despite a cancellation request. Workstation retest pending
-  for cancellation and the new missing-assets notice.
+- **PASS** for Pass 2 cancellation on the workstation. Resuming a cancelled
+  Pass 2 run is the final requested workstation check.
 - For the navigation and stop controls, confirm **Open human review** opens the
   editor directly. Save each form and check focus moves to **Prepare scene** or
   **Start analysis**. Stop a multi-image regeneration and verify saved images
@@ -79,7 +78,9 @@ Report PASS, FAIL, or SKIPPED for the checks below.
    current phase while it runs. Confirm the result appears automatically. On a
    separate scratch run, cancel during the last block. An in-flight Ollama
    request may return before the run stops. Confirm the run shows cancelled,
-   prior committed blocks remain, and no result appears for that run.
+   prior committed blocks remain, and no result appears for that run. Choose
+   **Resume Pass 2** for that same run and confirm it processes only
+   unfinished blocks before publishing the result.
 4. Check that the Kodi EDL destination defaults to the registered movie directory
    and movie stem. Use a disposable movie directory or edit the destination.
    Place a test EDL at that path and decline replacement. Confirm its bytes are

@@ -182,11 +182,11 @@ images, moving the database with its sibling assets, relinking separately moved
 assets, and the default Kodi EDL and preview MP4 destinations.
 
 The dashboard now shows a missing assets path and its relink action in **Movie**.
-The user reported that cancelling a small Pass 2 run twice still produced a
-result. Pass 2 now propagates cancellation through the boundary engine and
-checks for a stop before saving the active block or publishing results. It keeps
-prior committed blocks. An in-flight Ollama request can return before Pass 2
-stops. Workstation retest of both changes remains pending.
+Pass 2 cancellation passed the workstation retest. It keeps prior committed
+blocks and can wait for an in-flight Ollama request to return. **Resume Pass 2**
+in Block Builder and the dashboard reopens the same pinned run and skips
+committed blocks. Earlier cancellations can also resume from their recorded
+session. Resuming a cancelled run is the final requested workstation check.
 
 ### Scene revisions and dashboard Trash
 

@@ -482,8 +482,8 @@ async function showNativePass2(host,revision_id){
     stop.onclick=async()=>{stop.disabled=true;try{
      await api('/api/pass2/native',{method:'POST',body:JSON.stringify({revision_id,run_id:job.run_id,cancel:true})});
     }catch(error){notice.textContent=error.message}};
-   }else if(['queued','interrupted'].includes(job.status)){
-    const resume=document.createElement('button');resume.textContent='Resume';row.append(resume);
+   }else if(['queued','interrupted','cancelled'].includes(job.status)){
+    const resume=document.createElement('button');resume.textContent='Resume Pass 2';row.append(resume);
     resume.disabled=submitting||running;
     resume.onclick=()=>run({run_id:job.run_id},resume);
    }

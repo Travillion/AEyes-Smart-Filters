@@ -737,11 +737,11 @@ async function render(data) {
     trackRun(node, run.run_id, run, label);
     if (run.status !== 'running') trashButton(node, projectId, 'pass2', run.run_id, 'Pass 2');
     if (run.error) el('p', run.error, node);
-    if (!mediaPresent.has(revisionById.get(run.revision_id)?.source_revision_id)) {
+    if (run.completed_blocks < run.total_blocks && !mediaPresent.has(revisionById.get(run.revision_id)?.source_revision_id)) {
       el('p', 'Relocate the source in Sources to resume Pass 2.', node);
       continue;
     }
-    if (['queued', 'interrupted'].includes(run.status)) button(node, 'Resume Pass 2', async () => {
+    if (['queued', 'interrupted', 'cancelled'].includes(run.status)) button(node, 'Resume Pass 2', async () => {
       const state = await (await request('/api/pass2-native/resume', {
         project_id:data.project.project_id, run_id:run.run_id,
       })).json();

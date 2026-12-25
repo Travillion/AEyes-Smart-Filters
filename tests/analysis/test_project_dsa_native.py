@@ -807,8 +807,11 @@ def test_purge_dsa_run_preserves_shared_acquisition_and_other_display(tmp_path, 
             db.execute("DELETE FROM model_run WHERE model_run_id=?", (other,))
 
 
-@pytest.mark.parametrize("stop_at", ["frame_extraction", "resolved_block", "final_result"])
-def test_cancel_native_pass2_from_review(tmp_path, generated, stub, monkeypatch, stop_at):
+@pytest.mark.parametrize(("stop_at", "legacy"), [
+    ("frame_extraction", False), ("resolved_block", False),
+    ("resolved_block", True), ("final_result", False),
+])
+def test_cancel_and_resume_native_pass2_from_review(tmp_path, generated, stub, monkeypatch, stop_at, legacy):
     from aeyes.project import dsa_native_pass2 as pass2
 
     url = stub[0]
@@ -867,6 +870,15 @@ def test_cancel_native_pass2_from_review(tmp_path, generated, stub, monkeypatch,
 
         monkeypatch.setattr(pass2, "rebuild_qualified_result", stop_during_final_result)
 
+    if legacy:
+        preserve = pass2.preserve
+
+        def omit_cancellation_checkpoint(db, owner, kind, name, raw):
+            if name != "pass2-session-1-end":
+                return preserve(db, owner, kind, name, raw)
+
+        monkeypatch.setattr(pass2, "preserve", omit_cancellation_checkpoint)
+
     token = "pass2-test-token"
     with create_directed_review_server(session, token=token) as server, ThreadPoolExecutor() as worker:
         thread = Thread(target=server.serve_forever, daemon=True)
@@ -885,14 +897,52 @@ def test_cancel_native_pass2_from_review(tmp_path, generated, stub, monkeypatch,
             status, result, _ = execution.result(timeout=20)
             assert status == 200 and "result_id" not in result
             assert result["error"] == "Pass 2 cancelled. Completed blocks were kept."
+            monkeypatch.undo()
+            with closing(connect_database(target)) as db:
+                [record] = native_pass2_runs(db, project)
+                assert record["status"] == "cancelled"
+                assert record["completed_blocks"] == (2 if stop_at == "final_result" else 1)
+                assert db.execute("SELECT count(*) FROM pass2_editorial_result").fetchone()[0] == 0
+                assert db.execute("SELECT status FROM project_operation WHERE operation_id=?",
+                                  (pass2_id,)).fetchone()[0] == "interrupted"
+                committed = dict(db.execute("""
+                    SELECT name,sha256 FROM dsa_original_evidence WHERE owner_id=?
+                    AND kind='attempt' AND name IN ('pass2/block-0001','pass2/block-0002')
+                """, (pass2_id,)))
+                if legacy:
+                    with db:
+                        db.execute("""
+                            UPDATE project_operation SET status='cancelled',completed_at='2025-01-01T00:00:00Z',
+                                state_json=json_remove(state_json,'$.outcome') WHERE operation_id=?
+                        """, (pass2_id,))
+                    with pytest.raises(sqlite3.IntegrityError, match="terminal project operation"):
+                        db.execute("UPDATE project_operation SET state_json='{}' WHERE operation_id=?", (pass2_id,))
+                    db.rollback()
+
+            status, resumed, _ = _action(base, token, path, method="POST", body=body)
+            assert status == 200 and resumed.get("result_id"), resumed
         finally:
             server.shutdown()
             thread.join()
     with closing(connect_database(target)) as db:
         [record] = native_pass2_runs(db, project)
-        assert record["status"] == "cancelled"
-        assert record["completed_blocks"] == (2 if stop_at == "final_result" else 1)
-        assert db.execute("SELECT count(*) FROM pass2_editorial_result").fetchone()[0] == 0
+        assert record["status"] == "completed" and record["completed_blocks"] == 2
+        assert db.execute("SELECT attempt_number FROM project_operation WHERE operation_id=?",
+                          (pass2_id,)).fetchone()[0] == 2
+        saved = dict(db.execute("""
+            SELECT name,sha256 FROM dsa_original_evidence WHERE owner_id=?
+            AND kind='attempt' AND name IN ('pass2/block-0001','pass2/block-0002')
+        """, (pass2_id,)))
+        assert all(saved[name] == digest for name, digest in committed.items())
+        started = [row[0] for row in db.execute("""
+            SELECT name FROM dsa_original_evidence WHERE owner_id=? AND name LIKE 'pass2/%/2/started'
+        """, (pass2_id,))]
+        assert started == ([] if stop_at == "final_result" else ["pass2/block-0002/2/started"])
+        [cancellation] = db.execute("""
+            SELECT payload FROM dsa_original_evidence WHERE owner_id=? AND name='pass2-session-1-end'
+        """, (pass2_id,)).fetchone()
+        assert json.loads(cancellation)["status"] == "cancelled"
+        assert db.execute("SELECT count(*) FROM pass2_editorial_result").fetchone()[0] == 1
 
 
 def test_native_pass2_resume_and_exact_legacy_parity(tmp_path, generated, stub):

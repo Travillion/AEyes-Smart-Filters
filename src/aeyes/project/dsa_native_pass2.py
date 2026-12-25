@@ -34,7 +34,7 @@ from aeyes.video.sampler import (
     scheduled_source_timing,
 )
 
-from .database import read_snapshot
+from .database import read_snapshot, reference_schema
 from .dsa_editorial import reopen_dsa_editorial
 from .dsa_evidence import latest_original, original, preserve, verify_original
 from .dsa_native import _model_digest, _now, _source_location
@@ -190,7 +190,7 @@ def create_native_pass2(db, database, project_id, revision_id, settings, *, visi
 
 def _operation(db, project_id, run_id):
     row = db.execute("""
-        SELECT status,attempt_number,state_json FROM project_operation
+        SELECT status,attempt_number,state_json,completed_at FROM project_operation
         WHERE project_id=? AND operation_id=? AND operation_type=?
     """, (project_id, run_id, _OPERATION)).fetchone()
     if row is None:
@@ -198,11 +198,44 @@ def _operation(db, project_id, run_id):
     return row
 
 
+def _reopen_legacy_cancellation(db, project_id, run_id, run):
+    """Reopen a native cancellation recorded as terminal by an earlier release."""
+    attempt = run["attempt_number"]
+    start = original(db, run_id, "run", f"pass2-session-{attempt}")
+    state = json.loads(run["state_json"])
+    if (start is None or _object(start).get("session_number") != attempt
+            or state.get("result_id") or run["completed_at"] is None):
+        raise ValueError("Cancelled Pass 2 run has no resumable session checkpoint")
+    definitions = reference_schema()[0]
+    guards = {name: definitions[("trigger", name)] for name in (
+        "project_operation_transition_guard", "project_operation_terminal_update_guard",
+    )}
+    for name, definition in guards.items():
+        row = db.execute("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name=?", (name,)).fetchone()
+        if row is None or row[0] != definition:
+            raise ValueError("Cannot resume with unrecognized operation lifecycle guards")
+    end_key = f"pass2-session-{attempt}-end"
+    if original(db, run_id, "run", end_key) is None:
+        preserve(db, run_id, "run", end_key, canonical_json_bytes({
+            "session_number": attempt, "status": "cancelled", "ended_at": run["completed_at"],
+        }))
+    for name in guards:
+        db.execute(f"DROP TRIGGER {name}")
+    db.execute("""
+        UPDATE project_operation SET status='interrupted',completed_at=NULL
+        WHERE project_id=? AND operation_id=? AND operation_type=? AND status='cancelled'
+    """, (project_id, run_id, _OPERATION))
+    for definition in guards.values():
+        db.execute(definition)
+
+
 def _claim(db, project_id, run_id):
     with _write_scope(db):
         run = _operation(db, project_id, run_id)
         if run["status"] == "completed":
             return None
+        if run["status"] == "cancelled":
+            _reopen_legacy_cancellation(db, project_id, run_id, run)
         # The worker lock is held before a previous owner's checkpoint is reclaimed.
         if run["status"] == "running":
             db.execute("""
@@ -211,6 +244,10 @@ def _claim(db, project_id, run_id):
             """, (run_id,))
         lease = claim_operation(db, run_id, str(uuid4()), lease_seconds=_LEASE_DURATION,
                                 resume_validated=True)
+        db.execute("""
+            UPDATE project_operation SET state_json=json_remove(state_json,'$.outcome','$.error')
+            WHERE operation_id=?
+        """, (run_id,))
         preserve(db, run_id, "run", f"pass2-session-{lease.attempt_number}", canonical_json_bytes({
             "started_at": _now(), "session_number": lease.attempt_number,
         }))
@@ -408,6 +445,8 @@ def native_pass2_runs(db, project_id, revision_id=None):
         completed = sum(original(db, identity, "attempt", f"pass2/{key}") is not None
                         for key in plan["block_ids"])
         status, progress = worker_status(db, identity, row["status"])
+        if status == "interrupted" and state.get("outcome") == "cancelled":
+            status = "cancelled"
         runs.append(dict(state, run_id=identity, status=status, progress=progress,
                          completed_blocks=completed, total_blocks=len(plan["block_ids"])))
     return runs
@@ -422,7 +461,7 @@ def execute_native_pass2(db, database, project_id, run_id, *, review_source=None
     revision_id = json.loads(run["state_json"])["revision_id"]
     if run["status"] == "completed":
         return json.loads(run["state_json"])
-    if run["status"] not in {"queued", "running", "interrupted"}:
+    if run["status"] not in {"queued", "running", "interrupted", "cancelled"}:
         raise ValueError(f"Pass 2 run cannot start from status {run['status']}")
     plan = _object(original(db, run_id, "run", "pass2-plan"))
     pending_blocks = [key for key in plan["block_ids"]
@@ -568,8 +607,11 @@ def _finish_pass2(db, lease, revision_id, plan, *, error=None, cancelled=False):
                     state["result_id"] = record[0]
                     status = "completed"
         if cancelled:
-            status = "cancelled"
+            state["outcome"] = "cancelled"
             error = "Pass 2 cancelled. Completed blocks were kept."
+            preserve(db, run_id, "run", f"pass2-session-{lease.attempt_number}-end", canonical_json_bytes({
+                "session_number": lease.attempt_number, "status": "cancelled", "ended_at": _now(),
+            }))
         if error is not None:
             state["error"] = error
         db.execute("UPDATE project_operation SET state_json=? WHERE operation_id=?",
