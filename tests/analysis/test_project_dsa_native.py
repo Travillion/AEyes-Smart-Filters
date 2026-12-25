@@ -717,7 +717,7 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             catalog = dashboard_action("/api/project")
             assert catalog["directed_scenes"][0] == original
             assert catalog["pass2_results"][0]["result_id"] == result["result_id"]
-            assert not catalog["trash"]
+            assert not catalog.get("trash")
             scan = dashboard_action("/api/pass1-native/scan", {
                 "project_id": project, "model": "stub", "ollama_url": url,
             })["scan_id"]

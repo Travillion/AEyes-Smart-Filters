@@ -53,6 +53,8 @@ def _hidden(data, trash):
 def dashboard_catalog(db, asset_root):
     data = list_project(db, asset_root)
     trash = _entries(db, data["project"]["project_id"])
+    if not trash:
+        return data
     scenes, runs, scans, revisions, pass2 = _hidden(data, trash)
     preparations = {row["item_id"] for row in trash if row["kind"] == "preparation"}
     results = {row.get("result_id") for row in data["native_pass2"] if row["run_id"] in pass2}

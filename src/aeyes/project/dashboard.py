@@ -42,7 +42,7 @@ from .dsa_parity import compare_dsa_run
 from .frame_recovery import ReviewSourceVerifier, regenerate_frame_image
 from .native_exports import export_target, publish_export, record_export
 from .native_worker import request_cancellation
-from .navigation import open_block_revision
+from .navigation import native_activity, open_block_revision
 from .operations import OperationConflictError
 from .pass1_handoff import pass1_plan_version, plan_pass1_handoff, save_native_pass1_revision
 from .pass1_native import create_native_pass1_scan
@@ -168,7 +168,8 @@ def create_project_server(database, *, asset_root=None):
                             self.send_payload(200, image.payload, "image/jpeg",
                                               X_AEyes_Original_Match=str(image.matches_original).lower())
                     elif url.path == "/api/activity":
-                        self.send_json(dashboard_activity(db))
+                        self.send_json(dashboard_activity(db) if args.get("include_trash") == ["1"]
+                                       else native_activity(db))
                     elif url.path == "/api/analysis-progress":
                         identity = args["id"][0]
                         if args.get("kind") == ["pass1"]:

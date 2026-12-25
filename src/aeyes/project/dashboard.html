@@ -383,7 +383,7 @@ async function render(data) {
   currentRuns = new Map();
   catalogRuns = new Set(data.native_pass2.map(row => row.run_id));
   hiddenActivity = new Set(data.hidden_activity_ids);
-  trashFingerprint = JSON.stringify(data.trash);
+  trashFingerprint = JSON.stringify(data.trash ?? []);
   const projectId = data.project.project_id;
   document.querySelector('#title').textContent = data.project.name;
   content.replaceChildren();
@@ -694,7 +694,7 @@ async function render(data) {
   }
   for (const row of data.operations) detail(recovery, row.operation_type + ' · ' + row.status, row);
   const trash = section('Trash', 'trash');
-  for (const item of data.trash) {
+  for (const item of data.trash ?? []) {
     const kind = {scene:'Scene', preparation:'Scene draft', dsa:'Analysis run', pass1:'Pass 1', pass2:'Pass 2'}[item.kind];
     const row = el('div', undefined, trash);
     el('span', kind + ' · ' + item.label + ' ', row);
@@ -706,7 +706,7 @@ document.querySelector('#refresh').onclick = () => render().catch(error => statu
 async function pollRuns() {
   try {
     const version = renderVersion;
-    const activity = await (await request('/api/activity')).json();
+    const activity = await (await request('/api/activity?include_trash=1')).json();
     if (version !== renderVersion) return;
     if (trashFingerprint !== JSON.stringify(activity.trash)) { await render(); return; }
     const runs = activity.runs.filter(row =>
