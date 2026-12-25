@@ -188,6 +188,19 @@ checks for a stop before saving the active block or publishing results. It keeps
 prior committed blocks. An in-flight Ollama request can return before Pass 2
 stops. Workstation retest of both changes remains pending.
 
+### Scene revisions and dashboard Trash
+
+**Revise scene** opens the saved time bounds for a native scene or scene draft.
+Saving creates a new preparation pinned to the original source revision and
+copies the description, filter, exclusions and sampling settings. The original
+scene and its reviews remain available.
+
+**Move to Trash** removes a scene, directed analysis run, Pass 1 scan or native
+Pass 2 run from the dashboard. Dependent editorial revisions and results are
+hidden with their parent. Restore items from **Trash**. The action changes
+dashboard visibility and preserves the underlying evidence, assets and exported
+files. Stop active work before moving it or its parent to Trash.
+
 ## Production indexing and resume
 
 A project now reuses compatible source-level occurrence evidence across

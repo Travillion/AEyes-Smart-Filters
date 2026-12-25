@@ -434,6 +434,11 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
                     assert active["status"] == "running"
                     assert active["coverage"] == {"completed": 2, "pending": 1}
                     assert active["progress"]["phase"] == "DSA inference"
+                    for kind, item_id in (("dsa", background), ("scene", other)):
+                        status, _, _ = _action(host, token, "/api/trash", method="POST", body={
+                            "project_id": project, "kind": kind, "item_id": item_id, "trashed": True,
+                        })
+                        assert status == 409
                 finally:
                     unblock.set()
                 assert job.result(timeout=20) == {"status": "completed"}
@@ -664,6 +669,63 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             assert dashboard_action("/api/project")["exports"][0]["path"] == str(output)
             assert output.read_bytes() == b""
             output.unlink()
+            def move(kind, item_id, trashed=True):
+                return dashboard_action("/api/trash", {
+                    "project_id": project, "kind": kind, "item_id": item_id, "trashed": trashed,
+                })
+
+            pass2_id = completed[0]["run_id"]
+            move("pass2", pass2_id)
+            catalog = dashboard_action("/api/project")
+            assert not catalog["native_pass2"] and not catalog["pass2_results"]
+            assert catalog["trash"][0]["item_id"] == pass2_id
+            assert dashboard_action("/api/exact?id=" + quote(result["result_id"], safe="")) == exported
+            move("pass2", pass2_id, False)
+            assert dashboard_action("/api/project")["pass2_results"][0]["result_id"] == result["result_id"]
+
+            original = dashboard_action("/api/project")["directed_scenes"][0]
+            assert original["scene_id"] == first
+            revised = dashboard_action("/api/dsa-native/revise", {
+                "project_id": project, "preparation_id": original["preparation_id"],
+                "start_seconds": "00:00:00.250", "end_seconds": "00:00:02.000",
+            })["preparation_id"]
+            catalog = dashboard_action("/api/project")
+            assert catalog["directed_scenes"][0] == original
+            [draft] = catalog["scene_preparations"]
+            assert draft["preparation_id"] == revised
+            revised_spec = draft["specification"]["scene"]
+            assert revised_spec["start_seconds"] == "0.250" and revised_spec["end_seconds"] == "2.000"
+            for field in ("title", "description", "filters"):
+                assert revised_spec[field] == SPEC["scene"][field]
+            assert draft["source_revision_id"] == original["source_revision_id"]
+            assert draft["fps"] == 2
+            with closing(connect_database(target)) as db:
+                revised_scene = prepare_native_scene(db, project, revised)
+            assert revised_scene != first
+
+            move("dsa", run)
+            catalog = dashboard_action("/api/project")
+            assert run not in {item["model_run_id"] for item in catalog["directed_scenes"][0]["runs"]}
+            assert saved["revision_id"] not in {row["block_builder_revision_id"]
+                                                 for row in catalog["block_builder_revisions"]}
+            move("scene", first)
+            catalog = dashboard_action("/api/project")
+            assert {scene["scene_id"] for scene in catalog["directed_scenes"]} == {other, revised_scene}
+            assert not catalog["pass2_results"]
+            move("scene", first, False)
+            move("dsa", run, False)
+            catalog = dashboard_action("/api/project")
+            assert catalog["directed_scenes"][0] == original
+            assert catalog["pass2_results"][0]["result_id"] == result["result_id"]
+            assert not catalog["trash"]
+            scan = dashboard_action("/api/pass1-native/scan", {
+                "project_id": project, "model": "stub", "ollama_url": url,
+            })["scan_id"]
+            move("pass1", scan)
+            catalog = dashboard_action("/api/project")
+            assert not catalog["native_pass1"] and scan in catalog["hidden_activity_ids"]
+            move("pass1", scan, False)
+            assert dashboard_action("/api/project")["native_pass1"][0]["scan_id"] == scan
         finally:
             dashboard.shutdown()
             thread.join()

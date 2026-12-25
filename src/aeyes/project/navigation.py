@@ -87,6 +87,11 @@ def list_project(db, asset_root, project_id=None):
 
     scenes = {}
     if "dsa_original_evidence" in tables:
+        preparations = {row["scene_id"]: row["operation_id"] for row in _rows(db, """
+            SELECT operation_id,json_extract(state_json,'$.scene_id') AS scene_id
+            FROM project_operation WHERE project_id=? AND operation_type='dsa_native.prepare'
+            AND status='completed'
+        """, key)}
         for row in _rows(db, """
             SELECT scope.review_scope_id AS scene_id,v.source_revision_id,v.stream_id,
                    t.target_revision_id,d.name AS target,t.prompt
@@ -99,6 +104,7 @@ def list_project(db, asset_root, project_id=None):
         """, key):
             archive = json.loads(latest_original(db, row["scene_id"], "archive"))
             scenes[row["scene_id"]] = dict(row, scene=archive["scene"], sampling=archive["sampling"],
+                                           preparation_id=preparations.get(row["scene_id"]),
                                            decode_id=archive["decode_id"], mode="native", runs=[],
                                            occurrence_decoder=archive.get(
                                                "occurrence_decoder", archive["sampling"]["decoder"],

@@ -67,6 +67,8 @@ const openDetails = new Set();
 let revealRun;
 let currentRuns = new Map();
 let catalogRuns = new Set();
+let hiddenActivity = new Set();
+let trashFingerprint;
 let renderVersion = 0;
 function detail(parent, title, data, identity=title) {
   const node = el('details', undefined, parent);
@@ -197,6 +199,31 @@ function nativeRunForm(parent, project_id, scene_id) {
     revealRun = result.run_id;
     await render();
   });
+}
+function reviseSceneForm(parent, project_id, preparation_id, scene) {
+  const node = detail(parent, 'Revise scene');
+  el('p', 'Save a new time window using this scene’s description, filter, exclusions, and sampling settings.', node);
+  nativeForm(node, [
+    ['start_seconds', 'Start (seconds or HH:MM:SS)', 'text', scene.start_seconds],
+    ['end_seconds', 'End (seconds or HH:MM:SS)', 'text', scene.end_seconds],
+  ], 'Save revised scene', async values => {
+    const record = await (await request('/api/dsa-native/revise', {
+      ...values, project_id, preparation_id,
+    })).json();
+    collapseForm(node);
+    revealRun = record.preparation_id;
+    await render();
+  });
+}
+function trashButton(parent, project_id, kind, item_id, label, trashed = true) {
+  button(parent, trashed ? 'Move to Trash' : 'Restore', async () => {
+    await request('/api/trash', {project_id, kind, item_id, trashed});
+    await render();
+    status.textContent = label + (trashed ? ' moved to Trash.' : ' restored.');
+  });
+}
+function sceneLabel(scene) {
+  return scene.title + ' · ' + scene.start_seconds + '–' + scene.end_seconds + ' sec';
 }
 function trackRun(node, id, run, label) {
   const summary = node.querySelector('summary');
@@ -355,6 +382,9 @@ async function render(data) {
   if (version !== renderVersion) return;
   currentRuns = new Map();
   catalogRuns = new Set(data.native_pass2.map(row => row.run_id));
+  hiddenActivity = new Set(data.hidden_activity_ids);
+  trashFingerprint = JSON.stringify(data.trash);
+  const projectId = data.project.project_id;
   document.querySelector('#title').textContent = data.project.name;
   content.replaceChildren();
   document.querySelector('#navigation').replaceChildren();
@@ -426,10 +456,14 @@ async function render(data) {
   const scenes = section('Directed scenes', 'scenes');
   if (activeSource) nativeSceneForm(scenes, data.project.project_id);
   for (const draft of data.scene_preparations) {
-    const label = row => row.specification.scene.title + ' · ' +
+    const label = row => sceneLabel(row.specification.scene) + ' · ' +
       (row.status === 'queued' ? 'Ready to prepare' : row.status);
     const node = detail(scenes, label(draft), draft, draft.preparation_id);
     trackRun(node, draft.preparation_id, draft, label);
+    reviseSceneForm(node, projectId, draft.preparation_id, draft.specification.scene);
+    if (draft.status !== 'running') {
+      trashButton(node, projectId, 'preparation', draft.preparation_id, draft.specification.scene.title);
+    }
     let prepare;
     if (draft.error && draft.status !== 'running') el('p', draft.error, node);
     if (draft.status !== 'running' && mediaPresent.has(draft.source_revision_id)) {
@@ -460,9 +494,9 @@ async function render(data) {
   const revisionById = new Map(data.block_builder_revisions.map(row => [row.block_builder_revision_id, row]));
   const nativeResultIds = new Set(data.native_pass2.map(run => run.result_id).filter(Boolean));
   for (const {runs, ...scene} of data.directed_scenes) {
-    const sceneLabel = scene.scene?.title || scene.target;
+    const title = scene.scene ? sceneLabel(scene.scene) : scene.target;
     const decoder = scene.sampling?.decoder === 'd3d11va' ? 'D3D11VA' : 'Software';
-    const node = detail(scenes, scene.mode === 'native' ? sceneLabel + ' · ' + decoder : sceneLabel, scene, scene.scene_id);
+    const node = detail(scenes, scene.mode === 'native' ? title + ' · ' + decoder : title, scene, scene.scene_id);
     sceneNodes.set(scene.scene_id, node);
     if (revealRun === scene.scene_id) {
       node.open = true;
@@ -470,9 +504,12 @@ async function render(data) {
       node.scrollIntoView({block:'nearest'});
     }
     const hasMedia = mediaPresent.has(scene.source_revision_id);
+    if (scene.preparation_id) reviseSceneForm(node, projectId, scene.preparation_id, scene.scene);
+    trashButton(node, projectId, 'scene', scene.scene_id, title);
     if (scene.mode === 'native' && !hasMedia) el('p', 'Source unavailable. Relocate it in Sources.', node);
     for (const run of runs) {
       const entry = detail(node, run.model_name + ' · ' + run.status, run, run.model_run_id);
+      if (run.status !== 'running') trashButton(entry, projectId, 'dsa', run.model_run_id, run.model_name);
       if (scene.mode === 'native') {
         trackRun(entry, run.model_run_id, run, row => {
           const total = Object.values(row.coverage).reduce((sum, count) => sum + count, 0);
@@ -524,6 +561,7 @@ async function render(data) {
     const node = detail(scans, label(scan), scan, scan.scan_id);
     scanNodes.set(scan.scan_id, node);
     trackRun(node, scan.scan_id, scan, label);
+    if (scan.status !== 'running') trashButton(node, projectId, 'pass1', scan.scan_id, scan.model);
     if (scan.image_budget) el('p', scan.image_budget.image_bucket_size + ' images per window · ' +
       scan.image_budget.follow_up_reserve + ' reserved · ' + scan.selection_rate + ' selection rate', node);
     if (scan.completed_windows > 0) {
@@ -555,6 +593,7 @@ async function render(data) {
     const assessed = projected_windows.reduce((n, row) => n + row.assessed_frames, 0);
     const node = detail(scans, scan.legacy_run_id + ' · ' + scan.status + ' · ' +
       projected_windows.length + '/' + scan.windows.length + ' windows · ' + assessed + ' frames assessed', scan);
+    if (scan.status !== 'running') trashButton(node, projectId, 'pass1', scan.run_key, scan.legacy_run_id);
     review(node, 'pass1', scan.run_key, scan.review);
     for (const {findings, ...window} of projected_windows) {
       const entry = detail(node, 'Window ' + window.window_index + ' · ' + findings.length +
@@ -597,6 +636,7 @@ async function render(data) {
       '/' + row.total_blocks + ' blocks completed';
     const node = detail(revisionNodes.get(run.revision_id) || results, label(run), run, run.run_id);
     trackRun(node, run.run_id, run, label);
+    if (run.status !== 'running') trashButton(node, projectId, 'pass2', run.run_id, 'Pass 2');
     if (run.error) el('p', run.error, node);
     if (!mediaPresent.has(revisionById.get(run.revision_id)?.source_revision_id)) {
       el('p', 'Relocate the source in Sources to resume Pass 2.', node);
@@ -618,6 +658,8 @@ async function render(data) {
       : revision?.workflow === 'pass1' ? 'Pass 1 · revision ' + revision.revision_number + ' · ' : '';
     const node = detail(revisionNodes.get(row.block_builder_revision_id) || results,
       prefix + row.intervals.length + ' exact cut intervals', row, row.result_id);
+    const run = data.native_pass2.find(run => run.result_id === row.result_id);
+    if (run) trashButton(node, projectId, 'pass2', run.run_id, 'Pass 2');
     for (const interval of row.intervals) {
       const startMethod = interval.start_boundary?.method || 'saved boundary';
       const endMethod = interval.end_boundary?.method || 'saved boundary';
@@ -651,14 +693,24 @@ async function render(data) {
       'rebuilt-intervals.json');
   }
   for (const row of data.operations) detail(recovery, row.operation_type + ' · ' + row.status, row);
+  const trash = section('Trash', 'trash');
+  for (const item of data.trash) {
+    const kind = {scene:'Scene', preparation:'Scene draft', dsa:'Analysis run', pass1:'Pass 1', pass2:'Pass 2'}[item.kind];
+    const row = el('div', undefined, trash);
+    el('span', kind + ' · ' + item.label + ' ', row);
+    trashButton(row, projectId, item.kind, item.item_id, item.label, false);
+  }
   for (const area of content.children) if (area.children.length === 1) el('p', 'No records yet.', area);
 }
 document.querySelector('#refresh').onclick = () => render().catch(error => status.textContent = error.message);
 async function pollRuns() {
   try {
     const version = renderVersion;
-    const runs = await (await request('/api/activity')).json();
+    const activity = await (await request('/api/activity')).json();
     if (version !== renderVersion) return;
+    if (trashFingerprint !== JSON.stringify(activity.trash)) { await render(); return; }
+    const runs = activity.runs.filter(row =>
+      !hiddenActivity.has(row.model_run_id || row.scan_id || row.run_id || row.preparation_id));
     const ids = new Set(runs.map(row => row.model_run_id || row.scan_id || row.run_id || row.preparation_id));
     if ([...currentRuns.keys()].some(id => !ids.has(id))) { await render(); return; }
     for (const row of runs) {

@@ -87,7 +87,7 @@ def create_native_scene(db, project_id, specification, **options):
 
 def define_native_scene(db, project_id, specification, *, fps=4, decoder="software",
                         image_max_side=DEFAULT_IMAGE_MAX_SIDE, jpeg_quality=DEFAULT_JPEG_QUALITY,
-                        video_stream_index=None, occurrence_decoder=None):
+                        video_stream_index=None, occurrence_decoder=None, source_revision_id=None):
     """Save the definition and source revision without opening the media."""
     spec = validate_scene_specification(_object(_json(specification)))
     if len(spec["scene"]["filters"]) != 1:
@@ -108,9 +108,10 @@ def define_native_scene(db, project_id, specification, *, fps=4, decoder="softwa
     with _write_scope(db):
         source = db.execute("""
             SELECT s.source_revision_id,s.duration_num,s.duration_den FROM project p
-            JOIN source_media_revision s ON s.source_revision_id=p.active_source_revision_id
+            JOIN source_media_revision s ON s.project_id=p.project_id
+                AND s.source_revision_id=coalesce(?,p.active_source_revision_id)
             WHERE p.project_id=? AND p.status='active' AND s.verification_status='verified'
-        """, (project_id,)).fetchone()
+        """, (source_revision_id, project_id)).fetchone()
         if source is None:
             raise ValueError("Database-native DSA requires a registered source")
         if (source["duration_num"] is not None and
@@ -128,6 +129,22 @@ def define_native_scene(db, project_id, specification, *, fps=4, decoder="softwa
             "video_stream_index": video_stream_index,
         }))
     return preparation_id
+
+
+def revise_native_scene(db, project_id, preparation_id, start_seconds, end_seconds):
+    """Copy the original definition and acquisition settings with a new time window."""
+    with _write_scope(db):
+        if not db.execute("""
+            SELECT 1 FROM project_operation
+            WHERE project_id=? AND operation_id=? AND operation_type=?
+        """, (project_id, preparation_id, _PREPARATION)).fetchone():
+            raise ValueError("Select a saved scene from this project")
+        definition = _object(original(db, preparation_id, "scene", "preparation-definition"))
+        spec = definition.pop("specification")
+        spec["scene"].update(id=str(uuid4()), start_seconds=start_seconds, end_seconds=end_seconds)
+        revised_id = define_native_scene(db, project_id, spec, **definition)
+        preserve(db, revised_id, "scene", "revised-from", _json({"preparation_id": preparation_id}))
+    return revised_id
 
 
 def pending_native_scenes(db, project_id):

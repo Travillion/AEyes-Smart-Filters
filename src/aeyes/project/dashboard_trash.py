@@ -1,0 +1,121 @@
+"""Reversible dashboard removal of work while retaining project provenance."""
+
+from .database import read_snapshot
+from .navigation import list_project, native_activity
+from .operations import OperationConflictError
+from .source import _write_scope
+
+
+def _entries(db, project_id):
+    if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='dashboard_trash'").fetchone():
+        return []
+    return [dict(row) for row in db.execute("""
+        SELECT kind,item_id,label FROM dashboard_trash WHERE project_id=? ORDER BY kind,item_id
+    """, (project_id,))]
+
+
+def _items(data):
+    for scene in data["directed_scenes"]:
+        title = _scene_label(scene["scene"]) if scene.get("scene") else scene["target"]
+        yield "scene", scene["scene_id"], title
+        for run in scene["runs"]:
+            yield "dsa", run["model_run_id"], f"{title} · {run['model_name']}"
+    for draft in data["scene_preparations"]:
+        yield "preparation", draft["preparation_id"], _scene_label(draft["specification"]["scene"])
+    for scan in data["native_pass1"]:
+        yield "pass1", scan["scan_id"], f"{scan['model']} · {scan['start_seconds']}–{scan['end_seconds']} sec"
+    for scan in data["pass1_scans"]:
+        yield "pass1", scan["run_key"], scan["legacy_run_id"]
+    for run in data["native_pass2"]:
+        yield "pass2", run["run_id"], f"Pass 2 · {run['completed_blocks']}/{run['total_blocks']} blocks"
+
+
+def _scene_label(scene):
+    return f"{scene['title']} · {scene['start_seconds']}–{scene['end_seconds']} sec"
+
+
+def _hidden(data, trash):
+    tagged = {(row["kind"], row["item_id"]) for row in trash}
+    scenes = {row["scene_id"] for row in data["directed_scenes"]
+              if ("scene", row["scene_id"]) in tagged or ("preparation", row.get("preparation_id")) in tagged}
+    runs = {run["model_run_id"] for scene in data["directed_scenes"] for run in scene["runs"]
+            if scene["scene_id"] in scenes or ("dsa", run["model_run_id"]) in tagged}
+    scans = {identity for kind, identity in tagged if kind == "pass1"}
+    revisions = {row["block_builder_revision_id"] for row in data["block_builder_revisions"]
+                 if row.get("review_scope_id") in scenes or row.get("model_run_id") in runs
+                 or row.get("scan_id") in scans}
+    pass2 = {row["run_id"] for row in data["native_pass2"]
+             if ("pass2", row["run_id"]) in tagged or row["revision_id"] in revisions}
+    return scenes, runs, scans, revisions, pass2
+
+
+@read_snapshot
+def dashboard_catalog(db, asset_root):
+    data = list_project(db, asset_root)
+    trash = _entries(db, data["project"]["project_id"])
+    scenes, runs, scans, revisions, pass2 = _hidden(data, trash)
+    preparations = {row["item_id"] for row in trash if row["kind"] == "preparation"}
+    results = {row.get("result_id") for row in data["native_pass2"] if row["run_id"] in pass2}
+    hidden = runs | scans | pass2 | preparations
+    data.update(
+        trash=trash, hidden_activity_ids=sorted(hidden),
+        directed_scenes=[dict(scene, runs=[run for run in scene["runs"] if run["model_run_id"] not in runs])
+                         for scene in data["directed_scenes"] if scene["scene_id"] not in scenes],
+        scene_preparations=[row for row in data["scene_preparations"] if row["preparation_id"] not in preparations],
+        native_pass1=[row for row in data["native_pass1"] if row["scan_id"] not in scans],
+        pass1_scans=[row for row in data["pass1_scans"] if row["run_key"] not in scans],
+        block_builder_revisions=[row for row in data["block_builder_revisions"]
+                                 if row["block_builder_revision_id"] not in revisions],
+        native_pass2=[row for row in data["native_pass2"] if row["run_id"] not in pass2],
+        pass2_runs=[row for row in data["pass2_runs"] if row["block_builder_revision_id"] not in revisions],
+        pass2_results=[row for row in data["pass2_results"] if row["result_id"] not in results
+                       and row["block_builder_revision_id"] not in revisions],
+        operations=[row for row in data["operations"] if row["operation_id"] not in hidden],
+    )
+    return data
+
+
+@read_snapshot
+def dashboard_activity(db):
+    project_id = db.execute("SELECT project_id FROM project").fetchone()[0]
+    return {"runs": native_activity(db), "trash": _entries(db, project_id)}
+
+
+def set_trashed(db, asset_root, project_id, kind, item_id, *, trashed):
+    if type(trashed) is not bool or not isinstance(kind, str) or not isinstance(item_id, str):
+        raise ValueError("Select an item to move or restore")
+    with _write_scope(db):
+        if not trashed:
+            if any(row["kind"] == kind and row["item_id"] == item_id for row in _entries(db, project_id)):
+                db.execute("DELETE FROM dashboard_trash WHERE project_id=? AND kind=? AND item_id=?",
+                           (project_id, kind, item_id))
+            return
+        data = list_project(db, asset_root, project_id)
+        label = next((label for item_kind, identity, label in _items(data)
+                      if (item_kind, identity) == (kind, item_id)), None)
+        if label is None:
+            raise ValueError("Select a saved scene or run in this project")
+        entry = {"kind": kind, "item_id": item_id, "label": label}
+        _, runs, scans, _, pass2 = _hidden(data, [entry])
+        affected = runs | scans | pass2 | {item_id}
+        activity = native_activity(db)
+        if any(row["status"] == "running" and (
+            row.get("model_run_id") or row.get("scan_id") or row.get("run_id") or row.get("preparation_id")
+        ) in affected for row in activity):
+            raise OperationConflictError("Stop the running work before moving it to Trash")
+        if any(row["run_key"] in affected and row["status"] == "running" for row in data["pass1_scans"]) or any(
+            run["model_run_id"] in affected and run["status"] == "running"
+            for scene in data["directed_scenes"] for run in scene["runs"]
+        ):
+            raise OperationConflictError("Stop the running work before moving it to Trash")
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS dashboard_trash(
+                project_id TEXT NOT NULL REFERENCES project(project_id),
+                kind TEXT NOT NULL, item_id TEXT NOT NULL, label TEXT NOT NULL,
+                PRIMARY KEY(project_id,kind,item_id)
+            )
+        """)
+        db.execute("""
+            INSERT INTO dashboard_trash VALUES (?,?,?,?)
+            ON CONFLICT(project_id,kind,item_id) DO NOTHING
+        """, (project_id, kind, item_id, label))

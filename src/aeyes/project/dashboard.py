@@ -26,6 +26,7 @@ from aeyes.analysis.selection_planner import SelectionRate
 from aeyes.analysis.window_budget import Pass1ImageBudget
 from aeyes.video.sampler import MediaSamplingError
 
+from .dashboard_trash import dashboard_activity, dashboard_catalog, set_trashed
 from .database import connect_database
 from .dsa_native import (
     create_native_run,
@@ -33,6 +34,7 @@ from .dsa_native import (
     define_native_scene,
     execute_native_run,
     prepare_native_scene,
+    revise_native_scene,
 )
 from .dsa_native_pass2 import create_native_pass2, execute_native_pass2
 from .dsa_native_review import open_native_review
@@ -40,7 +42,7 @@ from .dsa_parity import compare_dsa_run
 from .frame_recovery import ReviewSourceVerifier, regenerate_frame_image
 from .native_exports import export_target, publish_export, record_export
 from .native_worker import request_cancellation
-from .navigation import list_project, native_activity, open_block_revision
+from .navigation import open_block_revision
 from .operations import OperationConflictError
 from .pass1_handoff import pass1_plan_version, plan_pass1_handoff, save_native_pass1_revision
 from .pass1_native import create_native_pass1_scan
@@ -155,7 +157,7 @@ def create_project_server(database, *, asset_root=None):
                     return
                 with closing(open_pass2_readonly(database)) as db:
                     if url.path == "/api/project":
-                        self.send_json(list_project(db, project_assets(db)))
+                        self.send_json(dashboard_catalog(db, project_assets(db)))
                     elif url.path == "/api/frame-snapshot":
                         acquisition = args["id"][0]
                         scope = self.finding_snapshot_scope(db, acquisition)
@@ -166,7 +168,7 @@ def create_project_server(database, *, asset_root=None):
                             self.send_payload(200, image.payload, "image/jpeg",
                                               X_AEyes_Original_Match=str(image.matches_original).lower())
                     elif url.path == "/api/activity":
-                        self.send_json(native_activity(db))
+                        self.send_json(dashboard_activity(db))
                     elif url.path == "/api/analysis-progress":
                         identity = args["id"][0]
                         if args.get("kind") == ["pass1"]:
@@ -276,6 +278,12 @@ def create_project_server(database, *, asset_root=None):
                     with closing(connect_database(database)) as db:
                         root = relink_asset_root(db, body["path"])
                     self.send_json({"path": str(root)})
+                    return
+                if path == "/api/trash":
+                    with closing(connect_database(database)) as db:
+                        set_trashed(db, project_assets(db), body["project_id"], body["kind"],
+                                    body["item_id"], trashed=body["trashed"])
+                    self.send_json({"trashed": body["trashed"]})
                     return
                 if path == "/api/source-policy":
                     with closing(connect_database(database)) as db:
@@ -472,6 +480,11 @@ def create_project_server(database, *, asset_root=None):
                         occurrence_decoder=body.get("occurrence_decoder") or None,
                     )
                 self.send_json({"preparation_id" if define else "scene_id": identity}, 201)
+            elif path == "/api/dsa-native/revise":
+                with closing(connect_database(database)) as db:
+                    preparation = revise_native_scene(db, project_id, body["preparation_id"],
+                                                      body["start_seconds"], body["end_seconds"])
+                self.send_json({"preparation_id": preparation}, 201)
             elif path == "/api/dsa-native/prepare":
                 with closing(connect_database(database)) as db:
                     scene = prepare_native_scene(db, project_id, body["preparation_id"])
