@@ -7,6 +7,18 @@ scratch project registered to the same read-only movie. Preserve the production
 database and its assets. Run locally with the installed Ollama models and qualified
 Intel FFmpeg build.
 
+## Reported workstation results
+
+- **PASS** for directed scenes, ownership, and preparation.
+- **PASS** for matching explicit full source verification against the established
+  digest, no routine full SHA-256 reads, and DSA preparation populating the assets
+  folder. The remaining assets, review, and output checks are pending.
+- For the navigation and stop controls, confirm **Open human review** opens the
+  editor directly. Save each form and check focus moves to **Prepare scene** or
+  **Start analysis**. Stop a multi-image regeneration and verify saved images
+  remain. Stop and resume a directed analysis and verify completed batches are
+  skipped.
+
 ## Capture the run
 
 Record the branch SHA, Windows version, Python/PyAV and FFmpeg builds, GPU and

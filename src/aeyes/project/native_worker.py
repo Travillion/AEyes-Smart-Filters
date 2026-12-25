@@ -71,7 +71,7 @@ def worker_status(db, operation_id, stored_status):
     with _lock:
         worker = _running.get(key)
         if worker is not None:
-            signal, state = worker
+            signal, state, _ = worker
             progress = state.copy()
             if "phase_started" in progress:
                 progress["elapsed_seconds"] = monotonic() - progress.pop("phase_started")
@@ -87,27 +87,29 @@ def worker_status(db, operation_id, stored_status):
     return stored_status, {}
 
 
-def request_cancellation(db, operation_id):
+def request_cancellation(db, operation_id, *, request_id=None):
     key, _ = _identity(db, operation_id)
     with _lock:
-        if key not in _running:
+        worker = _running.get(key)
+        if worker is None or worker[2] != request_id:
             raise OperationConflictError("This application has no active worker for the operation")
-        _running[key][0].set()
+        worker[0].set()
 
 
-def native_worker(identity_name):
+def native_worker(identity_name, *, request_name=None):
     """Fence all entry points, including CLI and distinct review servers."""
     def decorate(execute):
         parameters = signature(execute)
 
         @wraps(execute)
         def owned(db, *args, **kwargs):
-            operation_id = parameters.bind(db, *args, **kwargs).arguments[identity_name]
+            arguments = parameters.bind(db, *args, **kwargs).arguments
+            operation_id = arguments[identity_name]
             key, path = _identity(db, operation_id)
             with _lock:
                 if key in _running:
                     raise OperationConflictError("This operation is already running")
-                worker = Event(), {}
+                worker = Event(), {}, arguments.get(request_name)
                 _running[key] = worker
             try:
                 if path is None:
@@ -128,7 +130,7 @@ def native_worker(identity_name):
 
 
 def _execute(execute, db, args, kwargs, worker):
-    signal, state = worker
+    signal, state, _ = worker
     downstream = listener.get()
 
     def report(event):

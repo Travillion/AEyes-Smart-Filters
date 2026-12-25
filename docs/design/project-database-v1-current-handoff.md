@@ -165,6 +165,20 @@ image in that view. Native Pass 1 preserves snapshots referenced by other
 findings outside the selection. Evidence replay by analysis and Pass 2 still
 uses the acquisition route and original digest requirements.
 
+### Review navigation and stopping work
+
+Review launch actions open their editor directly. Saving a scene or analysis run
+collapses the completed form and focuses the next action. Snapshot regeneration
+has a request-scoped **Stop** control that keeps saved images. Native directed
+analysis records a stopped session and allows **Resume analysis** under D-027.
+A previously cancelled run can also resume when its original cancellation
+checkpoint and model pin are available.
+
+The user reported Windows passes for directed scenes, ownership, and preparation.
+They confirmed the explicit full source hash matches, routine full SHA-256 reads
+were absent, and DSA preparation populated the assets folder. Other assets,
+review, and output checks remain pending.
+
 ## Production indexing and resume
 
 A project now reuses compatible source-level occurrence evidence across

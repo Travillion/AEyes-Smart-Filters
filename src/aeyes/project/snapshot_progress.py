@@ -6,6 +6,8 @@ from functools import cache
 from importlib.resources import files
 from subprocess import SubprocessError
 
+from .progress import NativeOperationCancelled
+
 PROGRESS_TYPE = "application/x-ndjson"
 
 
@@ -43,6 +45,8 @@ def snapshot_response(handler, action, update):
 
     try:
         result = update(send)
+    except NativeOperationCancelled:
+        send({"type": "stopped"})
     except (KeyError, ValueError, TypeError, OSError, RuntimeError, sqlite3.Error, SubprocessError) as exc:
         send({"type": "error", "message": str(exc)})
     else:

@@ -59,7 +59,12 @@ from aeyes.project.native_worker import request_cancellation
 from aeyes.project.operations import OperationConflictError
 from aeyes.project.pass2_editorial import export_pass2_editorial_result
 from aeyes.project.snapshot_progress import snapshot_progress_script, snapshot_response
-from aeyes.project.snapshots import archived_snapshot, snapshot_image, update_snapshots
+from aeyes.project.snapshots import (
+    archived_snapshot,
+    snapshot_image,
+    stop_snapshot_update,
+    update_snapshots,
+)
 from aeyes.video.sampler import MediaSamplingError
 
 LOGGER = logging.getLogger(__name__)
@@ -1241,13 +1246,16 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None):
                         raise ValueError("Confirm deletion of the selected snapshots")
                     with closing(connect_database(session.project_database)) as db:
                         scope = self.snapshot_scope(db, body["view"], body.get("revision"))
+                        if action == "stop":
+                            self.send_json(200, stop_snapshot_update(db, scope, body.get("request_id")))
+                            return
                         acquisitions = self.snapshot_bindings(db, body["keys"])
                         display_ids = {}
                         for key, acquisition in zip(body["keys"], acquisitions, strict=True):
                             display_ids.setdefault(acquisition, []).append(key)
                         result = snapshot_response(self, action, lambda progress: update_snapshots(
                             db, scope, acquisitions, action, decoder=body.get("decoder", "d3d11va"),
-                            progress=progress, display_ids=display_ids,
+                            progress=progress, display_ids=display_ids, request_id=body.get("request_id"),
                         ))
                     if result is not None:
                         self.send_json(200, result)

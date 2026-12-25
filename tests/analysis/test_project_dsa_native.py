@@ -522,6 +522,7 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
                 "Accept": "application/x-ndjson",
             }, data=json.dumps({
                 **action, "keys": keys, "action": "regenerate", "decoder": "software",
+                "request_id": "progress-test",
             }).encode())
             second_frame = Event()
             resume = Event()
@@ -539,6 +540,7 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
                 delayed.setattr(frame_recovery, "iter_scheduled_frames", gated_recovery)
                 with urlopen(request, timeout=20) as response:
                     try:
+                        assert json.loads(response.readline()) == {"type": "started"}
                         assert json.loads(response.readline()) == {
                             "type": "progress", "completed": 0, "total": 2, "ids": [],
                         }
@@ -548,12 +550,22 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
                         assert second_frame.wait(20)
                         assert review("/api/image/" + quote(selected[0], safe=""))[0] == 200
                         assert review("/api/image/" + quote(selected[1], safe=""))[0] == 404
+                        assert review("/api/snapshots", method="POST", body={
+                            **action, "action": "stop", "request_id": "old-request",
+                        })[0] == 409
+                        assert review("/api/snapshots", method="POST", body={
+                            **action, "action": "stop", "request_id": "progress-test",
+                        })[0] == 200
                     finally:
                         resume.set()
-                    assert json.loads(response.readline()) == {
-                        "type": "progress", "completed": 2, "total": 2, "ids": selected[1:],
-                    }
-                    assert json.loads(response.readline()) == {"type": "done", "changed": 2}
+                    assert json.loads(response.readline()) == {"type": "stopped"}
+            assert review("/api/image/" + quote(selected[0], safe=""))[0] == 200
+            assert review("/api/image/" + quote(selected[1], safe=""))[0] == 404
+            status_code, result, _ = review("/api/snapshots", method="POST", body={
+                **action, "keys": keys, "action": "regenerate", "decoder": "software",
+            })
+            assert status_code == 200 and result == {"changed": 1}
+            assert review("/api/image/" + quote(selected[1], safe=""))[0] == 200
             assert review("/api/decisions/" + key_path, method="PUT",
                           body={"action": "confirm"}, version=version)[0] == 200
             assert review("/api/decisions/" + key_path, method="PUT",
@@ -991,7 +1003,8 @@ def test_saved_scene_retries_preparation_and_reuses_relocated_images(tmp_path, g
         assert len(regenerated) == 2
 
 
-def test_native_dsa_cancellation_keeps_committed_inference(tmp_path, generated, stub):
+@pytest.mark.parametrize("historical", [False, True])
+def test_native_dsa_cancellation_keeps_committed_inference(tmp_path, generated, stub, historical):
     url, requests, _, replies, _ = stub
     target = tmp_path / "native.aeyes"
     project, run = _create_run(target, generated, url)
@@ -1020,9 +1033,33 @@ def test_native_dsa_cancellation_keeps_committed_inference(tmp_path, generated, 
     with closing(connect_database(target)) as db:
         [scene] = list_project(db, managed_asset_root(db))["directed_scenes"]
         [row] = scene["runs"]
-        assert row["status"] == "cancelled"
+        assert row["status"] == "interrupted"
         assert row["coverage"] == {"completed": 2, "pending": 1}
+        if historical:
+            # Older releases recorded the same cancelled checkpoint as terminal.
+            with db:
+                db.execute("""
+                    UPDATE model_run SET status='cancelled',completed_at='2025-01-01T00:00:00Z'
+                    WHERE model_run_id=?
+                """, (run,))
+            with pytest.raises(sqlite3.IntegrityError, match="terminal model run|invalid model run"):
+                db.execute("UPDATE model_run SET status='running',completed_at=NULL WHERE model_run_id=?", (run,))
+            db.rollback()
+        before = db.execute("""
+            SELECT invocation_id FROM model_invocation
+            WHERE model_run_id=? AND status='completed' ORDER BY attempt_number
+        """, (run,)).fetchall()
     assert len(requests) == 2
+    with closing(connect_database(target)) as db:
+        assert execute_native_run(db, project, run) == "completed"
+        after = db.execute("""
+            SELECT invocation_id FROM model_invocation
+            WHERE model_run_id=? AND status='completed' ORDER BY attempt_number
+        """, (run,)).fetchall()
+        assert after[:2] == before
+    with closing(connect_database(target)) as db:
+        assert db.execute("SELECT status FROM dsa_request WHERE dsa_request_id=?", (run,)).fetchone()[0] == "completed"
+    assert len(requests) == 3
 
 
 def test_cancelled_scene_preparation_reuses_qualified_index(tmp_path, generated, monkeypatch):

@@ -319,6 +319,16 @@ own provenance. A view can remove its display copy and suppress the shared
 prepared image in that view. Prepared evidence and snapshots shared with
 observations outside a Pass 1 selection remain available to their owners.
 
+### D-027 — Resume a stopped directed analysis
+
+**Status:** Accepted by user request.
+
+Stopping a native DSA session records its cancellation and keeps the run
+interrupted and resumable. Resumption uses the sealed input plan, model pin,
+and committed coverage. Explicitly resuming a historical terminal cancellation
+requires its cancelled session checkpoint and reopens only that native run
+and its linked request. Other terminal workflows retain their lifecycle rules.
+
 ## Recording future decisions
 
 For each material new choice, append an entry with an ID, date, status,

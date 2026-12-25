@@ -33,6 +33,7 @@ from aeyes.video.probe import probe_media
 from aeyes.video.sampler import MediaSamplingError, iter_scheduled_frames, scheduled_source_timing
 from aeyes.video.sampling import SamplingSchedule, UniformFpsPolicy
 
+from .database import reference_schema
 from .dsa_evidence import install_dsa_evidence, latest_original, original, preserve, verify_original
 from .dsa_parity import _check_source, _object, dsa_schedule
 from .dsa_writer import (
@@ -366,6 +367,33 @@ def _check_session(db, run_id, session):
         raise _SupersededRun("This DSA execution was superseded by a resume")
 
 
+def _reopen_cancelled_run(db, run_id, previous):
+    """Resume a pre-pause native run within the existing v1 schema contract."""
+    if not previous or _object(previous).get("status") != "cancelled":
+        raise ValueError("Cancelled analysis has no resumable session checkpoint")
+    definitions = reference_schema()[0]
+    guards = {
+        name: definitions[("trigger", name)]
+        for name in ("dsa_request_status_guard", "model_run_transition_guard",
+                     "model_run_terminal_update_guard")
+    }
+    for name, statement in guards.items():
+        current = db.execute("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name=?", (name,)).fetchone()
+        if current is None or current[0] != statement:
+            raise ValueError("Cannot resume with unrecognized analysis lifecycle guards")
+
+    # An exclusive writer transaction hides the temporary DDL and rolls it
+    # back on failure. Restore the exact v1 guards before any batch work.
+    for name in guards:
+        db.execute(f"DROP TRIGGER {name}")
+    db.execute("""
+        UPDATE model_run SET status='running',completed_at=NULL
+        WHERE model_run_id=? AND status='cancelled'
+    """, (run_id,))
+    for statement in guards.values():
+        db.execute(statement)
+
+
 def _start_session(db, run_id, digest, timeout, limits, frames):
     with _write_scope(db):
         status = db.execute("SELECT status FROM model_run WHERE model_run_id=?", (run_id,)).fetchone()[0]
@@ -377,7 +405,10 @@ def _start_session(db, run_id, digest, timeout, limits, frames):
         else:
             preserve(db, run_id, "run", "model-pin", _json({"digest": digest}))
         session = (_object(previous).get("session_number", 0) if previous else 0) + 1
-        db.execute("UPDATE model_run SET status='running' WHERE model_run_id=?", (run_id,))
+        if status == "cancelled":
+            _reopen_cancelled_run(db, run_id, previous)
+        else:
+            db.execute("UPDATE model_run SET status='running' WHERE model_run_id=?", (run_id,))
         if not previous:
             db.executemany(
                 "INSERT INTO run_frame_coverage VALUES (?,?,?,NULL,'pending')",
@@ -529,7 +560,7 @@ def execute_native_run(db, project_id, run_id, *, timeout_seconds=900,
     run, config = _load_run(db, project_id, run_id)
     if run["status"] == "completed":
         return "completed"
-    if run["status"] not in {"pending", "running", "interrupted"}:
+    if run["status"] not in {"pending", "running", "interrupted", "cancelled"}:
         raise ValueError(f"DSA run cannot start from status {run['status']}")
     scope = config["review_scope_id"]
     scene, archive, frames = _load_scene(db, project_id, scope)
@@ -584,12 +615,13 @@ def _finish_session(db, run_id, session, *, error=None, cancelled=False):
         missing = db.execute("""
             SELECT count(*) FROM run_frame_coverage WHERE model_run_id=? AND status<>'completed'
         """, (run_id,)).fetchone()[0]
-        status = "cancelled" if cancelled else "interrupted" if missing or error else "completed"
+        status = "interrupted" if missing or error else "completed"
+        outcome = "cancelled" if cancelled and missing else status
         ended = _now()
         preserve(db, run_id, "run", f"session-{session}-end", _json({
-            "session_number": session, "ended_at": ended, "status": status,
+            "session_number": session, "ended_at": ended, "status": outcome,
             "unresolved_frame_count": missing, **({"error": error} if error else {}),
         }))
         db.execute("UPDATE model_run SET status=?,completed_at=? WHERE model_run_id=?",
-                   (status, ended if status in {"completed", "cancelled"} else None, run_id))
-    return status
+                   (status, ended if status == "completed" else None, run_id))
+    return outcome

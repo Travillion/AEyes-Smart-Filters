@@ -10,8 +10,9 @@ from .frame_recovery import (
     frame_image_identity,
     regenerate_frame_image,
 )
-from .native_worker import native_worker
+from .native_worker import native_worker, request_cancellation
 from .paths import managed_asset_root
+from .progress import check_cancelled
 from .source import _write_scope
 
 
@@ -72,11 +73,21 @@ def _image_record(db, acquisition_id, row, original, digest, payload):
                             original, digest, payload)
 
 
-@native_worker("scope")
-def update_snapshots(db, scope, acquisitions, action, *, decoder="d3d11va", progress=None, display_ids=None):
+def stop_snapshot_update(db, scope, request_id):
+    if not isinstance(request_id, str) or not request_id:
+        raise ValueError("Select the running snapshot request to stop")
+    request_cancellation(db, scope, request_id=request_id)
+    return {"stopping": True}
+
+
+@native_worker("scope", request_name="request_id")
+def update_snapshots(db, scope, acquisitions, action, *, decoder="d3d11va", progress=None,
+                     display_ids=None, request_id=None):
     """Update only the view-owned copies selected by a validated caller."""
     if action not in {"regenerate", "delete"} or decoder not in {"d3d11va", "software"}:
         raise ValueError("Select a snapshot action and decoder")
+    if progress is not None and request_id:
+        progress({"type": "started"})
     root = managed_asset_root(db)
     if root is None:
         raise ValueError("Snapshot management requires a project assets folder")
@@ -91,12 +102,18 @@ def update_snapshots(db, scope, acquisitions, action, *, decoder="d3d11va", prog
         """)
     selected = list(dict.fromkeys(acquisitions))
     if action == "regenerate":
-        selected = [acquisition for acquisition in selected if snapshot_image(db, scope, acquisition) is None]
+        missing = []
+        for acquisition in selected:
+            check_cancelled()
+            if snapshot_image(db, scope, acquisition) is None:
+                missing.append(acquisition)
+        selected = missing
         if progress is not None:
             progress({"type": "progress", "completed": 0, "total": len(selected), "ids": []})
     changed = 0
     with ReviewSourceVerifier() as verifier:
         for acquisition in selected:
+            check_cancelled()
             namespace = f"display:{scope}:{acquisition}"
             pin = _snapshot_pin(db, scope, acquisition)
             if action == "delete":
@@ -108,6 +125,7 @@ def update_snapshots(db, scope, acquisitions, action, *, decoder="d3d11va", prog
             else:
                 image = regenerate_frame_image(db, acquisition, review_source=verifier,
                                                decoder_override=decoder)
+                check_cancelled()
                 save_frame(root, namespace, image.payload)
                 digest = image.sha256
                 if load_frame(root, namespace, digest) is None:

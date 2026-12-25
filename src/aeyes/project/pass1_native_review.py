@@ -13,7 +13,7 @@ from .dsa_native import _now
 from .dsa_native_review import ReviewConflict
 from .pass1_native import load_native_pass1_scan
 from .pass1_v3 import _id, _json
-from .snapshots import snapshot_available, snapshot_image, update_snapshots
+from .snapshots import snapshot_available, snapshot_image, stop_snapshot_update, update_snapshots
 from .source import _write_scope
 
 
@@ -117,8 +117,10 @@ class NativePass1Review:
                 raise ReviewDataError("Unknown Pass 1 observation")
             return snapshot_image(db, self.snapshot_scope, row["acquisition_id"])
 
-    def snapshots(self, observations, action, decoder, *, progress=None):
+    def snapshots(self, observations, action, decoder, *, progress=None, request_id=None):
         with closing(connect_database(self.database)) as db:
+            if action == "stop":
+                return stop_snapshot_update(db, self.snapshot_scope, request_id)
             _, bindings, _, _ = self._read(db, self.project, self.scan)
             if not isinstance(observations, list) or not all(isinstance(item, str) for item in observations):
                 raise ValueError("Select observations from this scan")
@@ -136,7 +138,7 @@ class NativePass1Review:
                 for observation, binding in bindings.items():
                     display_ids.setdefault(binding[-1], []).append(observation)
             result = update_snapshots(db, self.snapshot_scope, acquisitions, action, decoder=decoder,
-                                      progress=progress, display_ids=display_ids)
+                                      progress=progress, display_ids=display_ids, request_id=request_id)
             return {**result, "preserved": len(preserved)}
 
     def save(self, observation, expected_head, outcome=None, note="", corrected_category=None):

@@ -60,6 +60,7 @@ function button(parent, label, action) {
       control.textContent = label;
     }
   };
+  return control;
 }
 const openDetails = new Set();
 let revealRun;
@@ -90,22 +91,37 @@ function section(label, key) {
   el('h2', label, target).id = key;
   return target;
 }
+async function openReview(path, body) {
+  // Reserve the tab during the click so popup blockers do not intercept the async launch.
+  const tab = window.open('about:blank', '_blank');
+  if (tab) tab.opener = null;
+  try {
+    const result = await (await request(path, body)).json();
+    if (tab) tab.location.replace(result.url);
+    else window.location.assign(result.url);
+  } catch (error) {
+    tab?.close();
+    throw error;
+  }
+}
 function review(node, workflow, id, state) {
-  const caption = el('p', state, node);
+  el('p', state, node);
   if (state === 'legacy run unknown') return;
   button(node, 'Check legacy files and open editor', async () => {
     const path = prompt('Enter the legacy run directory on this computer');
-    if (!path) return;
-    caption.textContent = 'Checking legacy evidence…';
-    try {
-      const result = await (await request('/api/review', {workflow, id, path})).json();
-      caption.textContent = result.status + ' · ';
-      const link = el('a', 'Open existing review editor', caption);
-      link.href = result.url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-    } catch (error) { caption.textContent = 'Editor unavailable · ' + error.message; }
+    if (path) await openReview('/api/review', {workflow, id, path});
   });
+}
+function collapseForm(node) {
+  openDetails.delete(node.dataset.detailKey);
+  node.open = false;
+}
+function revealNext(node, control) {
+  node.open = true;
+  openDetails.add(node.dataset.detailKey);
+  revealRun = undefined;
+  (control || node.querySelector('summary')).focus({preventScroll:true});
+  (control || node).scrollIntoView({block:'nearest'});
 }
 function nativeForm(parent, fields, submitLabel, submit) {
   const form = el('form', undefined, parent);
@@ -161,6 +177,7 @@ function nativeSceneForm(parent, project_id) {
       project_id, specification, fps:Number(values.fps), decoder:values.decoder,
       occurrence_decoder:values.occurrence_decoder,
     })).json();
+    collapseForm(node);
     revealRun = record.preparation_id;
     await render();
   });
@@ -175,6 +192,7 @@ function nativeRunForm(parent, project_id, scene_id) {
     const result = await (await request('/api/dsa-native/run', {
       ...values, project_id, scene_id, batch_size:Number(values.batch_size),
     })).json();
+    collapseForm(node);
     revealRun = result.run_id;
     await render();
   });
@@ -212,21 +230,14 @@ function runAnalysis(path, body) {
 function nativeRunActions(node, project_id, run) {
   const run_id = run.model_run_id;
   if (run.status === 'completed') {
-    button(node, 'Open human review', async () => {
-      const result = await (await request('/api/dsa-native/review', {project_id, run_id})).json();
-      let link = node.querySelector('a[data-review]');
-      if (!link) link = el('a', 'Continue to review', node);
-      link.dataset.review = '';
-      link.href = result.url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-    });
-  } else if (['pending', 'interrupted'].includes(run.status)) {
-    button(node, run.status === 'pending' ? 'Start analysis' : 'Resume analysis', async () => {
+    return button(node, 'Open human review', () => openReview('/api/dsa-native/review', {project_id, run_id}));
+  }
+  if (['pending', 'interrupted', 'cancelled'].includes(run.status)) {
+    return button(node, run.status === 'pending' ? 'Start analysis' : 'Resume analysis', async () => {
       const result = await runAnalysis('/api/dsa-native/resume', {project_id, run_id});
       await render();
       status.textContent = result.status === 'completed' ? 'Analysis completed.' : result.status === 'cancelled'
-        ? 'Analysis cancelled. Committed assessments were saved.' : 'Analysis incomplete. Resume this run to continue.';
+        ? 'Analysis stopped. Resume analysis to continue from saved progress.' : 'Analysis incomplete. Resume this run to continue.';
     });
   }
 }
@@ -408,11 +419,7 @@ async function render(data) {
       (row.status === 'queued' ? 'Ready to prepare' : row.status);
     const node = detail(scenes, label(draft), draft, draft.preparation_id);
     trackRun(node, draft.preparation_id, draft, label);
-    if (revealRun === draft.preparation_id) {
-      node.open = true;
-      revealRun = undefined;
-      node.scrollIntoView({block:'nearest'});
-    }
+    let prepare;
     if (draft.error && draft.status !== 'running') el('p', draft.error, node);
     if (draft.status !== 'running' && mediaPresent.has(draft.source_revision_id)) {
       const matching = activeIndexes.some(index => index.registered_source_matches &&
@@ -423,7 +430,7 @@ async function render(data) {
           : index.status !== 'unsupported'));
       el('p', matching ? 'A saved index is available for compatibility checks.'
         : 'No saved index for this selection. Preparing can require a whole-stream decode.', node);
-      button(node, draft.status === 'queued' ? 'Prepare scene' : 'Resume preparation', async () => {
+      prepare = button(node, draft.status === 'queued' ? 'Prepare scene' : 'Resume preparation', async () => {
         try {
           const result = await (await request('/api/dsa-native/prepare', {
             project_id:data.project.project_id, preparation_id:draft.preparation_id,
@@ -436,6 +443,7 @@ async function render(data) {
     } else if (!mediaPresent.has(draft.source_revision_id)) {
       el('p', 'Relocate the source in Movie to prepare this scene.', node);
     }
+    if (revealRun === draft.preparation_id) revealNext(node, prepare);
   }
   const sceneByScope = new Map(data.directed_scenes.map(scene => [scene.scene_id, scene]));
   const revisionById = new Map(data.block_builder_revisions.map(row => [row.block_builder_revision_id, row]));
@@ -460,12 +468,13 @@ async function render(data) {
           const label = row.status === 'pending' ? 'Ready to start' : row.status;
           return row.model_name + ' · ' + label + ' · ' + (row.coverage.completed || 0) + '/' + total + ' frames assessed';
         });
+        const start = (hasMedia || run.status === 'completed')
+          ? nativeRunActions(entry, data.project.project_id, run) : null;
         if (revealRun === run.model_run_id) {
-          node.open = entry.open = true;
-          revealRun = undefined;
-          entry.scrollIntoView({block:'nearest'});
+          node.open = true;
+          openDetails.add(node.dataset.detailKey);
+          revealNext(entry, start);
         }
-        if (hasMedia || run.status === 'completed') nativeRunActions(entry, data.project.project_id, run);
       } else review(entry, 'dsa', run.model_run_id, run.review);
     }
     if (scene.mode === 'native' && hasMedia) nativeRunForm(node, data.project.project_id, scene.scene_id);
@@ -488,7 +497,11 @@ async function render(data) {
       ]],
       ['ollama_url', 'Local Ollama URL', 'url', 'http://127.0.0.1:11434'],
     ], 'Save scan plan', async values => {
-      await request('/api/pass1-native/scan', {...values, project_id:data.project.project_id});
+      const scan = await (await request('/api/pass1-native/scan', {
+        ...values, project_id:data.project.project_id,
+      })).json();
+      collapseForm(setup);
+      revealRun = scan.scan_id;
       await render();
       status.textContent = 'Pass 1 scan plan saved.';
     });
@@ -503,17 +516,9 @@ async function render(data) {
     if (scan.image_budget) el('p', scan.image_budget.image_bucket_size + ' images per window · ' +
       scan.image_budget.follow_up_reserve + ' reserved · ' + scan.selection_rate + ' selection rate', node);
     if (scan.completed_windows > 0) {
-      button(node, 'Open Pass 1 review', async () => {
-        const result = await (await request('/api/pass1-native/review', {
-          project_id:data.project.project_id, scan_id:scan.scan_id,
-        })).json();
-        let link = node.querySelector('a[data-review]');
-        if (!link) link = el('a', 'Continue to review', node);
-        link.dataset.review = '';
-        link.href = result.url;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-      });
+      button(node, 'Open Pass 1 review', () => openReview('/api/pass1-native/review', {
+        project_id:data.project.project_id, scan_id:scan.scan_id,
+      }));
     }
     for (const window of scan.projected_windows || []) {
       const entry = detail(node, 'Window ' + (window.window_index + 1) + ' · ' +
@@ -521,10 +526,11 @@ async function render(data) {
       pass1WindowPlan(entry, data.project.project_id, scan.scan_id, window);
     }
     if (scan.error) el('p', scan.error, node);
+    let start;
     if (!mediaPresent.has(scan.source_revision_id)) {
       el('p', 'Source unavailable. Relocate it in Sources.', node);
     } else if (['queued', 'interrupted'].includes(scan.status)) {
-      button(node, scan.status === 'queued' ? 'Start Pass 1' : 'Resume Pass 1', async () => {
+      start = button(node, scan.status === 'queued' ? 'Start Pass 1' : 'Resume Pass 1', async () => {
         const result = await runAnalysis('/api/pass1-native/resume', {
           project_id:data.project.project_id, scan_id:scan.scan_id,
         });
@@ -532,6 +538,7 @@ async function render(data) {
         status.textContent = result.status === 'completed' ? 'Pass 1 completed.' : result.error || 'Pass 1 incomplete.';
       });
     }
+    if (revealRun === scan.scan_id) revealNext(node, start);
   }
   for (const {projected_windows = [], ...scan} of data.pass1_scans) {
     const assessed = projected_windows.reduce((n, row) => n + row.assessed_frames, 0);

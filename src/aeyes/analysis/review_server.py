@@ -928,7 +928,8 @@ def create_review_server(session=None, *, token=None, project_database=None, nat
                     if body["action"] == "delete" and body.get("confirmed") is not True:
                         raise ValueError("Confirm deletion of the selected snapshots")
                     result = snapshot_response(self, body["action"], lambda progress: native.snapshots(
-                        body["observation_ids"], body["action"], body.get("decoder", "d3d11va"), progress=progress,
+                        body.get("observation_ids"), body["action"], body.get("decoder", "d3d11va"),
+                        progress=progress, request_id=body.get("request_id"),
                     ))
                     if result is not None:
                         self.send_json(200, result)

@@ -55,7 +55,7 @@ from .progress import NativeOperationCancelled, listener
 from .reconstruction import _query_one
 from .reconstruction_dispatch import build_reconstruction_output
 from .snapshot_progress import snapshot_progress_script, snapshot_response
-from .snapshots import snapshot_image, update_snapshots
+from .snapshots import snapshot_image, stop_snapshot_update, update_snapshots
 from .source import relocate_source_location, set_source_verification_policy, verify_source_in_full
 from .verification import verify_database
 
@@ -257,9 +257,12 @@ def create_project_server(database, *, asset_root=None):
                         raise ValueError("Confirm deletion of this finding snapshot")
                     with closing(connect_database(database)) as db:
                         scope = self.finding_snapshot_scope(db, body["id"])
+                        if action == "stop":
+                            self.send_json(stop_snapshot_update(db, scope, body.get("request_id")))
+                            return
                         result = snapshot_response(self, action, lambda progress: update_snapshots(
                             db, scope, [body["id"]], action, decoder=body.get("decoder", "d3d11va"),
-                            progress=progress,
+                            progress=progress, request_id=body.get("request_id"),
                         ))
                     if result is not None:
                         self.send_json(result)
