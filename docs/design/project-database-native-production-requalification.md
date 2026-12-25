@@ -17,13 +17,19 @@ Intel FFmpeg build.
 - **PASS** for moving the database and sibling assets together and for moving
   and relinking the assets independently through the dashboard.
 - **PASS** for the default Kodi EDL and preview MP4 destinations.
-- **PASS** for Pass 2 cancellation on the workstation. Resuming a cancelled
-  Pass 2 run is the final requested workstation check.
+- **PASS** for Pass 2 cancellation and resuming a cancelled Pass 2 run on the
+  workstation, as reported by the user. Resume completed the requested
+  workstation checks for this requalification.
 - For the navigation and stop controls, confirm **Open human review** opens the
   editor directly. Save each form and check focus moves to **Prepare scene** or
   **Start analysis**. Stop a multi-image regeneration and verify saved images
   remain. Stop and resume a directed analysis and verify completed batches are
   skipped.
+
+The remaining procedure documents repeatable checks. Individual workstation
+results were not reported for the controlled decoder timing comparison, export
+overwrite and output parity, the disposable source metadata-change check, or
+the expanded Pass 1 matrix below.
 
 ## Capture the run
 

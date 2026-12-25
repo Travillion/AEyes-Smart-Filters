@@ -186,7 +186,8 @@ Pass 2 cancellation passed the workstation retest. It keeps prior committed
 blocks and can wait for an in-flight Ollama request to return. **Resume Pass 2**
 in Block Builder and the dashboard reopens the same pinned run and skips
 committed blocks. Earlier cancellations can also resume from their recorded
-session. Resuming a cancelled run is the final requested workstation check.
+session. The user confirmed that resume works on their workstation, completing
+the requested workstation checks for this requalification.
 
 ### Scene revisions and dashboard Trash
 
