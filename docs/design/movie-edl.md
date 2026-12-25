@@ -5,7 +5,8 @@
 Open **Movie EDL** in the local project dashboard. Check the source revision and
 open the desired saved revision or start a new draft. A new draft preselects
 each sole qualified result. For alternatives, choose one result or exclude
-the scene. Saved revisions retain their exact choices. A new result remains
+the scene. Time-range revisions from **Revise scene** stay grouped with their
+original scene. The selector shows the range and flags review changes. Saved revisions retain their exact choices. A new result remains
 excluded until selected. Use **Import EDL** once per file or **Import existing
 sidecar**. Confirm the source association yourself. The digest identifies the
 file contents, not the movie. Uncheck an old contribution to replace it.
@@ -49,7 +50,8 @@ trim, pad, or promise frame-accurate playback.
 
 Optional append-only tables are installed on import or save. movie_import
 stores source, original path, timestamp, SHA-256, bytes and exact line records.
-Identical content on the same source retains the first provenance. movie_revision
+Identical content on the same source retains the first provenance and records
+every additional input path in movie_import_location. movie_revision
 stores the source, ordered selection metadata and recipe version. movie_result_pin
 restricts deletion of underlying results. Dashboard Trash blocks their ancestors.
 Exclusion creates no deletion rights over older pins. No historical cleanup.

@@ -1398,6 +1398,7 @@ def test_cancelled_scene_preparation_reuses_qualified_index(tmp_path, generated,
 
 def test_movie_edl_native_scenes(tmp_path, generated, stub):
     from aeyes.project.dashboard_trash import dashboard_catalog
+    from aeyes.project.dsa_native import revise_native_scene
     from aeyes.project.movie_composition import movie_action
 
     url, requests, *_ = stub
@@ -1439,7 +1440,17 @@ def test_movie_edl_native_scenes(tmp_path, generated, stub):
         item = action("import", path=str(language), associate=True)
         assert action("import", path=str(language), associate=True) == item
         draft = {"results": ids, "imports": [item["digest"]]}
+        set_trashed(db, assets, project, "pass2", job, trashed=True)
+        with pytest.raises(ValueError, match="unavailable"):
+            action("save", **draft)
+        set_trashed(db, assets, project, "pass2", job, trashed=False)
         saved = action("save", **draft)
+        # Simulate a stale Trash entry from an older client. The database pin still wins.
+        db.execute("INSERT INTO dashboard_trash VALUES (?, 'pass2', ?, 'stale')", (project, job))
+        db.commit()
+        with pytest.raises(OperationConflictError, match="references"):
+            purge_trash_item(db, project, "pass2", job, confirmed=True)
+        set_trashed(db, assets, project, "pass2", job, trashed=False)
         assert [r[:3] for r in saved["entries"]] == [
             [100, 250, 1], [250, 1000, 0], [1000, 1250, 1], [1250, 1750, 0], [1750, 1900, 1]]
         assert len(saved["entries"][1][3]) == 2
@@ -1453,6 +1464,17 @@ def test_movie_edl_native_scenes(tmp_path, generated, stub):
         second = action("save", results=[ids[0], newer], imports=draft["imports"])
         assert second["revision"] != saved["revision"]
         assert len(second["entries"][1][3]) == 1
+        prep = next(row["preparation_id"] for row in dashboard_catalog(db, assets)["directed_scenes"]
+                    if row["scene_id"] == scene)
+        revised = revise_native_scene(db, project, prep, "0", "1.5")
+        groups = action("open")["groups"]
+        assert len(groups) == 2 and any(g.get("unfinished") for g in groups)
+        updated = prepare_native_scene(db, project, revised)
+        next_run = create_native_run(db, project, updated, model="stub", batch_size=1, ollama_url=url)
+        assert execute_native_run(db, project, next_run) == "completed"
+        _, alternative = finish(open_native_review(db, target, project, next_run), [0, 1, 2])
+        with pytest.raises(ValueError, match="alternative"):
+            action("preview", results=[ids[1], alternative], imports=[])
         language.rename(tmp_path / "moved.txt")
         count = len(requests)
 
@@ -1469,6 +1491,8 @@ def test_movie_edl_native_scenes(tmp_path, generated, stub):
         output = generated.with_suffix(".edl")
         output.write_bytes(b"0 1 1")
         args = {"revision": revision, "output": str(output), "half_open": True}
+        with pytest.raises(ValueError, match="touching"):
+            action("export", **{**args, "half_open": False})
         confirm = action("export", **args)
         assert not confirm["included"] and output.read_bytes() == b"0 1 1"
         output.write_bytes(b"0 2 1")
@@ -1487,3 +1511,59 @@ def test_movie_edl_native_scenes(tmp_path, generated, stub):
         assert output.read_bytes() == expected
         assert dashboard_catalog(db, assets)["exports"][0]["revision"] == revision
         assert len(requests) == count
+
+
+def test_movie_import_only_and_distinct_encodes(tmp_path, generated):
+    from sqlite3 import IntegrityError
+
+    from aeyes.project.creation import register_source_media
+    from aeyes.project.dashboard_trash import dashboard_catalog
+    from aeyes.project.movie_composition import movie_action
+
+    project = tmp_path / "original.aeyes"
+    assets = tmp_path / "original.assets"
+    assets.mkdir()
+    source = create_project_database(project, generated).source_revision_id
+    original = tmp_path / "words.edl"
+    raw = b"## names\r\n0.125001 1.1 1\r\n"
+    original.write_bytes(raw)
+
+    def action(name, **kwargs):
+        return movie_action(db, assets, {"action": name, "source": source, **kwargs})
+
+    with closing(connect_database(project)) as db:
+        assert not action("open")["revisions"]
+        item = action("import", path=str(original), associate=True)
+        assert db.execute("SELECT raw FROM movie_import").fetchone()[0] == raw
+        with pytest.raises(IntegrityError, match="Immutable"):
+            db.execute("UPDATE movie_import SET raw=X'00'")
+        db.rollback()
+        selection = {"results": [], "imports": [item["digest"]]}
+        revision = action("save", **selection)["revision"]
+        with pytest.raises(ValueError, match="Preserve"):
+            action("export", revision=revision, output=str(original))
+        assert original.read_bytes() == raw
+        duplicate = tmp_path / "also-words.edl"
+        duplicate.write_bytes(raw)
+        assert action("import", path=str(duplicate), associate=True) == item
+        assert len(action("open")["imports"]) == 1
+        with pytest.raises(ValueError, match="Preserve"):
+            action("export", revision=revision, output=str(duplicate))
+        output = assets / "test.edl"
+        action("export", revision=revision, output=str(output))
+        assert output.read_bytes() == b"00:00:00.125 00:00:01.100 1\n"
+        other = tmp_path / "short.mkv"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(generated),
+                        "-frames:v", "6", "-c:v", "ffv1", str(other)], timeout=30, check=True)
+        second = register_source_media(db, other).source_revision_id
+        assert second != source
+        with pytest.raises(ValueError, match="source revision"):
+            action("preview", source=second, **selection)
+        with pytest.raises(ValueError, match="unavailable"):
+            action("inspect", source=second, revision=revision)
+        assert not action("open", source=second)["imports"]
+    assets = assets.rename(tmp_path / "new-assets")
+    with closing(connect_database(project)) as db:
+        [product] = dashboard_catalog(db, assets)["exports"]
+        assert Path(product["path"]) == assets / output.name
+        assert action("inspect", revision=revision)["entries"][0][:3] == [125, 1100, 1]

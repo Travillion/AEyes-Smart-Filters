@@ -521,13 +521,13 @@ function editMovie(panel, catalog, name, api, saved) {
       el('small','Unfinished or no compatible completed result · excluded',label);
       continue;
     }
+    if (group.unfinished) el('small','Additional unfinished work · excluded',label);
     const select = el('select',undefined,label);
     selected.push(select);
     if (options.length > 1) select.add(new Option('Choose a result or exclude this scene','?'));
     select.add(new Option('Excluded',''));
     for (const [i,row] of options.entries())
-      select.add(new Option('Revision ' + row.number + ' · ' + row.count + ' cuts · ' +
-        row.created + (i === options.length-1 ? ' · latest result' : ' · newer result available'),row.id));
+      select.add(new Option(row.label + (i === options.length-1 ? ' · latest result' : ' · newer result available'),row.id));
     const ids = Object.keys(saved?.results || {});
     select.value = saved ? options.find(o=>ids.includes(o.id))?.id || '' :
       options.length === 1 ? options[0].id : '?';
@@ -547,7 +547,7 @@ function editMovie(panel, catalog, name, api, saved) {
     label.append(' ' + row.path + ' · ' + row.created + ' UTC');
     label.title='SHA-256 ' + row.digest;
   }
-  for (const row of catalog.imports) add(row, (saved)?.imports.includes(row.digest) || false);
+  for (const row of catalog.imports) add(row, saved?.imports.includes(row.digest) || false);
   async function importFile(path) {
     if (!path || !confirm('Assign ' + path + ' to ' + name + '? Movie identity cannot be verified from an EDL.')) return;
     const row = await api('import',{path,associate:true});
@@ -585,6 +585,7 @@ function editMovie(panel, catalog, name, api, saved) {
       el('summary',labels.length+' sources',info);
       for (const text of labels) el('small',text,el('div',undefined,info));
     }
+    if (!rows.length) el('p','No effective edits to export.',preview);
     if (!clean || !rows.length) return;
     const output=el('input',undefined,el('label','Movie EDL destination',preview));
     output.value=catalog.output;
@@ -602,6 +603,10 @@ function editMovie(panel, catalog, name, api, saved) {
         if(!confirm(warning+'Replace '+response.path+'?')) return;
         response=await api('export',{...body,replace_digest:response.confirm});
         if(response.confirm) throw Error('Destination changed. Review before replacing.');
+      }
+      if (response.path===catalog.output && !catalog.existing) {
+        catalog.existing=true;
+        button(fields,'Import existing sidecar',()=>importFile(catalog.output));
       }
       el('p','Exported '+response.path,preview);
       await render();

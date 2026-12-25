@@ -35,6 +35,18 @@ def export_target(value, suffix, overwrite):
     return path
 
 
+def imported_edl_path(db, target):
+    """Protect every input location even when multiple names share identical evidence."""
+    tables = {name for name, in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+    if "movie_import" not in tables:
+        return False
+    query = "SELECT path FROM movie_import"
+    if "movie_import_location" in tables:
+        query += " UNION SELECT path FROM movie_import_location"
+    resolved = target.resolve()
+    return any(Path(path).resolve() == resolved for path, in db.execute(query))
+
+
 def publish_export(staged, target, *, overwrite):
     if overwrite:
         if target.is_symlink() or (target.exists() and not target.is_file()):

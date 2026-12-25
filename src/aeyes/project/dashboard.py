@@ -41,7 +41,7 @@ from .dsa_native_review import open_native_review
 from .dsa_parity import compare_dsa_run
 from .frame_recovery import ReviewSourceVerifier, regenerate_frame_image
 from .movie_composition import movie_action
-from .native_exports import export_target, publish_export, record_export
+from .native_exports import export_target, imported_edl_path, publish_export, record_export
 from .native_worker import request_cancellation
 from .navigation import native_activity, open_block_revision
 from .operations import OperationConflictError
@@ -474,9 +474,7 @@ def create_project_server(database, *, asset_root=None):
                     if any(target.resolve() == Path(path).with_suffix(".edl").resolve()
                            for path, in db.execute("SELECT path FROM source_media_location")):
                         raise ValueError("Use Movie EDL for the movie sidecar, or choose a scene filename")
-                    if db.execute("SELECT 1 FROM sqlite_master WHERE name='movie_import'").fetchone() and any(
-                        target.resolve() == Path(path).resolve() for path, in db.execute("SELECT path FROM movie_import")
-                    ):
+                    if imported_edl_path(db, target):
                         raise ValueError("Choose a destination separate from imported EDLs")
                 if kind == "preview":
                     from .dsa_native import _source_location

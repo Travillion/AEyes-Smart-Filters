@@ -14,8 +14,16 @@ and [Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/518
 evidence, rational normalization, immutable revisions, dependency protection
 and regenerable dashboard products. The sidecar default now belongs to Movie
 EDL. Individual scene EDLs use assets. MP4 is unchanged. Generated two-scene
-replacement, offline regeneration and parser tests passed locally. Full
-validation in progress. Check the branch workflows below for the current SHA.
+replacement, offline regeneration and parser tests passed locally.
+The first implementation `6397bbf` passed [foundation and full Ubuntu](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51844845833)
+and [full Windows and NTFS smoke checks](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51844845849).
+The initial local suite passed 1,146 tests with 12 skips. The follow-up groups
+revised scene ranges, identifies unfinished work and protects duplicate import
+locations. Ruff and 25 focused tests passed, including stale Trash rejection,
+different encodes, asset relocation and Pass 1 compatibility. A local DOM check
+against the loopback server exercised preview, ambiguity, sidecar inclusion,
+save, replacement confirmation and Artifacts. See [current branch CI](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
+for subsequent checks. Physical acceptance of the new Movie EDL UI is pending.
 Kodi 21 shared endpoints require particular attention. No other new production
 blocker has been identified for the qualified native DSA path.
 

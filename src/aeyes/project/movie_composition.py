@@ -9,8 +9,9 @@ from tempfile import TemporaryDirectory
 
 from .dashboard_trash import dashboard_catalog
 from .database import read_snapshot
+from .dsa_evidence import original
 from .movie_edl import normalize, parse, render
-from .native_exports import export_target, publish_export
+from .native_exports import export_target, imported_edl_path, publish_export
 from .pass2_outputs import _load_intervals
 from .source import _write_scope
 from .staging_files import pinned_root
@@ -21,6 +22,9 @@ def _install(db):
         "movie_import": """source TEXT REFERENCES source_media_revision(source_revision_id),
             digest TEXT, path TEXT, raw BLOB, parsed TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(source,digest)""",
+        "movie_import_location": """source TEXT NOT NULL, digest TEXT NOT NULL, path TEXT NOT NULL,
+            created TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(source,digest,path),
+            FOREIGN KEY(source,digest) REFERENCES movie_import(source,digest)""",
         "movie_revision": """revision INTEGER PRIMARY KEY, source TEXT REFERENCES source_media_revision(source_revision_id),
             recipe TEXT, digest TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP""",
         "movie_product": """revision INTEGER REFERENCES movie_revision(revision),
@@ -77,6 +81,11 @@ def _import(db, source, duration, body):
                ON CONFLICT(source,digest) DO NOTHING""",
         (source, digest, str(path), raw, json.dumps(parsed)),
     )
+    db.execute(
+        """INSERT INTO movie_import_location(source,digest,path) VALUES (?,?,?)
+           ON CONFLICT(source,digest,path) DO NOTHING""",
+        (source, digest, str(path)),
+    )
     return dict(
         db.execute(
             "SELECT digest,path,created FROM movie_import WHERE source=? AND digest=?",
@@ -85,34 +94,80 @@ def _import(db, source, duration, body):
     )
 
 
-def _choices(data, source):
+def _family(db, preparation):
+    """A revised time range gets a new review scope but remains an alternative."""
+    visited = set()
+    while preparation not in visited:
+        visited.add(preparation)
+        parent = original(db, preparation, "scene", "revised-from")
+        if not parent:
+            return preparation
+        preparation = json.loads(parent)["preparation_id"]
+    raise ValueError("Cycle in saved scene revisions")
+
+
+def _choices(db, data, source):
     revisions = {r["block_builder_revision_id"]: r for r in data["block_builder_revisions"]}
-    groups = {
-        s["scene_id"]: {"title": (s["scene"] or {}).get("title") or s["target"], "options": []}
-        for s in data["directed_scenes"]
-        if s["source_revision_id"] == source
+    groups, families, ranges = {}, {}, {}
+    completed = {
+        r["block_builder_revision_id"] for r in data["pass2_results"] if r["schema_version"] == 2
+    }
+    scopes = {r.get("review_scope_id") for r in revisions.values()}
+    unfinished = {
+        r["review_scope_id"]
+        for key, r in revisions.items()
+        if r.get("review_scope_id") and key not in completed
+    }
+    for scene in data["directed_scenes"]:
+        if scene["source_revision_id"] != source:
+            continue
+        scope = scene["scene_id"]
+        preparation = scene.get("preparation_id")
+        family = _family(db, preparation) if preparation else scope
+        families[scope] = family
+        spec = scene["scene"] or {}
+        ranges[scope] = (
+            f"{spec['start_seconds']}–{spec['end_seconds']} s"
+            if "start_seconds" in spec and "end_seconds" in spec
+            else ""
+        )
+        group = groups.setdefault(
+            family, {"title": spec.get("title") or scene["target"], "options": []}
+        )
+        if scope in unfinished or any(run["status"] != "completed" for run in scene["runs"]):
+            group["unfinished"] = True
+        if scope not in scopes:
+            group["unfinished"] = True
+    for pending in data["scene_preparations"]:
+        if pending["source_revision_id"] == source:
+            key = _family(db, pending["preparation_id"])
+            group = groups.setdefault(
+                key, {"title": pending["specification"]["scene"]["title"], "options": []}
+            )
+            group["unfinished"] = True
+
+    windows = {
+        w["model_run_id"]: w["window_index"]
+        for scan in data["native_pass1"]
+        for w in scan.get("projected_windows", [])
     }
     for result in data["pass2_results"]:
         if result["source_revision_id"] != source or result["schema_version"] != 2:
             continue
         revision = revisions[result["block_builder_revision_id"]]
-        key = (
-            revision.get("review_scope_id")
-            or revision.get("pass1_window")
-            or revision["handoff_id"]
-        )
-        group = groups.setdefault(
-            key,
-            {"title": "Pass 1" if revision.get("scan_id") else "Editorial range", "options": []},
-        )
+        scope = revision.get("review_scope_id")
+        window = revision.get("pass1_window")
+        key = families.get(scope) or scope or window or revision["handoff_id"]
+        title = f"Pass 1 window {windows.get(window, '')}" if window else "Editorial range"
+        group = groups.setdefault(key, {"title": title, "options": []})
         number = revision.get("legacy_revision", revision["revision_number"])
+        label = f"Revision {number} · {len(result['intervals'])} cuts · {result['created']}"
+        if ranges.get(scope):
+            label = f"{ranges[scope]} · {label}"
+        if revision.get("review_is_current") is False:
+            label += " · review changed"
         group["options"].append(
-            {
-                "id": result["result_id"],
-                "number": number,
-                "count": len(result["intervals"]),
-                "created": result["created"],
-            }
+            {"id": result["result_id"], "label": label, "created": result["created"]}
         )
     for group in groups.values():
         group["options"].sort(key=lambda o: (o["created"], o["id"]))
@@ -120,8 +175,13 @@ def _choices(data, source):
 
 
 def _draft(db, assets, source, body):
-    groups = _choices(dashboard_catalog(db, assets), source)
+    groups = _choices(db, dashboard_catalog(db, assets), source)
     requested = body["results"]
+    if any(
+        not isinstance(items, list) or any(not isinstance(item, str) for item in items)
+        for items in (requested, body["imports"])
+    ):
+        raise ValueError("Choose result and import lists")
     pins = {}
     for group in groups:
         chosen = [o for o in group["options"] if o["id"] in requested]
@@ -129,9 +189,7 @@ def _draft(db, assets, source, body):
             raise ValueError("Choose one alternative per scene")
         if chosen:
             option = chosen[0]
-            pins[option["id"]] = (
-                f"{group['title']} · revision {option['number']} · {option['created']}"
-            )
+            pins[option["id"]] = f"{group['title']} · {option['label']}"
     imports = sorted(set(body["imports"]))
     if sorted(pins) != sorted(requested):
         raise ValueError("Result unavailable or from a different source revision")
@@ -152,6 +210,11 @@ def _build(db, recipe, duration):
         if result["source_revision_id"] != source or len(origins) > 1:
             raise ValueError("Incompatible movie timelines")
         intervals.extend((a, b, 0, f"{label} · cut {i}") for i, (a, b) in enumerate(cuts, 1))
+    if (
+        recipe["imports"]
+        and not db.execute("SELECT 1 FROM sqlite_master WHERE name='movie_import'").fetchone()
+    ):
+        raise ValueError("No imported evidence in this project")
     for digest in recipe["imports"]:
         row = db.execute(
             "SELECT raw,parsed,path FROM movie_import WHERE source=? AND digest=?", (source, digest)
@@ -163,7 +226,7 @@ def _build(db, recipe, duration):
         ):
             raise ValueError("Missing or changed import for this source revision")
         intervals.extend(
-            (Fraction(a), Fraction(b), k, f"{Path(row[2]).name} · line {n}")
+            (Fraction(a), Fraction(b), k, f"{Path(row[2]).name} · line {n} · {digest[:8]}")
             for a, b, k, n in json.loads(row[1])
         )
     return normalize(intervals)
@@ -189,10 +252,7 @@ def _export(db, assets, body, recipe, preview, sidecar):
         exists = target.exists()
         if exists:
             original = sha256(_read(target)).hexdigest()
-            if target != sidecar and any(
-                Path(p).resolve() == target.resolve()
-                for (p,) in db.execute("SELECT path FROM movie_import")
-            ):
+            if target != sidecar and imported_edl_path(db, target):
                 raise ValueError("Preserve the imported file. Choose a different destination.")
             if body.get("replace_digest") != original:
                 return {
@@ -233,7 +293,7 @@ def _dispatch(db, assets, body):
     installed = db.execute("SELECT 1 FROM sqlite_master WHERE name='movie_revision'").fetchone()
     if action == "open":
         return {
-            "groups": _choices(dashboard_catalog(db, assets), source),
+            "groups": _choices(db, dashboard_catalog(db, assets), source),
             "output": str(sidecar or ""),
             "existing": bool(sidecar and sidecar.is_file()),
             "imports": [
@@ -280,6 +340,15 @@ def _dispatch(db, assets, body):
     if not row:
         raise ValueError("Revision unavailable for this movie")
     recipe = json.loads(row[0])
+    if recipe["results"]:
+        pins = {
+            r[0]
+            for r in db.execute(
+                "SELECT result FROM movie_result_pin WHERE revision=?", (body["revision"],)
+            )
+        }
+        if pins != set(recipe["results"]):
+            raise ValueError("Saved result dependencies do not match the movie revision")
     preview = _build(db, recipe, duration)
     if recipe["source"] != source or _digest(recipe, preview) != row[1]:
         raise ValueError("Saved composition differs from its pins")
