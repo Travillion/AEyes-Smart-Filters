@@ -619,7 +619,8 @@ let controls=document.createElement('div');controls.className='snapshot-controls
    if(ev.hidden)reveal.click();
   },{singleFrame:true});
  }
-let scrollTarget=null,overview=null;
+let scrollTarget=null;
+let overview=null;
 if(group){
  overview=document.createElement('section');overview.className='frame-overview';let selectedRow=null;
  let heading=document.createElement('h3');heading.textContent='Frame overview · '+group.item_count+' frame'+(group.item_count===1?'':'s');overview.append(heading);
