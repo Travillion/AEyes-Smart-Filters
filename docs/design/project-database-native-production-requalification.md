@@ -11,8 +11,15 @@ Intel FFmpeg build.
 
 - **PASS** for directed scenes, ownership, and preparation.
 - **PASS** for matching explicit full source verification against the established
-  digest, no routine full SHA-256 reads, and DSA preparation populating the assets
-  folder. The remaining assets, review, and output checks are pending.
+  digest and no routine full SHA-256 reads.
+- **PASS** for DSA preparation populating the assets folder, Human Review and
+  Block Builder reusing valid images, and regeneration restoring deleted images.
+- **PASS** for moving the database and sibling assets together and for moving
+  and relinking the assets independently through the dashboard.
+- **PASS** for the default Kodi EDL and preview MP4 destinations.
+- **FAIL** for Pass 2 cancellation before the fix. Two attempts on a small
+  block finished despite a cancellation request. Workstation retest pending
+  for cancellation and the new missing-assets notice.
 - For the navigation and stop controls, confirm **Open human review** opens the
   editor directly. Save each form and check focus moves to **Prepare scene** or
   **Start analysis**. Stop a multi-image regeneration and verify saved images
@@ -65,11 +72,14 @@ Report PASS, FAIL, or SKIPPED for the checks below.
    previous model outcomes, human decisions and saved revisions still appear.
 2. Close the dashboard, move the database and sibling assets directory together,
    and reopen. Confirm the cached image and saved work both resolve. Then move
-   the assets directory separately and relink it in **Movie**. Reopen once more
-   and confirm the relink persisted.
+   the assets directory separately, refresh, and confirm **Movie** shows the
+   missing path and offers **Relink assets folder**. Relink it, confirm that
+   the notice clears, and reopen once more to confirm the relink persisted.
 3. Save a Block Builder revision and start Pass 2. Observe block counts and the
    current phase while it runs. Confirm the result appears automatically. On a
-   separate scratch run, cancel and check that prior committed blocks remain.
+   separate scratch run, cancel during the last block. An in-flight Ollama
+   request may return before the run stops. Confirm the run shows cancelled,
+   prior committed blocks remain, and no result appears for that run.
 4. Check that the Kodi EDL destination defaults to the registered movie directory
    and movie stem. Use a disposable movie directory or edit the destination.
    Place a test EDL at that path and decline replacement. Confirm its bytes are

@@ -230,6 +230,7 @@ class _PinnedVisionAnalyzer(LocalOllamaAnalyzer):
         self.pin_error = None
 
     def _request_json(self, method, path, payload=None, *, capture_body=None):
+        check_cancelled()
         if method == "POST":
             try:
                 digest = _model_digest(self)
@@ -247,10 +248,14 @@ class _PinnedVisionAnalyzer(LocalOllamaAnalyzer):
             except ValueError as exc:
                 self.pin_error = str(exc)
                 raise LocalOllamaError(str(exc)) from exc
-        if method == "POST":
-            with timed_phase("Pass 2 inference"):
-                return super()._request_json(method, path, payload, capture_body=capture_body)
-        return super()._request_json(method, path, payload, capture_body=capture_body)
+        try:
+            if method == "POST":
+                check_cancelled()
+                with timed_phase("Pass 2 inference"):
+                    return super()._request_json(method, path, payload, capture_body=capture_body)
+            return super()._request_json(method, path, payload, capture_body=capture_body)
+        finally:
+            check_cancelled()
 
 
 def _uses_hardware_index(archive):
@@ -354,6 +359,8 @@ def _reference_image_loader(db, handoff, source, verifier):
 
 def _block_checkpoint(db, lease, key, phase, payload):
     with _write_scope(db):
+        if phase in {"started", "completed"}:
+            check_cancelled()
         _checkpoint(db, lease)
         name = f"pass2/{key}" if phase == "completed" else f"pass2/{key}/{lease.attempt_number}/{phase}"
         preserve(db, lease.operation_id, "attempt", name, canonical_json_bytes(payload))
@@ -465,8 +472,8 @@ def execute_native_pass2(db, database, project_id, run_id, *, review_source=None
             )
         else:
             provider = _TimedBoundaryProvider(inputs.movie, decoder="software")
-    except NativeOperationCancelled as exc:
-        return _finish_pass2(db, lease, revision_id, plan, error=str(exc), cancelled=True)
+    except NativeOperationCancelled:
+        return _finish_pass2(db, lease, revision_id, plan, cancelled=True)
     except (ValueError, OSError, MediaSamplingError, SubprocessError) as exc:
         _finish_pass2(db, lease, revision_id, plan, error=str(exc))
         raise
@@ -479,10 +486,9 @@ def execute_native_pass2(db, database, project_id, run_id, *, review_source=None
             db, run_id, "attempt", f"pass2/{block.block_id}",
         ) is not None:
             continue
-        _block_checkpoint(db, lease, block.block_id, "started", {"started_at": _now()})
         payload = None
         try:
-            check_cancelled()
+            _block_checkpoint(db, lease, block.block_id, "started", {"started_at": _now()})
             block_settings = settings
             if block.block_id in plan["block_thresholds"]:
                 threshold = Decimal(plan["block_thresholds"][block.block_id])
@@ -497,6 +503,7 @@ def execute_native_pass2(db, database, project_id, run_id, *, review_source=None
                 stream_index=archive["database_sampling"]["stream_index"],
                 shot_allowed=shot_allowed,
             )
+            check_cancelled()
             if image_errors:
                 raise image_errors[0]
             if hardware or pass1:
@@ -516,15 +523,15 @@ def execute_native_pass2(db, database, project_id, run_id, *, review_source=None
             if not _same_snapshot(before, Path(inputs.movie.source_path).stat()):
                 raise ValueError("Source changed during Pass 2 boundary resolution")
             payload.update(database_editorial=qualification, qualification_run_id=run_id)
-        except NativeOperationCancelled as exc:
-            return _finish_pass2(db, lease, revision_id, plan, error=str(exc), cancelled=True)
+            _block_checkpoint(db, lease, block.block_id, "completed", payload)
+        except NativeOperationCancelled:
+            return _finish_pass2(db, lease, revision_id, plan, cancelled=True)
         except (OSError, ValueError, BoundaryFrameError, MediaSamplingError) as exc:
             error = f"{type(exc).__name__}: {exc}"
             _block_checkpoint(db, lease, block.block_id, "failed", {
                 "error": error, "evidence": payload,
             })
             break
-        _block_checkpoint(db, lease, block.block_id, "completed", payload)
         remaining -= 1
         phase_event("Pass 2 pending work", remaining_windows=remaining)
 
@@ -535,21 +542,29 @@ def _finish_pass2(db, lease, revision_id, plan, *, error=None, cancelled=False):
     run_id = lease.operation_id
     with _write_scope(db):
         _checkpoint(db, lease)
-        workflow = _completed_workflow(db, run_id, plan)
         state = {"revision_id": revision_id}
-        status = "cancelled" if cancelled else "interrupted"
-        if workflow is not None and not cancelled:
+        status = "interrupted"
+        if not cancelled:
             try:
-                result = rebuild_qualified_result(db, revision_id, workflow)
+                check_cancelled()
+                workflow = _completed_workflow(db, run_id, plan)
+                result = rebuild_qualified_result(db, revision_id, workflow) if workflow is not None else None
+                if result is not None:
+                    record = (_result_id(result), revision_id, result["decode_id"],
+                              canonical_json_bytes(result).decode())
+                check_cancelled()
+            except NativeOperationCancelled:
+                cancelled = True
             except ValueError as exc:
                 error = str(exc)
             else:
-                identity = _result_id(result)
-                db.execute("INSERT INTO pass2_editorial_result VALUES (?,?,?,?)", (
-                    identity, revision_id, result["decode_id"], canonical_json_bytes(result).decode(),
-                ))
-                state["result_id"] = identity
-                status = "completed"
+                if result is not None:
+                    db.execute("INSERT INTO pass2_editorial_result VALUES (?,?,?,?)", record)
+                    state["result_id"] = record[0]
+                    status = "completed"
+        if cancelled:
+            status = "cancelled"
+            error = "Pass 2 cancelled. Completed blocks were kept."
         if error is not None:
             state["error"] = error
         db.execute("UPDATE project_operation SET state_json=? WHERE operation_id=?",

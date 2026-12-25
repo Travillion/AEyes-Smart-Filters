@@ -478,7 +478,10 @@ def resolve_pass2_block(
     shot_allowed=None,
 ):
     """Run the shared detector and vision boundary engine for one CUT block."""
+    from aeyes.project.progress import check_cancelled
+
     def resolve(task):
+        check_cancelled()
         vision = _LazyVisionRefiner(
             task, inputs.session, provider, settings.vision, analyzer,
             retain_model_evidence=retain_model_evidence,

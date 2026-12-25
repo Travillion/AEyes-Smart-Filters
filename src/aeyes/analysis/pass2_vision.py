@@ -24,6 +24,7 @@ from aeyes.analysis.ollama import (
 )
 from aeyes.analysis.pass2_frame_provider import BoundaryFrameProvider
 from aeyes.analysis.pass2_models import BoundarySide, BoundaryTask
+from aeyes.project.progress import NativeOperationCancelled, check_cancelled
 from aeyes.video.sampler import SampledFrame
 
 if TYPE_CHECKING:
@@ -232,6 +233,7 @@ class IterativeBoundaryVisionRefiner:
         evaluated: dict[tuple[int, int, int], CandidateEvaluation] = {}
 
         while True:
+            check_cancelled()
             # The next source frame after the left bracket proves adjacency when
             # it is the right reference. Reference PTS is preserved by the archive.
             left_tick = self._time_base(left_frame)
@@ -257,6 +259,8 @@ class IterativeBoundaryVisionRefiner:
 
             try:
                 next_frame = self.frame_provider.extract(task, (next_target,)).frames[0]
+            except NativeOperationCancelled:
+                raise
             except Exception as exc:
                 raise BoundaryVisionError(
                     f"Unable to acquire the next boundary frame: {exc}"
@@ -279,6 +283,8 @@ class IterativeBoundaryVisionRefiner:
             else:
                 try:
                     candidate = self.frame_provider.extract(task, (midpoint,)).frames[0]
+                except NativeOperationCancelled:
+                    raise
                 except Exception as exc:
                     raise BoundaryVisionError(
                         f"Unable to acquire a boundary candidate: {exc}"
@@ -295,6 +301,8 @@ class IterativeBoundaryVisionRefiner:
             if previous is None:
                 try:
                     classification = self._classify_candidate(candidate)
+                except NativeOperationCancelled:
+                    raise
                 except Exception as exc:
                     self.termination_reason = "candidate_classification_failed"
                     if isinstance(exc, BoundaryVisionError):

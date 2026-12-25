@@ -21,6 +21,7 @@ form button { justify-self:start }
 pre { overflow:auto; padding:.5rem; white-space:pre-wrap; overflow-wrap:anywhere }
 img { display:block; max-width:100%; margin:.6rem 0 }
 #status { min-height:1.5rem; color:#ffe2ab }
+.warning { color:#ffe2ab; overflow-wrap:anywhere }
 </style>
 <header><div><small>AEyes Smart Filters</small><h1 id="title">Project</h1></div>
 <div><button id="refresh">Refresh</button></div></header>
@@ -358,6 +359,16 @@ async function render(data) {
   content.replaceChildren();
   document.querySelector('#navigation').replaceChildren();
   const sources = section('Movie', 'movie');
+  const missingAssets = data.asset_root_availability !== 'present';
+  let assetNotice;
+  if (missingAssets) {
+    assetNotice = el('div', undefined, sources);
+    const warning = el('p', data.asset_root_availability === 'missing'
+      ? 'Assets folder missing · ' + data.asset_root
+      : 'Assets folder inaccessible · ' + data.asset_root, assetNotice);
+    warning.className = 'warning';
+    warning.setAttribute('role', 'status');
+  }
   const sceneNodes = new Map(), scanNodes = new Map(), revisionNodes = new Map();
   const mediaPresent = new Set();
   for (const source of data.sources) {
@@ -379,8 +390,8 @@ async function render(data) {
     });
   }
   const settings = detail(sources, 'Project settings');
-  el('p', 'Assets folder · ' + data.asset_root, settings);
-  button(settings, 'Relink assets folder', async () => {
+  if (!missingAssets) el('p', 'Assets folder · ' + data.asset_root, settings);
+  button(assetNotice || settings, 'Relink assets folder', async () => {
     const path = prompt('Directory containing this project’s assets', data.asset_root);
     if (!path) return;
     await request('/api/relink-assets', {path});

@@ -176,8 +176,17 @@ checkpoint and model pin are available.
 
 The user reported Windows passes for directed scenes, ownership, and preparation.
 They confirmed the explicit full source hash matches, routine full SHA-256 reads
-were absent, and DSA preparation populated the assets folder. Other assets,
-review, and output checks remain pending.
+were absent, and DSA preparation populated the assets folder. They also confirmed
+valid image reuse in Human Review and Block Builder, regeneration of deleted
+images, moving the database with its sibling assets, relinking separately moved
+assets, and the default Kodi EDL and preview MP4 destinations.
+
+The dashboard now shows a missing assets path and its relink action in **Movie**.
+The user reported that cancelling a small Pass 2 run twice still produced a
+result. Pass 2 now propagates cancellation through the boundary engine and
+checks for a stop before saving the active block or publishing results. It keeps
+prior committed blocks. An in-flight Ollama request can return before Pass 2
+stops. Workstation retest of both changes remains pending.
 
 ## Production indexing and resume
 

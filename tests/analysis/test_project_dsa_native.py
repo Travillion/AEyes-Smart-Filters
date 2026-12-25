@@ -23,6 +23,7 @@ import pytest
 
 from aeyes.analysis.directed_blocks import build_block_draft, save_block_draft
 from aeyes.analysis.directed_review import load_directed_review_session_from_archive
+from aeyes.analysis.directed_review_server import create_directed_review_server
 from aeyes.analysis.directed_scene import (
     prepare_directed_scene_archive,
     run_directed_scene_assessment,
@@ -61,6 +62,7 @@ from aeyes.project.pass2_editorial import export_pass2_editorial_result
 from aeyes.project.pass2_outputs import reconstruct_pass2_edl, reconstruct_pass2_preview
 from aeyes.project.pass2_workflow import compare_pass2_workflow
 from aeyes.project.paths import managed_asset_root, relink_asset_root
+from aeyes.project.progress import check_cancelled
 from aeyes.project.source import verify_source_in_full
 
 SPEC = {"schema_version": "1.0.0", "scene": {
@@ -366,6 +368,19 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             return lambda path, **options: _action(review_url, key, path, **options)
 
         try:
+            catalog = dashboard_action("/api/project")
+            assert catalog["asset_root_availability"] == "present"
+            original_root = Path(catalog["asset_root"])
+            moved_root = tmp_path / "moved-assets"
+            original_root.rename(moved_root)
+            catalog = dashboard_action("/api/project")
+            assert catalog["asset_root_availability"] == "missing"
+            assert Path(catalog["asset_root"]) == original_root and not original_root.exists()
+            dashboard_action("/api/relink-assets", {"path": str(moved_root)})
+            catalog = dashboard_action("/api/project")
+            assert catalog["asset_root_availability"] == "present"
+            assert Path(catalog["asset_root"]) == moved_root
+
             decode, release = Event(), Event()
             actual = pass2_evidence._software_decode_timing
 
@@ -660,6 +675,94 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
                           (other,)).fetchone()[0] == 3
         assert {row[0] for row in db.execute("SELECT DISTINCT visible FROM model_assessment")} == {0, 1}
     assert {p.name for p in tmp_path.iterdir() if p.is_file()} == {target.name, generated.name}
+
+@pytest.mark.parametrize("stop_at", ["frame_extraction", "resolved_block", "final_result"])
+def test_cancel_native_pass2_from_review(tmp_path, generated, stub, monkeypatch, stop_at):
+    from aeyes.project import dsa_native_pass2 as pass2
+
+    url = stub[0]
+    target = tmp_path / "native.aeyes"
+    project = create_project_database(target, generated).project_id
+    scene_spec = {**SPEC, "scene": {**SPEC["scene"], "end_seconds": "2"}}
+    settings = Pass2RunConfig(
+        decoder="software", scdet=ScdetBoundaryConfig(threshold=Decimal(1000)),
+        vision=BoundaryVisionConfig(base_url=url, model="stub"),
+    )
+    with closing(connect_database(target)) as db:
+        scene = create_native_scene(db, project, scene_spec, fps=2)
+        run = create_native_run(db, project, scene, model="stub", batch_size=2, ollama_url=url)
+        assert execute_native_run(db, project, run) == "completed"
+        session = open_native_review(db, target, project, run)
+        saved = save_native_block_revision(
+            session, {session.frames[i].frame_key: "keep" for i in (0, 2)}, {},
+            load_native_review_state(session).version,
+        )
+        revision = saved["revision_id"]
+        pass2_id = create_native_pass2(db, target, project, revision, settings)
+
+    entered, release = Event(), Event()
+
+    def pause():
+        entered.set()
+        assert release.wait(20)
+
+    if stop_at == "frame_extraction":
+        extract = pass2._TimedBoundaryProvider.extract
+
+        def stop_during_extract(self, task, requested_timestamps):
+            if task.block_id == "block-0002":
+                pause()
+                check_cancelled()
+            return extract(self, task, requested_timestamps)
+
+        monkeypatch.setattr(pass2._TimedBoundaryProvider, "extract", stop_during_extract)
+    elif stop_at == "resolved_block":
+        resolve = pass2.resolve_pass2_block
+
+        def stop_after_block(inputs, block, *args, **kwargs):
+            payload = resolve(inputs, block, *args, **kwargs)
+            if block.block_id == "block-0002":
+                pause()
+            return payload
+
+        monkeypatch.setattr(pass2, "resolve_pass2_block", stop_after_block)
+    else:
+        rebuild = pass2.rebuild_qualified_result
+
+        def stop_during_final_result(*args, **kwargs):
+            result = rebuild(*args, **kwargs)
+            pause()
+            return result
+
+        monkeypatch.setattr(pass2, "rebuild_qualified_result", stop_during_final_result)
+
+    token = "pass2-test-token"
+    with create_directed_review_server(session, token=token) as server, ThreadPoolExecutor() as worker:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        path = "/api/pass2/native"
+        body = {"revision_id": revision, "run_id": pass2_id}
+        try:
+            execution = worker.submit(_action, base, token, path, method="POST", body=body)
+            try:
+                assert entered.wait(20)
+                status, _, _ = _action(base, token, path, method="POST", body={**body, "cancel": True})
+                assert status == 202
+            finally:
+                release.set()
+            status, result, _ = execution.result(timeout=20)
+            assert status == 200 and "result_id" not in result
+            assert result["error"] == "Pass 2 cancelled. Completed blocks were kept."
+        finally:
+            server.shutdown()
+            thread.join()
+    with closing(connect_database(target)) as db:
+        [record] = native_pass2_runs(db, project)
+        assert record["status"] == "cancelled"
+        assert record["completed_blocks"] == (2 if stop_at == "final_result" else 1)
+        assert db.execute("SELECT count(*) FROM pass2_editorial_result").fetchone()[0] == 0
+
 
 def test_native_pass2_resume_and_exact_legacy_parity(tmp_path, generated, stub):
     url, requests, _, _, _ = stub

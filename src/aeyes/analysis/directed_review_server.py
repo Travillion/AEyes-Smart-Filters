@@ -477,7 +477,7 @@ async function showNativePass2(host,revision_id){
    }
    if(job.status==='running'){
     const stop=document.createElement('button');row.append(stop);
-    stop.textContent=job.progress.cancellation_requested?'Cancellation requested':'Cancel Pass 2';
+    stop.textContent=job.progress.cancellation_requested?'Stopping after the current step…':'Cancel Pass 2';
     stop.disabled=Boolean(job.progress.cancellation_requested);
     stop.onclick=async()=>{stop.disabled=true;try{
      await api('/api/pass2/native',{method:'POST',body:JSON.stringify({revision_id,run_id:job.run_id,cancel:true})});

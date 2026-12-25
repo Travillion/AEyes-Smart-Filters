@@ -28,6 +28,15 @@ def _present(path):
         return "inaccessible"
 
 
+def _asset_root_availability(path):
+    if path is None:
+        return "missing"
+    try:
+        return "present" if Path(path).is_dir() else "missing"
+    except OSError:
+        return "inaccessible"
+
+
 def _pass1_manifest(db, key):
     rows = _rows(db, """
         WITH latest AS (
@@ -313,7 +322,8 @@ def list_project(db, asset_root, project_id=None):
             if stored != operation["status"]:
                 operation["checkpoint_status"] = stored
     return {
-        "project": project, "asset_root": str(asset_root), "sources": sources,
+        "project": project, "asset_root": str(asset_root),
+        "asset_root_availability": _asset_root_availability(asset_root), "sources": sources,
         "native_pass2": native_pass2_runs(db, key),
         "native_pass1": native_scans, "occurrence_indexes": indexes,
         "directed_scenes": list(scenes.values()),
