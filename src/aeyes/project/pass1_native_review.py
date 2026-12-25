@@ -117,11 +117,15 @@ class NativePass1Review:
                 raise ReviewDataError("Unknown Pass 1 observation")
             return snapshot_image(db, self.snapshot_scope, row["acquisition_id"])
 
-    def snapshots(self, observations, action, decoder, *, progress=None, request_id=None):
+    def snapshots(self, observations, action, decoder, *, progress=None, request_id=None, qualifying_only=False):
         with closing(connect_database(self.database)) as db:
             if action == "stop":
                 return stop_snapshot_update(db, self.snapshot_scope, request_id)
-            _, bindings, _, _ = self._read(db, self.project, self.scan)
+            session, bindings, _, _ = self._read(db, self.project, self.scan)
+            if qualifying_only:
+                if action != "regenerate" or observations is not None:
+                    raise ValueError("Build all selects qualifying findings from this scan")
+                observations = [item.observation_id for item in session.items if item.status == "qualifying"]
             if not isinstance(observations, list) or not all(isinstance(item, str) for item in observations):
                 raise ValueError("Select observations from this scan")
             wanted = set(observations)

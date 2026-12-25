@@ -393,8 +393,10 @@ def test_native_pass1_scan_plan_retry_fallback_and_resume(tmp_path, monkeypatch)
                 action(snapshot_path)
             current = json.loads(action("/api/session"))["items"]
             assert not any(item["has_evidence"] for item in current)
+            with pytest.raises(HTTPError, match="400"):
+                action("/api/snapshots", "POST", {**body, "action": "regenerate", "qualifying_only": True})
             streamed = action("/api/snapshots", "POST", {
-                **body, "action": "regenerate", "decoder": "software",
+                "action": "regenerate", "qualifying_only": True, "decoder": "software",
             }, accept="application/x-ndjson")
             initial, *updates, done = (json.loads(line) for line in streamed.splitlines())
             assert initial == {"type": "progress", "completed": 0, "total": len(updates), "ids": []}

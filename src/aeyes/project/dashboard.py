@@ -399,7 +399,7 @@ def create_project_server(database, *, asset_root=None):
                     with lock:
                         if review_key not in reviews:
                             backend = NativePass1Review(database, body["project_id"], body["scan_id"])
-                            review = create_review_server(native=backend)
+                            review = create_review_server(native=backend, dashboard_url=self.server.dashboard_url)
                             threading.Thread(target=review.serve_forever, daemon=True).start()
                             reviews[review_key] = review
                         review = reviews[review_key]

@@ -209,6 +209,12 @@ copies owned by the selected run. It retains source-level frame caches and
 registered assets, which can also serve other workflows. Legacy file-backed
 work retains the reversible Trash action.
 
+Pass 1 Human Review keeps the individual decision controls next to the frame
+and advances to the next pending finding in review order. It keeps the current
+frame selected when there is no later pending finding. **Build all** fills in
+missing qualifying snapshots, and native reviews opened from the dashboard can
+open the selected window’s Block Builder plan directly.
+
 ## Production indexing and resume
 
 A project now reuses compatible source-level occurrence evidence across

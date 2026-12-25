@@ -31,6 +31,7 @@ img { display:block; max-width:100%; margin:.6rem 0 }
 <script>
 __SNAPSHOT_PROGRESS__
 const token = new URLSearchParams(location.search).get('token');
+const reviewLink = new URLSearchParams(location.search);
 const content = document.querySelector('#content');
 const status = document.querySelector('#status');
 const headers = {'X-AEyes-Token': token, 'Content-Type': 'application/json'};
@@ -571,8 +572,14 @@ async function render(data) {
     }
     for (const window of scan.projected_windows || []) {
       const entry = detail(node, 'Window ' + (window.window_index + 1) + ' · ' +
-        window.assessed_frames + ' assessed frames · ' + window.findings.length + ' findings', window);
+        window.assessed_frames + ' assessed frames · ' + window.findings.length + ' findings', window, window.model_run_id);
       pass1WindowPlan(entry, data.project.project_id, scan.scan_id, window);
+      if (reviewLink.get('scan') === scan.scan_id && reviewLink.get('window') === String(window.window_index)) {
+        node.open = true;
+        openDetails.add(node.dataset.detailKey);
+        revealNext(entry);
+        reviewLink.delete('scan');
+      }
     }
     if (scan.error) el('p', scan.error, node);
     let start;

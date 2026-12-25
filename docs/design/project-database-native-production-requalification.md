@@ -102,6 +102,13 @@ Check the effective plan and flagged-only JPEG retention in a fresh assets root.
 Interrupt after one committed window, reopen and resume. Compare the stored plan,
 occurrence decode ID and completed-window evidence across the interruption. Review
 the findings and resolve one saved single-window revision through shared Pass 2.
+In Pass 1 Human Review, keep or reject a finding within a group and across a
+group boundary. Confirm the selection skips reviewed findings and stays on
+the last finding when no later finding is unreviewed. Check that the frame
+image and decision controls appear above the overview, and that the singular
+snapshot actions affect the selected frame. Use **Build all** to generate the
+missing qualifying snapshots. Use **Open Block Builder for window** to open
+the selected finding’s window in the dashboard.
 
 For a terminal CUT without a following KEEP, the native eligibility filter has
 no KEEP bracket for an acceptable end-side shot, and vision has no KEEP
