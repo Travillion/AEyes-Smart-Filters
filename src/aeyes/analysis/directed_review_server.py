@@ -58,6 +58,7 @@ from aeyes.project.dsa_native_review import (
 from aeyes.project.native_worker import request_cancellation
 from aeyes.project.operations import OperationConflictError
 from aeyes.project.pass2_editorial import export_pass2_editorial_result
+from aeyes.project.snapshot_progress import snapshot_progress_script, snapshot_response
 from aeyes.project.snapshots import archived_snapshot, snapshot_image, update_snapshots
 from aeyes.video.sampler import MediaSamplingError
 
@@ -134,6 +135,7 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 <button id="previousImage">← Previous</button><span id="largeCaption"></span><button id="nextImage">Next →</button><button id="closeImage">Close</button>
 </div></dialog>
 <script>
+__SNAPSHOT_PROGRESS__
 const TOKEN=__TOKEN__;let data=null,filter='all',imageIndex=0,editorialOverrides={},hideAllFrames=false,hideFlaggedInReview=false,hideFlaggedInBlocks=true;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -161,25 +163,37 @@ function snapshotControls(parent,keys,view,revision,refresh){
   button.onclick=async()=>{
    if(action==='delete'&&!confirm('Delete snapshots for these '+keys.length+' frames in this view?'))return;
    controls.querySelectorAll('button').forEach(b=>b.disabled=true);
-   status.textContent=action==='delete'?'Deleting snapshots…':'Regenerating missing snapshots…';
    try{
-    const result=await api('/api/snapshots',{method:'POST',body:JSON.stringify({
-     keys,view,revision,action,decoder:decoder.value,confirmed:action==='delete',
-    })});
-    status.textContent=result.changed+' snapshots updated.';
+    const body={keys,view,revision,action,decoder:decoder.value,confirmed:action==='delete'};
+    if(action==='regenerate'){
+     await regenerateWithProgress('/api/snapshots',TOKEN,body,status,ids=>{
+      snapshotRefresh++;
+      refreshSnapshots(document,{ids,view,revision});
+     });
+    }else{
+     status.textContent='Deleting snapshots…';
+     const result=await api('/api/snapshots',{method:'POST',body:JSON.stringify(body)});
+     status.textContent=result.changed+' snapshots updated.';
+     snapshotRefresh++;
+     refresh();
+    }
    }catch(error){status.textContent=error.message}
    finally{
-    snapshotRefresh++;
-    refresh();
     controls.querySelectorAll('button').forEach(b=>b.disabled=false);
    }
   };
  }
  controls.append(status);parent.prepend(controls);return controls;
 }
-function refreshSnapshots(parent){
- parent.querySelectorAll('img[src^="/api/image/"]').forEach(img=>{
-  const url=new URL(img.src);url.searchParams.set('v',snapshotRefresh);img.src=url;
+function refreshSnapshots(parent,scope){
+ parent.querySelectorAll('img[src]').forEach(img=>{
+  const url=new URL(img.src);
+  if(!url.pathname.startsWith('/api/image/'))return;
+  if(scope&&(url.searchParams.get('view')!==scope.view||
+     url.searchParams.get('revision')!==(scope.revision||null)||
+     !scope.ids.includes(decodeURIComponent(url.pathname.split('/').pop()))))return;
+  url.searchParams.set('v',snapshotRefresh);
+  img.src=url;
  });
 }
 function metric(value){return value===null||value===undefined?'N/A':(value*100).toFixed(1)+'%'}
@@ -499,7 +513,7 @@ $('previousImage').onclick=()=>showImageAt(imageIndex-1,imageFrames||activeFrame
 $('imageDialog').addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){e.preventDefault();showImageAt(imageIndex-1)}if(e.key==='ArrowRight'){e.preventDefault();showImageAt(imageIndex+1)}});
 refresh().catch(e=>{$('groups').innerHTML='<div class="empty">Unable to load review session: '+esc(e.message)+'</div>'});
 </script></body></html>"""
-    return page.replace("__TOKEN__", json.dumps(token)).encode("utf-8")
+    return page.replace("__TOKEN__", json.dumps(token)).replace("__SNAPSHOT_PROGRESS__", snapshot_progress_script()).encode("utf-8")
 
 
 def _session_groups(session, decisions):
@@ -1228,9 +1242,15 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None):
                     with closing(connect_database(session.project_database)) as db:
                         scope = self.snapshot_scope(db, body["view"], body.get("revision"))
                         acquisitions = self.snapshot_bindings(db, body["keys"])
-                        result = update_snapshots(db, scope, acquisitions, action,
-                                                  decoder=body.get("decoder", "d3d11va"))
-                    self.send_json(200, result)
+                        display_ids = {}
+                        for key, acquisition in zip(body["keys"], acquisitions, strict=True):
+                            display_ids.setdefault(acquisition, []).append(key)
+                        result = snapshot_response(self, action, lambda progress: update_snapshots(
+                            db, scope, acquisitions, action, decoder=body.get("decoder", "d3d11va"),
+                            progress=progress, display_ids=display_ids,
+                        ))
+                    if result is not None:
+                        self.send_json(200, result)
                     return
                 if native and path == "/api/pass2/native":
                     self.native_pass2_action(body)

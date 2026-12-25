@@ -54,6 +54,7 @@ from .paths import asset_root_for_project, managed_asset_root, relink_asset_root
 from .progress import NativeOperationCancelled, listener
 from .reconstruction import _query_one
 from .reconstruction_dispatch import build_reconstruction_output
+from .snapshot_progress import snapshot_progress_script, snapshot_response
 from .snapshots import snapshot_image, update_snapshots
 from .source import relocate_source_location, set_source_verification_policy, verify_source_in_full
 from .verification import verify_database
@@ -92,7 +93,9 @@ def create_project_server(database, *, asset_root=None):
     def project_assets(db):
         return asset_override or managed_asset_root(db) or asset_root_for_project(database)
     token = secrets.token_urlsafe(32)
-    page = files("aeyes.project").joinpath("dashboard.html").read_bytes()
+    page = files("aeyes.project").joinpath("dashboard.html").read_text(encoding="utf-8").replace(
+        "__SNAPSHOT_PROGRESS__", snapshot_progress_script(),
+    ).encode("utf-8")
     reviews = {}
     active = {}
     lock = threading.Lock()
@@ -254,9 +257,12 @@ def create_project_server(database, *, asset_root=None):
                         raise ValueError("Confirm deletion of this finding snapshot")
                     with closing(connect_database(database)) as db:
                         scope = self.finding_snapshot_scope(db, body["id"])
-                        result = update_snapshots(db, scope, [body["id"]], action,
-                                                  decoder=body.get("decoder", "d3d11va"))
-                    self.send_json(result)
+                        result = snapshot_response(self, action, lambda progress: update_snapshots(
+                            db, scope, [body["id"]], action, decoder=body.get("decoder", "d3d11va"),
+                            progress=progress,
+                        ))
+                    if result is not None:
+                        self.send_json(result)
                     return
                 if path == "/api/cancel":
                     with closing(open_pass2_readonly(database)) as db:

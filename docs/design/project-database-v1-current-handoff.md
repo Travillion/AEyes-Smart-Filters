@@ -158,6 +158,8 @@ project-linked legacy Directed Scene editor also uses scoped display copies,
 leaving its original archive files available to the legacy workflow. Each view
 owns its generated display snapshots. Use **Regenerate frames** to fill
 missing snapshots with hardware decoding by default, or choose software.
+Regeneration counts the missing snapshots in the current selection and
+streams the count and newly available images as each cache entry commits.
 **Delete frames** removes a view-owned copy and hides its shared prepared
 image in that view. Native Pass 1 preserves snapshots referenced by other
 findings outside the selection. Evidence replay by analysis and Pass 2 still

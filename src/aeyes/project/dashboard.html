@@ -28,6 +28,7 @@ img { display:block; max-width:100%; margin:.6rem 0 }
 <div id="status" role="status"></div>
 <main id="content"></main>
 <script>
+__SNAPSHOT_PROGRESS__
 const token = new URLSearchParams(location.search).get('token');
 const content = document.querySelector('#content');
 const status = document.querySelector('#status');
@@ -298,9 +299,10 @@ function findingSnapshot(node, id) {
     image.hidden = true;
     feedback.textContent = 'Snapshot unavailable. Use Regenerate frames.';
   };
+  const progress = el('p', '', node);
+  progress.setAttribute('role', 'status');
   button(node, 'Regenerate frames', async () => {
-    await request('/api/frame-snapshot', {id, action:'regenerate', decoder:decoder.value});
-    show();
+    await regenerateWithProgress('/api/frame-snapshot', token, {id, decoder:decoder.value}, progress, show);
   });
   button(node, 'Delete frames', async () => {
     if (!confirm('Delete this finding snapshot from the dashboard?')) return;

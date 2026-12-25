@@ -28,6 +28,7 @@ from aeyes.analysis.review_v3 import (
     rebuild_review_evidence_v3_batch,
 )
 from aeyes.analysis.taxonomy import normalize_category
+from aeyes.project.snapshot_progress import snapshot_progress_script, snapshot_response
 
 LOGGER = logging.getLogger(__name__)
 MAX_BODY = 64 * 1024
@@ -555,6 +556,7 @@ h2{font-size:21px;margin:0}.sub{color:var(--muted);font-size:12px}.snapshot-togg
 <div class="filters"><select id="category"><option value="all">All categories</option></select><select id="statusfilter"><option value="all">All assessments</option><option>qualifying</option><option>suspicious</option></select></div><div class="bulk-actions"><button id="buildAll">Build all</button><button id="deleteAll" class="reject">Delete all</button><button id="showAll">Show all</button><button id="hideAll">Hide all</button></div><div class="bulk-status" id="evidenceStatus">Preparing evidence snapshots…</div></div><div id="items"></div></aside>
 <section class="detail" id="detail"><div class="empty">Select an observation to review.</div></section></main>
 <script>
+__SNAPSHOT_PROGRESS__
 const TOKEN=__TOKEN__;let data=null,selected=null,selectedGroup=null,showAllSnapshots=false,shownEvidenceGroups=new Set();const $=id=>document.getElementById(id);
 const time=s=>{let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(n/3600),m=Math.floor(n%3600/60),v=(n%60).toFixed(3);return [h,m,v].map((x,i)=>String(x).padStart(i===2?6:2,'0')).join(':')};
 async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
@@ -599,13 +601,21 @@ function field(label,value,wide=false){let d=document.createElement('div');d.cla
 function detail(){let x=current(),host=$('detail');if(!x){host.innerHTML='<div class="empty">No observations match these filters.</div>';return}let root=document.createElement('div');
 let h=document.createElement('h2');h.textContent=time(x.timestamp);let sub=document.createElement('div');sub.className='sub';sub.textContent=(x.category||'Uncategorized')+(x.subcategory?' / '+x.subcategory:'')+' · '+x.status+' · '+x.id;root.append(h,sub);
 let controls=document.createElement('div');controls.className='snapshot-controls';let group=currentGroup();let members=group?(group.visible_items||groupItems(group)):[];let currentIndex=members.findIndex(frame=>frame.id===x.id);let previous=document.createElement('button');previous.type='button';previous.textContent='‹';previous.setAttribute('aria-label','Previous frame');previous.title='Previous frame';previous.disabled=currentIndex<=0;previous.onclick=()=>navigateFrame(-1);let next=document.createElement('button');next.type='button';next.textContent='›';next.setAttribute('aria-label','Next frame');next.title='Next frame';next.disabled=currentIndex<0||currentIndex>=members.length-1;next.onclick=()=>navigateFrame(1);let spacer=document.createElement('span');spacer.className='spacer';let reveal=document.createElement('button');reveal.className='snapshot-toggle';let ev=document.createElement('div');ev.className='evidence';let snapshotOpen=showAllSnapshots;ev.hidden=!snapshotOpen;reveal.textContent=snapshotOpen?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(snapshotOpen));const loadSnapshot=()=>{if(ev.hasChildNodes())return;if(x.has_evidence){let img=document.createElement('img');img.alt='Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);ev.append(img);if(x.shared_categories?.length){let note=document.createElement('div');note.className='shared-note';note.textContent='This image is also flagged for other content: '+x.shared_categories.join(', ')+'. It is retained because another finding still references it.';ev.append(note)}}else{let m=document.createElement('div');m.className='missing';m.textContent=data.native_snapshots?'Snapshot missing. Use Regenerate frames.':'Evidence snapshot is being prepared or is missing.';ev.append(m);if(x.can_rebuild_evidence){let b=document.createElement('button');b.textContent='Rebuild snapshot';b.onclick=()=>rebuildSnapshot(x,b,ev);ev.append(b)}}};reveal.onclick=()=>{snapshotOpen=ev.hidden;ev.hidden=!snapshotOpen;reveal.textContent=snapshotOpen?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(snapshotOpen));if(snapshotOpen)loadSnapshot()};if(snapshotOpen)loadSnapshot();controls.append(previous,next,spacer,reveal);root.append(controls,ev);
- if(data.native_snapshots)nativeSnapshotControls(controls,[x.id]);
+ if(data.native_snapshots){
+  ev.dataset.snapshotObservation=x.id;
+  ev.addEventListener('snapshot-ready',()=>{
+   if(!ev.hidden){ev.replaceChildren();loadSnapshot()}
+  });
+  nativeSnapshotControls(controls,[x.id],()=>{
+   if(ev.hidden)reveal.click();
+  });
+ }
 let scrollTarget=null;
 if(group){
  let overview=document.createElement('section');overview.className='frame-overview';let selectedRow=null;
  let heading=document.createElement('h3');heading.textContent='Frame overview · '+group.item_count+' frame'+(group.item_count===1?'':'s');overview.append(heading);
  for(let frame of groupItems(group)){
-  let row=document.createElement('button');row.className='frame-row'+(frame.id===x.id?' active':'');row.type='button';
+  let row=document.createElement('button');row.className='frame-row'+(frame.id===x.id?' active':'');row.type='button';row.dataset.snapshotObservation=frame.id;
   row.onclick=()=>{selected=frame.id;list();detail()};
   let line=document.createElement('div');line.className='frame-heading';
   let left=document.createElement('strong');left.textContent=time(frame.timestamp)+' · Frame '+(frame.frame_index??'—')+' · Window '+(frame.window_index??'—');
@@ -613,13 +623,15 @@ if(group){
   line.append(left,right);let reason=document.createElement('div');reason.className='frame-reason';reason.textContent=frame.reason||'No model explanation supplied.';
   row.append(line,reason);
   if(shownEvidenceGroups.has(group.id)&&frame.has_evidence){
-   let img=document.createElement('img');img.className='group-thumb';img.loading='lazy';img.alt='Evidence snapshot at '+time(frame.timestamp);img.src='/api/evidence/'+encodeURIComponent(frame.id)+'?token='+encodeURIComponent(TOKEN);row.append(img);
+   appendGroupSnapshot(row,frame);
   }
   overview.append(row);
   if(frame.id===x.id)selectedRow=row;
  }
  let evidenceActions=document.createElement('div');evidenceActions.className='actions group-evidence-actions';
- if(data.native_snapshots)nativeSnapshotControls(evidenceActions,members.map(frame=>frame.id));
+ if(data.native_snapshots)nativeSnapshotControls(evidenceActions,members.map(frame=>frame.id),()=>{
+  shownEvidenceGroups.add(group.id);
+ });
  const groupActionsList=data.native_snapshots?[]:[['Build missing','build'],['Delete snapshots','delete']];
  groupActionsList.push(['Show snapshots','show'],['Hide snapshots','hide']);
  for(let [label,action] of groupActionsList){
@@ -653,7 +665,28 @@ function scrollFrameRowToTop(container,row,stickyHeading){
 }
 function navigateFrame(direction){let group=currentGroup();if(!group)return;let members=group.visible_items||groupItems(group);let index=members.findIndex(frame=>frame.id===selected);let next=members[index+direction];if(!next)return;selected=next.id;list();detail()}
 async function rebuildSnapshot(x,button,host){button.disabled=true;button.textContent='Rebuilding…';try{await api('/api/evidence/'+encodeURIComponent(x.id)+'/rebuild',{method:'POST'});x.has_evidence=true;host.replaceChildren();let img=document.createElement('img');img.alt='Rebuilt Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);host.append(img);if(x.shared_categories?.length){let note=document.createElement('div');note.className='shared-note';note.textContent='This image is also flagged for other content: '+x.shared_categories.join(', ')+'. It is retained because another finding still references it.';host.append(note)}}catch(e){button.disabled=false;button.textContent='Rebuild snapshot';alert('Could not rebuild snapshot: '+e.message)}}
-function nativeSnapshotControls(host,ids){
+let nativeSnapshotRequests=0;
+function appendGroupSnapshot(row,frame){
+ const img=document.createElement('img');img.className='group-thumb';img.loading='lazy';
+ img.alt='Evidence snapshot at '+time(frame.timestamp);
+ img.src='/api/evidence/'+encodeURIComponent(frame.id)+'?token='+encodeURIComponent(TOKEN);
+ row.append(img);
+}
+function revealNativeSnapshots(ids){
+ const items=new Map(data.items.filter(item=>ids.includes(item.id)).map(item=>[item.id,item]));
+ for(const item of items.values())item.has_evidence=true;
+ if(showAllSnapshots)list();
+ const group=currentGroup();
+ document.querySelectorAll('#detail [data-snapshot-observation]').forEach(node=>{
+  const item=items.get(node.dataset.snapshotObservation);
+  if(!item)return;
+  if(node.classList.contains('evidence'))node.dispatchEvent(new Event('snapshot-ready'));
+  else if(group&&shownEvidenceGroups.has(group.id)&&!node.querySelector('.group-thumb')){
+   appendGroupSnapshot(node,item);
+  }
+ });
+}
+function nativeSnapshotControls(host,ids,reveal){
  const decoder=document.createElement('select');decoder.setAttribute('aria-label','Snapshot decoder');
  const setting=document.createElement('label');setting.textContent='Snapshot decoder ';setting.append(decoder);
  for(const [value,label] of [['d3d11va','Hardware (D3D11VA)'],['software','Software']]){
@@ -666,16 +699,23 @@ function nativeSnapshotControls(host,ids){
   button.disabled=!ids.length;host.append(button);
   button.onclick=async()=>{
    if(action==='delete'&&!confirm('Delete selected snapshots? Snapshots shared with other findings stay available.'))return;
-   button.disabled=true;status.textContent=action==='delete'?'Deleting snapshots…':'Regenerating missing snapshots…';
+   if(nativeSnapshotRequests)return;
+   button.disabled=true;
+   nativeSnapshotRequests++;
    try{
-    const result=await api('/api/snapshots',{method:'POST',body:JSON.stringify({
-     observation_ids:ids,action,decoder:decoder.value,confirmed:action==='delete',
-    })});
-    data=await api('/api/session');normalizeSelection();list();detail();
-    $('evidenceStatus').hidden=false;
-    $('evidenceStatus').textContent=result.changed+' snapshots updated · '+result.preserved+' shared snapshots retained.';
+    const body={observation_ids:ids,action,decoder:decoder.value,confirmed:action==='delete'};
+    if(action==='regenerate'){
+     reveal();
+     await regenerateWithProgress('/api/snapshots',TOKEN,body,status,revealNativeSnapshots);
+    }else{
+     status.textContent='Deleting snapshots…';
+     const result=await api('/api/snapshots',{method:'POST',body:JSON.stringify(body)});
+     data=await api('/api/session');normalizeSelection();list();detail();
+     $('evidenceStatus').hidden=false;
+     $('evidenceStatus').textContent=result.changed+' snapshots updated · '+result.preserved+' shared snapshots retained.';
+    }
    }catch(error){status.textContent=error.message}
-   finally{button.disabled=false}
+   finally{nativeSnapshotRequests--;button.disabled=false}
   };
  }
  host.append(status);
@@ -718,10 +758,10 @@ function updateEvidenceStatus(){let e=data.evidence_management||{enabled:false};
 function updateCategories(){for(let c of [...new Set(data.items.map(x=>x.category).filter(Boolean))]){if(![...$('category').options].some(o=>o.value===c)){let o=document.createElement('option');o.value=c;o.textContent=c;$('category').append(o)}}}
 function updateHeader(){$('movie').textContent=data.movie_path+' · '+data.run_status}
 function init(){updateSummary();updateHeader();updateCategories();normalizeSelection();list();detail();for(let id of ['filter','category','statusfilter'])$(id).onchange=()=>{normalizeSelection();list();detail()};$('buildAll').onclick=buildAllSnapshots;$('deleteAll').onclick=deleteAllSnapshots;$('showAll').onclick=()=>{showAllSnapshots=true;list();detail()};$('hideAll').onclick=()=>{showAllSnapshots=false;list();detail()}}
-async function refreshSession(){if(document.hidden||!data)return;try{let fresh=await api('/api/session');let previous=data;data=fresh;normalizeSelection();updateSummary();updateHeader();updateCategories();list();let oldItem=previous.items.find(x=>x.id===selected);if(!current()){detail()}else if(current().has_evidence!==oldItem?.has_evidence||JSON.stringify(current().shared_categories)!==JSON.stringify(oldItem?.shared_categories)){detail()}}catch(e){console.warn('Review refresh failed:',e.message)}}
+async function refreshSession(){if(document.hidden||!data||nativeSnapshotRequests)return;try{let fresh=await api('/api/session');if(nativeSnapshotRequests)return;let previous=data;data=fresh;normalizeSelection();updateSummary();updateHeader();updateCategories();list();let oldItem=previous.items.find(x=>x.id===selected);if(!current()){detail()}else if(current().has_evidence!==oldItem?.has_evidence||JSON.stringify(current().shared_categories)!==JSON.stringify(oldItem?.shared_categories)){detail()}}catch(e){console.warn('Review refresh failed:',e.message)}}
 async function start(){try{data=await api('/api/session');init();setInterval(refreshSession,5000)}catch(e){$('detail').textContent='Unable to load review session: '+e.message}}start();
 </script></body></html>"""
-    return page.replace("__TOKEN__", token_json).encode("utf-8")
+    return page.replace("__TOKEN__", token_json).replace("__SNAPSHOT_PROGRESS__", snapshot_progress_script()).encode("utf-8")
 
 
 def create_review_server(session=None, *, token=None, project_database=None, native=None):
@@ -887,9 +927,11 @@ def create_review_server(session=None, *, token=None, project_database=None, nat
                     body = json.loads(self.rfile.read(length))
                     if body["action"] == "delete" and body.get("confirmed") is not True:
                         raise ValueError("Confirm deletion of the selected snapshots")
-                    result = native.snapshots(body["observation_ids"], body["action"],
-                                              body.get("decoder", "d3d11va"))
-                    self.send_json(200, result)
+                    result = snapshot_response(self, body["action"], lambda progress: native.snapshots(
+                        body["observation_ids"], body["action"], body.get("decoder", "d3d11va"), progress=progress,
+                    ))
+                    if result is not None:
+                        self.send_json(200, result)
                 except (KeyError, TypeError, ValueError, OSError, RuntimeError) as exc:
                     self.send_json(400, {"error": str(exc)})
                 return

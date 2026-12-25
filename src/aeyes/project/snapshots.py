@@ -73,7 +73,7 @@ def _image_record(db, acquisition_id, row, original, digest, payload):
 
 
 @native_worker("scope")
-def update_snapshots(db, scope, acquisitions, action, *, decoder="d3d11va"):
+def update_snapshots(db, scope, acquisitions, action, *, decoder="d3d11va", progress=None, display_ids=None):
     """Update only the view-owned copies selected by a validated caller."""
     if action not in {"regenerate", "delete"} or decoder not in {"d3d11va", "software"}:
         raise ValueError("Select a snapshot action and decoder")
@@ -89,9 +89,14 @@ def update_snapshots(db, scope, acquisitions, action, *, decoder="d3d11va"):
                 PRIMARY KEY(scope, acquisition_id)
             )
         """)
+    selected = list(dict.fromkeys(acquisitions))
+    if action == "regenerate":
+        selected = [acquisition for acquisition in selected if snapshot_image(db, scope, acquisition) is None]
+        if progress is not None:
+            progress({"type": "progress", "completed": 0, "total": len(selected), "ids": []})
     changed = 0
     with ReviewSourceVerifier() as verifier:
-        for acquisition in dict.fromkeys(acquisitions):
+        for acquisition in selected:
             namespace = f"display:{scope}:{acquisition}"
             pin = _snapshot_pin(db, scope, acquisition)
             if action == "delete":
@@ -101,12 +106,12 @@ def update_snapshots(db, scope, acquisitions, action, *, decoder="d3d11va"):
                     delete_frame(root, namespace, pin["digest"])
                 digest = None
             else:
-                if snapshot_image(db, scope, acquisition) is not None:
-                    continue
                 image = regenerate_frame_image(db, acquisition, review_source=verifier,
                                                decoder_override=decoder)
                 save_frame(root, namespace, image.payload)
                 digest = image.sha256
+                if load_frame(root, namespace, digest) is None:
+                    raise OSError("Unable to read the regenerated snapshot from project assets")
             with _write_scope(db):
                 db.execute("""
                     INSERT INTO review_snapshot VALUES (?,?,?,?)
@@ -114,4 +119,7 @@ def update_snapshots(db, scope, acquisitions, action, *, decoder="d3d11va"):
                         digest=excluded.digest,decoder=excluded.decoder
                 """, (scope, acquisition, digest, decoder if digest else None))
             changed += 1
+            if progress is not None and action == "regenerate":
+                ids = display_ids.get(acquisition, [acquisition]) if display_ids is not None else [acquisition]
+                progress({"type": "progress", "completed": changed, "total": len(selected), "ids": ids})
     return {"changed": changed}

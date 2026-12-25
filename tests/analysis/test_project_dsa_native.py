@@ -508,6 +508,52 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             assert review("/api/snapshots", method="POST", body={
                 **action, "action": "regenerate", "decoder": "software",
             })[0] == 200
+            keys = [item["frame_key"] for item in view["groups"]["all"][0]["frames"]]
+            selected = keys[:2]
+            assert review("/api/snapshots", method="POST", body={
+                **action, "keys": selected, "action": "delete", "confirmed": True,
+            })[0] == 200
+            review_url = dashboard_action("/api/dsa-native/review", {
+                "project_id": project, "run_id": run,
+            })["url"]
+            review_host, review_token = review_url.split("/?token=")
+            request = Request(review_host + "/api/snapshots", method="POST", headers={
+                "X-AEyes-Token": review_token, "Content-Type": "application/json",
+                "Accept": "application/x-ndjson",
+            }, data=json.dumps({
+                **action, "keys": keys, "action": "regenerate", "decoder": "software",
+            }).encode())
+            second_frame = Event()
+            resume = Event()
+            actual_recovery = frame_recovery.iter_scheduled_frames
+            scheduled = []
+
+            def gated_recovery(*args, **kwargs):
+                scheduled.append(args[1].targets)
+                if len(scheduled) == 2:
+                    second_frame.set()
+                    assert resume.wait(20)
+                return actual_recovery(*args, **kwargs)
+
+            with monkeypatch.context() as delayed:
+                delayed.setattr(frame_recovery, "iter_scheduled_frames", gated_recovery)
+                with urlopen(request, timeout=20) as response:
+                    try:
+                        assert json.loads(response.readline()) == {
+                            "type": "progress", "completed": 0, "total": 2, "ids": [],
+                        }
+                        assert json.loads(response.readline()) == {
+                            "type": "progress", "completed": 1, "total": 2, "ids": selected[:1],
+                        }
+                        assert second_frame.wait(20)
+                        assert review("/api/image/" + quote(selected[0], safe=""))[0] == 200
+                        assert review("/api/image/" + quote(selected[1], safe=""))[0] == 404
+                    finally:
+                        resume.set()
+                    assert json.loads(response.readline()) == {
+                        "type": "progress", "completed": 2, "total": 2, "ids": selected[1:],
+                    }
+                    assert json.loads(response.readline()) == {"type": "done", "changed": 2}
             assert review("/api/decisions/" + key_path, method="PUT",
                           body={"action": "confirm"}, version=version)[0] == 200
             assert review("/api/decisions/" + key_path, method="PUT",

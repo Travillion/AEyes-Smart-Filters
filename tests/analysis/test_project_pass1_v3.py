@@ -366,8 +366,10 @@ def test_native_pass1_scan_plan_retry_fallback_and_resume(tmp_path, monkeypatch)
         url = f"http://127.0.0.1:{server.server_port}"
         token = server.review_token
 
-        def action(path, method="GET", body=None, head=None):
+        def action(path, method="GET", body=None, head=None, accept=None):
             headers = {"X-AEyes-Token": token}
+            if accept:
+                headers["Accept"] = accept
             if head is not None:
                 headers["X-AEyes-Review-Head"] = head
             request = Request(url + path, method=method, headers=headers,
@@ -389,9 +391,13 @@ def test_native_pass1_scan_plan_retry_fallback_and_resume(tmp_path, monkeypatch)
                 action(snapshot_path)
             current = json.loads(action("/api/session"))["items"]
             assert not any(item["has_evidence"] for item in current)
-            assert json.loads(action("/api/snapshots", "POST", {
+            streamed = action("/api/snapshots", "POST", {
                 **body, "action": "regenerate", "decoder": "software",
-            }))["changed"] >= 1
+            }, accept="application/x-ndjson")
+            initial, *updates, done = (json.loads(line) for line in streamed.splitlines())
+            assert initial == {"type": "progress", "completed": 0, "total": len(updates), "ids": []}
+            assert {item for update in updates for item in update["ids"]} == {first["id"], second["id"]}
+            assert done == {"type": "done", "changed": len(updates), "preserved": 0}
             assert action(snapshot_path).startswith(b"\xff\xd8")
             endpoint = "/api/decisions/" + quote(first["id"], safe="")
             action(endpoint, "PUT", {"outcome": "keep", "corrected_category": "violence"}, head="")

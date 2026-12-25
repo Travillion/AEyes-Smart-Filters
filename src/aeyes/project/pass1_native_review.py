@@ -117,7 +117,7 @@ class NativePass1Review:
                 raise ReviewDataError("Unknown Pass 1 observation")
             return snapshot_image(db, self.snapshot_scope, row["acquisition_id"])
 
-    def snapshots(self, observations, action, decoder):
+    def snapshots(self, observations, action, decoder, *, progress=None):
         with closing(connect_database(self.database)) as db:
             _, bindings, _, _ = self._read(db, self.project, self.scan)
             if not isinstance(observations, list) or not all(isinstance(item, str) for item in observations):
@@ -131,7 +131,12 @@ class NativePass1Review:
                 outside = {binding[-1] for key, binding in bindings.items() if key not in wanted}
                 preserved = set(acquisitions) & outside
                 acquisitions = [item for item in acquisitions if item not in preserved]
-            result = update_snapshots(db, self.snapshot_scope, acquisitions, action, decoder=decoder)
+            display_ids = {}
+            if progress is not None:
+                for observation, binding in bindings.items():
+                    display_ids.setdefault(binding[-1], []).append(observation)
+            result = update_snapshots(db, self.snapshot_scope, acquisitions, action, decoder=decoder,
+                                      progress=progress, display_ids=display_ids)
             return {**result, "preserved": len(preserved)}
 
     def save(self, observation, expected_head, outcome=None, note="", corrected_category=None):
