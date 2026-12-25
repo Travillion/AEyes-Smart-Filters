@@ -34,6 +34,7 @@ from aeyes.analysis.pass2_vision import BoundaryVisionConfig
 from aeyes.main import main
 from aeyes.project.creation import create_project_database
 from aeyes.project.dashboard import create_project_server
+from aeyes.project.dashboard_trash import set_trashed
 from aeyes.project.database import connect_database
 from aeyes.project.dsa_editorial import persist_dsa_editorial
 from aeyes.project.dsa_native import (
@@ -54,6 +55,7 @@ from aeyes.project.dsa_native_review import (
     open_native_review,
     regenerate_native_review_image,
 )
+from aeyes.project.frame_cache import frame_locator
 from aeyes.project.frame_recovery import ReviewSourceVerifier
 from aeyes.project.native_worker import request_cancellation, worker_status
 from aeyes.project.navigation import list_project
@@ -63,7 +65,9 @@ from aeyes.project.pass2_outputs import reconstruct_pass2_edl, reconstruct_pass2
 from aeyes.project.pass2_workflow import compare_pass2_workflow
 from aeyes.project.paths import managed_asset_root, relink_asset_root
 from aeyes.project.progress import check_cancelled
+from aeyes.project.snapshots import update_snapshots
 from aeyes.project.source import verify_source_in_full
+from aeyes.project.trash_purge import purge_trash_item
 
 SPEC = {"schema_version": "1.0.0", "scene": {
     "id": "synthetic", "title": "Fixture", "description": "Generated movie.",
@@ -669,6 +673,12 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             assert dashboard_action("/api/project")["exports"][0]["path"] == str(output)
             assert output.read_bytes() == b""
             output.unlink()
+
+            def delete(kind, item_id, confirmed=True):
+                return _action(host, token, "/api/trash/delete", method="POST", body={
+                    "project_id": project, "kind": kind, "item_id": item_id, "confirmed": confirmed,
+                })
+
             def move(kind, item_id, trashed=True):
                 return dashboard_action("/api/trash", {
                     "project_id": project, "kind": kind, "item_id": item_id, "trashed": trashed,
@@ -679,8 +689,16 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             catalog = dashboard_action("/api/project")
             assert not catalog["native_pass2"] and not catalog["pass2_results"]
             assert catalog["trash"][0]["item_id"] == pass2_id
+            assert delete("pass2", pass2_id)[0] == 409
             assert dashboard_action("/api/exact?id=" + quote(result["result_id"], safe="")) == exported
             move("pass2", pass2_id, False)
+            assert dashboard_action("/api/project")["pass2_results"][0]["result_id"] == result["result_id"]
+            status, disposable, _ = changed_review("/api/pass2/native", method="POST", body={
+                "revision_id": reviewed, "model": "stub", "ollama_url": url,
+            })
+            assert status == 200 and disposable["result_id"] != result["result_id"]
+            move("pass2", disposable["run_id"])
+            assert delete("pass2", disposable["run_id"])[0] == 200
             assert dashboard_action("/api/project")["pass2_results"][0]["result_id"] == result["result_id"]
 
             original = dashboard_action("/api/project")["directed_scenes"][0]
@@ -702,15 +720,20 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             with closing(connect_database(target)) as db:
                 revised_scene = prepare_native_scene(db, project, revised)
             assert revised_scene != first
+            move("scene", revised_scene)
+            assert delete("scene", revised_scene, confirmed=False)[0] == 400
+            assert delete("scene", revised_scene)[0] == 200
+            assert not any(scene["scene_id"] == revised_scene for scene in dashboard_action("/api/project")["directed_scenes"])
 
             move("dsa", run)
+            assert delete("dsa", run)[0] == 409
             catalog = dashboard_action("/api/project")
             assert run not in {item["model_run_id"] for item in catalog["directed_scenes"][0]["runs"]}
             assert saved["revision_id"] not in {row["block_builder_revision_id"]
                                                  for row in catalog["block_builder_revisions"]}
             move("scene", first)
             catalog = dashboard_action("/api/project")
-            assert {scene["scene_id"] for scene in catalog["directed_scenes"]} == {other, revised_scene}
+            assert {scene["scene_id"] for scene in catalog["directed_scenes"]} == {other}
             assert not catalog["pass2_results"]
             move("scene", first, False)
             move("dsa", run, False)
@@ -726,6 +749,9 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             assert not catalog["native_pass1"] and scan in catalog["hidden_activity_ids"]
             move("pass1", scan, False)
             assert dashboard_action("/api/project")["native_pass1"][0]["scan_id"] == scan
+            move("pass1", scan)
+            assert delete("pass1", scan)[0] == 200
+            assert not dashboard_action("/api/project")["native_pass1"]
         finally:
             dashboard.shutdown()
             thread.join()
@@ -737,6 +763,40 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
                           (other,)).fetchone()[0] == 3
         assert {row[0] for row in db.execute("SELECT DISTINCT visible FROM model_assessment")} == {0, 1}
     assert {p.name for p in tmp_path.iterdir() if p.is_file()} == {target.name, generated.name}
+
+
+def test_purge_dsa_run_preserves_shared_acquisition_and_other_display(tmp_path, generated, stub):
+    target = tmp_path / "native.aeyes"
+    project, run = _create_run(target, generated, stub[0])
+    with closing(connect_database(target)) as db:
+        config = json.loads(db.execute("SELECT configuration_json FROM model_run").fetchone()[0])
+        other = create_native_run(db, project, config["review_scope_id"], model="stub", batch_size=2, ollama_url=stub[0])
+        assert execute_native_run(db, project, run) == "completed"
+        assert execute_native_run(db, project, other) == "completed"
+        acquisition, original, digest = db.execute("""
+            SELECT a.acquisition_id,t.relative_path,t.sha256 FROM frame_acquisition a JOIN artifact t USING(artifact_id)
+            ORDER BY a.requested_time_num LIMIT 1
+        """).fetchone()
+        root = managed_asset_root(db)
+        # Suppress the shared original, then generate a copy in each run's display scope.
+        copies = []
+        for identity in (run, other):
+            scope = f"dsa-review:{identity}"
+            update_snapshots(db, scope, [acquisition], "delete")
+            update_snapshots(db, scope, [acquisition], "regenerate", decoder="software")
+            copies.append(root / frame_locator(f"display:{scope}:{acquisition}", digest))
+        assert all(file.is_file() for file in copies)
+        set_trashed(db, root, project, "dsa", run, trashed=True)
+        purge_trash_item(db, project, "dsa", run, confirmed=True)
+        assert not copies[0].exists()
+        assert copies[1].is_file() and (root / original).is_file()
+        assert db.execute("SELECT model_run_id FROM model_run").fetchone()[0] == other
+        assert not db.execute("SELECT 1 FROM dsa_original_evidence WHERE owner_id=?", (run,)).fetchone()
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        assert open_native_review(db, target, project, other).frames
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("DELETE FROM model_run WHERE model_run_id=?", (other,))
+
 
 @pytest.mark.parametrize("stop_at", ["frame_extraction", "resolved_block", "final_result"])
 def test_cancel_native_pass2_from_review(tmp_path, generated, stub, monkeypatch, stop_at):

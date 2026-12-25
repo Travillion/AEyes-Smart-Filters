@@ -59,6 +59,7 @@ from .reconstruction_dispatch import build_reconstruction_output
 from .snapshot_progress import snapshot_progress_script, snapshot_response
 from .snapshots import snapshot_image, stop_snapshot_update, update_snapshots
 from .source import relocate_source_location, set_source_verification_policy, verify_source_in_full
+from .trash_purge import purge_trash_item
 from .verification import verify_database
 
 
@@ -285,6 +286,12 @@ def create_project_server(database, *, asset_root=None):
                         set_trashed(db, project_assets(db), body["project_id"], body["kind"],
                                     body["item_id"], trashed=body["trashed"])
                     self.send_json({"trashed": body["trashed"]})
+                    return
+                if path == "/api/trash/delete":
+                    with closing(connect_database(database)) as db:
+                        purge_trash_item(db, body["project_id"], body["kind"], body["item_id"],
+                                         confirmed=body.get("confirmed"))
+                    self.send_json({"deleted": True})
                     return
                 if path == "/api/source-policy":
                     with closing(connect_database(database)) as db:

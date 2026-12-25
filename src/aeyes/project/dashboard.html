@@ -699,6 +699,14 @@ async function render(data) {
     const row = el('div', undefined, trash);
     el('span', kind + ' · ' + item.label + ' ', row);
     trashButton(row, projectId, item.kind, item.item_id, item.label, false);
+    button(row, 'Delete permanently', async () => {
+      if (!confirm('Permanently delete ' + item.label + '? This cannot be undone.')) return;
+      await request('/api/trash/delete', {
+        project_id:projectId, kind:item.kind, item_id:item.item_id, confirmed:true,
+      });
+      await render();
+      status.textContent = item.label + ' permanently deleted.';
+    });
   }
   for (const area of content.children) if (area.children.length === 1) el('p', 'No records yet.', area);
 }

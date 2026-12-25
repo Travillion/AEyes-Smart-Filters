@@ -26,6 +26,7 @@ from aeyes.analysis.selection_planner import SelectionRate, SelectionSchedule
 from aeyes.analysis.window_budget import Pass1ImageBudget, derive_non_overlapping_pass1_window_plan
 from aeyes.project.creation import create_project_database, register_source_media
 from aeyes.project.dashboard import check_review_target, create_project_server
+from aeyes.project.dashboard_trash import set_trashed
 from aeyes.project.database import connect_database
 from aeyes.project.dsa_editorial import persist_dsa_editorial
 from aeyes.project.navigation import list_project, open_block_revision
@@ -36,6 +37,7 @@ from aeyes.project.pass1_handoff import (
 )
 from aeyes.project.pass1_v3 import compare_pass1_v3, persist_pass1_v3, pin_pass1_source
 from aeyes.project.paths import asset_root_for_project
+from aeyes.project.trash_purge import purge_trash_item
 from aeyes.project.verification import verify_database
 from aeyes.video.timestamps import TimeRange
 
@@ -472,5 +474,12 @@ execution.execute_native_pass1_scan(connect_database(sys.argv[1]), *sys.argv[2:]
         crashed, = (item for item in scans if item["scan_id"] == crash_scan)
         assert crashed["status"] == "interrupted" and crashed["completed_windows"] == 1
         assert execute_native_pass1_scan(db, project, crash_scan)["status"] == "completed"
+        set_trashed(db, asset_root_for_project(database), project, "pass1", crash_scan, trashed=True)
+        purge_trash_item(db, project, "pass1", crash_scan, confirmed=True)
+        assert not db.execute("""
+            SELECT 1 FROM model_run WHERE json_extract(configuration_json,'$.legacy_run_key')=?
+        """, (crash_scan,)).fetchone()
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        assert open_block_revision(db, revision)["sealed_editorial"]["block"]["cut_frame_keys"] == [frame]
     assert calls[5:] == ["primary"]
     assert {path.name for path in tmp_path.iterdir() if path.is_file()} == {movie.name, database.name}

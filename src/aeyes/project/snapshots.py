@@ -86,6 +86,13 @@ def update_snapshots(db, scope, acquisitions, action, *, decoder="d3d11va", prog
     """Update only the view-owned copies selected by a validated caller."""
     if action not in {"regenerate", "delete"} or decoder not in {"d3d11va", "software"}:
         raise ValueError("Select a snapshot action and decoder")
+    view, _, owner = scope.partition(":")
+    if (view in {"dsa-review", "dsa-blocks"} and owner.startswith("dsa-native-run:")
+            and not db.execute("SELECT 1 FROM model_run WHERE model_run_id=?", (owner,)).fetchone()):
+        raise ValueError("This analysis run has been deleted")
+    if (view == "pass1-review" and owner.startswith("pass1-native:")
+            and not db.execute("SELECT 1 FROM project_operation WHERE operation_id=?", (owner,)).fetchone()):
+        raise ValueError("This Pass 1 scan has been deleted")
     if progress is not None and request_id:
         progress({"type": "started"})
     root = managed_asset_root(db)

@@ -96,6 +96,32 @@ def request_cancellation(db, operation_id, *, request_id=None):
         worker[0].set()
 
 
+@contextmanager
+def native_operation_lock(db, operation_id, *, request_id=None):
+    """Reserve an operation across dashboard servers and local processes."""
+    key, path = _identity(db, operation_id)
+    with _lock:
+        if key in _running:
+            raise OperationConflictError("This operation is already running")
+        worker = Event(), {}, request_id
+        _running[key] = worker
+    try:
+        if path is None:
+            yield worker
+            return
+        lock_path = _lock_path(path, operation_id)
+        lock_path.parent.mkdir(mode=0o700, exist_ok=True)
+        from .staging_files import pinned_root
+
+        with pinned_root(lock_path.parent), _exclusive(lock_path, create=True) as available:
+            if not available:
+                raise OperationConflictError("This operation is already running")
+            yield worker
+    finally:
+        with _lock:
+            del _running[key]
+
+
 def native_worker(identity_name, *, request_name=None):
     """Fence all entry points, including CLI and distinct review servers."""
     def decorate(execute):
@@ -105,26 +131,8 @@ def native_worker(identity_name, *, request_name=None):
         def owned(db, *args, **kwargs):
             arguments = parameters.bind(db, *args, **kwargs).arguments
             operation_id = arguments[identity_name]
-            key, path = _identity(db, operation_id)
-            with _lock:
-                if key in _running:
-                    raise OperationConflictError("This operation is already running")
-                worker = Event(), {}, arguments.get(request_name)
-                _running[key] = worker
-            try:
-                if path is None:
-                    return _execute(execute, db, args, kwargs, worker)
-                lock_path = _lock_path(path, operation_id)
-                lock_path.parent.mkdir(mode=0o700, exist_ok=True)
-                from .staging_files import pinned_root
-
-                with pinned_root(lock_path.parent), _exclusive(lock_path, create=True) as available:
-                    if not available:
-                        raise OperationConflictError("This operation is already running")
-                    return _execute(execute, db, args, kwargs, worker)
-            finally:
-                with _lock:
-                    del _running[key]
+            with native_operation_lock(db, operation_id, request_id=arguments.get(request_name)) as worker:
+                return _execute(execute, db, args, kwargs, worker)
         return owned
     return decorate
 

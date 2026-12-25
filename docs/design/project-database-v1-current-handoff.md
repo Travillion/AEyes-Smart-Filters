@@ -201,6 +201,14 @@ hidden with their parent. Restore items from **Trash**. The action changes
 dashboard visibility and preserves the underlying evidence, assets and exported
 files. Stop active work before moving it or its parent to Trash.
 
+**Delete permanently** in **Trash** removes database-native scene and run
+records after confirmation. Saved Block Builder revisions, exports, and other
+dependencies can block deletion. A prepared scene must have no remaining
+analysis runs or human review decisions. Deletion removes only the display
+copies owned by the selected run. It retains source-level frame caches and
+registered assets, which can also serve other workflows. Legacy file-backed
+work retains the reversible Trash action.
+
 ## Production indexing and resume
 
 A project now reuses compatible source-level occurrence evidence across
