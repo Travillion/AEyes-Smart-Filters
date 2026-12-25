@@ -329,6 +329,19 @@ and committed coverage. Explicitly resuming a historical terminal cancellation
 requires its cancelled session checkpoint and reopens only that native run
 and its linked request. Other terminal workflows retain their lifecycle rules.
 
+### D-028 — Movie EDL compositions above finalized Pass 2 (2026-12-25)
+**Status** Accepted scope by user request.
+
+Keep independent scene histories. Explicitly selected qualified results and
+user-associated imported bytes form a source-specific immutable revision.
+Never follow latest revisions automatically. Restrict deletion of pinned
+work. Preserve exact rational intent and apply D-017 once after cut-priority
+normalization. Require explicit resolution for player compatibility issues.
+A saved revision is authoritative for regeneration. A sidecar is a replaceable
+product. The [v1 contract](docs/design/movie-edl.md) documents supported
+formats, dashboard publication and physical acceptance. No authority switch
+or movie-level preview is implied.
+
 ## Recording future decisions
 
 For each material new choice, append an entry with an ID, date, status,

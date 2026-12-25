@@ -133,7 +133,16 @@ def set_trashed(db, asset_root, project_id, kind, item_id, *, trashed):
         if label is None:
             raise ValueError("Select a saved scene or run in this project")
         entry = {"kind": kind, "item_id": item_id, "label": label}
-        _, runs, scans, _, pass2 = _hidden(data, [entry])
+        _, runs, scans, revisions, pass2 = _hidden(data, [entry])
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='movie_result_pin'").fetchone():
+            affected_results = {row.get("result_id") for row in data["native_pass2"]
+                                if row["run_id"] in pass2}
+            for revision, result, builder in db.execute("""
+                SELECT revision,result,block_builder_revision_id FROM movie_result_pin
+                JOIN pass2_editorial_result ON result_id=result
+            """):
+                if result in affected_results or builder in revisions:
+                    raise ValueError(f"Saved Movie EDL revision {revision} requires this work")
         affected = runs | scans | pass2 | {item_id}
         activity = native_activity(db)
         if any(row["status"] == "running" and (

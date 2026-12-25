@@ -27,6 +27,10 @@ dialog::backdrop { background:#0009 }
 .path-entries { display:grid; max-height:45vh; overflow:auto; margin:.5rem 0 }
 .path-entries button { text-align:left; overflow-wrap:anywhere }
 .path-location { overflow-wrap:anywhere }
+#movie-edl ~ .card { overflow:auto }
+table { width:100%; text-align:left; font-variant-numeric:tabular-nums }
+td, th { padding:.3rem; border-bottom:1px solid #39463e }
+select { max-width:100% }
 </style>
 <header><div><small>AEyes Smart Filters</small><h1 id="title">Project</h1></div>
 <div><button id="refresh">Refresh</button></div></header>
@@ -464,6 +468,155 @@ function exportForm(parent, row, kind, label) {
   });
   form.before(browse);
 }
+const movieEditors = new Map();
+function movieSection(data) {
+  const parent = section('Movie EDL', 'movie-edl');
+  el('p', 'Combine selected scene cuts and language mutes. Unselected or unfinished scenes remain unchecked. Saving does not write a sidecar.', parent);
+  for (const source of data.sources) {
+    const id = source.source_revision_id;
+    const name = 'Movie revision ' + source.revision_number + ' · ' + source.selection;
+    const api = async (action, fields={}) =>
+      (await request('/api/movie-edl', {action, source:id, ...fields})).json();
+    const panel = movieEditors.get(id) || document.createElement('div');
+    button(parent, 'Open ' + name, async () => {
+      if (panel.childElementCount && !confirm('Reload saved compositions and discard any unsaved selection?')) return;
+      const catalog = await api('open');
+      movieEditors.set(id, panel);
+      editMovie(panel, catalog, name, api, catalog.revisions[0]);
+    });
+    parent.append(panel);
+  }
+}
+function editMovie(panel, catalog, name, api, saved) {
+  panel.replaceChildren();
+  panel.className = 'card';
+  el('h3', name, panel);
+  const history = el('select', undefined, panel);
+  history.setAttribute('aria-label','Saved movie EDL revisions');
+  history.add(new Option('New draft', ''));
+  for (const row of catalog.revisions)
+    history.add(new Option('Saved revision ' + row.revision + ' · ' + row.created + ' UTC', row.revision));
+  history.value = saved?.revision || '';
+  history.onchange = () => editMovie(panel,catalog,name,api,
+    catalog.revisions.find(row => row.revision === Number(history.value)));
+  const state = el('p', '', panel);
+  const fields = el('div', undefined, panel);
+  const preview = el('div', undefined, panel);
+  const selected = [], included = [];
+  let clean = !!saved;
+  let generation = 0;
+  function changed() {
+    clean = false;
+    generation++;
+    state.textContent = 'Unsaved draft · save a new revision to export these selections';
+    preview.replaceChildren();
+  }
+  if (clean) state.textContent = 'Saved revision ' + saved.revision + ' · changing selections creates a draft';
+  else changed();
+  el('h4','Scene results',fields);
+  for (const group of catalog.groups) {
+    const label = el('label',group.title,fields);
+    const options = group.options;
+    if (!options.length) {
+      el('small','Unfinished or no compatible completed result · excluded',label);
+      continue;
+    }
+    const select = el('select',undefined,label);
+    selected.push(select);
+    if (options.length > 1) select.add(new Option('Choose a result or exclude this scene','?'));
+    select.add(new Option('Excluded',''));
+    for (const [i,row] of options.entries())
+      select.add(new Option('Revision ' + row.number + ' · ' + row.count + ' cuts · ' +
+        row.created + (i === options.length-1 ? ' · latest result' : ' · newer result available'),row.id));
+    const ids = Object.keys(saved?.results || {});
+    select.value = saved ? options.find(o=>ids.includes(o.id))?.id || '' :
+      options.length === 1 ? options[0].id : '?';
+    select.onchange = changed;
+  }
+  el('h4','Imported EDLs',fields);
+  const imports = el('div',undefined,fields);
+  function add(row, checked) {
+    const label = el('label',undefined,imports);
+    label.style.display='block';
+    const box = el('input',undefined,label);
+    box.type='checkbox';
+    box.value=row.digest;
+    box.checked=checked;
+    box.onchange=changed;
+    included.push(box);
+    label.append(' ' + row.path + ' · ' + row.created + ' UTC');
+    label.title='SHA-256 ' + row.digest;
+  }
+  for (const row of catalog.imports) add(row, (saved)?.imports.includes(row.digest) || false);
+  async function importFile(path) {
+    if (!path || !confirm('Assign ' + path + ' to ' + name + '? Movie identity cannot be verified from an EDL.')) return;
+    const row = await api('import',{path,associate:true});
+    const existing = included.find(box=>box.value===row.digest);
+    if (existing) existing.checked=true;
+    else { catalog.imports.push(row); add(row,true); }
+    changed();
+  }
+  button(fields,'Import EDL…',async()=>importFile(await browsePath('Select a Kodi EDL',{initial:catalog.output})));
+  if (catalog.existing) button(fields,'Import existing sidecar',()=>importFile(catalog.output));
+  function choices() {
+    if (selected.some(s=>s.value==='?')) throw Error('Resolve each alternative or explicitly exclude its scene.');
+    return {results:selected.map(s=>s.value).filter(Boolean), imports:included.filter(b=>b.checked).map(b=>b.value)};
+  }
+  async function show() {
+    const version = ++generation;
+    const result = clean ? await api('inspect',{revision:saved.revision}) : await api('preview',choices());
+    if (generation !== version) return;
+    preview.replaceChildren();
+    const rows = result.entries;
+    const seconds = ms=>(ms/1000).toFixed(3);
+    const totals = ['cuts','mutes'].map((action,k)=>{
+      const matches=rows.filter(row=>row[2]===k);
+      return matches.length+' '+action+' · '+seconds(matches.reduce((sum,[a,b])=>sum+b-a,0))+' s';
+    });
+    el('h4',totals.join('  /  '),preview);
+    for (const warning of result.warnings) el('p',warning,preview).className='warning';
+    const table = el('table',undefined,preview);
+    const head = el('tr',undefined,table);
+    for (const text of ['Action','Start (s)','End (s)','Duration (s)','Origin']) el('th',text,head);
+    for (const [a,b,k,labels] of rows) {
+      const tr=el('tr',undefined,table);
+      for (const text of [k?'Mute':'Cut',seconds(a),seconds(b),seconds(b-a)]) el('td',text,tr);
+      const info=el('details',undefined,el('td',undefined,tr));
+      el('summary',labels.length+' sources',info);
+      for (const text of labels) el('small',text,el('div',undefined,info));
+    }
+    if (!clean || !rows.length) return;
+    const output=el('input',undefined,el('label','Movie EDL destination',preview));
+    output.value=catalog.output;
+    output.readOnly=true;
+    button(preview,'Browse destination',async()=>{
+      const path=await browsePath('Select export destination',{initial:output.value,mode:'save'});
+      if(path) output.value=path;
+    });
+    button(preview,'Export saved revision '+saved.revision,async()=>{
+      if(result.warnings.length && !confirm('Kodi 21 can skip touching edits. Export for a player supporting half-open intervals?')) return;
+      const body={revision:saved.revision,output:output.value,half_open:true};
+      let response=await api('export',body);
+      if(response.confirm) {
+        const warning=response.included?'':'This file is not included. Cancel and import it first to retain its edits. ';
+        if(!confirm(warning+'Replace '+response.path+'?')) return;
+        response=await api('export',{...body,replace_digest:response.confirm});
+        if(response.confirm) throw Error('Destination changed. Review before replacing.');
+      }
+      el('p','Exported '+response.path,preview);
+      await render();
+    });
+  }
+  button(fields,'Preview merged entries',show);
+  button(fields,'Save as new revision',async()=>{
+    const version=generation;
+    const result=await api('save',choices());
+    const next=await api('open');
+    if(version===generation) editMovie(panel,next,name,api,next.revisions.find(r=>r.revision===result.revision));
+    else el('p','Earlier selection saved as revision '+result.revision,panel);
+  });
+  if(clean) show().catch(error=>el('p',error.message,preview).className='warning');
+}
 async function render(data) {
   const version = ++renderVersion;
   data ??= await (await request('/api/project')).json();
@@ -767,7 +920,7 @@ async function render(data) {
     download(node, 'Exact interval JSON', 'exact', {id:row.result_id}, 'cut-intervals.json');
     if (row.schema_version !== 2) continue;
     el('p', 'This EDL contains cuts from this editorial result only.', node);
-    exportForm(node, row, 'edl', 'Save Kodi EDL');
+    exportForm(node, row, 'edl', 'Save scene-only Kodi EDL');
     exportForm(node, row, 'exact', 'Save exact interval JSON');
     const native = nativeResultIds.has(row.result_id);
     if (native && !row.intervals.length) continue;
@@ -777,6 +930,7 @@ async function render(data) {
     }
     exportForm(node, row, 'preview', 'Render approximate preview');
   }
+  movieSection(data);
   const assets = section('Artifacts', 'artifacts');
   for (const item of data.exports) {
     el('p', item.kind.toUpperCase() + ' · ' + item.path + ' · ' + item.availability, assets);

@@ -1,10 +1,25 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** Production qualification and workflow refinement
+**Updated:** Movie EDL integration, December 25, 2026
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
 
+
+## Movie EDL milestone
+
+Baseline `393c3c7` passed [foundation](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51843082778)
+and [Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51843082748).
+[Movie EDL](movie-edl.md) adds explicit result choices, durable imported
+evidence, rational normalization, immutable revisions, dependency protection
+and regenerable dashboard products. The sidecar default now belongs to Movie
+EDL. Individual scene EDLs use assets. MP4 is unchanged. Generated two-scene
+replacement, offline regeneration and parser tests passed locally. Full
+validation in progress. Check the branch workflows below for the current SHA.
+Kodi 21 shared endpoints require particular attention. No other new production
+blocker has been identified for the qualified native DSA path.
+
+## Earlier foundation and qualification
 
 The authority roadmap was endorsed at `83a0429`. The first opt-in
 [database-native DSA checkpoint](project-database-authority-transition.md#stage-1-dsa-qualification)
@@ -877,11 +892,13 @@ connections, and process termination immediately before and after disposition.
 
 ## Remaining work
 
-1. Qualify the new native D3D11VA execution path on a physical Windows machine
-   before treating its new checkpoints as hardware-qualified. The existing
-   accepted Windows checks carry forward.
-2. Qualify native Pass 1 scanning, review, and Pass 2 on physical Windows.
-   Obtain approval for combined editorial decisions or production cutover. Linux cleanup remains gated on equivalent handle-based deletion.
+Carry forward the reported Windows qualifications and completed requalification
+above. Only [Movie EDL acceptance](movie-edl.md#focused-windows-acceptance)
+is newly requested. The functional native Pass 1 Block Builder is impractical
+for everyday work. Defer integrating Pass 1 frame selection and editorial
+ranges into the practical DSA Block Builder interface. DSA remains primary.
+Separate cutover approval and equivalent Linux handle-based cleanup remain
+outside this milestone.
 
 ## Explicitly not done
 

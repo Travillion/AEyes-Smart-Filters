@@ -145,6 +145,12 @@ def test_pass1_pass2_uses_shot_vision_and_exact_fallback(
         assert (interval["start_boundary"]["method"], interval["end_boundary"]["method"]) == ("scdet", "vision")
         assert outcome["workflow"]["manifest"]["vision_scene"]["filters"] == [vision_target]
         assert reconstruct_pass2_edl(db, result["result_id"]) == "00:00:00.500 00:00:01.250 0\n"
+        from aeyes.project.movie_composition import movie_action
+        movie = movie_action(db, tmp_path, {
+            "source": outcome["source_revision_id"], "action": "preview",
+            "results": [result["result_id"]], "imports": [],
+        })
+        assert movie["entries"][0][:3] == [500, 1250, 0]
         assert events[:3] == ["shot:0", "shot:1", "vision"]
         end = outcome["workflow"]["blocks"][0]["boundaries"]["end"]
         assert end["scdet_evidence"]["raw_detections"][0]["pts"] == 1000

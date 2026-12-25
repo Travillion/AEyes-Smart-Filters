@@ -40,6 +40,7 @@ from .dsa_native_pass2 import create_native_pass2, execute_native_pass2
 from .dsa_native_review import open_native_review
 from .dsa_parity import compare_dsa_run
 from .frame_recovery import ReviewSourceVerifier, regenerate_frame_image
+from .movie_composition import movie_action
 from .native_exports import export_target, publish_export, record_export
 from .native_worker import request_cancellation
 from .navigation import native_activity, open_block_revision
@@ -309,6 +310,11 @@ def create_project_server(database, *, asset_root=None):
                     self.send_json({"sha256": result.full_sha256, "verification": "full-sha256",
                                     "matched_prior_full_digest": compared})
                     return
+                if path == "/api/movie-edl":
+                    with closing(connect_database(database)) as db:
+                        result = movie_action(db, project_assets(db), body)
+                    self.send_json(result)
+                    return
                 if path == "/api/export":
                     self.export_file(body)
                     return
@@ -464,6 +470,14 @@ def create_project_server(database, *, asset_root=None):
                         target.exists() and source_path.exists() and target.samefile(source_path)
                     ):
                         raise ValueError("Export destination is a registered movie source")
+                if kind == "edl":
+                    if any(target.resolve() == Path(path).with_suffix(".edl").resolve()
+                           for path, in db.execute("SELECT path FROM source_media_location")):
+                        raise ValueError("Use Movie EDL for the movie sidecar, or choose a scene filename")
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE name='movie_import'").fetchone() and any(
+                        target.resolve() == Path(path).resolve() for path, in db.execute("SELECT path FROM movie_import")
+                    ):
+                        raise ValueError("Choose a destination separate from imported EDLs")
                 if kind == "preview":
                     from .dsa_native import _source_location
 

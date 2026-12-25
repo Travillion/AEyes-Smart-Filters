@@ -19,7 +19,7 @@ def _filename(stem, suffix):
 
 def export_destinations(source, asset_root, title):
     return {
-        "edl": str(Path(source).with_name(_filename(Path(source).stem, ".edl"))) if source else "",
+        "edl": str(Path(asset_root) / _filename(title, "-scene.edl")),
         "preview": str(Path(asset_root) / _filename(title, "-preview.mp4")),
         "exact": str(Path(asset_root) / _filename(title, "-cut-intervals.json")),
     }

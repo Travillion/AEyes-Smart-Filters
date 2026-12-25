@@ -248,6 +248,7 @@ def list_project(db, asset_root, project_id=None):
         for revision in revisions:
             if snapshot := pass1_revisions.get(revision["block_builder_revision_id"]):
                 revision.update(
+                    pass1_window=snapshot["handoff"]["model_run_id"],
                     workflow="pass1", scan_id=snapshot["handoff"]["scan_id"],
                     cut_blocks=len(snapshot["block"]["blocks"]),
                 )
@@ -259,6 +260,8 @@ def list_project(db, asset_root, project_id=None):
     if "pass2_editorial_result" in tables:
         qualified = _rows(db, """
             SELECT e.result_id,e.block_builder_revision_id,h.source_revision_id,
+                   COALESCE((SELECT completed_at FROM project_operation WHERE operation_id=
+                     json_extract(e.result_json,'$.workflow.manifest.run_id')),h.created_at) AS created,
                    json_extract(e.result_json,'$.schema_version') AS schema_version,
                    json_extract(e.result_json,'$.intervals') AS intervals,
                    json_extract(e.result_json,'$.time_base') AS time_base
@@ -288,6 +291,13 @@ def list_project(db, asset_root, project_id=None):
             if item.pop("asset_relative"):
                 item["path"] = str(Path(asset_root) / item["path"])
             item["availability"] = _present(item["path"])
+    if "movie_product" in tables:
+        for item in _rows(db, "SELECT * FROM movie_product ORDER BY rowid DESC"):
+            if item.pop("relative"):
+                item["path"] = str(Path(asset_root) / item["path"])
+            item.update(kind=f"Movie EDL · revision {item['revision']}",
+                        availability=_present(item["path"]))
+            exports.append(item)
     states = _artifact_states(db, key, asset_root, False, None)
     artifacts = _rows(db, """
         SELECT a.*,f.acquisition_id FROM artifact a LEFT JOIN frame_acquisition f USING(artifact_id)

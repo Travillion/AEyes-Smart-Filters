@@ -668,8 +668,17 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             exported = dashboard_action("/api/exact?id=" + quote(result["result_id"], safe=""))
             assert exported["intervals"] == []
             [record] = dashboard_action("/api/project")["pass2_results"]
+            movie = {"source": record["source_revision_id"], "action": "open"}
+            catalog = dashboard_action("/api/movie-edl", movie)
+            assert catalog["output"] == str(generated.with_suffix(".edl"))
+            assert any(option["id"] == result["result_id"] for group in catalog["groups"]
+                       for option in group["options"])
+            assert dashboard_action("/api/movie-edl", {
+                **movie, "action": "preview", "results": [result["result_id"]], "imports": [],
+            })["entries"] == []
             output = Path(record["destinations"]["edl"])
-            assert output == generated.with_suffix(".edl")
+            assert output.name == "Fixture-scene.edl"
+            output.parent.mkdir(exist_ok=True)
             assert Path(record["destinations"]["preview"]).name == "Fixture-preview.mp4"
             output.write_text("existing movie edits", encoding="utf-8")
             body = {"id": result["result_id"], "output": str(output), "kind": "edl"}
@@ -1385,3 +1394,96 @@ def test_cancelled_scene_preparation_reuses_qualified_index(tmp_path, generated,
         prepare_native_scene(db, project, draft)
         [index] = list_project(db, managed_asset_root(db))["occurrence_indexes"]
         assert index["decode_id"] == identity
+
+
+def test_movie_edl_native_scenes(tmp_path, generated, stub):
+    from aeyes.project.dashboard_trash import dashboard_catalog
+    from aeyes.project.movie_composition import movie_action
+
+    url, requests, *_ = stub
+    target = tmp_path / "movie.aeyes"
+    creation = create_project_database(target, generated, include_full_sha256=True)
+    project = creation.project_id
+    assets = tmp_path / "movie.assets"
+    assets.mkdir(exist_ok=True)
+    settings = Pass2RunConfig(
+        decoder="software", scdet=ScdetBoundaryConfig(threshold=Decimal(1000)),
+        vision=BoundaryVisionConfig(base_url=url, model="stub"),
+    )
+
+    def action(name, **kwargs):
+        return movie_action(db, assets, {"action": name, "source": creation.source_revision_id, **kwargs})
+
+    def finish(session, keep):
+        overrides = {session.frames[i].frame_key: "keep" for i in keep}
+        saved = save_native_block_revision(session, overrides, {},
+                                           load_native_review_state(session).version)
+        job = create_native_pass2(db, target, project, saved["revision_id"], settings)
+        return job, execute_native_pass2(db, target, project, job)["result_id"]
+
+    with closing(connect_database(target)) as db:
+        ids = []
+        for title in ("North", "South"):
+            spec = {**SPEC, "scene": {**SPEC["scene"], "id": title.lower(), "title": title, "end_seconds": "2"}}
+            scene = create_native_scene(db, project, spec, fps=2)
+            run = create_native_run(db, project, scene, model="stub", batch_size=1, ollama_url=url)
+            assert execute_native_run(db, project, run) == "completed"
+            session = open_native_review(db, target, project, run)
+            job, result = finish(session, [0, 2])
+            ids.append(result)
+        assert len(action("open")["groups"]) == 2
+        language = tmp_path / "language.edl"
+        language.write_bytes(b"0.1 1.9 1\r\n")
+        with pytest.raises(ValueError, match="Confirm"):
+            action("import", path=str(language))
+        item = action("import", path=str(language), associate=True)
+        assert action("import", path=str(language), associate=True) == item
+        draft = {"results": ids, "imports": [item["digest"]]}
+        saved = action("save", **draft)
+        assert [r[:3] for r in saved["entries"]] == [
+            [100, 250, 1], [250, 1000, 0], [1000, 1250, 1], [1250, 1750, 0], [1750, 1900, 1]]
+        assert len(saved["entries"][1][3]) == 2
+        for kind, key in (("scene", scene), ("dsa", run), ("pass2", job)):
+            with pytest.raises(ValueError, match="Movie EDL"):
+                set_trashed(db, assets, project, kind, key, trashed=True)
+        session = open_native_review(db, target, project, run)
+        _, newer = finish(session, [0, 1, 2, 3])
+        with pytest.raises(ValueError, match="alternative"):
+            action("save", results=[*ids, newer], imports=[])
+        second = action("save", results=[ids[0], newer], imports=draft["imports"])
+        assert second["revision"] != saved["revision"]
+        assert len(second["entries"][1][3]) == 1
+        language.rename(tmp_path / "moved.txt")
+        count = len(requests)
+
+    relocated = tmp_path / "relocated"
+    relocated.mkdir()
+    target = target.rename(relocated / target.name)
+    assets = assets.rename(relocated / assets.name)
+    generated.rename(tmp_path / "offline.mkv")
+    with closing(connect_database(target)) as db:
+        revision = saved.pop("revision")
+        assert action("inspect", revision=revision) == saved
+        with pytest.raises(ValueError):
+            action("inspect", revision=revision, source="other")
+        output = generated.with_suffix(".edl")
+        output.write_bytes(b"0 1 1")
+        args = {"revision": revision, "output": str(output), "half_open": True}
+        confirm = action("export", **args)
+        assert not confirm["included"] and output.read_bytes() == b"0 1 1"
+        output.write_bytes(b"0 2 1")
+        changed = action("export", **args, replace_digest=confirm["confirm"])
+        assert changed["confirm"] != confirm["confirm"]
+        action("export", **args, replace_digest=changed["confirm"])
+        expected = (b"00:00:00.100 00:00:00.250 1\n00:00:00.250 00:00:01.000 0\n"
+                    b"00:00:01.000 00:00:01.250 1\n00:00:01.250 00:00:01.750 0\n"
+                    b"00:00:01.750 00:00:01.900 1\n")
+        assert output.read_bytes() == expected
+        imported = action("import", path=str(output), associate=True)
+        again = action("preview", results=ids, imports=[*draft["imports"], imported["digest"]])
+        assert [r[:3] for r in again["entries"]] == [r[:3] for r in saved["entries"]]
+        output.rename(tmp_path / "old.edl")
+        action("export", **args)
+        assert output.read_bytes() == expected
+        assert dashboard_catalog(db, assets)["exports"][0]["revision"] == revision
+        assert len(requests) == count
