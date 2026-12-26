@@ -1,16 +1,27 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** Production qualifications complete, December 26, 2026
-**Branch:** `feature/project-database-foundation`  
-**PR:** not created; branch has not been merged.  
-**Qualification complete.** The user reports all physical Windows qualifications
-are passing, including Movie EDL and shared frame snapshots. Database-native
-DSA remains the primary production workflow. No workstation checks remain open.
+- **Updated** December 26, 2026
+- **Branch** `feature/project-database-foundation`
+- **Merge status** Unmerged, with no pull request
 
-For implementation commit `3d91df3`, the local suite passed 1,148 tests with
-12 skips. Hosted [Ubuntu and database checks](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51890991758)
-and [Windows and NTFS qualification](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51890991757)
-also passed.
+## Production qualification complete
+
+On December 26, 2026, the user marked the following dashboard changes qualified:
+
+- Accepting intentional source changes in place and when relocating a movie.
+- Renaming DSA drafts, prepared scenes, and linked legacy scenes.
+- Following Trash dependencies and confirming removal of scoped review records
+  and export listings.
+- Excluding retained DSA frame caches from the Artifacts view.
+
+Earlier workstation qualifications cover Movie EDL and shared frame snapshots.
+Database-native DSA remains the primary production workflow. No workstation
+qualification checks are outstanding.
+
+The final implementation commit, `d1c322c`, passed 1,161 local tests with 12
+skips. The hosted checks also passed.
+[Ubuntu and database checks](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51986337224) ·
+[Windows and NTFS qualification](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51986337219)
 
 ## Accepting intentional changes to the source
 
@@ -77,11 +88,11 @@ preserved history, acquisition reuse and selective replay. A local DOM check
 covers group selection, scene form values, and Movie EDL expansion and draft
 retention across refreshes.
 
-Prior workstation qualifications carry forward. A focused Windows retest can
-revise a prepared scene and a draft, delete and regenerate one chronological
-group, and refresh the dashboard with Movie EDL open and closed. The bounded
-[Pass 2 seek investigation](pass2-random-access-end-boundaries.md) remains
-separate. Changes to editorial boundary selection require approval.
+Earlier workstation qualifications carry forward. The focused Windows procedure
+covers revising a prepared scene and a draft, deleting and regenerating a
+chronological group, and refreshing the dashboard with Movie EDL open and closed.
+Changes to editorial boundary selection require approval. The bounded seek
+investigation is tracked separately. [Pass 2 seek investigation](pass2-random-access-end-boundaries.md)
 
 ## Shared project snapshots
 
