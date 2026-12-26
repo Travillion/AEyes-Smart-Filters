@@ -762,6 +762,24 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
                 assert revised_spec[field] == SPEC["scene"][field]
             assert draft["source_revision_id"] == original["source_revision_id"]
             assert draft["fps"] == 2
+            edits = {
+                "project_id": project, "preparation_id": revised,
+                "start_seconds": "0.250", "end_seconds": "2.000",
+                "title": "Revised title", "description": "Revised description",
+                "category": "Revised category", "instructions": "Revised instructions",
+                "exclusions": ["Revised exclusion"], "fps": 4, "decoder": "software",
+                "occurrence_decoder": "software",
+            }
+            for invalid in ({"end_seconds": "0"}, {"decoder": "d3d11va"}, {"fps": 2.5}):
+                assert _action(host, token, "/api/dsa-native/revise", method="POST",
+                               body={**edits, **invalid})[0] == 400
+            full_revision = dashboard_action("/api/dsa-native/revise", edits)["preparation_id"]
+            drafts = dashboard_action("/api/project")["scene_preparations"]
+            full = next(row for row in drafts if row["preparation_id"] == full_revision)
+            scene_fields = full["specification"]["scene"]
+            assert (scene_fields["title"], scene_fields["description"]) == (edits["title"], edits["description"])
+            assert scene_fields["filters"] == [{key: edits[key] for key in ("category", "instructions", "exclusions")}]
+            assert (full["fps"], full["decoder"], full["occurrence_decoder"]) == (4, "software", "software")
             with closing(connect_database(target)) as db:
                 revised_scene = prepare_native_scene(db, project, revised)
             assert revised_scene != first
@@ -1646,3 +1664,46 @@ def test_project_snapshot_shared_bytes_and_old_scoped_copies(tmp_path, generated
         assert prepared.read_bytes() == raw
         assert snapshot_image(db, "dsa-blocks:other", first).payload == raw
         assert snapshot_image(db, scope, others[0]) is None
+
+
+
+def test_prompt_revision_reuses_acquisition_and_decodes_only_missing_image(tmp_path, generated, monkeypatch):
+    from aeyes.project import dsa_native as native
+
+    target = tmp_path / "revisions.aeyes"
+    created = create_project_database(target, generated)
+    with closing(connect_database(target)) as db:
+        prep = define_native_scene(db, created.project_id, SPEC, fps=2, occurrence_decoder="software")
+        scene = prepare_native_scene(db, created.project_id, prep)
+        _, archive, bindings = native._load_scene(db, created.project_id, scene)
+        changed = {"title": "New title", "description": "New description"}
+        filters = {"instructions": "Different instruction"}
+        options = (created.project_id, prep, SPEC["scene"]["start_seconds"], SPEC["scene"]["end_seconds"])
+        def unexpected(*args, **kwargs):
+            pytest.fail("A compatible revision must not acquire a new frame schedule")
+        monkeypatch.setattr(native, "acquire_directed_scene", unexpected)
+        replay = native.iter_scheduled_frames
+        targets = []
+        def record_replay(media, schedule, decoder, **kwargs):
+            targets.extend(schedule.targets)
+            return replay(media, schedule, decoder, **kwargs)
+        monkeypatch.setattr(native, "iter_scheduled_frames", record_replay)
+
+        revision = native.revise_native_scene(db, *options, scene_fields=changed, filter_fields=filters)
+        revised_scene = prepare_native_scene(db, created.project_id, revision)
+        _, revised, new_bindings = native._load_scene(db, created.project_id, revised_scene)
+        assert not targets
+        assert revised["reused_acquisition_from"] == scene
+        assert revised["frames"] == archive["frames"] and revised["decode_id"] == archive["decode_id"]
+        assert all(new_bindings[key][0] == old[0] and new_bindings[key][1] != old[1]
+                   for key, old in bindings.items())
+        first = archive["frames"][0]
+        root = managed_asset_root(db)
+        image = root / frame_locator(created.source_revision_id, first["image_sha256"])
+        raw = image.read_bytes()
+        image.rename(tmp_path / "missing.jpg")
+        next_revision = native.revise_native_scene(db, *options, scene_fields={"title": "Another revision"})
+        prepare_native_scene(db, created.project_id, next_revision)
+        assert targets == list(native.dsa_schedule(archive).targets[:1])
+        assert image.read_bytes() == raw
+        assert native._load_scene(db, created.project_id, scene)[1] == archive

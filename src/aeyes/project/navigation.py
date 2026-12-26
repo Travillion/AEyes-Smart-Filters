@@ -103,7 +103,13 @@ def list_project(db, asset_root, project_id=None):
                   AND d.project_id=? ORDER BY e.sequence
         """, key):
             archive = json.loads(latest_original(db, row["scene_id"], "archive"))
+            preparation_id = preparations.get(row["scene_id"])
+            raw_definition = original(db, preparation_id, "scene", "preparation-definition") if preparation_id else None
+            definition = json.loads(raw_definition) if raw_definition else None
+            revision_settings = ({field: definition[field] for field in ("fps", "decoder", "occurrence_decoder")}
+                                 if definition else None)
             scenes[row["scene_id"]] = dict(row, scene=archive["scene"], sampling=archive["sampling"],
+                                           revision_settings=revision_settings,
                                            preparation_id=preparations.get(row["scene_id"]),
                                            decode_id=archive["decode_id"], mode="native", runs=[],
                                            occurrence_decoder=archive.get(

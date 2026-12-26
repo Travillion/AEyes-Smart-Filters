@@ -1,7 +1,6 @@
 # AEyes production workflow backlog
 
-DSA remains the primary production workflow. The first three items are the
-next implementation priorities. Comprehensive Pass 1 Block Builder redesign
+DSA remains the primary production workflow. The first three items are implemented and ready for focused Windows acceptance. Comprehensive Pass 1 Block Builder redesign
 remains deferred. Work within the existing project database, source
 verification, immutable revision, and provenance contracts.
 

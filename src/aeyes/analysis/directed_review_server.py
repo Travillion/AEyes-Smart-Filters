@@ -248,7 +248,9 @@ function render(){
    if(frame.human_classification){const clear=document.createElement('button');clear.className='clear';clear.textContent='Clear';clear.title='Remove human decision';clear.onclick=()=>clearDecision(frame.frame_key);actions.append(clear)}
    card.append(image,timestamp,labels,actions);if(frame.reason){const reason=document.createElement('p');reason.className='reason';reason.textContent=frame.reason;card.append(reason)}grid.append(card);
   }
-  section.append(grid);host.append(section);
+  section.append(grid);
+  if(filter==='all')snapshotControls(head,visibleFrames.map(frame=>frame.frame_key),'review',null);
+  host.append(section);
  }
  if(!host.childElementCount)host.innerHTML='<div class="empty">No frames in this view.</div>';
  snapshotControls(host,activeFrames().map(frame=>frame.frame_key),'review',null);

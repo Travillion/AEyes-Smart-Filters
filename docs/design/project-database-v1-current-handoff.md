@@ -12,15 +12,20 @@ For implementation commit `3d91df3`, the local suite passed 1,148 tests with
 and [Windows and NTFS qualification](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51890991757)
 also passed.
 
-## Next production refinements
+## Production workflow refinements
 
-The [production workflow backlog](production-workflow-backlog.md) prioritizes
-full scene revision editing, chronological group snapshot actions and a
-collapsible Movie EDL section. It records implementation and regression
-criteria for each. The [Pass 2 seek investigation](pass2-random-access-end-boundaries.md)
-documents the current evidence and a physical Kodi comparison. Any change to
-boundary selection needs user approval. Existing workstation qualifications
-carry forward.
+Full scene revision editing, chronological-group snapshot controls and the
+Movie EDL disclosure are implemented. The [production workflow backlog](production-workflow-backlog.md)
+records the acceptance criteria. Focused regressions cover revision validation,
+preserved history, acquisition reuse and selective replay. A local DOM check
+covers group selection, scene form values, and Movie EDL expansion and draft
+retention across refreshes.
+
+Prior workstation qualifications carry forward. A focused Windows retest can
+revise a prepared scene and a draft, delete and regenerate one chronological
+group, and refresh the dashboard with Movie EDL open and closed. The bounded
+[Pass 2 seek investigation](pass2-random-access-end-boundaries.md) remains
+separate. Changes to editorial boundary selection require approval.
 
 ## Shared project snapshots
 
@@ -248,10 +253,13 @@ the requested workstation checks for this requalification.
 
 ### Scene revisions and dashboard Trash
 
-**Revise scene** opens the saved time bounds for a native scene or scene draft.
-Saving creates a new preparation pinned to the original source revision and
-copies the description, filter, exclusions and sampling settings. The original
-scene and its reviews remain available.
+**Revise scene** prepopulates the title, description, bounds, category,
+instructions, exclusions, sampling rate, image decoder and occurrence decoder.
+Saving creates a new preparation on the original source revision. A compatible
+ancestor with the same qualified index, sampling schedule and encoding supplies
+its acquisition evidence. Missing originals are replayed at their exact pinned
+timestamps and verified by digest. The new revision has its own review scope
+and preserves the original scene and history.
 
 **Move to Trash** removes a scene, directed analysis run, Pass 1 scan or native
 Pass 2 run from the dashboard. Dependent editorial revisions and results are

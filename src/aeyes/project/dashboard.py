@@ -507,8 +507,17 @@ def create_project_server(database, *, asset_root=None):
                 self.send_json({"preparation_id" if define else "scene_id": identity}, 201)
             elif path == "/api/dsa-native/revise":
                 with closing(connect_database(database)) as db:
-                    preparation = revise_native_scene(db, project_id, body["preparation_id"],
-                                                      body["start_seconds"], body["end_seconds"])
+                    sampling = {key: body[key] for key in ("fps", "decoder", "occurrence_decoder")
+                                if key in body}
+                    if sampling.get("occurrence_decoder") == "":
+                        sampling["occurrence_decoder"] = None
+                    preparation = revise_native_scene(
+                        db, project_id, body["preparation_id"], body["start_seconds"], body["end_seconds"],
+                        scene_fields={key: body[key] for key in ("title", "description") if key in body},
+                        filter_fields={key: body[key] for key in ("category", "instructions", "exclusions")
+                                       if key in body},
+                        sampling_fields=sampling,
+                    )
                 self.send_json({"preparation_id": preparation}, 201)
             elif path == "/api/dsa-native/prepare":
                 with closing(connect_database(database)) as db:

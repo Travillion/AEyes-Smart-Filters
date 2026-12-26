@@ -4,9 +4,11 @@ import json
 import logging
 import os
 from base64 import b64encode
+from collections.abc import Mapping
 from contextlib import closing, nullcontext
 from datetime import UTC, datetime
 from decimal import Decimal
+from fractions import Fraction
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -17,6 +19,7 @@ from aeyes.analysis.directed_scene import (
     DIRECTED_PROMPT_VERSION,
     _archive_image,
     _build_prompt,
+    _movie_fingerprint,
     acquire_directed_scene,
     directed_request,
     submit_directed_batch,
@@ -131,8 +134,16 @@ def define_native_scene(db, project_id, specification, *, fps=4, decoder="softwa
     return preparation_id
 
 
-def revise_native_scene(db, project_id, preparation_id, start_seconds, end_seconds):
-    """Copy the original definition and acquisition settings with a new time window."""
+def revise_native_scene(db, project_id, preparation_id, start_seconds, end_seconds, *,
+                        scene_fields=None, filter_fields=None, sampling_fields=None):
+    """Save edits as a new preparation linked to the original scene."""
+    edits = (
+        (scene_fields or {}, {"title", "description"}),
+        (filter_fields or {}, {"category", "instructions", "exclusions"}),
+        (sampling_fields or {}, {"fps", "decoder", "occurrence_decoder"}),
+    )
+    if any(not isinstance(fields, Mapping) or fields.keys() - allowed for fields, allowed in edits):
+        raise ValueError("Unsupported scene revision fields")
     with _write_scope(db):
         if not db.execute("""
             SELECT 1 FROM project_operation
@@ -142,6 +153,9 @@ def revise_native_scene(db, project_id, preparation_id, start_seconds, end_secon
         definition = _object(original(db, preparation_id, "scene", "preparation-definition"))
         spec = definition.pop("specification")
         spec["scene"].update(id=str(uuid4()), start_seconds=start_seconds, end_seconds=end_seconds)
+        spec["scene"].update(edits[0][0])
+        spec["scene"]["filters"][0].update(edits[1][0])
+        definition.update(edits[2][0])
         revised_id = define_native_scene(db, project_id, spec, **definition)
         preserve(db, revised_id, "scene", "revised-from", _json({"preparation_id": preparation_id}))
     return revised_id
@@ -208,6 +222,66 @@ def prepare_native_scene(db, project_id, preparation_id):
         raise
 
 
+def _reuse_scene_acquisition(db, media, definition, preparation_id, stream, decode, fingerprint):
+    """Reuse a sealed ancestor's exact schedule and original JPEG digests."""
+    revision = definition["source_revision_id"]
+    scene = definition["specification"]["scene"]
+    seen = {preparation_id}
+    while parent := original(db, preparation_id, "scene", "revised-from"):
+        preparation_id = _object(parent)["preparation_id"]
+        if preparation_id in seen:
+            raise ValueError("Cycle in scene revision history")
+        seen.add(preparation_id)
+        row = db.execute("""
+            SELECT json_extract(state_json,'$.scene_id') FROM project_operation
+            WHERE operation_id=? AND project_id=? AND operation_type=? AND status='completed'
+        """, (preparation_id, stream["project_id"], _PREPARATION)).fetchone()
+        if row is None:
+            continue
+        _, archive, _ = _load_scene(db, stream["project_id"], row[0])
+        sampling = archive["sampling"]
+        pin = archive["database_sampling"]
+        if (
+            archive["decode_id"] != decode
+            or archive["stream_id"] != stream["stream_id"]
+            or archive["database_source_sha256"] != fingerprint.full_sha256
+            or pin["explicit_stream_selection"] != (definition["video_stream_index"] is not None)
+            or sampling["sampling_rate"] != f"{definition['fps']}fps"
+            or any(sampling[key] != definition[key] for key in ("decoder", "image_max_side", "jpeg_quality"))
+            or any(Decimal(sampling["time_range"][key]) != Decimal(scene[key])
+                   for key in ("start_seconds", "end_seconds"))
+        ):
+            continue
+
+        root = managed_asset_root(db)
+        schedule = dsa_schedule(archive)
+        missing, targets = [], []
+        for target, frame in zip(schedule.targets, archive["frames"], strict=True):
+            check_cancelled()
+            if load_frame(root, revision, frame["image_sha256"]) is None:
+                missing.append(frame)
+                targets.append(target)
+        if missing:
+            replay = SamplingSchedule(schedule.time_range, tuple(targets), schedule.strategy)
+            options = {"stream_index": definition["video_stream_index"]}
+            if sampling["decoder"] == "software" and archive.get("occurrence_decoder") == "d3d11va":
+                options["qualified_pts"] = _read_decode(db, decode)[1]["pts"]
+            plan = {"frame_ids": [frame["frame_id"] for frame in missing],
+                    "submitted_image_sha256": [frame["image_sha256"] for frame in missing]}
+            base = Fraction(*pin["time_base"])
+            with closing(iter_scheduled_frames(media, replay, sampling["decoder"], **options)) as samples:
+                for raw in _encode_batch(samples, {frame["frame_id"]: frame for frame in missing},
+                                         plan, archive, base):
+                    check_cancelled()
+                    save_frame(root, revision, raw)
+        archive["reused_acquisition_from"] = row[0]
+        archive["scene"] = scene
+        archive["movie"].update(source_path=str(media), modified_time_ns=media.stat().st_mtime_ns,
+                                fingerprint=_movie_fingerprint(media))
+        return archive
+    return None
+
+
 def _seal_scene(db, media, definition, preparation_id, end):
     spec, fps, decoder = (definition[key] for key in ("specification", "fps", "decoder"))
     video_stream_index = definition["video_stream_index"]
@@ -243,20 +317,22 @@ def _seal_scene(db, media, definition, preparation_id, end):
     def cache_image(data):
         save_frame(root, definition["source_revision_id"], data)
 
-    with timed_phase("Extract scene frames", decoder=decoder):
-        archive = acquire_directed_scene(
-            media, spec, fps=fps, decoder=decoder, image_max_side=definition["image_max_side"],
-            jpeg_quality=definition["jpeg_quality"], qualify_database=True, video_stream_index=video_stream_index,
-            verified_source=(before, fingerprint), qualified_pts=qualified_pts, check_stop=check_cancelled,
-            cache_image=cache_image,
-        )
+    with timed_phase("Prepare scene images", decoder=decoder):
+        archive = _reuse_scene_acquisition(db, media, definition, preparation_id, stream, decode, fingerprint)
+        if archive is None:
+            archive = acquire_directed_scene(
+                media, spec, fps=fps, decoder=decoder, image_max_side=definition["image_max_side"],
+                jpeg_quality=definition["jpeg_quality"], qualify_database=True, video_stream_index=video_stream_index,
+                verified_source=(before, fingerprint), qualified_pts=qualified_pts, check_stop=check_cancelled,
+                cache_image=cache_image,
+            )
     qualification = archive["database_sampling"]
     archive["occurrence_decoder"] = index_decoder
     if not _same_snapshot(before, media.stat()):
         raise ValueError("Source changed during DSA acquisition")
     if index_decoder == "d3d11va" and decoder != index_decoder:
         archive["occurrence_ffmpeg_build"] = _read_decode(db, decode)[1]["census"]["ffmpeg_build"]
-    _LOG.info("Extracted %d scene images using %s with occurrence index %s",
+    _LOG.info("Prepared %d scene images using %s with occurrence index %s",
               len(archive["frames"]), decoder, decode)
     check_cancelled()
     stream, _, _ = _check_source(
@@ -531,7 +607,7 @@ def _regenerate_batches(db, scene, archive, config, pending):
                            for key in ("frame_ids", "submitted_image_sha256")}
             with (timed_phase("Extract DSA batch frames", decoder=decoder, batch=i + 1),
                   closing(iter_scheduled_frames(source, replay, decoder, **options)) as samples):
-                rebuilt = _encode_batch(samples, frame_inputs, replay_plan, archive, base)
+                rebuilt = list(_encode_batch(samples, frame_inputs, replay_plan, archive, base))
             if not _same_snapshot(before, source.stat()):
                 raise ValueError("DSA source changed during regeneration")
             if decoder == "d3d11va" and ffmpeg_build() != pin["ffmpeg_build"]:
@@ -545,7 +621,6 @@ def _regenerate_batches(db, scene, archive, config, pending):
 
 
 def _encode_batch(samples, frame_inputs, plan, archive, base):
-    images = []
     for label, digest in zip(plan["frame_ids"], plan["submitted_image_sha256"], strict=True):
         check_cancelled()
         expected = frame_inputs[label]
@@ -561,8 +636,7 @@ def _encode_batch(samples, frame_inputs, plan, archive, base):
         raw = encoded.getvalue()
         if sha256(raw).hexdigest() != digest:
             raise ValueError("Regenerated JPEG differs from the pinned model input")
-        images.append(raw)
-    return images
+        yield raw
 
 
 @native_worker("run_id")
