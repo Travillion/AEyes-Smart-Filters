@@ -13,10 +13,11 @@ from aeyes.analysis.pass2_cut_preview import write_cut_preview
 from aeyes.analysis.pass2_kodi_edl import render_kodi_edl
 from aeyes.video.sampler import _fraction_to_decimal
 
-from .native_exports import publish_export
+from .native_exports import export_file_snapshot, export_target, publish_export
 from .pass2_editorial import export_pass2_editorial_result
 from .pass2_evidence import _stream, verify_occurrence_source
 from .source import _same_snapshot, verify_registered_source
+from .staging_files import pinned_root
 
 
 def verify_pass2_source(db, stream_id, source_path, *, native=False, establish=False):
@@ -60,23 +61,26 @@ def reconstruct_pass2_preview(db, result_id, source_path, destination, *, paddin
     """Render an approximate preview from the pinned source and publish to a new file."""
     result, origin, intervals = _load_intervals(db, result_id)
     source, before = verify_pass2_source(db, result["stream_id"], source_path, native=native)
-    output = Path(destination).expanduser().absolute()
-    if output.suffix.lower() != ".mp4":
-        raise ValueError("Pass 2 preview destination must end in .mp4")
-    if output.is_symlink() or (output.exists() and not overwrite):
-        raise FileExistsError(f"Pass 2 preview destination already exists: {output}")
+    output = export_target(Path(destination).expanduser().absolute(), ".mp4", overwrite)
+    if output.resolve() == source or (output.exists() and output.samefile(source)):
+        raise ValueError("Export destination is the movie source")
     if padding_seconds is None:
         padding_seconds = result["workflow"]["manifest"]["configuration"]["cut_preview"][
             "padding_seconds"
         ]
-    with TemporaryDirectory(prefix=".pass2-preview-", dir=output.parent) as staging:
-        preview = write_cut_preview(
-            source, [(_fraction_to_decimal(start), _fraction_to_decimal(end))
-                     for start, end in intervals], Path(staging) / "preview.mp4",
-            padding_seconds=padding_seconds,
-            source_timeline_origin_seconds=_fraction_to_decimal(origin),
-        )
-        if not _same_snapshot(before, source.stat()):
-            raise ValueError("Source changed while rendering the Pass 2 preview")
-        publish_export(preview.path, output, overwrite=overwrite)
+    with pinned_root(output.parent) as tree:
+        existing = export_file_snapshot(output) if overwrite else None
+        with TemporaryDirectory(prefix=".pass2-preview-", dir=output.parent) as staging:
+            preview = write_cut_preview(
+                source, [(_fraction_to_decimal(start), _fraction_to_decimal(end))
+                         for start, end in intervals], Path(staging) / "preview.mp4",
+                padding_seconds=padding_seconds,
+                source_timeline_origin_seconds=_fraction_to_decimal(origin),
+            )
+            if not _same_snapshot(before, source.stat()):
+                raise ValueError("Source changed while rendering the Pass 2 preview")
+            tree.check()
+            if overwrite and export_file_snapshot(output) != existing:
+                raise ValueError("File changed. Review the export destination again.")
+            publish_export(preview.path, output, overwrite=existing is not None)
     return replace(preview, path=output)

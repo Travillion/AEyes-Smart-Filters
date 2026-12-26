@@ -736,6 +736,14 @@ async function render(data) {
   content.replaceChildren();
   document.querySelector('#navigation').replaceChildren();
   const sources = section('Movie', 'movie');
+  button(sources, 'Backup project', async () => {
+    const suggestion = await (await request('/api/backup-destination')).json();
+    const path = await browsePath('Choose a new project backup file', {initial:suggestion.path, mode:'save'});
+    if (!path) return;
+    status.textContent = 'Creating and verifying project backup…';
+    const result = await (await request('/api/backup', {path, project_id:data.project.project_id})).json();
+    status.textContent = 'Verified project backup saved · ' + result.path;
+  });
   const missingAssets = data.asset_root_availability !== 'present';
   let assetNotice;
   if (missingAssets) {
@@ -795,6 +803,7 @@ async function render(data) {
     });
   }
   const settings = detail(sources, 'Project settings');
+  el('p', 'Project ID · ' + data.project.project_id, settings);
   if (!missingAssets) el('p', 'Assets folder · ' + data.asset_root, settings);
   button(assetNotice || settings, 'Relink assets folder', async () => {
     const path = await browsePath('Select the assets folder', {initial:data.asset_root, mode:'folder'});
@@ -1107,13 +1116,13 @@ async function render(data) {
     if (exportPaths.length) consequences.push('Remove ' + exportPaths.length + ' export listings. Files stay on disk.');
     const remove = button(row, 'Delete permanently', async () => {
       if (!confirm(['Permanently delete ' + item.label + '?', ...consequences,
-        'This cannot be undone.'].join('\n'))) return;
-      await request('/api/trash/delete', {
+        'AEyes saves a protective backup before deletion.'].join('\n'))) return;
+      const result = await (await request('/api/trash/delete', {
         project_id:projectId, kind:item.kind, item_id:item.item_id, confirmed:true,
         review_count:reviewCount, export_count:exportPaths.length,
-      });
+      })).json();
       await render();
-      status.textContent = item.label + ' permanently deleted.';
+      status.textContent = item.label + ' permanently deleted. Protective backup · ' + result.backup;
     });
     for (const consequence of consequences) el('p', consequence, row);
     if (exportPaths.length) {

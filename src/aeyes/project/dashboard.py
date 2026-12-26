@@ -26,6 +26,7 @@ from aeyes.analysis.selection_planner import SelectionRate
 from aeyes.analysis.window_budget import Pass1ImageBudget
 from aeyes.video.sampler import MediaSamplingError
 
+from .backup import copy_project_database, suggested_backup_path
 from .dashboard_trash import dashboard_activity, dashboard_catalog, set_trashed
 from .database import connect_database
 from .dsa_native import (
@@ -42,7 +43,13 @@ from .dsa_native_review import open_native_review
 from .dsa_parity import compare_dsa_run
 from .frame_recovery import ReviewSourceVerifier, regenerate_frame_image
 from .movie_composition import movie_action
-from .native_exports import export_target, imported_edl_path, publish_export, record_export
+from .native_exports import (
+    export_file_snapshot,
+    export_target,
+    imported_edl_path,
+    publish_export,
+    record_export,
+)
 from .native_worker import request_cancellation
 from .navigation import native_activity, open_block_revision
 from .operations import OperationConflictError
@@ -71,6 +78,7 @@ from .source import (
     source_snapshot_state,
     verify_source_in_full,
 )
+from .staging_files import pinned_root
 from .trash_purge import purge_trash_item
 from .verification import verify_database
 
@@ -160,6 +168,9 @@ def create_project_server(database, *, asset_root=None):
             try:
                 if url.path == "/":
                     self.send_payload(200, page, "text/html; charset=utf-8")
+                    return
+                if url.path == "/api/backup-destination":
+                    self.send_json({"path": str(suggested_backup_path(database))})
                     return
                 if url.path == "/api/path-browser":
                     self.send_json(browse_paths(database, args.get("path", [None])[0],
@@ -299,6 +310,10 @@ def create_project_server(database, *, asset_root=None):
                         root = relink_asset_root(db, body["path"])
                     self.send_json({"path": str(root)})
                     return
+                if path == "/api/backup":
+                    result = copy_project_database(database, body["path"], expected_project_id=body["project_id"])
+                    self.send_json(result, 201)
+                    return
                 if path == "/api/trash":
                     with closing(connect_database(database)) as db:
                         set_trashed(db, project_assets(db), body["project_id"], body["kind"],
@@ -307,10 +322,12 @@ def create_project_server(database, *, asset_root=None):
                     return
                 if path == "/api/trash/delete":
                     with closing(connect_database(database)) as db:
-                        purge_trash_item(db, body["project_id"], body["kind"], body["item_id"],
-                                         confirmed=body.get("confirmed"), review_count=body.get("review_count", 0),
-                                         export_count=body.get("export_count", 0))
-                    self.send_json({"deleted": True})
+                        backup = purge_trash_item(
+                            db, body["project_id"], body["kind"], body["item_id"],
+                            confirmed=body.get("confirmed"), review_count=body.get("review_count", 0),
+                            export_count=body.get("export_count", 0),
+                        )
+                    self.send_json({"deleted": True, "backup": backup["path"]})
                     return
                 if path == "/api/source-policy":
                     with closing(connect_database(database)) as db:
@@ -524,10 +541,15 @@ def create_project_server(database, *, asset_root=None):
                 else:
                     payload = (reconstruct_pass2_edl(db, result_id).encode() if kind == "edl"
                                else export_pass2_editorial_result(db, result_id))
-                    with TemporaryDirectory(prefix=".aeyes-export-", dir=target.parent) as temporary:
-                        staged = Path(temporary) / "output"
-                        staged.write_bytes(payload)
-                        publish_export(staged, target, overwrite=overwrite)
+                    with pinned_root(target.parent) as tree:
+                        existing = export_file_snapshot(target) if overwrite else None
+                        with TemporaryDirectory(prefix=".aeyes-export-", dir=target.parent) as temporary:
+                            staged = Path(temporary) / "output"
+                            staged.write_bytes(payload)
+                            tree.check()
+                            if overwrite and export_file_snapshot(target) != existing:
+                                raise ValueError("File changed. Review the export destination again.")
+                            publish_export(staged, target, overwrite=existing is not None)
                 record_export(db, result_id, kind, target, project_assets(db))
             self.send_json({"path": str(target)}, 201)
 

@@ -387,6 +387,23 @@ Explicitly deleting a single selected frame includes all its findings. Do not
 infer a new project-wide delete request from historical view-local suppression.
 No automatic migration or storage cleanup.
 
+### D-030 — Verified database backup before irreversible changes (2026-12-26)
+
+A project backup is a standalone copy of a committed SQLite snapshot. AEyes
+verifies the schema, SQLite integrity and foreign keys, and the project ID
+before publishing to an unused destination. Restoration verifies the
+expected project ID and creates a separate file. Source media, external
+legacy files and rebuildable display assets stay outside the copy.
+
+Permanent deletion reserves the project writer and requires a verified
+protective copy of the pre-delete state. AEyes retains five automatic copies
+per database path in a reserved sibling folder. Manual backups have
+independent retention. A backup or rotation failure blocks deletion. Any
+future persistent schema migration must take and verify the pre-migration
+copy under the same writer reservation, using the source version's schema
+validator before the first schema change. The closeout introduces no
+persistent schema migration.
+
 ## Recording future decisions
 
 For each material new choice, append an entry with an ID, date, status,

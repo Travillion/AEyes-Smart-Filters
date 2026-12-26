@@ -4,7 +4,34 @@
 - **Branch** `feature/project-database-foundation`
 - **Merge status** Unmerged, with no pull request
 
-## Production qualification complete
+## Database foundation closeout
+
+Movie now offers **Backup project** through the local file picker. The copy
+uses SQLite's online backup API and is verified and published to an unused
+destination. Use `aeyes project restore` with an expected project ID to
+create a verified project at a separate path. Backup covers the native
+database and excludes generated assets. Permanent Trash deletion requires a
+verified copy of committed pre-delete state and rotates five automatic
+copies per database. D-030 establishes the gate for future migrations.
+This change keeps schema v1 and introduces no conversion step.
+
+The bounded audit hardened scene export and preview destinations and checked
+source acceptance, worker ownership and resume, shared snapshots, durability
+of review and editorial records, Trash and Movie EDL replay. A generated
+project is backed up via the running dashboard, restored through the CLI
+without assets, reopened, and used to regenerate the saved Movie EDL after
+the source and original import file move offline. Focused regressions also
+cover concurrent commits, interruption, integrity, collision, protection
+failure, retention and a destination changed during preview rendering.
+
+The Windows workstation check for this change is limited to backup, restore
+and affected destinations. The accepted production qualifications below carry
+forward. Pass 1 improvements, legacy retirement and the playback investigation
+remain separate. [Closeout audit and Windows procedure](project-database-production-closeout.md) ·
+[User workflow and recovery instructions](../project-workflow.md) ·
+[Closeout branch checks](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
+
+## Baseline production qualification
 
 On December 26, 2026, the user marked the following dashboard changes qualified:
 
@@ -15,13 +42,14 @@ On December 26, 2026, the user marked the following dashboard changes qualified:
 - Excluding retained DSA frame caches from the Artifacts view.
 
 Earlier workstation qualifications cover Movie EDL and shared frame snapshots.
-Database-native DSA remains the primary production workflow. No workstation
-qualification checks are outstanding.
+Database-native DSA remains the primary production workflow. The baseline
+qualification was complete before the backup and restore changes.
 
-The final implementation commit, `d1c322c`, passed 1,161 local tests with 12
-skips. The hosted checks also passed.
-[Ubuntu and database checks](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51986337224) ·
-[Windows and NTFS qualification](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51986337219)
+The baseline implementation `d1c322c` passed 1,161 local tests with 12
+skips. The following qualification record `51f601f` passed both hosted
+workflows.
+[Ubuntu and database checks](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51990028247) ·
+[Windows and NTFS qualification](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51990028246)
 
 ## Accepting intentional changes to the source
 
@@ -88,9 +116,10 @@ preserved history, acquisition reuse and selective replay. A local DOM check
 covers group selection, scene form values, and Movie EDL expansion and draft
 retention across refreshes.
 
-Earlier workstation qualifications carry forward. The focused Windows procedure
-covers revising a prepared scene and a draft, deleting and regenerating a
-chronological group, and refreshing the dashboard with Movie EDL open and closed.
+Earlier workstation qualifications carry forward. The original focused
+procedure covered revising a prepared scene and a draft, deleting and
+regenerating a chronological group, and refreshing the dashboard with
+Movie EDL open and closed.
 Changes to editorial boundary selection require approval. The bounded seek
 investigation is tracked separately. [Pass 2 seek investigation](pass2-random-access-end-boundaries.md)
 

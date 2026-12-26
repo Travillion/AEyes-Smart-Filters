@@ -1,7 +1,43 @@
-# Pass 2 seek-friendly end boundaries
+# Kodi playback optimization backlog
 
 **Proposed — approval needed** before introducing any preference that changes
 a selected editorial boundary. The current production boundary policy applies.
+
+## Kodi behavior confirmed by source review
+
+- **Cut and commercial skip.** In Kodi 21.2, action 0 affects the displayed
+  timeline and drops packets inside cuts. During forward playback, Kodi can
+  also enqueue an accurate seek to the cut end when both streams are
+  initialized and synchronized and the clock is within the first second.
+  Action 3 has separate commercial-skip settings and permits seeking back
+  into a break. The normal-playback commercial path checks that the clock is
+  more than a second from the end. This matters when comparing very short
+  edits. [Kodi 21.2 VideoPlayer](https://github.com/xbmc/xbmc/blob/21.2-Omega/xbmc/cores/VideoPlayer/VideoPlayer.cpp#L2370) ·
+  [Kodi 21.2 EDL clock conversion](https://github.com/xbmc/xbmc/blob/21.2-Omega/xbmc/cores/VideoPlayer/Edl.cpp#L749)
+- **Shared endpoints.** Kodi 21.2 includes both endpoints in `InEdit`. In
+  `AddEdit` the start or end of a subsequent interval can therefore collide
+  with an earlier edit at a shared millisecond. Current upstream tests the
+  candidate end at end minus 1 ms and uses half-open membership. Check the
+  actual installed build before opting in to touching edits. AEyes joins
+  same-action neighbors and guards cross-action joins at export.
+  [Kodi 21.2 EDL](https://github.com/xbmc/xbmc/blob/21.2-Omega/xbmc/cores/VideoPlayer/Edl.cpp#L627) ·
+  [Upstream EDL](https://github.com/xbmc/xbmc/blob/master/xbmc/cores/VideoPlayer/Edl.cpp#L159) ·
+  [Movie EDL compatibility](movie-edl.md#timing-and-compatibility)
+- **Short cuts and mutes.** Cut packet dropping and the clock-driven seek
+  are separate paths. A one-frame cut can behave differently depending on
+  packet timestamps, demux timing and whether the seek check observes the
+  edit. A positive interval that collapses to one millisecond endpoint on
+  quantization is rejected by Movie EDL composition. Compare single-frame,
+  very short multi-frame, zero-origin and nearby edits physically.
+  [Kodi 21.2 packet and seek paths](https://github.com/xbmc/xbmc/blob/21.2-Omega/xbmc/cores/VideoPlayer/VideoPlayer.cpp#L2370)
+- **Passthrough.** Kodi 21.2 marks audio packets for dropping in cuts and
+  mutes. Its audio worker drains and flushes when entering that drop state,
+  before it submits subsequent packets to the codec. Separate code governs
+  codec passthrough eligibility. Source review establishes these paths.
+  Audible gaps, receiver lock recovery, exposed speech and A/V sync require
+  playback checks using PCM and passthrough on the actual device and AVR.
+  [Kodi 21.2 audio packet handling](https://github.com/xbmc/xbmc/blob/21.2-Omega/xbmc/cores/VideoPlayer/VideoPlayer.cpp#L1680) ·
+  [Kodi 21.2 audio worker](https://github.com/xbmc/xbmc/blob/21.2-Omega/xbmc/cores/VideoPlayer/VideoPlayerAudio.cpp#L397)
 
 ## Evidence available today
 
@@ -72,5 +108,10 @@ and export-time offsets are outside the proposal.
    sync. Use Kodi logs and screen recording where available.
 3. Treat any exposed cut content or missing required KEEP frame as a failure.
    Report differences across repeated runs, including inconclusive results.
+4. On the same fixture, compare action 0 and action 3 with commercial skipping
+   enabled and disabled, separately from the random-access comparison. Include
+   short cuts and touching cut/mute pairs. Compare PCM and passthrough using
+   known audio markers on either side. Record player build, audio codec,
+   receiver, skipped frames, exposed audio, resync time and A/V drift.
    Bring the evidence and the exact proposed rule to the user before changing
    production selection.

@@ -1102,6 +1102,35 @@ p.execute_native_pass2(connect_database(sys.argv[1]), *sys.argv[1:])
         assert json.loads(export_pass2_editorial_result(db, state["result_id"])) == native
 
 
+def test_preview_protects_a_destination_changed_during_render(tmp_path, monkeypatch):
+    from fractions import Fraction
+    from types import SimpleNamespace
+
+    from aeyes.project import pass2_outputs
+
+    source = tmp_path / "movie.mp4"
+    source.write_bytes(b"registered source")
+    target = tmp_path / "preview.mp4"
+    target.write_bytes(b"previous preview")
+    monkeypatch.setattr(pass2_outputs, "_load_intervals", lambda *_: (
+        {"stream_id": "stream"}, Fraction(0), [(Fraction(1), Fraction(2))],
+    ))
+    monkeypatch.setattr(pass2_outputs, "verify_pass2_source", lambda *_, **__: (source, source.stat()))
+
+    def render(_source, _intervals, staging, **_kwargs):
+        target.write_bytes(b"updated by another process")
+        staging.write_bytes(b"staged preview")
+        return SimpleNamespace(path=staging)
+
+    monkeypatch.setattr(pass2_outputs, "write_cut_preview", render)
+    with pytest.raises(ValueError, match="File changed"):
+        reconstruct_pass2_preview(None, "result", source, target, overwrite=True, padding_seconds=0)
+    assert target.read_bytes() == b"updated by another process"
+    with pytest.raises(ValueError, match="movie source"):
+        reconstruct_pass2_preview(None, "result", source, source, overwrite=True, padding_seconds=0)
+    assert source.read_bytes() == b"registered source"
+
+
 def test_native_hardware_pass2_replays_hardware_references_and_reuses_census(
     tmp_path, generated, stub, monkeypatch,
 ):
@@ -1449,8 +1478,10 @@ def test_cancelled_scene_preparation_reuses_qualified_index(tmp_path, generated,
 
 
 def test_movie_edl_native_scenes(tmp_path, generated, stub):
+    from aeyes.main import main
     from aeyes.project.dashboard_trash import dashboard_catalog
     from aeyes.project.dsa_native import revise_native_scene
+    from aeyes.project.dsa_native_review import apply_native_review
     from aeyes.project.movie_composition import movie_action
 
     url, requests, *_ = stub
@@ -1528,14 +1559,55 @@ def test_movie_edl_native_scenes(tmp_path, generated, stub):
         _, alternative = finish(open_native_review(db, target, project, next_run), [0, 1, 2])
         with pytest.raises(ValueError, match="alternative"):
             action("preview", results=[ids[1], alternative], imports=[])
-        language.rename(tmp_path / "moved.txt")
+        session = open_native_review(db, target, project, run)
+        previous_review = load_native_review_state(session)
+        apply_native_review(session, {session.frames[0].frame_key: "CLEAR"}, previous_review.version)
+        reviews = load_native_review_state(session).decisions
+        assert reviews
         count = len(requests)
 
-    relocated = tmp_path / "relocated"
-    relocated.mkdir()
-    target = target.rename(relocated / target.name)
-    assets = assets.rename(relocated / assets.name)
+    # Use the live dashboard backup endpoint, then restore elsewhere without any assets.
+    with create_project_server(target) as dashboard:
+        host, token = dashboard.dashboard_url.split("/?token=")
+        thread = Thread(target=dashboard.serve_forever, daemon=True)
+        thread.start()
+        try:
+            status, suggestion, _ = _action(host, token, "/api/backup-destination")
+            assert status == 200 and Path(suggestion["path"]).name.startswith("movie-backup-")
+            payload = {"path": suggestion["path"], "project_id": project}
+            status, result, _ = _action(host, token, "/api/backup", method="POST", body=payload)
+            assert status == 201 and result == payload
+            before = Path(result["path"]).read_bytes()
+            assert _action(host, token, "/api/backup", method="POST", body=payload)[0] == 400
+            assert Path(result["path"]).read_bytes() == before
+        finally:
+            dashboard.shutdown()
+            thread.join()
+
+    restored = tmp_path / "restored"
+    restored.mkdir()
+    target = restored / "restored.aeyes"
+    assert main(["project", "restore", payload["path"], str(target), "--project-id", project]) == 0
+    assets = restored / "restored.assets"
+    assert not assets.exists()
+    with closing(connect_database(target)) as db:
+        reopened = open_native_review(db, target, project, run)
+        assert load_native_review_state(reopened).decisions == reviews
+        assert dashboard_catalog(db, assets)["asset_root_availability"] == "missing"
+    language.rename(tmp_path / "moved.txt")
     generated.rename(tmp_path / "offline.mkv")
+    with create_project_server(target) as dashboard:
+        host, token = dashboard.dashboard_url.split("/?token=")
+        thread = Thread(target=dashboard.serve_forever, daemon=True)
+        thread.start()
+        try:
+            status, catalog, _ = _action(host, token, "/api/project")
+            assert status == 200 and catalog["project"]["project_id"] == project
+            assert catalog["asset_root_availability"] == "missing"
+        finally:
+            dashboard.shutdown()
+            thread.join()
+    # EDL inspection and regeneration need neither the original media nor imported files.
     with closing(connect_database(target)) as db:
         revision = saved.pop("revision")
         assert action("inspect", revision=revision) == saved
@@ -2140,7 +2212,19 @@ def test_trash_lists_scene_dependencies_and_confirms_review_and_export_removal(t
         with pytest.raises(OperationConflictError, match="export listings"):
             purge_trash_item(db, project, "pass2", pass2, confirmed=True)
         assert db.execute("SELECT 1 FROM dashboard_export WHERE result_id=?", (result,)).fetchone()
-        purge_trash_item(db, project, "pass2", pass2, confirmed=True, export_count=1)
+        store = target.with_name(target.name + ".protective-backups")
+        # A destination failure must leave the pending deletion and its evidence intact.
+        moved_store = store.rename(tmp_path / "previous-protection")
+        store.write_bytes(b"occupied")
+        with pytest.raises(ValueError, match="Protective backup failed"):
+            purge_trash_item(db, project, "pass2", pass2, confirmed=True, export_count=1)
+        assert db.execute("SELECT 1 FROM pass2_editorial_result WHERE result_id=?", (result,)).fetchone()
+        store.unlink()
+        moved_store.rename(store)
+        protection = purge_trash_item(db, project, "pass2", pass2, confirmed=True, export_count=1)
+        with closing(connect_database(protection["path"])) as backed_up:
+            assert backed_up.execute("SELECT 1 FROM pass2_editorial_result WHERE result_id=?", (result,)).fetchone()
+            assert backed_up.execute("SELECT 1 FROM dashboard_export WHERE result_id=?", (result,)).fetchone()
         assert exported.read_bytes() == payload
         assert not db.execute("SELECT 1 FROM dashboard_export WHERE result_id=?", (result,)).fetchone()
         purge_trash_item(db, project, "editorial", revision, confirmed=True)

@@ -12,6 +12,7 @@ from subprocess import SubprocessError
 
 from aeyes.config import AppConfig
 from aeyes.logging_config import configure_logging
+from aeyes.project.backup import copy_project_database
 from aeyes.project.creation import create_project_database, register_source_media
 from aeyes.project.database import connect_database
 from aeyes.project.paths import asset_root_for_project
@@ -51,6 +52,11 @@ def _build_parser() -> argparse.ArgumentParser:
     handoff.add_argument("--keep", action="append", default=[], metavar="FRAME_ID")
     assets = project_commands.add_parser("init-assets", help="provision a project's default asset root")
     assets.add_argument("database", type=Path)
+
+    restore = project_commands.add_parser("restore", help="verify a backup and restore it to a new project file")
+    restore.add_argument("backup", type=Path)
+    restore.add_argument("destination", type=Path)
+    restore.add_argument("--project-id", required=True, help="expected ID of the project being restored")
 
     create = project_commands.add_parser("create", help="create a project and register its initial source")
     create.add_argument("database", type=Path, help="destination .aeyes database path")
@@ -439,6 +445,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _verify_project(args)
     if args.command == "project" and args.project_command == "report":
         return _report_project(args)
+    if args.command == "project" and args.project_command == "restore":
+        try:
+            result = copy_project_database(
+                args.backup, args.destination.expanduser().absolute(), expected_project_id=args.project_id,
+            )
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            print(f"Restore project: {exc}", file=sys.stderr)
+            return 2
+        print(f"Restored project {result['project_id']} to {result['path']}")
+        return 0
     if args.command == "project" and args.project_command == "create":
         return _create_project(args)
     if args.command == "project" and args.project_command == "relocate":

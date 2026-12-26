@@ -1,61 +1,23 @@
-# AEyes-Smart-Filters
-Leverage AI models and local computing to generate custom nudity/gore/violence filters for personal media files.
+# AEyes Smart Filters
 
+AEyes uses local models to review content in personal movies and generate
+Kodi EDLs. Database-native Directed Scene Analysis is the qualified production
+workflow on the project database foundation branch.
 
-## Database-native Directed Scene Analysis
-
-For a fresh movie project, create the database with a full source hash and
-open its local dashboard.
-
-```text
-aeyes project create movie.aeyes --source movie.mkv --full-source-hash
-aeyes project open movie.aeyes
-```
-
-Choose **Define a database-native scene**, then create and start an analysis
-run with an installed local Ollama model. The completed run opens Directed
-Scene Review and Block Builder. Save a revision to start software Pass 2
-from primary-stream software or qualified D3D11VA acquisitions. The dashboard can resume unfinished runs and retrieve exact
-intervals, Kodi EDL and an optional approximate preview. The project file
-and verified source media reopen the saved workflow.
-
-The legacy commands continue to use their established workflow. See the
-[authority transition and qualification notes](docs/design/project-database-authority-transition.md).
-
-## Project database foundation
-
-The new `.aeyes` project database is being introduced alongside the existing workflow. It is currently opt-in; existing DSA/Pass 1 workflows and JSON manifests are not migrated automatically.
-
-Create a project from a local movie file (requires FFprobe on `PATH`):
+Start with the [Windows installation and project workflow](docs/project-workflow.md)
+for setup, source verification, directed scenes, review, Pass 2, Movie EDL,
+backup and restoration.
 
 ```powershell
-aeyes project create "Alien.aeyes" --source "D:\\Movies\\Alien.mkv"
+aeyes project create "Alien.aeyes" --source "D:\Movies\Alien.mkv"
+aeyes project open "Alien.aeyes"
 ```
 
-The command registers all video streams, source metadata, a deterministic sampled SHA-256 fingerprint, and the initial verified source revision. Full-file SHA-256 is optional because it requires reading the entire movie:
+Use `--full-source-hash` at creation if you want to read and hash the entire
+source. For read-only inspection use `aeyes project verify` and
+`aeyes project report`.
 
-```powershell
-aeyes project create "Alien.aeyes" --source "D:\\Movies\\Alien.mkv" --full-source-hash
-```
-
-Inspect a project without modifying it:
-
-```powershell
-aeyes project verify "Alien.aeyes"
-aeyes project verify "Alien.aeyes" --deep --json
-aeyes project report "Alien.aeyes"
-```
-
-After moving the movie yourself, register its new location. This writes the
-verified locator to the project and preserves the previous location in history.
-
-```powershell
-aeyes project relocate "Alien.aeyes" --source "E:\\Movies\\Alien.mkv"
-```
-
-The default asset directory is a sibling named `Alien.assets`. Keep it with
-`Alien.aeyes` when relocating the project, or use `--assets-root` during verification.
-A sampled match can miss differences outside the sampled regions. Use
-`--full-source-hash` at creation when full byte comparison matters.
-See the [project handoff](docs/design/project-database-v1-current-handoff.md)
-for implementation status and remaining integration checks.
+Existing legacy command-line workflows remain available. Consult the
+[authority transition](docs/design/project-database-authority-transition.md)
+and [current handoff](docs/design/project-database-v1-current-handoff.md)
+for qualification and integration status.

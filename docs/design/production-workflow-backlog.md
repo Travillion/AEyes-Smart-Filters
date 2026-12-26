@@ -1,7 +1,8 @@
 # AEyes production workflow backlog
 
-DSA remains the primary production workflow. The first three items are implemented and ready for focused Windows acceptance. Comprehensive Pass 1 Block Builder redesign
-remains deferred. Work within the existing project database, source
+DSA remains the primary production workflow. Items 1 through 3 are implemented. Their regression criteria remain below.
+The current workstation status is in the handoff. Comprehensive Pass 1 Block Builder
+redesign remains deferred. Work within the existing project database, source
 verification, immutable revision, and provenance contracts.
 
 ## 1. Full scene revision editing
@@ -73,11 +74,51 @@ actions. Keep the Movie EDL navigation link useful when the section is closed.
 - Collapse and reopen an editor with unsaved changes and verify its selections survive.
 - Open Movie EDL from dashboard navigation and reach the existing composition.
 
-## 4. Pass 2 seek-friendly end boundaries
+## 4. Kodi playback investigation
 
-This is a bounded investigation outside the production-readiness criteria.
-See the [evidence review and Kodi test proposal](pass2-random-access-end-boundaries.md).
-Any change to editorial boundary selection requires explicit user approval.
+The consolidated [Kodi playback optimization backlog](pass2-random-access-end-boundaries.md)
+covers cut and commercial skip, random-access alignment, shared endpoints,
+short cuts, and passthrough. Playback comparisons are independent of the
+database closeout. D-017 applies.
+
+## 5. Application-wide workflow defaults
+
+Remember the preferred scene sampling rate, image decoder, occurrence
+decoder, analysis model and batch size, Block Builder gap and visibility
+preferences, Pass 2 settings, preview padding, and source verification policy.
+Apply defaults to new work. Preserve the pins of existing runs and historical
+revisions across preference changes.
+
+## 6. Project-wide storage management
+
+Show database, snapshot and preview storage at movie level. Investigate
+explicit bulk deletion for regenerable assets and safe database space
+reclamation. Protect shared frame references, durable evidence, and any
+active worker or reader. Pair significant maintenance with verified backup
+and measure disk headroom.
+
+## 7. Pass 1 integration and scene discovery
+
+The native Pass 1 Block Builder is functional but impractical for everyday
+use. Integrate Pass 1 evidence and editorial ranges into the practical DSA
+Block Builder. Investigate using broad Pass 1 scans to find clusters that
+can prepopulate directed scenes for focused DSA. Keep scan evidence and
+new directed-scene review and provenance independent. Qualify the practical
+flow before any default authority change.
+
+## 8. Lower-priority audit follow-ups
+
+- Medium. Explicit overwrite still leaves a small check-to-replace window
+  for independent external writers. Evaluate platform support for stronger
+  destination conditions if concurrent writes are a practical concern.
+- Low. Explore reconciling a complete export without its database receipt
+  after interruption. Preserve the file and use its digest to verify it.
+- Low. Consider deferring removal of obsolete scoped JPEG copies until
+  after Trash commit, with safe orphan detection. Durable evidence and
+  shared frame ownership rules apply.
+- Legacy retirement remains gated by practical native Pass 1 qualification
+  and explicit authority-transition approval.
+  [Closeout assessment](project-database-production-closeout.md#legacy-dependency-and-retirement-assessment)
 
 ## Validation
 

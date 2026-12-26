@@ -139,17 +139,19 @@ references and can build deliverables as explicit exports. The database
 and verified source are sufficient to reopen completed work. Incomplete
 model work also needs the applicable local Ollama model. The previously
 qualified physical Windows D3D11VA and Pass 1 results remain part of the
-handoff. The complete dashboard path with D3D11VA acquisition and native Pass 2
-awaits the [consolidated native Windows procedure](project-database-native-dsa-windows-run.md).
+handoff. The integrated dashboard path with D3D11VA acquisition and native Pass 2
+completed workstation qualification. The
+[consolidated native Windows procedure](project-database-native-dsa-windows-run.md)
+records the workflow.
 
 ## Production readiness
 
 | Area | Implemented and automated qualification | Physical workstation qualification and remaining limits |
 |---|---|---|
-| Native DSA | SQLite owns independent scene definitions, model evidence, coverage, human edits, immutable revisions and completed Pass 2 checkpoints. The generated fixture exercises a qualified hardware timing census with distinct image bytes and software boundary processing. | Carry forward D-019 through D-021. Qualify the integrated native D3D11VA workflow through the dashboard. Current Pass 2 scope is the primary stream. Ambiguous frames, invalid regeneration and unverified terminal cuts block completion. |
+| Native DSA | SQLite owns independent scene definitions, model evidence, coverage, human edits, immutable revisions and completed Pass 2 checkpoints. The generated fixture exercises a qualified hardware timing census with distinct image bytes and software boundary processing. | Carry forward D-019 through D-021 and the integrated native D3D11VA dashboard qualification recorded in the handoff. Current Pass 2 scope is the primary stream. Ambiguous frames, invalid regeneration and unverified terminal cuts block completion. |
 | Artifact loss | Native review and vision regenerate from the source, and exact JSON and Kodi EDL can be rederived from stored intent. Preview rendering uses a new destination. | The verified source is required to regenerate images or render previews. Exact interval JSON, EDL, saved decisions and history remain accessible from SQLite. |
 | Native Pass 1 v3 | The dashboard creates a scan with immutable source, cadence, windows and taxonomy. It starts or resumes the native runner, which retains requests, image digests, HTTP responses, retry and fallback evidence, and window coverage. The existing review interface reads and edits independent observations using SQLite. Completed windows can run the shared Pass 2 resolver from an immutable single-window editorial revision. | Previous Pass 1 Windows qualification covers legacy execution and mirrored evidence. Physically qualify native scanning, review and Pass 2 before cutover. Legacy Pass 1 depends on the original run manifest, attempt/window artifacts and review files. |
-| Production default | Database-native DSA is explicitly selectable on new projects. | Finish the integrated physical checks, verify the dashboard workflow and its dependencies, and obtain explicit approval for cutover. Existing legacy workflows continue to use their files. |
+| Production default | Database-native DSA is explicitly selectable on new projects. | The native DSA dashboard is qualified for production use. Obtain explicit approval for a default authority cutover. Existing legacy workflows continue to use their files. |
 
 For completed native DSA and Pass 1, durable records live in `.aeyes`. Retain the
 verified source movie for media-backed views and preview regeneration.
@@ -157,8 +159,8 @@ Keep the application and applicable FFmpeg/PyAV runtime installed for media
 processing. Unfinished model execution needs the configured, pinned local
 Ollama model. Native workflows retain their evidence and intent without
 separate JPEGs, manifests, review files, or derived exports. Preserve normal
-SQLite sidecar files while the database is open and use SQLite backup or a
-clean close to copy it.
+SQLite sidecar files while the database is open. Use the dashboard backup
+to copy an active project. [Backup and restoration](../project-workflow.md#back-up-and-restore)
 
 ## Native Pass 1 v3 scan and review
 

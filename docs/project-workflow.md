@@ -1,0 +1,146 @@
+# AEyes projects on Windows
+
+## Install or upgrade
+
+Use 64-bit Python 3.12 or later, FFmpeg and FFprobe on PATH, and Ollama with the
+local model you plan to use. For D3D11VA use the FFmpeg build and driver
+already qualified on your workstation. Run these commands in PowerShell
+from the AEyes checkout at the intended revision. Use the virtual
+environment's executable directly if PowerShell blocks activation.
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install .
+.\.venv\Scripts\aeyes.exe --help
+ffmpeg -version
+ffprobe -version
+ollama list
+```
+
+Before upgrading, back up your projects and close AEyes, including any review
+or worker sessions. Use the old version's backup workflow if available. With
+older versions, shut down all writers first and check for pending SQLite
+journals. If sidecars remain, reopen and close cleanly before taking a plain
+file copy, or use SQLite's online backup command. Keep your qualified media
+tools and local models if you need to resume work with pinned settings. Rerun
+`python.exe -m pip install .` through the same virtual environment after
+updating the checkout. The foundation closeout still uses project schema v1.
+Existing production files open directly and keep their stored source, settings
+and history.
+
+## Create and open a project
+
+```powershell
+.\.venv\Scripts\aeyes.exe project create "D:\Projects\Alien.aeyes" --source "D:\Movies\Alien.mkv"
+.\.venv\Scripts\aeyes.exe project open "D:\Projects\Alien.aeyes"
+```
+
+Creation registers the source, video streams, file metadata and a sampled
+fingerprint. Append `--full-source-hash` to read and hash the entire movie at
+registration. The dashboard binds to loopback. Keep its PowerShell window
+running while you work.
+
+**Movie → Project settings** controls routine source verification. The default
+uses the registered file metadata. **Verify source in full** can establish or
+compare a full digest independently, and switching the routine policy to full
+SHA-256 incurs full reads when the verifier needs them.
+
+After moving a source, choose **Relocate this source revision**. If you
+intentionally edited container metadata, such as a default MKV audio track flag,
+review **Accept source changes** in Movie or in the relocation message. Confirm
+only after checking that the video and its timeline are unchanged. Register a
+materially changed encode as a new source revision with `aeyes project add-source`.
+Existing evidence remains tied to its original revision. Under full verification,
+establish a digest for the accepted file with **Verify source in full**.
+
+Move the `.aeyes` file and its sibling assets together after closing AEyes.
+For an independent move, choose **Relink assets folder** in Movie and select
+the folder for this project. The default sibling for `Alien.aeyes` is
+`Alien.assets`.
+
+## Directed scenes through export
+
+1. Under **Directed scenes**, choose **Define a database-native scene**. Set
+   the bounds, category, instructions and sampling and decoder settings. Save,
+   choose **Prepare scene**, then create and start analysis with an installed
+   local Ollama model. Resume interrupted preparation or analysis from the
+   same entry. Committed checkpoints remain available.
+2. Use **Rename scene** for a display label change. Use **Revise scene** for
+   changes to the analytical definition or sampling. It creates a new
+   preparation and retains earlier analyses, decisions and compositions.
+3. Open **Human Review** on the completed run. Saved human decisions belong
+   to the scene's review scope and survive model reruns. In **Block Builder**,
+   review the inherited choices, make any explicit overrides, and save a
+   revision. Reopen a saved revision to inspect the choices and review
+   events that were used at the time.
+4. Start Pass 2 from a saved revision using the intended local model. If it is
+   interrupted or cancelled, use **Resume Pass 2** on that run. Committed block
+   results are reused. Finalized work can export exact intervals and a scene
+   EDL or render a scene preview. Preview playback is approximate.
+5. For a movie-wide sidecar, open **Movie EDL**, select the source revision
+   and intended scene results, and import existing Kodi cut/mute EDLs
+   as needed. Confirm each import belongs to that source. Inspect the preview
+   and edit origins, save the composition, then export the saved revision to
+   the chosen destination. The original imported EDLs can be unavailable
+   during regeneration. Check the Kodi guidance for touching edits and review
+   a sidecar before confirming replacement.
+6. Use **Regenerate frames** when a cached JPEG is missing. It needs the
+   verified source and a suitable decoder. **Delete frames** applies to the
+   selected canonical frames across views and retains durable history.
+   Moving work to **Trash** is reversible. **Delete permanently** checks
+   dependencies and saves a protective database copy before deletion.
+
+[Movie EDL details](design/movie-edl.md)
+
+## Back up and restore
+
+In **Movie**, choose **Backup project**, select a destination and edit the
+timestamped `.aeyes` name if desired. Use a directory on a filesystem that
+supports atomic hard links, such as local NTFS. You can choose a different
+local disk. AEyes verifies the SQLite structure, foreign keys, schema and
+project ID before publishing the backup. Existing files and SQLite sidecar
+names are protected. Wait for **Verified project backup saved** before closing.
+The copy reflects a single committed snapshot. It can run during analysis.
+On a rollback-journal database a writer can wait briefly to commit while the
+copy reads. If a backup reports a busy database, retry when activity subsides.
+
+Permanent Trash deletion keeps up to five timestamped protective copies in
+`<project>.aeyes.protective-backups` beside the project. A valid deletion
+request can produce a backup even if a later dependency check blocks the
+deletion. If a copy or rotation fails, deletion stops. A rotation interruption
+can leave one extra verified copy. After closing AEyes, move a retained copy to
+a separate directory to make room and retry. Keep manual backups outside the
+protective folder. If AEyes is killed during a copy, a private
+`.aeyes-copy-…` staging folder can remain. Once all copy operations are
+closed, treat that folder as incomplete staging. Restore only from the
+published `.aeyes` name.
+
+For restoration, obtain the expected project ID from the original project's
+**Movie → Project settings**, its creation output, or
+`aeyes project report "D:\Projects\Alien.aeyes"`. Keep that ID with your
+backups. Create a new destination folder, then run these commands with the
+real ID and backup path.
+
+```powershell
+.\.venv\Scripts\aeyes.exe project restore "E:\Backups\Alien-backup-20261226T180000000000Z.aeyes" "D:\Recovery\Alien-restored.aeyes" --project-id "EXPECTED-PROJECT-ID"
+.\.venv\Scripts\aeyes.exe project open "D:\Recovery\Alien-restored.aeyes"
+```
+
+The restore command verifies the file and preserves its project ID. Check the
+source and asset paths after opening. Before working in the restored project,
+use a dedicated asset folder, especially if it retained an absolute locator
+to production assets. Create a fresh folder and use **Relink assets folder**,
+or use `aeyes project init-assets` for the default sibling and relink to it
+if needed. Relocate sources through Movie if their paths changed. Inspect a
+known review, revision and EDL composition before resuming production.
+
+| What you need | External dependencies |
+|---|---|
+| Read native decisions and revisions, regenerate saved Movie EDL text | The restored database holds the source registration, imported EDL bytes and pinned results. Pick a fresh writable export directory. |
+| Rebuild JPEGs or render a preview video | The matching source revision and suitable local PyAV/FFmpeg and decoder. Some pinned model inputs require replay that matches the original digest. |
+| Resume unfinished analysis or vision-based Pass 2 | Matching source, qualified tools and pinned local Ollama model. The restored dashboard presents previously active work as interrupted when its worker lease is absent. |
+| Reopen linked legacy archives or reviews | Their original manifests, run folders, review files and assets where the bridge requires them. Keep these independently. |
+
+Ordinary project backups contain the durable SQLite records. JPEG snapshots,
+preview videos, standalone exports, movie files and Ollama model files live
+outside the database.

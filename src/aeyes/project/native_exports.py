@@ -2,6 +2,7 @@
 
 import os
 import re
+import stat
 from pathlib import Path
 from uuid import uuid4
 
@@ -30,9 +31,21 @@ def export_target(value, suffix, overwrite):
     if (not path.is_absolute() or ".." in path.parts or path.suffix.lower() != suffix
             or not _safe_windows_path_component(path.name)):
         raise ValueError(f"Enter an absolute destination with a valid {suffix} filename")
-    if path.is_symlink() or (path.exists() and (not path.is_file() or not overwrite)):
+    existing = export_file_snapshot(path)
+    if existing is not None and not overwrite:
         raise FileExistsError(f"Destination exists. Confirm replacement of the existing file: {path}")
     return path
+
+
+def export_file_snapshot(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if (not stat.S_ISREG(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError(f"Export destination is not a regular file: {path}")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 def imported_edl_path(db, target):
@@ -49,8 +62,7 @@ def imported_edl_path(db, target):
 
 def publish_export(staged, target, *, overwrite):
     if overwrite:
-        if target.is_symlink() or (target.exists() and not target.is_file()):
-            raise ValueError("Export destination is not a regular file")
+        export_file_snapshot(target)
         os.replace(staged, target)
     else:
         os.link(staged, target)
