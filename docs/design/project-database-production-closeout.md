@@ -13,7 +13,7 @@ integrated production path.
 
 | Severity and status | Audit evidence and production impact |
 |---|---|
-| High, addressed | The database held substantial durable work with no application-level online copy or pre-purge backup. `backup.py` copies a committed snapshot through SQLite. Trash reserves the writer before the copy and cancels deletion if publication or rotation fails. The restored fixture reopens review and reproduces the Movie EDL from stored imports and results. |
+| High, addressed | The database held substantial durable work with no application-level online copy. `backup.py` copies a committed snapshot through SQLite. Under D-031, users choose whether to back up before permanent Trash deletion. The restored fixture reopens review and reproduces the Movie EDL from stored imports and results. |
 | Medium, addressed | Scene export and preview had weaker directory checks than Movie EDL. A preview rendering over an existing destination could lose another writer's intervening changes. Scene outputs and preview now pin the destination directory, check the target, and use exclusive creation for a previously vacant path. Direct preview also protects the verified input. |
 | Medium, tracked | Explicit replacement still relies on a final destination check followed by atomic rename. An unrelated process can change a file in the final interval between those operations. Default to a fresh output path when another process may write the target. |
 | Low, tracked | Output publication and receipt commits are separate. A process exit can leave a complete output without an Artifacts listing. Check the chosen destination before retrying. |
@@ -76,11 +76,10 @@ contribution. Use disposable media and asset paths.
    the saved Movie EDL to a fresh path. Compare it byte-for-byte, or with
    `Get-FileHash`, against the original export. Relink dedicated assets and
    regenerate one JPEG using the verified source.
-4. On the scratch project, permanently delete a disposable unpinned Trash
-   item and confirm the displayed protective copy contains the item. Block
-   the protective directory with a disposable file and retry with another
-   item. Verify the failure leaves the item in Trash. Render a preview to a
-   fresh directory and check that a declined replacement preserves the file.
+4. Permanently delete a disposable unpinned Trash item through the confirmation.
+   Verify the deletion completes even if the former automatic backup path is
+   occupied. Render a preview to a fresh directory and check that declining
+   replacement preserves the file.
 
 [Backup and restore commands](../project-workflow.md#back-up-and-restore)
 

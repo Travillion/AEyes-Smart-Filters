@@ -1116,13 +1116,13 @@ async function render(data) {
     if (exportPaths.length) consequences.push('Remove ' + exportPaths.length + ' export listings. Files stay on disk.');
     const remove = button(row, 'Delete permanently', async () => {
       if (!confirm(['Permanently delete ' + item.label + '?', ...consequences,
-        'AEyes saves a protective backup before deletion.'].join('\n'))) return;
-      const result = await (await request('/api/trash/delete', {
+        'Permanent deletion cannot be undone.'].join('\n'))) return;
+      await request('/api/trash/delete', {
         project_id:projectId, kind:item.kind, item_id:item.item_id, confirmed:true,
         review_count:reviewCount, export_count:exportPaths.length,
-      })).json();
+      });
       await render();
-      status.textContent = item.label + ' permanently deleted. Protective backup · ' + result.backup;
+      status.textContent = item.label + ' permanently deleted.';
     });
     for (const consequence of consequences) el('p', consequence, row);
     if (exportPaths.length) {

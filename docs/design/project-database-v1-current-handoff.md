@@ -10,9 +10,9 @@ Movie now offers **Backup project** through the local file picker. The copy
 uses SQLite's online backup API and is verified and published to an unused
 destination. Use `aeyes project restore` with an expected project ID to
 create a verified project at a separate path. Backup covers the native
-database and excludes generated assets. Permanent Trash deletion requires a
-verified copy of committed pre-delete state and rotates five automatic
-copies per database. D-030 establishes the gate for future migrations.
+database and excludes generated assets. Per D-031, permanent Trash deletion
+uses explicit confirmation and dependency checks. Users may back up
+separately. D-030 establishes the gate for future migrations.
 This change keeps schema v1 and introduces no conversion step.
 
 The bounded audit hardened scene export and preview destinations and checked
@@ -21,8 +21,9 @@ of review and editorial records, Trash and Movie EDL replay. A generated
 project is backed up via the running dashboard, restored through the CLI
 without assets, reopened, and used to regenerate the saved Movie EDL after
 the source and original import file move offline. Focused regressions also
-cover concurrent commits, interruption, integrity, collision, protection
-failure, retention and a destination changed during preview rendering.
+cover concurrent commits, interruption, integrity, collision, deletion with
+an unusable former automatic backup path and a destination changed during
+preview rendering.
 
 The Windows workstation check for this change is limited to backup, restore
 and affected destinations. The accepted production qualifications below carry

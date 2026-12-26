@@ -2212,19 +2212,12 @@ def test_trash_lists_scene_dependencies_and_confirms_review_and_export_removal(t
         with pytest.raises(OperationConflictError, match="export listings"):
             purge_trash_item(db, project, "pass2", pass2, confirmed=True)
         assert db.execute("SELECT 1 FROM dashboard_export WHERE result_id=?", (result,)).fetchone()
-        store = target.with_name(target.name + ".protective-backups")
-        # A destination failure must leave the pending deletion and its evidence intact.
-        moved_store = store.rename(tmp_path / "previous-protection")
-        store.write_bytes(b"occupied")
-        with pytest.raises(ValueError, match="Protective backup failed"):
-            purge_trash_item(db, project, "pass2", pass2, confirmed=True, export_count=1)
-        assert db.execute("SELECT 1 FROM pass2_editorial_result WHERE result_id=?", (result,)).fetchone()
-        store.unlink()
-        moved_store.rename(store)
-        protection = purge_trash_item(db, project, "pass2", pass2, confirmed=True, export_count=1)
-        with closing(connect_database(protection["path"])) as backed_up:
-            assert backed_up.execute("SELECT 1 FROM pass2_editorial_result WHERE result_id=?", (result,)).fetchone()
-            assert backed_up.execute("SELECT 1 FROM dashboard_export WHERE result_id=?", (result,)).fetchone()
+        # Permanent deletion also works when the old automatic backup location is unusable.
+        former_store = target.with_name(target.name + ".protective-backups")
+        former_store.write_bytes(b"occupied")
+        purge_trash_item(db, project, "pass2", pass2, confirmed=True, export_count=1)
+        assert former_store.read_bytes() == b"occupied"
+        assert not db.execute("SELECT 1 FROM pass2_editorial_result WHERE result_id=?", (result,)).fetchone()
         assert exported.read_bytes() == payload
         assert not db.execute("SELECT 1 FROM dashboard_export WHERE result_id=?", (result,)).fetchone()
         purge_trash_item(db, project, "editorial", revision, confirmed=True)

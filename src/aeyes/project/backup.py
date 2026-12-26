@@ -1,9 +1,7 @@
 """Verified, standalone SQLite copies of a per-movie project."""
 
 import os
-import re
 import sqlite3
-import stat
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,12 +12,7 @@ from uuid import uuid4
 from .database import SCHEMA_VERSION, connect_database
 from .native_exports import _filename
 from .operations import _safe_windows_path_component
-from .paths import database_path
 from .staging_files import pinned_root
-
-_PROTECTIVE_SUFFIX = ".protective-backups"
-_PROTECTIVE_LIMIT = 5
-_PROTECTIVE_NAME = re.compile(r"before-[0-9]{8}T[0-9]{12}Z-[a-f0-9]{32}\.aeyes")
 
 
 def _timestamp():
@@ -71,15 +64,13 @@ def _require_vacant(directory, target):
         raise FileExistsError(f"Destination or SQLite sidecar already exists: {target}{suffix}")
 
 
-def copy_project_database(source, destination, *, expected_project_id=None, protective=False):
+def copy_project_database(source, destination, *, expected_project_id=None):
     """Copy one committed SQLite snapshot, validate it, and publish without replacement."""
     source = Path(source).expanduser().resolve(strict=True)
     target = Path(destination).expanduser()
     if (not target.is_absolute() or ".." in target.parts or target.suffix.lower() != ".aeyes"
             or not _safe_windows_path_component(target.name)):
         raise ValueError("Enter an absolute destination with a valid .aeyes filename")
-    if not protective and any(part.casefold().endswith(_PROTECTIVE_SUFFIX) for part in target.parts):
-        raise ValueError("Choose a destination outside automatic protective backup folders")
 
     with pinned_root(target.parent) as parent:
         _require_vacant(target.parent, target)
@@ -120,36 +111,3 @@ def copy_project_database(source, destination, *, expected_project_id=None, prot
                         src_dir_fd=parent.root.fd, dst_dir_fd=parent.root.fd, follow_symlinks=False)
                 os.fsync(parent.root.fd)
     return {"path": str(target), "project_id": project_id}
-
-
-def protect_project_database(db, project_id):
-    """Back up committed state while the caller holds a fresh BEGIN IMMEDIATE reservation."""
-    source = database_path(db)
-    if source is None or not db.in_transaction:
-        raise ValueError("Protective backup requires a reserved project file transaction")
-    try:
-        with pinned_root(source.parent) as parent:
-            store = parent.shared_child(parent.root, source.name + _PROTECTIVE_SUFFIX)
-            parent.check()
-            previous = []
-            for path in store.path.iterdir():
-                if not _PROTECTIVE_NAME.fullmatch(path.name):
-                    continue
-                info = path.lstat()
-                if stat.S_ISREG(info.st_mode) and not (
-                    getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-                ):
-                    previous.append(path.name)
-            if len(previous) > _PROTECTIVE_LIMIT:
-                raise ValueError(f"Rotation needs attention in {store.path}")
-            target = store.path / f"before-{_timestamp()}-{uuid4().hex}.aeyes"
-            result = copy_project_database(source, target, expected_project_id=project_id, protective=True)
-            # The newly verified copy is retained even if rotation fails.
-            for name in sorted(previous)[:max(0, len(previous) - (_PROTECTIVE_LIMIT - 1))]:
-                parent.check()
-                os.unlink(store.path / name if store.fd is None else name, dir_fd=store.fd)
-            if store.fd is not None:
-                os.fsync(store.fd)
-            return result
-    except (OSError, ValueError, sqlite3.Error) as exc:
-        raise ValueError(f"Protective backup failed. Permanent deletion was blocked. {exc}") from exc

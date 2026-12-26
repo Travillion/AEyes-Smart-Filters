@@ -389,6 +389,9 @@ No automatic migration or storage cleanup.
 
 ### D-030 — Verified database backup before irreversible changes (2026-12-26)
 
+D-031 supersedes the permanent deletion and rotation provision. The verified
+copy, restore and future schema migration provisions still apply.
+
 A project backup is a standalone copy of a committed SQLite snapshot. AEyes
 verifies the schema, SQLite integrity and foreign keys, and the project ID
 before publishing to an unused destination. Restoration verifies the
@@ -403,6 +406,14 @@ future persistent schema migration must take and verify the pre-migration
 copy under the same writer reservation, using the source version's schema
 validator before the first schema change. The closeout introduces no
 persistent schema migration.
+
+### D-031 — Backups are optional for permanent Trash deletion (2026-12-26)
+
+Permanent deletion proceeds after explicit confirmation and the existing
+dependency checks. An automatic backup attempt and rotation are unnecessary
+for Trash deletion. Users can make a verified copy with **Movie → Backup
+project** before deleting work. The separate pre-migration backup requirement
+in D-030 still applies.
 
 ## Recording future decisions
 

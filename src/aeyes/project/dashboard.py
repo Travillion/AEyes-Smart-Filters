@@ -322,12 +322,12 @@ def create_project_server(database, *, asset_root=None):
                     return
                 if path == "/api/trash/delete":
                     with closing(connect_database(database)) as db:
-                        backup = purge_trash_item(
+                        purge_trash_item(
                             db, body["project_id"], body["kind"], body["item_id"],
                             confirmed=body.get("confirmed"), review_count=body.get("review_count", 0),
                             export_count=body.get("export_count", 0),
                         )
-                    self.send_json({"deleted": True, "backup": backup["path"]})
+                    self.send_json({"deleted": True})
                     return
                 if path == "/api/source-policy":
                     with closing(connect_database(database)) as db:

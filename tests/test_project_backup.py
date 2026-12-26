@@ -1,7 +1,6 @@
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from pathlib import Path
 from threading import Event
 
 import pytest
@@ -9,7 +8,6 @@ import pytest
 from aeyes.main import main
 from aeyes.project import backup
 from aeyes.project.database import connect_database, initialize_path
-from aeyes.project.source import _write_scope
 
 
 @pytest.fixture
@@ -105,29 +103,3 @@ def test_invalid_project_cannot_be_restored(project, tmp_path, capsys):
     with pytest.raises(sqlite3.DatabaseError, match="not a database"):
         backup.copy_project_database(broken, destination)
     assert not destination.exists()
-
-
-def test_protection_rotates_managed_copies_and_preserves_manual_backup(project, tmp_path):
-    manual = tmp_path / "manual.aeyes"
-    backup.copy_project_database(project, manual)
-    original = manual.read_bytes()
-    saved = []
-    with closing(connect_database(project)) as db:
-        for checkpoint in range(2, 9):
-            with _write_scope(db):
-                result = backup.protect_project_database(db, "test-project")
-                saved.append(Path(result["path"]))
-                db.execute("INSERT INTO fixture_checkpoint VALUES (?)", (checkpoint,))
-            if checkpoint == 2:
-                unknown = saved[0].parent / "keep-me.aeyes"
-                unknown.write_bytes(b"keep me")
-        for path in saved[:-5]:
-            assert not path.exists()
-        for path in saved[-5:]:
-            assert path.exists()
-        assert unknown.read_bytes() == b"keep me"
-        assert manual.read_bytes() == original
-        with closing(connect_database(saved[-1])) as copy:
-            assert copy.execute("SELECT max(value) FROM fixture_checkpoint").fetchone()[0] == 7
-        with pytest.raises(ValueError, match="outside automatic protective backup folders"):
-            backup.copy_project_database(project, unknown.parent / "manual.aeyes")

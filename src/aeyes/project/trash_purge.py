@@ -3,7 +3,6 @@
 from contextlib import ExitStack, contextmanager
 from sqlite3 import IntegrityError
 
-from .backup import protect_project_database
 from .dashboard_trash import _entries
 from .database import _statements, reference_schema
 from .dsa_editorial import _SCHEMA as _EDITORIAL_SCHEMA
@@ -254,14 +253,11 @@ def purge_trash_item(db, project, kind, identity, *, confirmed, review_count=0, 
     # Validate membership before creating an operation lock for a client-supplied ID.
     if (kind, identity) not in {(row["kind"], row["item_id"]) for row in _entries(db, project)}:
         raise ValueError("Select a saved scene or run in Trash")
-    if db.in_transaction:
-        raise ValueError("Permanent deletion requires a fresh project transaction")
     try:
         with ExitStack() as locks, _write_scope(db):
             locks.enter_context(native_operation_lock(db, identity))
             if (kind, identity) not in {(row["kind"], row["item_id"]) for row in _entries(db, project)}:
                 raise ValueError("Select a saved scene or run in Trash")
-            backup = protect_project_database(db, project)
             snapshots = []
             if kind == "dsa":
                 snapshots = _delete_dsa_run(db, project, identity, locks)
@@ -306,7 +302,6 @@ def purge_trash_item(db, project, kind, identity, *, confirmed, review_count=0, 
                     raise ValueError("Relink the assets folder before deleting this item’s display images")
                 for namespace, digest in snapshots:
                     delete_frame(root, namespace, digest)
-        return backup
     except IntegrityError as exc:
         if "FOREIGN KEY" in str(exc):
             raise OperationConflictError("Other saved work still references this item") from exc

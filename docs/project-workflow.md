@@ -88,7 +88,8 @@ the folder for this project. The default sibling for `Alien.aeyes` is
    verified source and a suitable decoder. **Delete frames** applies to the
    selected canonical frames across views and retains durable history.
    Moving work to **Trash** is reversible. **Delete permanently** checks
-   dependencies and saves a protective database copy before deletion.
+   dependencies and requires explicit confirmation. To keep a recovery copy,
+   use **Backup project** before deleting.
 
 [Movie EDL details](design/movie-edl.md)
 
@@ -104,13 +105,8 @@ The copy reflects a single committed snapshot. It can run during analysis.
 On a rollback-journal database a writer can wait briefly to commit while the
 copy reads. If a backup reports a busy database, retry when activity subsides.
 
-Permanent Trash deletion keeps up to five timestamped protective copies in
-`<project>.aeyes.protective-backups` beside the project. A valid deletion
-request can produce a backup even if a later dependency check blocks the
-deletion. If a copy or rotation fails, deletion stops. A rotation interruption
-can leave one extra verified copy. After closing AEyes, move a retained copy to
-a separate directory to make room and retry. Keep manual backups outside the
-protective folder. If AEyes is killed during a copy, a private
+Any earlier automatic copies in `<project>.aeyes.protective-backups` remain
+available to restore. If AEyes is killed during a copy, a private
 `.aeyes-copy-…` staging folder can remain. Once all copy operations are
 closed, treat that folder as incomplete staging. Restore only from the
 published `.aeyes` name.
