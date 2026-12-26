@@ -120,6 +120,8 @@ def create_native_pass1_scan(
         "system_prompt": PASS1_V3_SYSTEM_PROMPT,
         "window_plan": serialize_non_overlapping_pass1_window_plan(windows, budget=budget),
     }
+    if verification.acceptance_id:
+        configuration["source_acceptance_id"] = verification.acceptance_id
     if decoder == "d3d11va":
         configuration["ffmpeg_build"] = ffmpeg_build()
     if index_decoder != decoder:

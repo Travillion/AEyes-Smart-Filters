@@ -72,7 +72,7 @@ MAX_BODY = 20 * 1024 * 1024
 IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 
-def _page(token: str) -> bytes:
+def _page(token: str, dashboard_url=None) -> bytes:
     page = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AEyes · Directed Scene Review</title>
@@ -182,7 +182,7 @@ function snapshotControls(parent,keys,view,revision){
      snapshotRefresh++;
      refreshSnapshots(document);
     }
-   }catch(error){status.textContent=error.message}
+   }catch(error){showSourceFailure(status,error.message,__DASHBOARD_URL__)}
    finally{
     controls.querySelectorAll('button').forEach(b=>b.disabled=false);
    }
@@ -459,8 +459,8 @@ async function showNativePass2(host,revision_id){
   submitting=true;button.disabled=true;notice.textContent='Resolving boundaries…';
   try{
    const state=await api('/api/pass2/native',{method:'POST',body:JSON.stringify({revision_id,...body})});
-   notice.textContent=state.result_id?'Pass 2 completed. Results are available in the project dashboard.':state.error||'Pass 2 incomplete.';
-  }catch(error){notice.textContent=error.message}
+   showSourceFailure(notice,state.result_id?'Pass 2 completed. Results are available in the project dashboard.':state.error||'Pass 2 incomplete.',__DASHBOARD_URL__);
+  }catch(error){showSourceFailure(notice,error.message,__DASHBOARD_URL__)}
   finally{submitting=false;button.disabled=false;await refreshRuns()}
  }
  async function refreshRuns(){
@@ -521,7 +521,9 @@ $('previousImage').onclick=()=>showImageAt(imageIndex-1,imageFrames||activeFrame
 $('imageDialog').addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){e.preventDefault();showImageAt(imageIndex-1)}if(e.key==='ArrowRight'){e.preventDefault();showImageAt(imageIndex+1)}});
 refresh().catch(e=>{$('groups').innerHTML='<div class="empty">Unable to load review session: '+esc(e.message)+'</div>'});
 </script></body></html>"""
-    return page.replace("__TOKEN__", json.dumps(token)).replace("__SNAPSHOT_PROGRESS__", snapshot_progress_script()).encode("utf-8")
+    return (page.replace("__TOKEN__", json.dumps(token))
+            .replace("__DASHBOARD_URL__", json.dumps(dashboard_url))
+            .replace("__SNAPSHOT_PROGRESS__", snapshot_progress_script()).encode("utf-8"))
 
 
 def _session_groups(session, decisions):
@@ -655,7 +657,7 @@ def _performance(session, decisions):
     }
 
 
-def create_directed_review_server(session, *, token=None, snapshot_run_id=None):
+def create_directed_review_server(session, *, token=None, snapshot_run_id=None, dashboard_url=None):
     access_token = token or secrets.token_urlsafe(32)
     lock = threading.RLock()
     state = {"session": session, "pass2_job": None}
@@ -852,7 +854,7 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None):
                 if not secrets.compare_digest(supplied, access_token):
                     self.send_bytes(403, b"Invalid local review token.", "text/plain")
                 else:
-                    self.send_bytes(200, _page(access_token), "text/html; charset=utf-8")
+                    self.send_bytes(200, _page(access_token, dashboard_url), "text/html; charset=utf-8")
                 return
             if not self.authorized(query=True):
                 return

@@ -60,7 +60,15 @@ from .reconstruction import _query_one
 from .reconstruction_dispatch import build_reconstruction_output
 from .snapshot_progress import snapshot_progress_script, snapshot_response
 from .snapshots import snapshot_image, stop_snapshot_update, update_snapshots
-from .source import relocate_source_location, set_source_verification_policy, verify_source_in_full
+from .source import (
+    SourceSnapshotMismatchError,
+    accept_source_changes,
+    inspect_source_changes,
+    relocate_source_location,
+    set_source_verification_policy,
+    source_snapshot_state,
+    verify_source_in_full,
+)
 from .trash_purge import purge_trash_item
 from .verification import verify_database
 
@@ -304,10 +312,28 @@ def create_project_server(database, *, asset_root=None):
                         set_source_verification_policy(db, body["project_id"], body["policy"])
                     self.send_json({"policy": body["policy"]})
                     return
+                if path == "/api/source-changes":
+                    with closing(open_pass2_readonly(database)) as db:
+                        result = inspect_source_changes(db, body["id"])
+                    self.send_json(result)
+                    return
+                if path == "/api/accept-source-changes":
+                    with closing(connect_database(database)) as db:
+                        result = accept_source_changes(
+                            db, body["id"], body["inspection"], confirmed=body.get("confirmed"),
+                        )
+                    self.send_json(result)
+                    return
                 if path == "/api/verify-source":
                     with closing(connect_database(database)) as db:
                         result, compared = verify_source_in_full(db, body["id"])
+                        location_id, path = db.execute("""
+                            SELECT location_id,path FROM source_media_location
+                            WHERE source_revision_id=? AND is_current=1
+                        """, (body["id"],)).fetchone()
+                        _, acceptance = source_snapshot_state(db, location_id, Path(path).stat())
                     self.send_json({"sha256": result.full_sha256, "verification": "full-sha256",
+                                    "user_asserted_compatibility": bool(acceptance),
                                     "matched_prior_full_digest": compared})
                     return
                 if path == "/api/movie-edl":
@@ -446,6 +472,8 @@ def create_project_server(database, *, asset_root=None):
                         self.send_json({"path": str(result.path)})
                     else:
                         self.send_json({"error": "Unknown project action"}, 404)
+            except SourceSnapshotMismatchError as exc:
+                self.send_json({"error": str(exc), "source_revision_id": exc.revision_id}, 409)
             except (NativeOperationCancelled, OperationConflictError) as exc:
                 self.send_json({"error": str(exc)}, 409)
             except (ValueError, OSError, sqlite3.Error, TypeError, KeyError, MediaSamplingError,
@@ -540,7 +568,7 @@ def create_project_server(database, *, asset_root=None):
                     if review_key not in reviews:
                         with closing(open_pass2_readonly(database)) as db:
                             session = open_native_review(db, database, project_id, body["run_id"])
-                        review = create_directed_review_server(session)
+                        review = create_directed_review_server(session, dashboard_url=self.server.dashboard_url)
                         threading.Thread(target=review.serve_forever, daemon=True).start()
                         reviews[review_key] = review
                     review = reviews[review_key]

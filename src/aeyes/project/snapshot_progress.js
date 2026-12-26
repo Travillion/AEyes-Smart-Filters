@@ -1,3 +1,11 @@
+function showSourceFailure(status, message, dashboardUrl) {
+  status.textContent = message;
+  if (!dashboardUrl || !message.includes('Accept source changes in Movie')) return;
+  const link = document.createElement('a');
+  link.href = dashboardUrl + '#movie';
+  link.textContent = 'Accept source changes';
+  status.append(' ', link);
+}
 async function regenerateWithProgress(path, token, body, status, showSnapshots) {
   const request_id = crypto.randomUUID();
   const payload = {...body, request_id};

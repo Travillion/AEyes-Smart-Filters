@@ -327,6 +327,8 @@ def _seal_scene(db, media, definition, preparation_id, end):
                 cache_image=cache_image,
             )
     qualification = archive["database_sampling"]
+    if fingerprint.acceptance_id:
+        archive["source_acceptance_id"] = fingerprint.acceptance_id
     archive["occurrence_decoder"] = index_decoder
     if not _same_snapshot(before, media.stat()):
         raise ValueError("Source changed during DSA acquisition")

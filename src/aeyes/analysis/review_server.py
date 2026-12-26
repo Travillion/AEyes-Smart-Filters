@@ -733,7 +733,7 @@ function nativeSnapshotControls(host,ids,reveal,{singleFrame=false}={}){
      $('evidenceStatus').hidden=false;
      $('evidenceStatus').textContent=result.changed+' frame snapshots deleted across all project views.';
     }
-   }catch(error){status.textContent=error.message}
+   }catch(error){showSourceFailure(status,error.message,data.dashboard_url)}
    finally{nativeSnapshotRequests--;button.disabled=false}
   };
  }
@@ -765,7 +765,7 @@ async function buildAllSnapshots(){
   try{
    await regenerateWithProgress('/api/snapshots',TOKEN,{qualifying_only:true,decoder:$('bulkDecoder').value},
     $('evidenceStatus'),revealNativeSnapshots);
-  }catch(error){$('evidenceStatus').textContent=error.message}
+  }catch(error){showSourceFailure($('evidenceStatus'),error.message,data.dashboard_url)}
   finally{nativeSnapshotRequests--;$('buildAll').disabled=false}
   return;
  }

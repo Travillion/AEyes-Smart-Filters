@@ -14,7 +14,7 @@ from .native_worker import worker_status
 from .pass1_native import native_pass1_scans
 from .reconstruction import _artifact_states, _query_all, plan_reconstruction
 from .reconstruction_dispatch import TRUSTED_HANDLER_SPECS
-from .source import source_verification_policy
+from .source import source_snapshot_state, source_verification_policy
 
 
 def _rows(db, sql, *args):
@@ -81,6 +81,20 @@ def list_project(db, asset_root, project_id=None):
         """, sid)
         for location in source["locations"]:
             location["availability"] = _present(location["path"])
+            if location["is_current"] and location["availability"] == "present (identity unchecked)":
+                try:
+                    changed, acceptance = source_snapshot_state(
+                        db, location["location_id"], Path(location["path"]).stat(),
+                    )
+                except OSError:
+                    location["availability"] = "inaccessible"
+                else:
+                    location["snapshot_changed"] = changed
+                    if acceptance and not changed:
+                        location["source_acceptance"] = {
+                            "id": acceptance["acceptance_id"], "at": acceptance["accepted_at"],
+                            "full_digest_recorded": bool(acceptance["full_sha256"]),
+                        }
         source["streams"] = _rows(db, """
             SELECT * FROM video_stream WHERE source_revision_id=? ORDER BY stream_index
         """, sid)

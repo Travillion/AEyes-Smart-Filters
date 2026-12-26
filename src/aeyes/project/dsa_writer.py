@@ -45,7 +45,7 @@ from .pass2_evidence import (
 )
 from .progress import phase_event, timed_phase
 from .semantics import frame_set_hash
-from .source import _same_snapshot, _write_scope
+from .source import _same_snapshot, _write_scope, source_snapshot_state
 
 _LOG = logging.getLogger(__name__)
 
@@ -378,6 +378,18 @@ def observe_hardware_decode(db, stream_id, movie, full_sha256, qualification, *,
         return prior[0]
     _LOG.info("Generating D3D11VA occurrence index for stream %s", stream_id)
     pts, census = observe_d3d11va_occurrences(movie)
+    expected_sample = stream["sampled_fingerprint"]
+    if verified is not None:
+        location = db.execute("""
+            SELECT location_id FROM source_media_location
+            WHERE source_revision_id=? AND path=? AND is_current=1
+        """, (stream["source_revision_id"], str(movie))).fetchone()
+        if location:
+            changed, acceptance = source_snapshot_state(db, location[0], before)
+            if changed:
+                raise ValueError("Source snapshot changed during hardware census qualification")
+            if acceptance:
+                expected_sample = acceptance["sampled_sha256"]
     evidence = {
         "decoder": "ffmpeg-d3d11va",
         "census": census,
@@ -392,7 +404,7 @@ def observe_hardware_decode(db, stream_id, movie, full_sha256, qualification, *,
     if (not _compatible_hardware_census(stream, evidence, build, status=census["status"])
             or census["status"] not in {"compatible", "unsupported"}
             or evidence["time_base"] != [stream["time_base_num"], stream["time_base_den"]]
-            or census["source_sampled_sha256"] != stream["sampled_fingerprint"]
+            or census["source_sampled_sha256"] != expected_sample
             or ffmpeg_build() != build or not _same_snapshot(before, movie.stat())):
         raise ValueError("Hardware census does not match the source or decoder")
     with timed_phase("Save occurrence index", decoder="d3d11va"):

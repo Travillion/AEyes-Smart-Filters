@@ -25,6 +25,7 @@ from .semantics import (
     pass2_result_hash,
     range_selection_hash,
 )
+from .source import source_snapshot_state, verify_accepted_content
 
 
 @dataclass(frozen=True, slots=True)
@@ -1118,7 +1119,8 @@ def verify_database(
     if "source_media_revision" in tables and "source_media_location" in tables:
         sources = _rows(
             connection,
-            """SELECT s.*, l.path AS current_path, l.verified_at AS current_verified_at
+            """SELECT s.*, l.path AS current_path, l.verified_at AS current_verified_at,
+                      l.location_id AS current_location_id
                FROM source_media_revision s
                LEFT JOIN source_media_location l
                  ON l.source_revision_id=s.source_revision_id AND l.is_current=1""",
@@ -1145,7 +1147,28 @@ def verify_database(
                          source["source_revision_id"], "Current source location is unavailable",
                          source["file_size"], None)
                 continue
-            actual_size = path.stat().st_size
+            before = path.stat()
+            changed, acceptance = source_snapshot_state(connection, source["current_location_id"], before)
+            if acceptance and not changed:
+                try:
+                    verify_accepted_content(
+                        path, before, acceptance, full=(profile == "deep" and bool(acceptance["full_sha256"])),
+                    )
+                except (OSError, ValueError, SourceChangedError) as exc:
+                    _finding(findings, "SOURCE_ACCEPTED_SNAPSHOT_MISMATCH", "error", "source_revision",
+                             source["source_revision_id"], str(exc))
+                else:
+                    _finding(findings, "SOURCE_USER_ASSERTED_COMPATIBILITY", "info", "source_revision",
+                             source["source_revision_id"],
+                             "The current snapshot matches the source changes accepted by the user.",
+                             actual=acceptance["acceptance_id"])
+                continue
+            if changed:
+                _finding(findings, "SOURCE_SNAPSHOT_CHANGED", "error", "source_revision",
+                         source["source_revision_id"],
+                         "Review Accept source changes in Movie or register a new source revision.")
+                continue
+            actual_size = before.st_size
             if actual_size != source["file_size"]:
                 _finding(findings, "SOURCE_SIZE_MISMATCH", "error", "source_revision",
                          source["source_revision_id"], "Current source file size differs",

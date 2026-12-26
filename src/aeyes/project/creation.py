@@ -58,8 +58,10 @@ def _fraction_pair(value: Fraction | None, field: str) -> tuple[int | None, int 
     return value.numerator, value.denominator
 
 
-def _stream_metadata(stream: VideoStreamInfo) -> str:
+def _stream_metadata(stream: VideoStreamInfo, media: MediaInfo) -> str:
     metadata: dict[str, Any] = {
+        "container_stream_id": stream.container_stream_id,
+        "container_start_time": str(media.start_time) if media.start_time is not None else None,
         "pixel_format": stream.pixel_format,
         "color_transfer": stream.color_transfer,
         "color_primaries": stream.color_primaries,
@@ -414,7 +416,7 @@ def _insert_revision(connection, project_id, source_revision_id, revision_number
                 time_base_den,
                 rate_num,
                 rate_den,
-                _stream_metadata(stream),
+                _stream_metadata(stream, media_info),
             ),
         )
     connection.execute(

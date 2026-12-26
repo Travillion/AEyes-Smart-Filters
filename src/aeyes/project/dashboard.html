@@ -47,7 +47,10 @@ const headers = {'X-AEyes-Token': token, 'Content-Type': 'application/json'};
 async function request(path, body) {
   const response = await fetch(path, body === undefined ? {headers} :
     {headers, method:'POST', body:JSON.stringify(body)});
-  if (!response.ok) throw Error((await response.json()).error);
+  if (!response.ok) {
+    const failure = await response.json();
+    throw Object.assign(Error(failure.error), {sourceRevisionId:failure.source_revision_id});
+  }
   return response;
 }
 function el(tag, value, parent) {
@@ -64,7 +67,9 @@ function button(parent, label, action) {
     const feedback = el('span', '', parent);
     feedback.setAttribute('role', 'status');
     try { await action(); }
-    catch (error) { feedback.textContent = error.message; }
+    catch (error) {
+      sourceFailure(feedback.isConnected ? feedback : status, error.message, error.sourceRevisionId);
+    }
     finally {
       if (!feedback.textContent) feedback.remove();
       control.disabled = false;
@@ -233,7 +238,9 @@ function nativeForm(parent, fields, submitLabel, submit) {
     const feedback = el('span', '', form);
     feedback.setAttribute('role', 'status');
     try { await submit(Object.fromEntries(new FormData(form))); }
-    catch (error) { feedback.textContent = error.message; }
+    catch (error) {
+      sourceFailure(feedback.isConnected ? feedback : status, error.message, error.sourceRevisionId);
+    }
     finally {
       if (!feedback.textContent) feedback.remove();
       action.disabled = false;
@@ -382,8 +389,8 @@ function pass1Pass2Form(parent, project_id, revision) {
       project_id, revision_id:revision.block_builder_revision_id, vision_target, model, ollama_url,
     })).json();
     await render();
-    status.textContent = state.result_id ? 'Pass 2 completed. Open Pass 2 results.'
-      : state.error || 'Pass 2 incomplete. Resume it in Pass 2 results.';
+    sourceFailure(status, state.result_id ? 'Pass 2 completed. Open Pass 2 results.'
+      : state.error || 'Pass 2 incomplete. Resume it in Pass 2 results.');
   });
 }
 function pass1WindowPlan(node, project_id, scan_id, window) {
@@ -643,6 +650,61 @@ function editMovie(panel, catalog, name, api, saved) {
   });
   if(clean) show().catch(error=>el('p',error.message,preview).className='warning');
 }
+function sourceFailure(parent, message, revisionId) {
+  parent.textContent = message;
+  if (!message.includes('Accept source changes in Movie')) return;
+  const link = el('a', 'Accept source changes', parent);
+  link.href = '#movie';
+  parent.insertBefore(document.createTextNode(' '), link);
+  link.onclick = event => {
+    if (!revisionId) return;
+    const source = document.getElementById('source-' + revisionId);
+    if (!source) return;
+    event.preventDefault();
+    source.open = true;
+    source.scrollIntoView({block:'nearest'});
+    const action = source.querySelector('.accept-source');
+    if (action) action.click();
+    else reviewSourceChanges(revisionId, source).catch(error => el('p', error.message, source));
+  };
+}
+async function reviewSourceChanges(id, parent) {
+  parent.querySelector('.source-change-review')?.remove();
+  const result = await (await request('/api/source-changes', {id})).json();
+  const review = el('div', undefined, parent);
+  review.className = 'source-change-review';
+  el('h4', 'Detected file changes', review);
+  for (const row of result.differences)
+    el('p', row.field + ' · ' + (row.previous ?? 'Unavailable') + ' → ' + row.current, review);
+  el('p', 'Current default audio stream indexes · ' +
+    (result.default_audio_streams.join(', ') || 'None reported'), review);
+  const checks = el('details', undefined, review);
+  checks.open = true;
+  el('summary', 'Video compatibility checks', checks);
+  for (const row of result.video_checks) {
+    const before = row.previous ?? 'Unavailable';
+    const after = row.current ?? 'Unavailable';
+    const label = row.status === 'match' ? String(after) : before + ' → ' + after;
+    el('p', row.field + ' · ' + label + ' · ' + row.status, checks);
+  }
+  if (!result.compatible) {
+    el('p', 'Video stream or timeline differences require a new source revision.', review).className = 'warning';
+    return;
+  }
+  el('p', 'These checks compare metadata. Acceptance records your confirmation that existing work still applies.', review);
+  const confirmLabel = el('label', undefined, review);
+  const checkbox = el('input', undefined, confirmLabel);
+  checkbox.type = 'checkbox';
+  confirmLabel.append(' I confirm that the video content and timeline remain unchanged.');
+  const accept = button(review, 'Confirm source changes', async () => {
+    if (!checkbox.checked) throw Error('Confirm that the video content and timeline remain unchanged.');
+    await request('/api/accept-source-changes', {id, inspection:result.inspection, confirmed:true});
+    await render();
+    status.textContent = 'Source changes accepted. Existing work is available.';
+  });
+  checkbox.onchange = () => { accept.disabled = !checkbox.checked; };
+  accept.disabled = true;
+}
 async function render(data) {
   const version = ++renderVersion;
   data ??= await (await request('/api/project')).json();
@@ -675,11 +737,27 @@ async function render(data) {
     const current = source.locations.find(item => item.is_current);
     if (current?.availability === 'present (identity unchecked)') mediaPresent.add(source.source_revision_id);
     const node = detail(sources, 'Revision ' + source.revision_number + ' · ' + source.selection +
-      ' · ' + (current?.availability || 'no current location'), source);
+      ' · ' + (current?.snapshot_changed ? 'source changes detected' :
+        current?.source_acceptance ? 'source changes accepted' : current?.availability || 'no current location'),
+      source, source.source_revision_id);
+    node.id = 'source-' + source.source_revision_id;
     if (current) el('p', current.path, node);
+    if (current?.snapshot_changed && source.verification_status === 'verified') {
+      if (location.hash === '#movie') node.open = true;
+      button(node, 'Accept source changes', () => reviewSourceChanges(source.source_revision_id, node))
+        .classList.add('accept-source');
+    }
+    if (current?.source_acceptance) {
+      const date = new Date(current.source_acceptance.at).toLocaleString();
+      el('p', 'Video compatibility confirmed by the user · ' + date, node);
+      if (data.project.source_policy === 'full-sha256' && !current.source_acceptance.full_digest_recorded)
+        el('p', 'Verify source in full to establish the accepted file’s digest for the full SHA-256 policy.', node);
+    }
     button(node, 'Verify source in full', async () => {
       const result = await (await request('/api/verify-source', {id:source.source_revision_id})).json();
-      el('p', (result.matched_prior_full_digest ? 'Full SHA-256 matched · ' : 'Full SHA-256 recorded · ') + result.sha256, node);
+      const label = result.user_asserted_compatibility ? 'Accepted file SHA-256' : 'Full SHA-256';
+      await render();
+      status.textContent = label + (result.matched_prior_full_digest ? ' matched · ' : ' recorded · ') + result.sha256;
     });
     button(node, 'Relocate this source revision', async () => {
       const path = await browsePath('Select the movie file for revision ' + source.revision_number,
@@ -712,6 +790,8 @@ async function render(data) {
     const node = detail(advanced, 'Project verification · ' + (result.ok ? 'passed' : 'needs attention'), result);
     node.id = 'verification-result';
     node.open = true;
+    for (const finding of result.findings.filter(row => row.code === 'SOURCE_SNAPSHOT_CHANGED'))
+      sourceFailure(el('p', undefined, node), finding.message, finding.subject_id);
   });
   const activeSource = data.sources.find(source => source.selection === 'active');
   const indexes = detail(advanced, 'Occurrence indexes');
@@ -736,7 +816,8 @@ async function render(data) {
       trashButton(node, projectId, 'preparation', draft.preparation_id, draft.specification.scene.title);
     }
     let prepare;
-    if (draft.error && draft.status !== 'running') el('p', draft.error, node);
+    if (draft.error && draft.status !== 'running')
+      sourceFailure(el('p', undefined, node), draft.error, draft.source_revision_id);
     if (draft.status !== 'running' && mediaPresent.has(draft.source_revision_id)) {
       const matching = activeIndexes.some(index => index.registered_source_matches &&
         index.source_revision_id === draft.source_revision_id &&
@@ -853,7 +934,7 @@ async function render(data) {
         reviewLink.delete('scan');
       }
     }
-    if (scan.error) el('p', scan.error, node);
+    if (scan.error) sourceFailure(el('p', undefined, node), scan.error, scan.source_revision_id);
     let start;
     if (!mediaPresent.has(scan.source_revision_id)) {
       el('p', 'Source unavailable. Relocate it in Sources.', node);
@@ -863,7 +944,7 @@ async function render(data) {
           project_id:data.project.project_id, scan_id:scan.scan_id,
         });
         await render();
-        status.textContent = result.status === 'completed' ? 'Pass 1 completed.' : result.error || 'Pass 1 incomplete.';
+        sourceFailure(status, result.status === 'completed' ? 'Pass 1 completed.' : result.error || 'Pass 1 incomplete.');
       });
     }
     if (revealRun === scan.scan_id) revealNext(node, start);
@@ -920,7 +1001,7 @@ async function render(data) {
     const node = detail(revisionNodes.get(run.revision_id) || results, label(run), run, run.run_id);
     trackRun(node, run.run_id, run, label);
     if (run.status !== 'running') trashButton(node, projectId, 'pass2', run.run_id, 'Pass 2');
-    if (run.error) el('p', run.error, node);
+    if (run.error) sourceFailure(el('p', undefined, node), run.error, revisionById.get(run.revision_id)?.source_revision_id);
     if (run.completed_blocks < run.total_blocks && !mediaPresent.has(revisionById.get(run.revision_id)?.source_revision_id)) {
       el('p', 'Relocate the source in Sources to resume Pass 2.', node);
       continue;
@@ -930,7 +1011,7 @@ async function render(data) {
         project_id:data.project.project_id, run_id:run.run_id,
       })).json();
       await render();
-      status.textContent = state.result_id ? 'Pass 2 completed.' : state.error || 'Pass 2 incomplete.';
+      sourceFailure(status, state.result_id ? 'Pass 2 completed.' : state.error || 'Pass 2 incomplete.');
     });
   }
   for (const row of data.pass2_runs) detail(results, 'Pass 2 · ' + row.status, row);

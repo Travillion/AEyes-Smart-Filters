@@ -306,6 +306,27 @@ registration and on demand. Record what was actually checked. Preserve
 verified relocation, distinct revisions for changed media, exact frame identity
 and source provenance under D-003 and D-007.
 
+**Intentional source changes.** Movie offers **Accept source changes** for a
+registered location whose filesystem snapshot differs. Show the observed file
+changes and compare the available video stream identity, codec, dimensions,
+time base, origin and duration against the registration and retained timing
+pins. Missing historical properties are shown as unavailable. A detected
+material difference requires a new source revision. Acceptance requires
+explicit confirmation that the video and timeline remain the same and is
+bound to the reviewed file snapshot. Inspection uses metadata probes and a
+sampled fingerprint. It requires neither a full hash nor a whole-movie decode.
+
+Append an acceptance event with the preceding snapshot, observations and
+time of confirmation. Native verification trusts the accepted snapshot at
+that registered location and keeps the original revision, fingerprints,
+occurrence indexes and acquisition provenance as historical pins. Analysis,
+review, editorial decisions, Pass 2 and Movie EDL continue to refer to those
+pins. Exact replay and decoder checks still apply. The event represents
+user-asserted compatibility. A full hash established later verifies the
+accepted file version on subsequent checks and does not establish equivalence
+to the original file. The optional strict policy uses that separate digest.
+A later file change needs its own explicit resolution.
+
 ### D-026 — Explicit, scoped snapshot stewardship
 
 **Status** View ownership superseded by D-029 on 2026-12-26.

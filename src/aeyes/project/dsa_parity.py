@@ -137,7 +137,7 @@ def _check_source(db, stream_id, decode_id, source_path, archive, *, verified=No
         or fingerprint.sampled_sha256 != stream["sampled_fingerprint"]
         or fingerprint.algorithm != stream["fingerprint_algorithm"]
         or fingerprint.file_size != stream["file_size"]
-        or movie["file_size_bytes"] != stream["file_size"]
+        or (not registered_source and movie["file_size_bytes"] != stream["file_size"])
         or (not registered_source and movie["fingerprint"] != _movie_fingerprint(source_path))
         or not _same_snapshot(before, source_path.stat())
     ):

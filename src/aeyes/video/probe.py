@@ -58,6 +58,7 @@ class VideoStreamInfo:
     duration_ts: int | None = None
     start_pts: int | None = None
     index_reported: bool = True
+    container_stream_id: str | None = None
 
     @property
     def is_hdr(self) -> bool:
@@ -74,6 +75,7 @@ class AudioStreamInfo:
     channels: int | None
     sample_rate: int | None
     language: str | None
+    default: bool = False
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,7 @@ class MediaInfo:
     bit_rate: int | None
     video_streams: tuple[VideoStreamInfo, ...]
     audio_streams: tuple[AudioStreamInfo, ...]
+    start_time: Decimal | None = None
 
     @property
     def primary_video(self) -> VideoStreamInfo | None:
@@ -122,6 +125,7 @@ def parse_probe_data(path: Path, data: dict[str, Any]) -> MediaInfo:
                 VideoStreamInfo(
                     index=int(stream.get("index", 0)),
                     index_reported=type(stream.get("index")) is int,
+                    container_stream_id=stream.get("id"),
                     codec=stream.get("codec_name"),
                     width=stream.get("width"),
                     height=stream.get("height"),
@@ -150,6 +154,7 @@ def parse_probe_data(path: Path, data: dict[str, Any]) -> MediaInfo:
                     channels=int(channels) if channels is not None else None,
                     sample_rate=int(sample_rate) if sample_rate else None,
                     language=tags.get("language"),
+                    default=stream.get("disposition", {}).get("default") == 1,
                 )
             )
 
@@ -168,6 +173,7 @@ def parse_probe_data(path: Path, data: dict[str, Any]) -> MediaInfo:
         bit_rate=int(bit_rate) if bit_rate not in (None, "", "N/A") else None,
         video_streams=tuple(video_streams),
         audio_streams=tuple(audio_streams),
+        start_time=_decimal(format_data.get("start_time")),
     )
 
 

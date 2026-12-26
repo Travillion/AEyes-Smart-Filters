@@ -19,7 +19,7 @@ from .editorial import _rows
 from .fingerprint import SourceChangedError, fingerprint_file
 from .hashing import canonical_json_bytes, semantic_sha256
 from .progress import check_cancelled, phase_event, timed_phase
-from .source import _same_snapshot, _write_scope
+from .source import _same_snapshot, _write_scope, source_snapshot_state, verify_registered_source
 
 _TABLES = (
     "pass2_decode_evidence",
@@ -169,13 +169,22 @@ def observe_pass2_decode(db: sqlite3.Connection, stream_id: str, path: str | Pat
     stream = _stream(db, stream_id)
     if stream["verification_status"] != "verified":
         raise ValueError("Pass 2 observation requires a verified source revision")
-    path, before, _ = verify_occurrence_source(stream, path)
+    path, before, _ = verify_occurrence_source(stream, path, db=db)
     return _software_index(db, stream, path, before)
 
 
-def verify_occurrence_source(stream, path, *, require_full=False):
+def verify_occurrence_source(stream, path, *, require_full=False, db=None):
     path = Path(path).resolve(strict=True)
     before = path.stat()
+    if db is not None:
+        location = db.execute("""
+            SELECT location_id FROM source_media_location
+            WHERE source_revision_id=? AND path=? AND is_current=1
+        """, (stream["source_revision_id"], str(path))).fetchone()
+        if location:
+            changed, acceptance = source_snapshot_state(db, location[0], before)
+            if changed or acceptance:
+                return verify_registered_source(db, stream, path)
     if stream["verification_status"] != "verified" or (require_full and not stream["full_sha256"]):
         raise ValueError("Occurrence qualification requires a verified source revision")
     fingerprint = fingerprint_file(path, include_full_sha256=bool(stream["full_sha256"]))

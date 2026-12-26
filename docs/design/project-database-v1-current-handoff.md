@@ -12,6 +12,32 @@ For implementation commit `3d91df3`, the local suite passed 1,148 tests with
 and [Windows and NTFS qualification](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51890991757)
 also passed.
 
+## Accepting intentional changes to the source
+
+D-025 now supports changes such as switching an MKV's default audio track.
+In **Movie**, open the source revision marked **source changes detected** and
+choose **Accept source changes**. Review the filesystem and fingerprint
+differences and the available video checks, then confirm the video content
+and timeline. Incompatible stream or timeline changes follow source
+registration as a new revision. Existing projects with a registered
+snapshot can use the action without migration or reprocessing. Older
+registrations can use timing pins from saved native acquisitions and scans.
+
+The SQLite acceptance event binds the confirmation to the reviewed file
+version. It retains the original source record, decoder indexes, frame
+acquisitions, cache, reviews, editorial revisions, Pass 2 results and saved
+Movie EDLs. Verification reports the user assertion independently of
+original source digests. Under the optional full SHA-256 policy, use
+**Verify source in full** once to establish the accepted file version's own
+digest. The routine metadata policy needs no full hash.
+
+The generated MKV regression switches the audio default flags with video
+stream copy and checks the compressed video packet hashes and timing. It
+covers confirmation, stale inspection rejection, reopen, occurrence reuse,
+analysis, frame regeneration, Pass 2, and export. Incompatible replacements
+are exercised separately. Hosted Ubuntu and Windows checks are tracked in
+the [foundation branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation).
+
 ## Production workflow refinements
 
 Full scene revision editing, chronological-group snapshot controls and the

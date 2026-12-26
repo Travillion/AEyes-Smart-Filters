@@ -24,7 +24,7 @@ def verify_pass2_source(db, stream_id, source_path, *, native=False, establish=F
     if native:
         source, before, _ = verify_registered_source(db, stream, source_path, establish=establish)
     else:
-        source, before, _ = verify_occurrence_source(stream, source_path, require_full=True)
+        source, before, _ = verify_occurrence_source(stream, source_path, require_full=True, db=db)
     return source, before
 
 

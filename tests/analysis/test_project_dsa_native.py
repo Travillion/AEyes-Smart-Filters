@@ -117,6 +117,14 @@ def stub():
                 for line in request["messages"][1]["content"].splitlines()
                 if line.startswith("- frame_id=")
             ]
+            if request["model"] in {"pass1", "pass1:latest"}:
+                image_count = len(request["messages"][1]["images"])
+                content = {"frame_assessments": [
+                    {"frame_id": f"F{index + 1:03d}", "category_assessments": []}
+                    for index in range(image_count)
+                ]}
+                self.reply(json.dumps({"message": {"content": json.dumps(content)}}).encode())
+                return
             if not labels:
                 assert len(request["messages"][1]["images"]) == 3
                 body = b'  {"message": {"content": "{\"classification\":\"flagged\"}"}}\n'
@@ -1707,3 +1715,204 @@ def test_prompt_revision_reuses_acquisition_and_decodes_only_missing_image(tmp_p
         assert targets == list(native.dsa_schedule(archive).targets[:1])
         assert image.read_bytes() == raw
         assert native._load_scene(db, created.project_id, scene)[1] == archive
+
+
+def _mkv_with_default_audio(source, target, *, second_default=False):
+    disposition = ("0", "default") if second_default else ("default", "0")
+    command = ["ffmpeg", "-nostdin", "-v", "error", "-i", str(source)]
+    if second_default:
+        command += ["-map", "0", "-c", "copy"]
+    else:
+        command += [
+            "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono",
+            "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono",
+            "-map", "0:v", "-map", "1:a", "-map", "2:a",
+            "-c:v", "copy", "-c:a", "pcm_s16le", "-t", "2",
+        ]
+    subprocess.run(command + [
+        "-disposition:a:0", disposition[0], "-disposition:a:1", disposition[1], str(target),
+    ], check=True, timeout=60)
+
+
+def _mkv_video_packets(path):
+    return json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets",
+        "-show_data_hash", "SHA256", "-show_entries", "packet=pts,dts,duration,data_hash",
+        "-of", "json", str(path),
+    ], timeout=60))
+
+
+def test_accept_mkv_audio_default_change_preserves_native_work(tmp_path, generated, stub, monkeypatch):
+    from aeyes.project import pass1_native_execution, pass2_evidence, source
+    from aeyes.project.dsa_native_review import apply_native_review
+    from aeyes.project.frame_recovery import regenerate_frame_image
+    from aeyes.project.movie_composition import movie_action
+    from aeyes.project.pass1_native import create_native_pass1_scan
+    from aeyes.project.verification import verify_database
+    from aeyes.video.probe import probe_media
+
+    movie, edited = tmp_path / "film.mkv", tmp_path / "headers-edited.mkv"
+    _mkv_with_default_audio(generated, movie)
+    _mkv_with_default_audio(movie, edited, second_default=True)
+    assert _mkv_video_packets(movie) == _mkv_video_packets(edited)
+    assert [track.default for track in probe_media(movie).audio_streams] == [True, False]
+    assert [track.default for track in probe_media(edited).audio_streams] == [False, True]
+
+    url, _, _, _, models = stub
+    models.append({"name": "pass1:latest", "digest": "sha256:pass1-stub"})
+    target = tmp_path / "movie.aeyes"
+    created = create_project_database(target, movie, include_full_sha256=True)
+    project, sid = created.project_id, created.source_revision_id
+    stream_id, = created.video_stream_ids
+    settings = Pass2RunConfig(
+        decoder="software", scdet=ScdetBoundaryConfig(threshold=Decimal(100)),
+        vision=BoundaryVisionConfig(base_url=url, model="stub"),
+    )
+    spec = {**SPEC, "scene": {**SPEC["scene"], "end_seconds": "2"}}
+
+    def composition(db, name, **kwargs):
+        return movie_action(db, managed_asset_root(db), {"action": name, "source": sid, **kwargs})
+
+    with closing(connect_database(target)) as db:
+        scene = create_native_scene(db, project, spec, fps=2)
+        assessment = create_native_run(db, project, scene, model="stub", batch_size=1, ollama_url=url)
+        pending = create_native_run(db, project, scene, model="stub", batch_size=2, ollama_url=url)
+        assert execute_native_run(db, project, assessment) == "completed"
+        session = open_native_review(db, target, project, assessment)
+        apply_native_review(session, {session.frames[0].frame_key: "CLEAR"},
+                            load_native_review_state(session).version)
+        overrides = {session.frames[i].frame_key: "keep" for i in (0, 2)}
+        revision = save_native_block_revision(
+            session, overrides, {}, load_native_review_state(session).version,
+        )["revision_id"]
+        job = create_native_pass2(db, target, project, revision, settings)
+        result = execute_native_pass2(db, target, project, job)["result_id"]
+        saved = composition(db, "save", results=[result], imports=[])
+        expected = export_pass2_editorial_result(db, result)
+        index = db.execute("SELECT decode_id FROM pass2_decode_evidence").fetchone()[0]
+        acquisition, = db.execute("SELECT acquisition_id FROM frame_acquisition LIMIT 1").fetchone()
+        tables = ("source_media_revision", "video_stream", "pass2_decode_evidence",
+                  "frame_acquisition", "model_run", "human_assessment", "block_builder_revision")
+        images = {p: p.read_bytes() for p in managed_asset_root(db).rglob("*.jpg")}
+        assert images
+        scan = create_native_pass1_scan(db, project, model="pass1", end="1", ollama_url=url)
+        queued_pass2 = create_native_pass2(db, target, project, revision, settings)
+
+    edited.replace(movie)
+    fingerprint_file = source.fingerprint_file
+
+    def bounded_fingerprint(*args, **kwargs):
+        assert not kwargs.get("include_full_sha256")
+        return fingerprint_file(*args, **kwargs)
+
+    def no_reindex(*args, **kwargs):
+        pytest.fail("the accepted audio edit should reuse the existing occurrence index")
+
+    with monkeypatch.context() as bounded:
+        bounded.setattr(source, "fingerprint_file", bounded_fingerprint)
+        bounded.setattr(pass2_evidence, "fingerprint_file", bounded_fingerprint)
+        bounded.setattr(pass2_evidence, "_software_decode_timing", no_reindex)
+        with closing(connect_database(target)) as db:
+            with pytest.raises(source.SourceSnapshotMismatchError):
+                execute_native_run(db, project, pending)
+            with pytest.raises(source.SourceSnapshotMismatchError):
+                regenerate_frame_image(db, acquisition)
+            assert list_project(db, managed_asset_root(db))["sources"][0]["locations"][0]["snapshot_changed"]
+            history = {
+                table: db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in tables
+            }
+
+        # Confirm via the authenticated dashboard endpoints and restart by reopening SQLite.
+        with create_project_server(target) as server:
+            host, token = server.dashboard_url.split("/?token=")
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                def call(path, body):
+                    status, payload, _ = _action(host, token, "/api/" + path, method="POST", body=body)
+                    return status, payload
+
+                status, failure = call("regenerate", {"id": acquisition})
+                assert status == 409 and failure["source_revision_id"] == sid
+                status, inspection = call("source-changes", {"id": sid})
+                assert status == 200 and inspection["compatible"]
+                assert inspection["default_audio_streams"] == [2]
+                assert any(row["field"] == "Sampled SHA-256" for row in inspection["differences"])
+                body = {"id": sid, "inspection": inspection["inspection"]}
+                assert call("accept-source-changes", body)[0] == 400
+                before = movie.stat()
+                os.utime(movie, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
+                assert call("accept-source-changes", {**body, "confirmed": True})[0] == 400
+                status, inspection = call("source-changes", {"id": sid})
+                assert status == 200
+                body["inspection"] = inspection["inspection"]
+                status, accepted = call("accept-source-changes", {**body, "confirmed": True})
+                assert status == 200 and accepted["verification"] == "user-asserted-compatible"
+            finally:
+                server.shutdown()
+                thread.join()
+
+        with closing(connect_database(target)) as db:
+            for table, rows in history.items():
+                assert db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() == rows
+            assert all(path.read_bytes() == payload for path, payload in images.items())
+            assert export_pass2_editorial_result(db, result) == expected
+            assert composition(db, "inspect", revision=saved["revision"])["entries"] == saved["entries"]
+            catalog = list_project(db, managed_asset_root(db))
+            location, = catalog["sources"][0]["locations"]
+            assert not location["snapshot_changed"]
+            assert location["source_acceptance"]["id"] == accepted["acceptance_id"]
+            assert pass2_evidence.observe_pass2_decode(db, stream_id, movie) == index
+            assert regenerate_frame_image(db, acquisition).matches_original
+            assert execute_native_run(db, project, pending) == "completed"
+            assert create_native_scene(db, project, spec, fps=2)
+            assert execute_native_pass2(db, target, project, queued_pass2)["result_id"]
+            assert pass1_native_execution.execute_native_pass1_scan(db, project, scan)["status"] == "completed"
+            assert reconstruct_pass2_edl(db, result)
+            assert reconstruct_pass2_preview(db, result, movie, tmp_path / "preview.mp4").path.is_file()
+            assert composition(
+                db, "export", revision=saved["revision"], output=str(tmp_path / "movie.edl"), half_open=True,
+            )["path"] == str(tmp_path / "movie.edl")
+            findings = verify_database(db, asset_root=managed_asset_root(db)).findings
+            assert "SOURCE_USER_ASSERTED_COMPATIBILITY" in {finding.code for finding in findings}
+
+    with closing(connect_database(target)) as db:
+        source.set_source_verification_policy(db, project, "full-sha256")
+        with pytest.raises(ValueError, match="establish its full digest"):
+            regenerate_frame_image(db, acquisition)
+        fingerprint, compared = source.verify_source_in_full(db, sid)
+        assert not compared and fingerprint.full_sha256 != created.fingerprint.full_sha256
+        assert source.verify_source_in_full(db, sid) == (fingerprint, True)
+        assert regenerate_frame_image(db, acquisition).matches_original
+        assert db.execute("SELECT full_sha256 FROM source_media_revision").fetchone()[0] == (
+            created.fingerprint.full_sha256
+        )
+
+
+@pytest.mark.parametrize(("options", "field"), [
+    (["-vf", "scale=80:60", "-c:v", "ffv1"], "dimensions"),
+    (["-c:v", "mpeg4"], "codec"),
+    (["-t", "1", "-c:v", "ffv1"], "duration"),
+    (["-c:v", "copy", "-output_ts_offset", "1"], "start"),
+])
+def test_reject_material_source_changes(tmp_path, generated, options, field):
+    from aeyes.project.creation import register_source_media
+    from aeyes.project.source import accept_source_changes, inspect_source_changes
+
+    target = tmp_path / "negative.aeyes"
+    created = create_project_database(target, generated)
+    replacement = tmp_path / "replacement.mkv"
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(generated),
+                    *options, str(replacement)], check=True, timeout=60)
+    replacement.replace(generated)
+    with closing(connect_database(target)) as db:
+        inspection = inspect_source_changes(db, created.source_revision_id)
+        assert not inspection["compatible"]
+        assert any(field in row["field"] and row["status"] == "incompatible"
+                   for row in inspection["video_checks"])
+        with pytest.raises(ValueError, match="Register a new source revision"):
+            accept_source_changes(db, created.source_revision_id, inspection["inspection"], confirmed=True)
+        assert not db.execute("SELECT 1 FROM sqlite_schema WHERE name='source_change_acceptance'").fetchone()
+        registered = register_source_media(db, generated, project_id=created.project_id)
+        assert registered.is_new_revision
+        assert registered.supersedes_revision_id == created.source_revision_id
