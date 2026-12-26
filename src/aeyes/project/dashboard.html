@@ -251,11 +251,11 @@ function nativeForm(parent, fields, submitLabel, submit) {
   };
   return form;
 }
-function sceneFields(scene = {}, settings = {}) {
+function sceneFields(scene = {}, settings = {}, titleLabel = 'Scene title') {
   const filter = scene.filters?.[0] ?? {};
   const fps = String(settings.fps ?? 4);
   return [
-    ['title', 'Scene title', 'text', scene.title],
+    ['title', titleLabel, 'text', scene.title],
     ['description', 'Scene description', 'textarea', scene.description],
     ['start_seconds', 'Start (seconds or HH:MM:SS)', 'text', scene.start_seconds],
     ['end_seconds', 'End (seconds or HH:MM:SS)', 'text', scene.end_seconds],
@@ -305,10 +305,19 @@ function nativeRunForm(parent, project_id, scene_id) {
     await render();
   });
 }
+function renameSceneForm(parent, project_id, preparation_id, display_name) {
+  const node = detail(parent, 'Rename scene');
+  nativeForm(node, [['display_name', 'Display name', 'text', display_name]],
+    'Save name', async values => {
+      await request('/api/dsa-native/rename', {...values, project_id, preparation_id});
+      collapseForm(node);
+      await render();
+    });
+}
 function reviseSceneForm(parent, project_id, preparation_id, scene, settings) {
   const node = detail(parent, 'Revise scene');
   el('p', 'Save these edits as a new scene revision.', node);
-  nativeForm(node, sceneFields(scene, settings), 'Save revised scene', async values => {
+  nativeForm(node, sceneFields(scene, settings, 'Analytical scene title'), 'Save revised scene', async values => {
     const record = await (await request('/api/dsa-native/revise', {
       ...values, project_id, preparation_id, fps:Number(values.fps),
       exclusions:sceneExclusions(values.exclusions),
@@ -325,8 +334,8 @@ function trashButton(parent, project_id, kind, item_id, label, trashed = true) {
     status.textContent = label + (trashed ? ' moved to Trash.' : ' restored.');
   });
 }
-function sceneLabel(scene) {
-  return scene.title + ' · ' + scene.start_seconds + '–' + scene.end_seconds + ' sec';
+function sceneLabel(scene, displayName) {
+  return (displayName || scene.title) + ' · ' + scene.start_seconds + '–' + scene.end_seconds + ' sec';
 }
 function trackRun(node, id, run, label) {
   const summary = node.querySelector('summary');
@@ -556,8 +565,11 @@ function editMovie(panel, catalog, name, api, saved) {
     selected.push(select);
     if (options.length > 1) select.add(new Option('Choose a result or exclude this scene','?'));
     select.add(new Option('Excluded',''));
-    for (const [i,row] of options.entries())
-      select.add(new Option(row.label + (i === options.length-1 ? ' · latest result' : ' · newer result available'),row.id));
+    for (const [i,row] of options.entries()) {
+      const title = row.display_name && row.display_name !== group.title ? row.display_name + ' · ' : '';
+      select.add(new Option(title + row.label +
+        (i === options.length-1 ? ' · latest result' : ' · newer result available'), row.id));
+    }
     const ids = Object.keys(saved?.results || {});
     select.value = saved ? options.find(o=>ids.includes(o.id))?.id || '' :
       options.length === 1 ? options[0].id : '?';
@@ -821,13 +833,14 @@ async function render(data) {
   const scenes = section('Directed scenes', 'scenes');
   if (activeSource) nativeSceneForm(scenes, data.project.project_id);
   for (const draft of data.scene_preparations) {
-    const label = row => sceneLabel(row.specification.scene) + ' · ' +
+    const label = row => sceneLabel(row.specification.scene, row.display_name) + ' · ' +
       (row.status === 'queued' ? 'Ready to prepare' : row.status);
     const node = detail(scenes, label(draft), draft, draft.preparation_id);
     trackRun(node, draft.preparation_id, draft, label);
+    renameSceneForm(node, projectId, draft.preparation_id, draft.display_name || draft.specification.scene.title);
     reviseSceneForm(node, projectId, draft.preparation_id, draft.specification.scene, draft);
     if (draft.status !== 'running') {
-      trashButton(node, projectId, 'preparation', draft.preparation_id, draft.specification.scene.title);
+      trashButton(node, projectId, 'preparation', draft.preparation_id, draft.display_name || draft.specification.scene.title);
     }
     let prepare;
     if (draft.error && draft.status !== 'running')
@@ -860,7 +873,7 @@ async function render(data) {
   const revisionById = new Map(data.block_builder_revisions.map(row => [row.block_builder_revision_id, row]));
   const nativeResultIds = new Set(data.native_pass2.map(run => run.result_id).filter(Boolean));
   for (const {runs, ...scene} of data.directed_scenes) {
-    const title = scene.scene ? sceneLabel(scene.scene) : scene.target;
+    const title = scene.scene ? sceneLabel(scene.scene, scene.display_name) : scene.target;
     const decoder = scene.sampling?.decoder === 'd3d11va' ? 'D3D11VA' : 'Software';
     const node = detail(scenes, scene.mode === 'native' ? title + ' · ' + decoder : title, scene, scene.scene_id);
     sceneNodes.set(scene.scene_id, node);
@@ -871,6 +884,7 @@ async function render(data) {
     }
     const hasMedia = mediaPresent.has(scene.source_revision_id);
     if (scene.revision_settings) {
+      renameSceneForm(node, projectId, scene.preparation_id, scene.display_name || scene.scene.title);
       reviseSceneForm(node, projectId, scene.preparation_id, scene.scene, scene.revision_settings);
     }
     trashButton(node, projectId, 'scene', scene.scene_id, title);
@@ -983,7 +997,7 @@ async function render(data) {
   for (const row of data.handoffs) detail(editorial, 'Handoff · ' + row.status, row);
   for (const row of data.block_builder_revisions) {
     const scene = sceneByScope.get(row.review_scope_id);
-    const prefix = scene?.scene?.title ? scene.scene.title + ' · ' : row.workflow === 'pass1' ? 'Pass 1 · ' : '';
+    const prefix = scene?.scene?.title ? (scene.display_name || scene.scene.title) + ' · ' : row.workflow === 'pass1' ? 'Pass 1 · ' : '';
     const parent = sceneNodes.get(row.review_scope_id) || scanNodes.get(row.scan_id) || editorial;
     const node = detail(parent, prefix + 'Block Builder revision ' + (row.legacy_revision || row.revision_number) +
       ' · ' + (row.selection || row.status), row, row.block_builder_revision_id);
@@ -1032,7 +1046,7 @@ async function render(data) {
   for (const row of data.pass2_results) {
     const revision = revisionById.get(row.block_builder_revision_id);
     const scene = sceneByScope.get(revision?.review_scope_id);
-    const prefix = scene?.scene?.title ? scene.scene.title + ' · revision ' + revision.legacy_revision + ' · '
+    const prefix = scene?.scene?.title ? (scene.display_name || scene.scene.title) + ' · revision ' + revision.legacy_revision + ' · '
       : revision?.workflow === 'pass1' ? 'Pass 1 · revision ' + revision.revision_number + ' · ' : '';
     const node = detail(revisionNodes.get(row.block_builder_revision_id) || results,
       prefix + row.intervals.length + ' exact cut intervals', row, row.result_id);

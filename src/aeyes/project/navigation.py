@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .database import read_snapshot
 from .dsa_evidence import latest_original, original
-from .dsa_native import pending_native_scenes
+from .dsa_native import native_scene_names, pending_native_scenes
 from .dsa_native_pass2 import native_pass2_runs
 from .native_exports import export_destinations
 from .native_worker import worker_status
@@ -100,6 +100,7 @@ def list_project(db, asset_root, project_id=None):
         """, sid)
 
     scenes = {}
+    names = native_scene_names(db)
     if "dsa_original_evidence" in tables:
         preparations = {row["scene_id"]: row["operation_id"] for row in _rows(db, """
             SELECT operation_id,json_extract(state_json,'$.scene_id') AS scene_id
@@ -124,7 +125,7 @@ def list_project(db, asset_root, project_id=None):
                                  if definition else None)
             scenes[row["scene_id"]] = dict(row, scene=archive["scene"], sampling=archive["sampling"],
                                            revision_settings=revision_settings,
-                                           preparation_id=preparations.get(row["scene_id"]),
+                                           preparation_id=preparation_id, display_name=names.get(preparation_id),
                                            decode_id=archive["decode_id"], mode="native", runs=[],
                                            occurrence_decoder=archive.get(
                                                "occurrence_decoder", archive["sampling"]["decoder"],
@@ -297,11 +298,13 @@ def list_project(db, asset_root, project_id=None):
             result.update(intervals=intervals, time_base=json.loads(result["time_base"]))
     source_paths = {item["source_revision_id"]: location["path"] for item in sources
                     for location in item["locations"] if location["is_current"]}
-    scene_titles = {item["block_builder_revision_id"]: scenes.get(item.get("review_scope_id"), {})
-                    .get("scene", {}).get("title") for item in revisions
-                    if scenes.get(item.get("review_scope_id"), {}).get("scene")}
+    scene_titles = {
+        scene_id: scene.get("display_name") or scene["scene"].get("title")
+        for scene_id, scene in scenes.items() if scene.get("scene")
+    }
+    revision_scopes = {item["block_builder_revision_id"]: item.get("review_scope_id") for item in revisions}
     for result in qualified:
-        title = scene_titles.get(result["block_builder_revision_id"]) or "Pass 1"
+        title = scene_titles.get(revision_scopes[result["block_builder_revision_id"]]) or "Pass 1"
         result["destinations"] = export_destinations(source_paths.get(result["source_revision_id"]),
                                                      asset_root, title)
     exports = []

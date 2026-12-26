@@ -55,6 +55,7 @@ from aeyes.project.dsa_native_review import (
     apply_native_review,
     load_native_review_state,
 )
+from aeyes.project.native_exports import _filename
 from aeyes.project.native_worker import request_cancellation
 from aeyes.project.operations import OperationConflictError
 from aeyes.project.pass2_editorial import export_pass2_editorial_result
@@ -476,7 +477,7 @@ async function showNativePass2(host,revision_id){
     const exportLink=document.createElement('a');row.append(exportLink);
     exportLink.textContent='Exact interval JSON';
     exportLink.href='/api/pass2/native?'+new URLSearchParams({revision_id,result_id:job.result_id,token:TOKEN});
-    exportLink.download='cut-intervals.json';
+    exportLink.download=data.exact_export_filename;
    }
    if(job.status==='running'){
     const stop=document.createElement('button');row.append(stop);
@@ -884,6 +885,7 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None, 
                         active = state["session"]
                         snapshot = load_native_review_state(active) if native else None
                         decisions = snapshot.decisions if snapshot else load_human_decisions(active)
+                        display_name = snapshot.display_name if snapshot else active.scene_title
                         grouped = _session_groups(active, decisions)
                         output_groups = {}
                         for name, records in grouped.items():
@@ -931,7 +933,8 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None, 
                                 "run_id": active.run_id,
                                 "movie_path": active.movie_path,
                                 "scene_id": active.scene_id,
-                                "scene_title": active.scene_title,
+                                "scene_title": display_name,
+                                "exact_export_filename": _filename(display_name, "-cut-intervals.json") if native else None,
                                 "scene_start": str(active.scene_start),
                                 "scene_end": str(active.scene_end),
                                 "pass2_default_model": BoundaryVisionConfig().model,

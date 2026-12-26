@@ -161,12 +161,56 @@ def revise_native_scene(db, project_id, preparation_id, start_seconds, end_secon
     return revised_id
 
 
+def rename_native_scene(db, project_id, preparation_id, display_name):
+    """Change the presentation name of a draft or prepared native scene."""
+    name = display_name.strip() if isinstance(display_name, str) else ""
+    if not name or not name.isprintable():
+        raise ValueError("Enter a non-empty scene name on one line")
+    with _write_scope(db):
+        if not db.execute("""
+            SELECT 1 FROM project_operation
+            WHERE project_id=? AND operation_id=? AND operation_type=?
+        """, (project_id, preparation_id, _PREPARATION)).fetchone():
+            raise ValueError("Select a saved scene from this project")
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS dsa_scene_display_name(
+                preparation_id TEXT PRIMARY KEY REFERENCES project_operation(operation_id) ON DELETE CASCADE,
+                display_name TEXT NOT NULL
+            )
+        """)
+        db.execute("""
+            INSERT INTO dsa_scene_display_name VALUES (?,?)
+            ON CONFLICT(preparation_id) DO UPDATE SET display_name=excluded.display_name
+        """, (preparation_id, name))
+    return name
+
+
+def native_scene_names(db):
+    if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='dsa_scene_display_name'").fetchone():
+        return {}
+    return dict(db.execute("SELECT preparation_id,display_name FROM dsa_scene_display_name"))
+
+
+def native_scene_display_name(db, project_id, scope, title):
+    names = native_scene_names(db)
+    if names:
+        row = db.execute("""
+            SELECT operation_id FROM project_operation
+            WHERE project_id=? AND operation_type=? AND status='completed'
+            AND json_extract(state_json,'$.scene_id')=?
+        """, (project_id, _PREPARATION, scope)).fetchone()
+        if row:
+            return names.get(row[0], title)
+    return title
+
+
 def pending_native_scenes(db, project_id):
     rows = db.execute("""
         SELECT operation_id,status,state_json FROM project_operation
         WHERE project_id=? AND operation_type=? AND status<>'completed'
         ORDER BY created_at,operation_id
     """, (project_id, _PREPARATION))
+    names = native_scene_names(db)
     scenes = []
     for identity, stored_status, state_json in rows:
         definition = _object(original(db, identity, "scene", "preparation-definition"))
@@ -175,7 +219,7 @@ def pending_native_scenes(db, project_id):
         if status == "interrupted":
             status = state.get("outcome", status)
         scenes.append(dict(definition, preparation_id=identity, status=status, progress=progress,
-                           error=state.get("error")))
+                           error=state.get("error"), display_name=names.get(identity)))
     return scenes
 
 

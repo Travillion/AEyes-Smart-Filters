@@ -14,7 +14,7 @@ from aeyes.analysis.directed_review import (
 )
 
 from .database import connect_database, read_snapshot
-from .dsa_native import _load_run, _load_scene, _now
+from .dsa_native import _load_run, _load_scene, _now, native_scene_display_name
 from .dsa_parity import _review_heads
 from .dsa_writer import _has_ambiguous_members, _id, append_dsa_review_event
 from .frame_recovery import regenerate_frame_image
@@ -34,6 +34,7 @@ class NativeReviewState:
     version: str
     heads: dict
     frames: dict
+    display_name: str
 
 
 @read_snapshot
@@ -67,6 +68,7 @@ def open_native_review(db, database, project_id, run_id):
             batch_index=ordinal // config["batch_size"], width=frame["width"], height=frame["height"],
         ))
     scene = archive["scene"]
+    display_name = native_scene_display_name(db, project_id, config["review_scope_id"], scene["title"])
     location = db.execute("""
         SELECT path FROM source_media_location WHERE source_revision_id=? AND is_current=1
     """, (run["source_revision_id"],)).fetchone()
@@ -74,7 +76,7 @@ def open_native_review(db, database, project_id, run_id):
         run_directory=None, run_id=run_id, archive_id=archive["archive_id"],
         movie_path=location[0] if location else archive["movie"]["source_path"],
         movie_fingerprint=archive["movie"]["fingerprint"], scene_id=scene["id"],
-        scene_title=scene["title"], scene_start=Decimal(scene["start_seconds"]),
+        scene_title=display_name, scene_start=Decimal(scene["start_seconds"]),
         scene_end=Decimal(scene["end_seconds"]), model_id=run["model_name"],
         sampling_rate=archive["sampling"]["sampling_rate"], batch_size=config["batch_size"],
         frames=tuple(entries), project_database=Path(database).resolve(strict=True),
@@ -99,7 +101,8 @@ def native_review_state(db, session):
         head = heads.get(frame_id)
         if head and head["decision"] in _CLASSIFICATIONS:
             decisions[key] = HumanFrameDecision(key, _CLASSIFICATIONS[head["decision"]], head["created_at"])
-    return NativeReviewState(decisions, version, heads, by_key)
+    display_name = native_scene_display_name(db, session.native_project_id, scope, archive["scene"]["title"])
+    return NativeReviewState(decisions, version, heads, by_key, display_name)
 
 
 def load_native_review_state(session):

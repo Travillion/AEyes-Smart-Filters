@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from .dashboard_trash import dashboard_catalog
 from .database import read_snapshot
 from .dsa_evidence import original
+from .dsa_native import native_scene_names
 from .movie_edl import normalize, parse, render
 from .native_exports import export_target, imported_edl_path, publish_export
 from .pass2_outputs import _load_intervals
@@ -108,7 +109,7 @@ def _family(db, preparation):
 
 def _choices(db, data, source):
     revisions = {r["block_builder_revision_id"]: r for r in data["block_builder_revisions"]}
-    groups, families, ranges = {}, {}, {}
+    groups, families, ranges, names = {}, {}, {}, {}
     completed = {
         r["block_builder_revision_id"] for r in data["pass2_results"] if r["schema_version"] == 2
     }
@@ -131,9 +132,9 @@ def _choices(db, data, source):
             if "start_seconds" in spec and "end_seconds" in spec
             else ""
         )
-        group = groups.setdefault(
-            family, {"title": spec.get("title") or scene["target"], "options": []}
-        )
+        title = spec.get("title") or scene["target"]
+        name = names[scope] = scene.get("display_name")
+        group = groups.setdefault(family, _scene_choice(title, name))
         if scope in unfinished or any(run["status"] != "completed" for run in scene["runs"]):
             group["unfinished"] = True
         if scope not in scopes:
@@ -142,7 +143,7 @@ def _choices(db, data, source):
         if pending["source_revision_id"] == source:
             key = _family(db, pending["preparation_id"])
             group = groups.setdefault(
-                key, {"title": pending["specification"]["scene"]["title"], "options": []}
+                key, _scene_choice(pending["specification"]["scene"]["title"], pending.get("display_name"))
             )
             group["unfinished"] = True
 
@@ -167,15 +168,26 @@ def _choices(db, data, source):
         if revision.get("review_is_current") is False:
             label += " · review changed"
         group["options"].append(
-            {"id": result["result_id"], "label": label, "created": result["created"]}
+            {"id": result["result_id"], "label": label, "created": result["created"],
+             "display_name": names.get(scope)}
         )
     for group in groups.values():
         group["options"].sort(key=lambda o: (o["created"], o["id"]))
     return list(groups.values())
 
 
-def _draft(db, assets, source, body):
-    groups = _choices(db, dashboard_catalog(db, assets), source)
+def _scene_choice(title, display_name):
+    return {"title": display_name or title, "analytical_title": title, "options": []}
+
+
+def _display_labels(groups):
+    return {
+        option["id"]: f"{option['display_name']} · {option['label']}"
+        for group in groups for option in group["options"] if option["display_name"]
+    }
+
+
+def _draft(groups, source, body):
     requested = body["results"]
     if any(
         not isinstance(items, list) or any(not isinstance(item, str) for item in items)
@@ -189,7 +201,8 @@ def _draft(db, assets, source, body):
             raise ValueError("Choose one alternative per scene")
         if chosen:
             option = chosen[0]
-            pins[option["id"]] = f"{group['title']} · {option['label']}"
+            title = group.get("analytical_title", group["title"])
+            pins[option["id"]] = f"{title} · {option['label']}"
     imports = sorted(set(body["imports"]))
     if sorted(pins) != sorted(requested):
         raise ValueError("Result unavailable or from a different source revision")
@@ -198,13 +211,14 @@ def _draft(db, assets, source, body):
     return {"version": 1, "source": source, "results": pins, "imports": imports}
 
 
-def _build(db, recipe, duration):
+def _build(db, recipe, duration, *, display_labels=None):
     if recipe["version"] != 1:
         raise ValueError("Unsupported movie EDL version")
     source = recipe["source"]
     intervals = []
     origins = set()
     for identity, label in recipe["results"].items():
+        label = (display_labels or {}).get(identity, label)
         result, origin, cuts = _load_intervals(db, identity)
         origins.add(origin)
         if result["source_revision_id"] != source or len(origins) > 1:
@@ -319,8 +333,9 @@ def _dispatch(db, assets, body):
         _install(db)
         return _import(db, source, duration, body)
     if action in ("preview", "save"):
-        recipe = _draft(db, assets, source, body)
-        preview = _build(db, recipe, duration)
+        groups = _choices(db, dashboard_catalog(db, assets), source)
+        recipe = _draft(groups, source, body)
+        preview = _build(db, recipe, duration, display_labels=_display_labels(groups))
         if action == "save":
             _install(db)
             revision = db.execute(
@@ -349,7 +364,10 @@ def _dispatch(db, assets, body):
         }
         if pins != set(recipe["results"]):
             raise ValueError("Saved result dependencies do not match the movie revision")
-    preview = _build(db, recipe, duration)
+    labels = None
+    if action == "inspect" and recipe["results"] and native_scene_names(db):
+        labels = _display_labels(_choices(db, dashboard_catalog(db, assets), source))
+    preview = _build(db, recipe, duration, display_labels=labels)
     if recipe["source"] != source or _digest(recipe, preview) != row[1]:
         raise ValueError("Saved composition differs from its pins")
     if action == "inspect":

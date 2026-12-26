@@ -16,12 +16,12 @@ def _entries(db, project_id):
 
 def _items(data):
     for scene in data["directed_scenes"]:
-        title = _scene_label(scene["scene"]) if scene.get("scene") else scene["target"]
+        title = _scene_label(scene["scene"], scene.get("display_name")) if scene.get("scene") else scene["target"]
         yield "scene", scene["scene_id"], title
         for run in scene["runs"]:
             yield "dsa", run["model_run_id"], f"{title} · {run['model_name']}"
     for draft in data["scene_preparations"]:
-        yield "preparation", draft["preparation_id"], _scene_label(draft["specification"]["scene"])
+        yield "preparation", draft["preparation_id"], _scene_label(draft["specification"]["scene"], draft.get("display_name"))
     for scan in data["native_pass1"]:
         yield "pass1", scan["scan_id"], f"{scan['model']} · {scan['start_seconds']}–{scan['end_seconds']} sec"
     for scan in data["pass1_scans"]:
@@ -64,8 +64,8 @@ def _blockers(data, trash):
     return result
 
 
-def _scene_label(scene):
-    return f"{scene['title']} · {scene['start_seconds']}–{scene['end_seconds']} sec"
+def _scene_label(scene, display_name):
+    return f"{display_name or scene['title']} · {scene['start_seconds']}–{scene['end_seconds']} sec"
 
 
 def _hidden(data, trash):

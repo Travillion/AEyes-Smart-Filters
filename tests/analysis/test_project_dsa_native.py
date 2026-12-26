@@ -1968,3 +1968,116 @@ def test_source_change_inspection_requires_the_registered_locator(tmp_path, gene
     with (closing(connect_database(target)) as db,
           pytest.raises(ValueError, match="Verify its relocation first")):
         inspect_source_changes(db, created.source_revision_id)
+
+
+def test_dashboard_rename_preserves_scene_evidence_and_uses_display_name(tmp_path, generated, stub):
+    from aeyes.project.dsa_native_review import apply_native_review
+    from aeyes.project.movie_composition import movie_action
+    from aeyes.project.native_exports import export_destinations
+
+    url, requests, *_ = stub
+    target = tmp_path / "rename.aeyes"
+    created = create_project_database(target, generated)
+    project, source = created.project_id, created.source_revision_id
+    spec = {**SPEC, "scene": {**SPEC["scene"], "title": "Fixtuer", "end_seconds": "2"}}
+    settings = Pass2RunConfig(
+        decoder="software", scdet=ScdetBoundaryConfig(threshold=Decimal(100)),
+        vision=BoundaryVisionConfig(base_url=url, model="stub"),
+    )
+    with closing(connect_database(target)) as db:
+        prep = define_native_scene(db, project, spec, fps=2)
+        assert not db.execute("SELECT 1 FROM sqlite_schema WHERE name='dsa_scene_display_name'").fetchone()
+
+    with create_project_server(target) as dashboard:
+        host, token = dashboard.dashboard_url.split("/?token=")
+        thread = Thread(target=dashboard.serve_forever, daemon=True)
+        thread.start()
+
+        def api(path, body=None):
+            return _action(host, token, "/api/" + path, method="GET" if body is None else "POST", body=body)[:2]
+
+        def rename(name, project_id=project):
+            return api("dsa-native/rename", {"project_id": project_id, "preparation_id": prep, "display_name": name})
+
+        def composition(db, action, **kwargs):
+            return movie_action(db, managed_asset_root(db), {"source": source, "action": action, **kwargs})
+
+        try:
+            assert rename("  ")[0] == 400
+            assert rename("Other project", "wrong-project")[0] == 400
+            assert rename("Draft name") == (200, {"display_name": "Draft name"})
+            draft, = api("project")[1]["scene_preparations"]
+            assert draft["display_name"] == "Draft name"
+            assert draft["specification"]["scene"]["title"] == "Fixtuer"
+
+            with closing(connect_database(target)) as db:
+                scene = prepare_native_scene(db, project, prep)
+                run = create_native_run(db, project, scene, model="stub", batch_size=2, ollama_url=url)
+                assert execute_native_run(db, project, run) == "completed"
+                assert "Scene title: Fixtuer" in requests[0]["messages"][1]["content"]
+                session = open_native_review(db, target, project, run)
+                assert session.scene_title == "Draft name"
+                before_review = load_native_review_state(session)
+                apply_native_review(session, {session.frames[0].frame_key: "CLEAR"}, before_review.version)
+                review_version = load_native_review_state(session).version
+                overrides = {session.frames[i].frame_key: "keep" for i in (0, 2)}
+                revision = save_native_block_revision(session, overrides, {}, review_version)["revision_id"]
+                pass2 = create_native_pass2(db, target, project, revision, settings)
+                result = execute_native_pass2(db, target, project, pass2)["result_id"]
+                saved = composition(db, "save", results=[result], imports=[])
+                exact = export_pass2_editorial_result(db, result)
+                old_destination = export_destinations(generated, managed_asset_root(db), "Draft name")["edl"]
+
+            assert api("export", {"kind": "edl", "id": result, "output": old_destination})[0] == 201
+            original_export = Path(old_destination).read_bytes()
+            status, review = api("dsa-native/review", {"project_id": project, "run_id": run})
+            assert status == 200
+            review_host, review_token = review["url"].split("/?token=")
+
+            def review_session():
+                status, state, _ = _action(review_host, review_token, "/api/session")
+                assert status == 200
+                return state
+
+            assert review_session()["scene_title"] == "Draft name"
+            tables = ("project_operation", "review_scope", "canonical_frame", "frame_acquisition",
+                      "dsa_original_evidence", "model_run", "human_assessment",
+                      "block_builder_revision", "pass2_editorial_result", "movie_revision",
+                      "movie_result_pin", "dashboard_export")
+            with closing(connect_database(target)) as db:
+                history = {table: db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in tables}
+                cached = {path: path.read_bytes() for path in managed_asset_root(db).rglob("*.jpg")}
+            assert cached
+            assert rename("Bad\nname")[0] == 400
+            assert rename("  Fixture  ") == (200, {"display_name": "Fixture"})
+            assert review_session()["scene_title"] == "Fixture"
+            assert review_session()["exact_export_filename"] == "Fixture-cut-intervals.json"
+
+            data = api("project")[1]
+            entry, = data["directed_scenes"]
+            assert entry["scene_id"] == scene and entry["display_name"] == "Fixture"
+            assert entry["scene"]["title"] == "Fixtuer"
+            exported, = data["pass2_results"]
+            assert Path(exported["destinations"]["edl"]).name == "Fixture-scene.edl"
+            assert Path(exported["destinations"]["preview"]).name == "Fixture-preview.mp4"
+            assert not Path(exported["destinations"]["edl"]).exists()
+
+            with closing(connect_database(target)) as db:
+                for table, rows in history.items():
+                    assert db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() == rows, table
+                assert all(path.read_bytes() == payload for path, payload in cached.items())
+                assert Path(old_destination).read_bytes() == original_export
+                assert open_native_review(db, target, project, run).scene_title == "Fixture"
+                assert load_native_review_state(session).version == review_version
+                assert export_pass2_editorial_result(db, result) == exact
+                group, = composition(db, "open")["groups"]
+                assert group["title"] == "Fixture" and group["options"][0]["id"] == result
+                preview = composition(db, "inspect", revision=saved["revision"])
+                assert [row[:3] for row in preview["entries"]] == [row[:3] for row in saved["entries"]]
+                assert all(label.startswith("Fixture · ") for row in preview["entries"] for label in row[3])
+                output = tmp_path / "movie-output.edl"
+                composition(db, "export", revision=saved["revision"], output=str(output), half_open=True)
+                assert output.read_bytes() == original_export
+        finally:
+            dashboard.shutdown()
+            thread.join()

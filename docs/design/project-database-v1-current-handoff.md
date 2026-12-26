@@ -42,6 +42,26 @@ analysis, frame regeneration, Pass 2, and export. Incompatible replacements
 are exercised separately. Hosted Ubuntu and Windows checks are tracked in
 the [foundation branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation).
 
+## Renaming a directed scene
+
+**Directed scenes → Rename scene** updates the display name of a draft or
+prepared database-native DSA scene. The optional name is keyed by the
+preparation ID, so a draft keeps its name when preparation completes.
+**Revise scene** edits the analytical definition and creates a separate
+scene revision. The analytical title participates in model prompts and the
+archived evidence digest that identifies the review scope.
+
+The name appears in the dashboard, native review and Block Builder, Pass 2
+labels, and Movie EDL selection and origin labels. Future scene exports
+default to the display name. Existing export paths, sealed evidence, and
+saved Movie EDL recipes and pins retain their original values. Opening a
+project without a display name uses the analytical title and requires no
+migration.
+
+The generated-media regression exercises renaming a draft and a completed
+scene, reopening review, preserving saved work, and exporting a saved Movie
+EDL with identical bytes. See the [foundation branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation).
+
 ## Production workflow refinements
 
 Full scene revision editing, chronological-group snapshot controls and the
