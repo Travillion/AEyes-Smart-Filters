@@ -1926,3 +1926,18 @@ def test_reject_material_source_changes(tmp_path, generated, options, field):
         registered = register_source_media(db, generated, project_id=created.project_id)
         assert registered.is_new_revision
         assert registered.supersedes_revision_id == created.source_revision_id
+
+
+def test_source_change_inspection_requires_the_registered_locator(tmp_path, generated):
+    from aeyes.project.source import inspect_source_changes
+
+    target = tmp_path / "redirected.aeyes"
+    created = create_project_database(target, generated)
+    moved = generated.rename(tmp_path / "moved.mkv")
+    try:
+        generated.symlink_to(moved)
+    except OSError as exc:
+        pytest.skip(f"Cannot create source symlink: {exc}")
+    with (closing(connect_database(target)) as db,
+          pytest.raises(ValueError, match="Verify its relocation first")):
+        inspect_source_changes(db, created.source_revision_id)

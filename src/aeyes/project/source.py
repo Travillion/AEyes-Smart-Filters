@@ -503,6 +503,8 @@ def _inspect_source_changes(db, revision_id):
     acceptance = _accepted_snapshot(db, snapshot)
     prior = acceptance["metadata_json"] if acceptance else snapshot[1]
     path = Path(row["path"]).resolve(strict=True)
+    if str(path) != row["path"]:
+        raise ValueError("The registered source now resolves to a different path. Verify its relocation first.")
     before = path.stat()
     if not stat.S_ISREG(before.st_mode):
         raise ValueError("Registered source is not a regular file")
