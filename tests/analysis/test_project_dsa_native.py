@@ -1721,7 +1721,8 @@ def _mkv_with_default_audio(source, target, *, second_default=False):
     disposition = ("0", "default") if second_default else ("default", "0")
     command = ["ffmpeg", "-nostdin", "-v", "error", "-i", str(source)]
     if second_default:
-        command += ["-map", "0", "-c", "copy"]
+        # Permit sized header changes as well as an in-place default flag edit.
+        command += ["-map", "0", "-c", "copy", "-reserve_index_space", "4096"]
     else:
         command += [
             "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono",
@@ -1754,6 +1755,7 @@ def test_accept_mkv_audio_default_change_preserves_native_work(tmp_path, generat
     movie, edited = tmp_path / "film.mkv", tmp_path / "headers-edited.mkv"
     _mkv_with_default_audio(generated, movie)
     _mkv_with_default_audio(movie, edited, second_default=True)
+    assert movie.stat().st_size != edited.stat().st_size
     assert _mkv_video_packets(movie) == _mkv_video_packets(edited)
     assert [track.default for track in probe_media(movie).audio_streams] == [True, False]
     assert [track.default for track in probe_media(edited).audio_streams] == [False, True]
@@ -1837,7 +1839,9 @@ def test_accept_mkv_audio_default_change_preserves_native_work(tmp_path, generat
                 status, inspection = call("source-changes", {"id": sid})
                 assert status == 200 and inspection["compatible"]
                 assert inspection["default_audio_streams"] == [2]
-                assert any(row["field"] == "Sampled SHA-256" for row in inspection["differences"])
+                assert {"File size (bytes)", "Sampled SHA-256"} <= {
+                    row["field"] for row in inspection["differences"]
+                }
                 body = {"id": sid, "inspection": inspection["inspection"]}
                 assert call("accept-source-changes", body)[0] == 400
                 before = movie.stat()
@@ -1887,6 +1891,11 @@ def test_accept_mkv_audio_default_change_preserves_native_work(tmp_path, generat
         assert db.execute("SELECT full_sha256 FROM source_media_revision").fetchone()[0] == (
             created.fingerprint.full_sha256
         )
+        before = movie.stat()
+        os.utime(movie, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
+        with pytest.raises(source.SourceSnapshotMismatchError):
+            regenerate_frame_image(db, acquisition)
+        assert db.execute("SELECT count(*) FROM source_change_acceptance").fetchone()[0] == 1
 
 
 @pytest.mark.parametrize(("options", "field"), [
@@ -1894,6 +1903,7 @@ def test_accept_mkv_audio_default_change_preserves_native_work(tmp_path, generat
     (["-c:v", "mpeg4"], "codec"),
     (["-t", "1", "-c:v", "ffv1"], "duration"),
     (["-c:v", "copy", "-output_ts_offset", "1"], "start"),
+    (["-map", "0:v", "-map", "0:v", "-c:v", "copy"], "Video stream indexes"),
 ])
 def test_reject_material_source_changes(tmp_path, generated, options, field):
     from aeyes.project.creation import register_source_media
