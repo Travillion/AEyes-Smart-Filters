@@ -10,9 +10,10 @@ from threading import Thread
 
 from .database import read_snapshot
 from .frame_cache import delete_snapshot_file, frame_locator
-from .native_worker import native_operation_lock
+from .native_worker import native_operation_lock, worker_lock_directory
 from .navigation import native_activity
 from .operations import OperationConflictError
+from .output_storage import output_sizes
 from .paths import database_path, managed_asset_root
 from .snapshots import _has_table, _install_snapshot_table, _prepared_files
 from .source import _write_scope
@@ -79,25 +80,20 @@ def _regular_info(path):
     return info
 
 
-def _preview_bytes(db, root):
-    if not _has_table(db, "dashboard_export"):
-        return 0
-    seen = set()
-    total = 0
-    for path, relative in db.execute("SELECT path, asset_relative FROM dashboard_export WHERE kind='preview'"):
-        path = root / path if relative else Path(path)
-        if path == root or not path.is_relative_to(root) or ".." in path.parts:
-            continue
-        try:
-            with pinned_root(path.parent) as tree:
-                info = _regular_info(path)
-                tree.check()
-        except (OSError, ValueError):
-            continue
-        if info is not None and (info.st_dev, info.st_ino) not in seen:
-            total += info.st_size
-            seen.add((info.st_dev, info.st_ino))
-    return total
+def _worker_storage(database):
+    count = total = 0
+    try:
+        with pinned_root(worker_lock_directory(database)) as tree:
+            for name in os.listdir(tree.root.path if tree.root.fd is None else tree.root.fd):
+                if (len(name) == 69 and name.endswith(".lock")
+                        and all(c in "0123456789abcdef" for c in name[:-5])
+                        and (info := _regular_info(tree.root.path / name)) is not None):
+                    count += 1
+                    total += info.st_size
+            tree.check()
+    except (OSError, ValueError):
+        return 0, 0
+    return count, total
 
 
 @read_snapshot
@@ -106,7 +102,9 @@ def project_storage(db):
     root = managed_asset_root(db)
     database_bytes = sum(info.st_size for suffix in ("", "-wal", "-shm", "-journal")
                          if (info := _regular_info(database.with_name(database.name + suffix))) is not None)
-    snapshot_bytes = snapshot_count = preview_bytes = 0
+    snapshot_bytes = snapshot_count = 0
+    outputs = {"preview_bytes": 0, "preview_files": 0, "export_bytes": 0, "export_files": 0}
+    worker_files, worker_bytes = _worker_storage(database)
     availability = "present"
     try:
         with pinned_root(root) as tree:
@@ -121,7 +119,7 @@ def project_storage(db):
                         snapshot_bytes += info.st_size
                         snapshot_count += 1
                 tree.check()
-            preview_bytes = _preview_bytes(db, root)
+            outputs = output_sizes(db, root)
     except FileNotFoundError:
         availability = "missing"
     except (OSError, ValueError):
@@ -129,8 +127,10 @@ def project_storage(db):
     return {
         "asset_root": str(root), "asset_availability": availability,
         "database_bytes": database_bytes, "snapshot_bytes": snapshot_bytes,
-        "snapshot_files": snapshot_count, "preview_bytes": preview_bytes,
-        "total_bytes": database_bytes + snapshot_bytes + preview_bytes,
+        "snapshot_files": snapshot_count, **outputs,
+        "worker_files": worker_files, "worker_bytes": worker_bytes,
+        "total_bytes": database_bytes + snapshot_bytes + outputs["preview_bytes"] + outputs["export_bytes"]
+        + worker_bytes,
     }
 
 

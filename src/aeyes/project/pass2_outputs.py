@@ -6,6 +6,7 @@ import json
 from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
+from hashlib import file_digest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -57,7 +58,7 @@ def reconstruct_pass2_edl(db, result_id):
 
 
 def reconstruct_pass2_preview(db, result_id, source_path, destination, *, padding_seconds=None,
-                              overwrite=False, native=False):
+                              overwrite=False, native=False, hash_output=False):
     """Render an approximate preview from the pinned source and publish to a new file."""
     result, origin, intervals = _load_intervals(db, result_id)
     source, before = verify_pass2_source(db, result["stream_id"], source_path, native=native)
@@ -79,8 +80,12 @@ def reconstruct_pass2_preview(db, result_id, source_path, destination, *, paddin
             )
             if not _same_snapshot(before, source.stat()):
                 raise ValueError("Source changed while rendering the Pass 2 preview")
+            digest = None
+            if hash_output:
+                with preview.path.open("rb") as payload:
+                    digest = file_digest(payload, "sha256").hexdigest()
             tree.check()
             if overwrite and export_file_snapshot(output) != existing:
                 raise ValueError("File changed. Review the export destination again.")
             publish_export(preview.path, output, overwrite=existing is not None)
-    return replace(preview, path=output)
+    return replace(preview, path=output, sha256=digest)

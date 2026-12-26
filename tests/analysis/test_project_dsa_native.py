@@ -1593,7 +1593,7 @@ def test_movie_edl_native_scenes(tmp_path, generated, stub):
             assert storage["preview_bytes"] == media_preview.stat().st_size
             assert storage["snapshot_files"] > 0
             assert storage["total_bytes"] == sum(storage[k] for k in (
-                "database_bytes", "preview_bytes", "snapshot_bytes",
+                "database_bytes", "preview_bytes", "snapshot_bytes", "export_bytes", "worker_bytes",
             ))
             delete_url = "/api/project-storage/delete-snapshots"
             payload = {"asset_root": str(assets)}
@@ -1611,6 +1611,56 @@ def test_movie_edl_native_scenes(tmp_path, generated, stub):
                 for table, rows in database_history.items():
                     assert db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() == rows
                 assert snapshot_image(db, "fixture", acquisition) is None
+
+            def review(group):
+                reply, plan, _ = _action(host, token, f"/api/project-storage/review-outputs?group={group}")
+                assert reply == 200
+                return plan
+
+            def cleanup(group, plan, **options):
+                return _action(host, token, "/api/project-storage/delete-outputs", method="POST", body={
+                    "group": group, "review_key": plan["review_key"], "confirmed": True, **options,
+                })[:2]
+
+            preview_path = assets / "verified-preview.mp4"
+            exact_path = assets / "exact.json"
+            for kind, destination in (("preview", preview_path), ("exact", exact_path)):
+                status, _, _ = _action(host, token, "/api/export", method="POST", body={
+                    "kind": kind, "id": ids[0], "output": str(destination),
+                })
+                assert status == 201
+            with closing(connect_database(target)) as db:
+                assert db.execute("SELECT count(*) FROM dashboard_export_digest").fetchone()[0] == 2
+                worker_lock_paths = list(target.with_name(f".{target.name}-workers").glob("*.lock"))
+                assert worker_lock_paths
+                preview_copy = assets / "movie-copy.edl"
+                assert action("export", revision=saved["revision"], output=str(preview_copy), half_open=True)
+                # This tracked copy is now an imported input and is protected from cleanup.
+                action("import", path=str(preview_copy), associate=True)
+            unknown = assets / "untracked.mp4"
+            unknown.write_bytes(b"personal file")
+            plans = review("previews")
+            assert {Path(item["path"]).name: item["older_preview"] for item in plans["files"]} == {
+                media_preview.name: True, preview_path.name: False,
+            }
+            # Approval is bound to the reviewed file identities, including older receipts.
+            media_preview.write_bytes(b"legacy preview changed")
+            assert cleanup("previews", plans, include_older=True)[0] == 409
+            assert media_preview.is_file() and preview_path.is_file()
+            good = preview_path.read_bytes()
+            preview_path.write_bytes(b"new unverified bytes")
+            assert cleanup("previews", review("previews"), include_older=True) == (200, {
+                "deleted_files": 1, "deleted_bytes": len(b"legacy preview changed"), "skipped_files": 1,
+            })
+            assert preview_path.read_bytes() == b"new unverified bytes"
+            assert not media_preview.exists()
+            preview_path.write_bytes(good)
+            assert cleanup("previews", review("previews"))[1]["deleted_files"] == 1
+            assert not preview_path.exists() and unknown.is_file()
+            assert [Path(file["path"]).name for file in review("exports")["files"]] == [exact_path.name]
+            assert cleanup("exports", review("exports"))[1]["deleted_files"] == 1
+            assert not exact_path.exists() and preview_copy.is_file()
+            assert all(path.exists() for path in worker_lock_paths)
 
             status, suggestion, _ = _action(host, token, "/api/backup-destination")
             assert status == 200 and Path(suggestion["path"]).name.startswith("movie-backup-")

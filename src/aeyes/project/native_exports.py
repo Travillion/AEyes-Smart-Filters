@@ -6,6 +6,7 @@ import stat
 from pathlib import Path
 from uuid import uuid4
 
+from .asset_files import file_identity
 from .operations import _safe_windows_path_component
 from .source import _write_scope
 
@@ -45,7 +46,7 @@ def export_file_snapshot(path):
     if (not stat.S_ISREG(info.st_mode)
             or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
         raise ValueError(f"Export destination is not a regular file: {path}")
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    return file_identity(info)
 
 
 def imported_edl_path(db, target):
@@ -68,7 +69,7 @@ def publish_export(staged, target, *, overwrite):
         os.link(staged, target)
 
 
-def record_export(db, result_id, kind, destination, asset_root):
+def record_export(db, result_id, kind, destination, asset_root, *, digest=None):
     with _write_scope(db):
         db.execute("""
             CREATE TABLE IF NOT EXISTS dashboard_export(
@@ -80,5 +81,12 @@ def record_export(db, result_id, kind, destination, asset_root):
         root = Path(asset_root)
         relative = destination.is_relative_to(root)
         path = destination.relative_to(root) if relative else destination
+        export_id = str(uuid4())
         db.execute("INSERT INTO dashboard_export(export_id,result_id,kind,path,asset_relative) VALUES (?,?,?,?,?)",
-                   (str(uuid4()), result_id, kind, str(path), int(relative)))
+                   (export_id, result_id, kind, str(path), int(relative)))
+        if digest is not None:
+            db.execute("""CREATE TABLE IF NOT EXISTS dashboard_export_digest(
+                export_id TEXT PRIMARY KEY NOT NULL REFERENCES dashboard_export(export_id) ON DELETE CASCADE,
+                sha256 TEXT NOT NULL
+            )""")
+            db.execute("INSERT INTO dashboard_export_digest VALUES (?,?)", (export_id, digest))

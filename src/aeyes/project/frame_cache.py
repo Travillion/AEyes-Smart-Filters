@@ -2,10 +2,10 @@
 
 import logging
 import os
-import stat
-from hashlib import file_digest, sha256
+from hashlib import sha256
 from tempfile import NamedTemporaryFile
 
+from .asset_files import delete_asset_file
 from .paths import managed_asset_root
 from .staging_files import pinned_root
 
@@ -97,26 +97,4 @@ def delete_frame(root, namespace, digest):
 
 def delete_snapshot_file(tree, frames, name, digest):
     """Delete one verified JPEG from a pinned directory and return its byte size."""
-    try:
-        if frames.fd is None:
-            from .windows_staging import open_cleanup_payload
-
-            handle = open_cleanup_payload(frames.path, name)
-        else:
-            handle = frames.open_read(name)
-    except FileNotFoundError:
-        return None
-    with handle:
-        info = os.fstat(handle.fileno())
-        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                or file_digest(handle, 'sha256').hexdigest() != digest):
-            raise ValueError("Snapshot file differs from the registered display copy")
-        frames.check_file(info, name)
-        tree.check()
-        if frames.fd is None:
-            from .windows_staging import delete_payload
-
-            delete_payload(handle)
-        else:
-            os.unlink(name, dir_fd=frames.fd)
-    return info.st_size
+    return delete_asset_file(tree, frames, name, digest=digest)

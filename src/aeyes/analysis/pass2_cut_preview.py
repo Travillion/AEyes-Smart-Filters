@@ -27,6 +27,7 @@ class CutPreview:
     cut_intervals: tuple[tuple[Decimal, Decimal], ...]
     keep_intervals: tuple[tuple[Decimal, Decimal], ...]
     has_audio: bool
+    sha256: str | None = None
 
 
 def _source_properties(source: Path) -> tuple[Decimal, bool, dict[str, str]]:

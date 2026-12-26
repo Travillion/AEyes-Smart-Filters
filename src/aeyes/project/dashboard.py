@@ -7,6 +7,7 @@ import threading
 import webbrowser
 from contextlib import closing
 from dataclasses import replace
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
@@ -50,9 +51,10 @@ from .native_exports import (
     publish_export,
     record_export,
 )
-from .native_worker import request_cancellation
+from .native_worker import native_operation_lock, request_cancellation
 from .navigation import native_activity, open_block_revision
 from .operations import OperationConflictError
+from .output_storage import delete_project_outputs, review_output_cleanup
 from .pass1_handoff import pass1_plan_version, plan_pass1_handoff, save_native_pass1_revision
 from .pass1_native import create_native_pass1_scan
 from .pass1_native_execution import execute_native_pass1_scan
@@ -191,6 +193,8 @@ def create_project_server(database, *, asset_root=None):
                         ))
                     elif url.path == "/api/project-storage":
                         self.send_json(project_storage(db))
+                    elif url.path == "/api/project-storage/review-outputs":
+                        self.send_json(review_output_cleanup(db, args["group"][0]))
                     elif url.path == "/api/frame-snapshot":
                         acquisition = args["id"][0]
                         scope = self.finding_snapshot_scope(db, acquisition)
@@ -316,6 +320,14 @@ def create_project_server(database, *, asset_root=None):
                 if path == "/api/project-storage/delete-snapshots":
                     with closing(connect_database(database)) as db:
                         result = delete_project_snapshots(db, body["asset_root"], confirmed=body.get("confirmed"))
+                    self.send_json(result)
+                    return
+                if path == "/api/project-storage/delete-outputs":
+                    with closing(connect_database(database)) as db:
+                        result = delete_project_outputs(
+                            db, body["group"], body["review_key"], confirmed=body.get("confirmed"),
+                            include_older=body.get("include_older", False),
+                        )
                     self.send_json(result)
                     return
                 if path == "/api/project-storage/open-assets":
@@ -531,7 +543,8 @@ def create_project_server(database, *, asset_root=None):
             overwrite = body.get("overwrite") is True
             target = export_target(body["output"], suffix, overwrite)
             result_id = body["id"]
-            with closing(connect_database(database)) as db:
+            with (closing(connect_database(database)) as db,
+                  native_operation_lock(db, "project-output-files")):
                 for (registered,) in db.execute("SELECT path FROM source_media_location"):
                     source_path = Path(registered)
                     if target.resolve() == source_path.resolve() or (
@@ -549,11 +562,15 @@ def create_project_server(database, *, asset_root=None):
 
                     result = json.loads(export_pass2_editorial_result(db, result_id))
                     source = body.get("source") or _source_location(db, result["source_revision_id"])
-                    reconstruct_pass2_preview(db, result_id, source, target,
-                                              overwrite=overwrite, native=True)
+                    preview = reconstruct_pass2_preview(
+                        db, result_id, source, target, overwrite=overwrite, native=True,
+                        hash_output=target.is_relative_to(managed_asset_root(db)),
+                    )
+                    digest = preview.sha256
                 else:
                     payload = (reconstruct_pass2_edl(db, result_id).encode() if kind == "edl"
                                else export_pass2_editorial_result(db, result_id))
+                    digest = sha256(payload).hexdigest()
                     with pinned_root(target.parent) as tree:
                         existing = export_file_snapshot(target) if overwrite else None
                         with TemporaryDirectory(prefix=".aeyes-export-", dir=target.parent) as temporary:
@@ -563,7 +580,7 @@ def create_project_server(database, *, asset_root=None):
                             if overwrite and export_file_snapshot(target) != existing:
                                 raise ValueError("File changed. Review the export destination again.")
                             publish_export(staged, target, overwrite=existing is not None)
-                record_export(db, result_id, kind, target, project_assets(db))
+                record_export(db, result_id, kind, target, project_assets(db), digest=digest)
             self.send_json({"path": str(target)}, 201)
 
         def native_dsa_action(self, path, body):

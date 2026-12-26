@@ -733,6 +733,55 @@ function storageSize(bytes) {
   }
   return amount.toLocaleString(undefined, {maximumFractionDigits:unit ? 2 : 0}) + ' ' + units[unit];
 }
+async function reviewStorageCleanup(group) {
+  const query = new URLSearchParams({group});
+  const selection = await (await request('/api/project-storage/review-outputs?' + query)).json();
+  if (!selection.files.length) {
+    await render();
+    status.textContent = 'No matching export files are present.';
+    return;
+  }
+  const title = group === 'previews' ? 'Delete preview videos' : 'Delete generated exports';
+  const dialog = el('dialog', undefined, document.body);
+  dialog.setAttribute('aria-label', title);
+  el('h2', title, dialog);
+  el('p', 'These copies can be generated again from saved work.', dialog);
+  const list = el('ul', undefined, dialog);
+  list.className = 'path-entries';
+  for (const file of selection.files) {
+    el('li', file.path + ' · ' + storageSize(file.bytes) +
+      (file.older_preview ? ' · Older preview' : ''), list).className = 'path-location';
+  }
+  const older = selection.files.some(file => file.older_preview);
+  let includeOlder;
+  if (older) {
+    const label = el('label', undefined, dialog);
+    includeOlder = el('input', undefined, label);
+    includeOlder.type = 'checkbox';
+    label.append(' Include older previews I recognize. AEyes saved their paths before it recorded file checksums.');
+  }
+  const remove = button(dialog, title, async () => {
+    try {
+      const result = await (await request('/api/project-storage/delete-outputs', {
+        group, review_key:selection.review_key, confirmed:true, include_older:includeOlder?.checked ?? false,
+      })).json();
+      dialog.close();
+      await render();
+      status.textContent = 'Deleted ' + result.deleted_files + ' files · ' + storageSize(result.deleted_bytes) +
+        ' reclaimed.' + (result.skipped_files ? ' Skipped ' + result.skipped_files + ' files.' : '');
+    } catch (error) {
+      dialog.close();
+      status.textContent = error.message;
+    }
+  });
+  if (selection.files.every(file => file.older_preview)) {
+    remove.disabled = true;
+    includeOlder.onchange = () => { remove.disabled = !includeOlder.checked; };
+  }
+  el('button', 'Cancel', dialog).onclick = () => dialog.close();
+  dialog.addEventListener('close', () => dialog.remove(), {once:true});
+  dialog.showModal();
+}
 function renderProjectStorage(parent) {
   const node = detail(parent, 'Project storage');
   const content = el('div', undefined, node);
@@ -750,11 +799,16 @@ function renderProjectStorage(parent) {
       const breakdown = el('dl', undefined, content);
       breakdown.className = 'storage-breakdown';
       for (const [label, bytes] of [['Project database', data.database_bytes],
-        ['Frame snapshots', data.snapshot_bytes], ['Preview videos', data.preview_bytes]]) {
+        ['Frame snapshots', data.snapshot_bytes], ['Preview videos', data.preview_bytes],
+        ['Generated exports', data.export_bytes], ['Worker locks', data.worker_bytes]]) {
         el('dt', label, breakdown);
         el('dd', storageSize(bytes), breakdown);
       }
       el('p', 'Tracked files in this project and its assets folder.', content).className = 'meta';
+      if (data.worker_files) {
+        el('p', data.worker_files + ' worker lock files coordinate jobs across AEyes processes.', content)
+          .className = 'meta';
+      }
       const available = data.asset_availability === 'present';
       if (!available) el('p', 'Assets folder ' + data.asset_availability + '.', content).className = 'warning';
       const remove = button(content, 'Delete all regenerable snapshots', async () => {
@@ -768,6 +822,10 @@ function renderProjectStorage(parent) {
           ' reclaimed.' + (result.skipped_files ? ' Skipped ' + result.skipped_files + ' unverified or inaccessible files.' : '');
       });
       remove.disabled = !available || !data.snapshot_files;
+      const previews = button(content, 'Delete preview videos', () => reviewStorageCleanup('previews'));
+      previews.disabled = !available || !data.preview_files;
+      const outputs = button(content, 'Delete generated exports', () => reviewStorageCleanup('exports'));
+      outputs.disabled = !available || !data.export_files;
       const open = button(content, 'Open assets folder', async () => {
         await request('/api/project-storage/open-assets', {});
       });

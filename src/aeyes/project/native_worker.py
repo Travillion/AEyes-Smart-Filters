@@ -23,9 +23,13 @@ def _identity(db, operation_id):
     return (path if path else id(db), operation_id), path
 
 
+def worker_lock_directory(path):
+    return path.with_name(f".{path.name}-workers")
+
+
 def _lock_path(path, operation_id):
     digest = sha256(operation_id.encode()).hexdigest()
-    return path.with_name(f".{path.name}-workers") / f"{digest}.lock"
+    return worker_lock_directory(path) / f"{digest}.lock"
 
 
 @contextmanager

@@ -96,9 +96,9 @@ the folder for this project. The default sibling for `Alien.aeyes` is
 ## Manage project storage
 
 Open **Movie → Project storage** for current file sizes. The total includes
-the project database and its SQLite sidecars, tracked frame snapshots, and
-registered preview videos saved in the assets folder. Shared JPEGs count
-once per file. **Open assets folder** opens the registered location in the
+the project database and its SQLite sidecars, tracked frame snapshots,
+registered previews and generated exports in the assets folder, and worker
+lock files beside the database. Shared JPEGs count once per file. **Open assets folder** opens the registered location in the
 file manager on the computer running AEyes.
 
 After completing a movie, choose **Delete all regenerable snapshots** and
@@ -109,6 +109,22 @@ files, external legacy archives, previews and source media in place.
 Analysis evidence, review decisions, Block Builder, Pass 2, and saved Movie
 EDLs remain available. Use the existing **Regenerate frames** action with
 the verified source if you need images again.
+
+Choose **Delete preview videos** or **Delete generated exports** to review
+the files and confirm a cleanup. AEyes checks for changes after review.
+New previews carry a checksum. For older previews, include them only after
+recognizing their paths in the review. Generated exports include copies of
+scene EDLs, exact interval JSON and Movie EDLs. Imported EDLs, the movie's
+playback sidecar, and exports outside the project assets are protected.
+Export receipts stay in the project so the missing outputs can be identified
+and generated again.
+
+The hidden `.<project>.aeyes-workers` folder beside the database holds small,
+usually empty lock files. Their stable names let separate AEyes dashboards and
+commands agree on which process owns a job. Their presence does not indicate
+a running worker. AEyes retains them during live cleanup. If you want to
+remove that folder, first close every AEyes dashboard server and command
+using that project. AEyes will recreate the locks as needed.
 
 ## Back up and restore
 
