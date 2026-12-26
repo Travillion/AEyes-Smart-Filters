@@ -325,7 +325,10 @@ pins. Exact replay and decoder checks still apply. The event represents
 user-asserted compatibility. A full hash established later verifies the
 accepted file version on subsequent checks and does not establish equivalence
 to the original file. The optional strict policy uses that separate digest.
-A later file change needs its own explicit resolution.
+A later file change needs its own explicit resolution. If verified relocation rejects a
+selected file, the same compatibility review can accept that candidate and
+select its new location in one transaction. The old location remains in
+history. This path also works when the original file is unavailable.
 
 ### D-026 — Explicit, scoped snapshot stewardship
 

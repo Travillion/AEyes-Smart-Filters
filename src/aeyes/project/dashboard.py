@@ -61,6 +61,7 @@ from .reconstruction_dispatch import build_reconstruction_output
 from .snapshot_progress import snapshot_progress_script, snapshot_response
 from .snapshots import snapshot_image, stop_snapshot_update, update_snapshots
 from .source import (
+    SourceIdentityMismatchError,
     SourceSnapshotMismatchError,
     accept_source_changes,
     inspect_source_changes,
@@ -314,13 +315,14 @@ def create_project_server(database, *, asset_root=None):
                     return
                 if path == "/api/source-changes":
                     with closing(open_pass2_readonly(database)) as db:
-                        result = inspect_source_changes(db, body["id"])
+                        result = inspect_source_changes(db, body["id"], candidate=body.get("path"))
                     self.send_json(result)
                     return
                 if path == "/api/accept-source-changes":
                     with closing(connect_database(database)) as db:
                         result = accept_source_changes(
                             db, body["id"], body["inspection"], confirmed=body.get("confirmed"),
+                            candidate=body.get("path"),
                         )
                     self.send_json(result)
                     return
@@ -346,7 +348,11 @@ def create_project_server(database, *, asset_root=None):
                     return
                 if path == "/api/relocate":
                     with closing(connect_database(database)) as db:
-                        result = relocate_source_location(db, body["path"], source_revision_id=body["id"])
+                        try:
+                            result = relocate_source_location(db, body["path"], source_revision_id=body["id"])
+                        except SourceIdentityMismatchError as exc:
+                            self.send_json({"error": str(exc), "review_source_changes": True}, 409)
+                            return
                     self.send_json({"source_revision_id": result.source_revision_id, "path": str(result.path)})
                     return
                 if path == "/api/pass2-native/run":

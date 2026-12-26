@@ -119,7 +119,10 @@ def relocate_source_location(
 
     before = _snapshot(path)
     full_pin = source[4] or _observed_full_pin(connection, source_revision_id)
-    fingerprint = fingerprint_file(path, include_full_sha256=bool(full_pin))
+    fingerprint = fingerprint_file(path)
+    if (full_pin and fingerprint.file_size == source[1]
+            and fingerprint.sampled_sha256 == source[2]):
+        fingerprint = fingerprint_file(path, include_full_sha256=True)
     after = _snapshot(path)
     if not _same_snapshot(before, after):
         raise SourceChangedError("Candidate source changed while it was being fingerprinted")
@@ -131,8 +134,6 @@ def relocate_source_location(
     if full_pin and fingerprint.full_sha256 != full_pin:
         raise SourceIdentityMismatchError("Candidate file does not match the recorded full SHA-256")
 
-    verified_at = datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
-    new_location_id = str(uuid.uuid4())
     previous_current_path: str | None = None
 
     with _write_scope(connection):
@@ -162,35 +163,7 @@ def relocate_source_location(
                 if changed:
                     raise SourceSnapshotMismatchError(source_revision_id)
 
-        existing = connection.execute(
-            """SELECT location_id FROM source_media_location
-               WHERE source_revision_id=? AND path=?""",
-            (source_revision_id, str(path)),
-        ).fetchone()
-
-        if current is not None and current[0] != (existing[0] if existing else None):
-            connection.execute(
-                """UPDATE source_media_location SET is_current=0
-                   WHERE location_id=?""",
-                (current[0],),
-            )
-
-        if existing is None:
-            location_id = new_location_id
-            connection.execute(
-                """INSERT INTO source_media_location(
-                       location_id,source_revision_id,path,is_current,verified_at
-                   ) VALUES (?,?,?,?,?)""",
-                (location_id, source_revision_id, str(path), 1, verified_at),
-            )
-        else:
-            location_id = existing[0]
-            connection.execute(
-                """UPDATE source_media_location
-                   SET is_current=1,verified_at=? WHERE location_id=?""",
-                (verified_at, location_id),
-            )
-
+        location_id = _select_location(connection, source_revision_id, path, current)
         if not _same_snapshot(before, _snapshot(path)):
             raise SourceChangedError("Candidate source changed before relocation committed")
         record_source_snapshot(connection, location_id, before, fingerprint)
@@ -203,6 +176,26 @@ def relocate_source_location(
         fingerprint=fingerprint,
     )
 
+
+
+def _select_location(db, revision_id, path, current):
+    existing = db.execute("""
+        SELECT location_id FROM source_media_location WHERE source_revision_id=? AND path=?
+    """, (revision_id, str(path))).fetchone()
+    location_id = existing[0] if existing else str(uuid.uuid4())
+    if current is not None and current[0] != location_id:
+        db.execute("UPDATE source_media_location SET is_current=0 WHERE location_id=?", (current[0],))
+    verified_at = datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    if existing:
+        db.execute("""
+            UPDATE source_media_location SET is_current=1,verified_at=? WHERE location_id=?
+        """, (verified_at, location_id))
+    else:
+        db.execute("""
+            INSERT INTO source_media_location(location_id,source_revision_id,path,is_current,verified_at)
+            VALUES (?,?,?,?,?)
+        """, (location_id, revision_id, str(path), 1, verified_at))
+    return location_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,18 +245,26 @@ def _latest_snapshot(db, location_id):
     return None
 
 
-def _accepted_snapshot(db, snapshot):
-    if snapshot is None or not db.execute(
-        "SELECT 1 FROM sqlite_schema WHERE name='source_change_acceptance'"
-    ).fetchone():
+def _accepted_snapshot(db, location_id, snapshot):
+    if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='source_change_acceptance'").fetchone():
         return None
     cursor = db.cursor()
     cursor.row_factory = sqlite3.Row
+    sequence = snapshot[0] if snapshot else None
+    if db.execute("SELECT 1 FROM sqlite_schema WHERE name='source_relocated_acceptance'").fetchone():
+        return cursor.execute("""
+            SELECT a.*,f.full_sha256 FROM source_change_acceptance a
+            LEFT JOIN source_accepted_full_digest f USING(acceptance_id)
+            LEFT JOIN source_relocated_acceptance m USING(acceptance_id)
+            WHERE (m.location_id=? AND m.prior_local_sequence IS ?)
+               OR (m.acceptance_id IS NULL AND a.snapshot_sequence=?)
+            ORDER BY a.rowid DESC LIMIT 1
+        """, (location_id, sequence, sequence)).fetchone()
     return cursor.execute("""
-        SELECT a.*, f.full_sha256 FROM source_change_acceptance a
+        SELECT a.*,f.full_sha256 FROM source_change_acceptance a
         LEFT JOIN source_accepted_full_digest f USING(acceptance_id)
         WHERE a.snapshot_sequence=? ORDER BY a.rowid DESC LIMIT 1
-    """, (snapshot[0],)).fetchone()
+    """, (sequence,)).fetchone()
 
 
 def _snapshot_changed(info, snapshot, acceptance):
@@ -274,7 +275,7 @@ def _snapshot_changed(info, snapshot, acceptance):
 def source_snapshot_state(db, location_id, info):
     """Return current locator state without reading movie bytes."""
     snapshot = _latest_snapshot(db, location_id)
-    acceptance = _accepted_snapshot(db, snapshot)
+    acceptance = _accepted_snapshot(db, location_id, snapshot)
     return _snapshot_changed(info, snapshot, acceptance), acceptance
 
 
@@ -312,7 +313,7 @@ def verify_registered_source(db, stream, path, *, establish=False):
     if location is None:
         raise ValueError("Use the registered source location or verify its relocation first")
     stored = _latest_snapshot(db, location[0])
-    acceptance = _accepted_snapshot(db, stored)
+    acceptance = _accepted_snapshot(db, location[0], stored)
     if _snapshot_changed(before, stored, acceptance):
         raise SourceSnapshotMismatchError(revision_id)
     policy = source_verification_policy(db, stream["project_id"])
@@ -352,11 +353,13 @@ def verify_accepted_content(path, before, acceptance, *, full=False):
     return fingerprint
 
 
-def _check_current_snapshot(db, revision_id, location_id, path, before, snapshot, acceptance):
+def _check_current_snapshot(db, revision_id, location_id, path, before, snapshot, acceptance,
+                            *, registered_path=None):
     current = _current_source(db, revision_id)
     latest = _latest_snapshot(db, location_id)
-    if (current["location_id"] != location_id or Path(current["path"]).resolve(strict=True) != path
-            or latest != snapshot or _accepted_snapshot(db, latest) != acceptance
+    if (current["location_id"] != location_id
+            or current["path"] != (registered_path or str(path))
+            or latest != snapshot or _accepted_snapshot(db, location_id, latest) != acceptance
             or not _same_snapshot(before, path.stat())):
         raise SourceChangedError("Source changed before the verification checkpoint. Review the file again.")
 
@@ -390,7 +393,7 @@ def verify_source_in_full(db, revision_id):
     path = Path(row["path"]).resolve(strict=True)
     before = path.stat()
     snapshot = _latest_snapshot(db, row["location_id"])
-    acceptance = _accepted_snapshot(db, snapshot)
+    acceptance = _accepted_snapshot(db, row["location_id"], snapshot)
     changed = _snapshot_changed(before, snapshot, acceptance)
     if acceptance and not changed:
         fingerprint = verify_accepted_content(path, before, acceptance, full=True)
@@ -494,21 +497,22 @@ def _video_checks(db, row, path, info):
     return checks
 
 
-def _inspect_source_changes(db, revision_id):
+def _inspect_source_changes(db, revision_id, candidate):
     row = _current_source(db, revision_id)
     location_id = row["location_id"]
     snapshot = _latest_snapshot(db, location_id)
-    if snapshot is None:
+    acceptance = _accepted_snapshot(db, location_id, snapshot)
+    if snapshot is None and acceptance is None:
         raise ValueError("No registered file snapshot is available. Verify the source or register a new revision.")
-    acceptance = _accepted_snapshot(db, snapshot)
     prior = acceptance["metadata_json"] if acceptance else snapshot[1]
-    path = Path(row["path"]).resolve(strict=True)
-    if str(path) != row["path"]:
+    path = Path(candidate or row["path"]).expanduser().resolve(strict=True)
+    if candidate is None and str(path) != row["path"]:
         raise ValueError("The registered source now resolves to a different path. Verify its relocation first.")
     before = path.stat()
     if not stat.S_ISREG(before.st_mode):
         raise ValueError("Registered source is not a regular file")
-    if tuple(json.loads(prior)) == _metadata(before):
+    relocating = str(path) != row["path"]
+    if not relocating and tuple(json.loads(prior)) == _metadata(before):
         raise ValueError("The source matches its accepted file snapshot")
     try:
         info = probe_media(path)
@@ -525,40 +529,47 @@ def _inspect_source_changes(db, revision_id):
             json.loads(prior), _metadata(before), strict=True,
         ) if old != new
     ]
+    if relocating:
+        differences.insert(0, {"field": "Location", "previous": row["path"], "current": str(path)})
     previous_sample = acceptance["sampled_sha256"] if acceptance else row["sampled_fingerprint"]
     if previous_sample != fingerprint.sampled_sha256:
         differences.append({"field": "Sampled SHA-256", "previous": previous_sample,
                             "current": fingerprint.sampled_sha256})
     report = {
-        "path": row["path"], "differences": differences, "video_checks": checks,
+        "path": str(path), "relocating": relocating, "differences": differences, "video_checks": checks,
         "default_audio_streams": [s.index for s in info.audio_streams if s.default],
         "compatible": bool(checks[0]["previous"]) and
         all(check["status"] != "incompatible" for check in checks),
     }
     report["inspection"] = semantic_sha256("source-change-inspection:v1", [
-        revision_id, location_id, snapshot[0], acceptance["acceptance_id"] if acceptance else None,
+        revision_id, location_id, snapshot[0] if snapshot else None,
+        acceptance["acceptance_id"] if acceptance else None,
         _metadata(before), fingerprint.sampled_sha256, report,
     ])
     return report, row, path, before, snapshot, acceptance, fingerprint
 
 
-def inspect_source_changes(db, revision_id):
+def inspect_source_changes(db, revision_id, *, candidate=None):
     """Review changed file metadata and bounded stream probes without writing."""
-    return _inspect_source_changes(db, revision_id)[0]
+    return _inspect_source_changes(db, revision_id, candidate)[0]
 
 
-def accept_source_changes(db, revision_id, inspection, *, confirmed):
-    """Append a user assertion for the exact inspected version of the registered file."""
+def accept_source_changes(db, revision_id, inspection, *, confirmed, candidate=None):
+    """Accept the inspected file and select its location in the same transaction."""
     if confirmed is not True:
         raise ValueError("Confirm that the video content and timeline remain unchanged")
-    report, row, path, before, snapshot, acceptance, fingerprint = _inspect_source_changes(db, revision_id)
+    report, row, path, before, snapshot, acceptance, fingerprint = _inspect_source_changes(db, revision_id, candidate)
     if inspection != report["inspection"]:
         raise ValueError("The source changed since inspection. Review the file again.")
     if not report["compatible"]:
         raise ValueError("The video stream or timeline differs. Register a new source revision.")
     acceptance_id = str(uuid.uuid4())
+    anchor = acceptance["snapshot_sequence"] if acceptance else snapshot[0]
     with _write_scope(db):
-        _check_current_snapshot(db, revision_id, row["location_id"], path, before, snapshot, acceptance)
+        location_id = row["location_id"]
+        _check_current_snapshot(
+            db, revision_id, location_id, path, before, snapshot, acceptance, registered_path=row["path"],
+        )
         db.execute("""
             CREATE TABLE IF NOT EXISTS source_change_acceptance (
                 acceptance_id TEXT PRIMARY KEY,
@@ -586,9 +597,37 @@ def accept_source_changes(db, revision_id, inspection, *, confirmed):
             INSERT INTO source_change_acceptance(acceptance_id,snapshot_sequence,previous_acceptance_id,
                                                  metadata_json,sampled_sha256,inspection_json)
             VALUES (?,?,?,?,?,?)
-        """, (acceptance_id, snapshot[0], acceptance["acceptance_id"] if acceptance else None,
+        """, (acceptance_id, anchor, acceptance["acceptance_id"] if acceptance else None,
               json.dumps(_metadata(before)), fingerprint.sampled_sha256, json.dumps(report)))
+        if report["relocating"]:
+            location_id = _select_location(db, revision_id, path, (location_id, row["path"]))
+        target_snapshot = _latest_snapshot(db, location_id)
+        target_sequence = target_snapshot[0] if target_snapshot else None
+        if target_sequence != anchor:
+            _bind_acceptance_location(db, acceptance_id, location_id, target_sequence)
+        if not _same_snapshot(before, path.stat()):
+            raise SourceChangedError("Source changed before acceptance committed. Review the file again.")
     return {"acceptance_id": acceptance_id, "verification": "user-asserted-compatible"}
+
+
+def _bind_acceptance_location(db, acceptance_id, location_id, target_sequence):
+    # A relocated assertion retains its original evidence anchor. A later
+    # cryptographically verified snapshot at the destination supersedes it.
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS source_relocated_acceptance (
+            acceptance_id TEXT PRIMARY KEY REFERENCES source_change_acceptance(acceptance_id),
+            location_id TEXT NOT NULL REFERENCES source_media_location(location_id),
+            prior_local_sequence INTEGER REFERENCES source_location_snapshot(sequence)
+        )
+    """)
+    for event in ("UPDATE", "DELETE"):
+        db.execute(f"""
+            CREATE TRIGGER IF NOT EXISTS source_relocated_acceptance_{event.lower()}
+            BEFORE {event} ON source_relocated_acceptance
+            BEGIN SELECT RAISE(ABORT,'Source acceptance evidence is append-only'); END
+        """)
+    db.execute("INSERT INTO source_relocated_acceptance VALUES (?,?,?)",
+               (acceptance_id, location_id, target_sequence))
 
 
 def source_verification_policy(db, project_id):

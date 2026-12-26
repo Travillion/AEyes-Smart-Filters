@@ -22,6 +22,10 @@ and timeline. Incompatible stream or timeline changes follow source
 registration as a new revision. Existing projects with a registered
 snapshot can use the action without migration or reprocessing. Older
 registrations can use timing pins from saved native acquisitions and scans.
+When **Relocate this source revision** finds a file that differs from the
+original, choose **Accept source changes** in the relocation message. The
+confirmation applies to the selected file and updates the current location
+while preserving the original location in history.
 
 The SQLite acceptance event binds the confirmation to the reviewed file
 version. It retains the original source record, decoder indexes, frame

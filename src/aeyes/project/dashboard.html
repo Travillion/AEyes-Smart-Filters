@@ -49,7 +49,9 @@ async function request(path, body) {
     {headers, method:'POST', body:JSON.stringify(body)});
   if (!response.ok) {
     const failure = await response.json();
-    throw Object.assign(Error(failure.error), {sourceRevisionId:failure.source_revision_id});
+    throw Object.assign(Error(failure.error), {
+      sourceRevisionId:failure.source_revision_id, reviewSourceChanges:failure.review_source_changes,
+    });
   }
   return response;
 }
@@ -668,9 +670,9 @@ function sourceFailure(parent, message, revisionId) {
     else reviewSourceChanges(revisionId, source).catch(error => el('p', error.message, source));
   };
 }
-async function reviewSourceChanges(id, parent) {
+async function reviewSourceChanges(id, parent, path) {
   parent.querySelector('.source-change-review')?.remove();
-  const result = await (await request('/api/source-changes', {id})).json();
+  const result = await (await request('/api/source-changes', {id, path})).json();
   const review = el('div', undefined, parent);
   review.className = 'source-change-review';
   el('h4', 'Detected file changes', review);
@@ -696,11 +698,12 @@ async function reviewSourceChanges(id, parent) {
   const checkbox = el('input', undefined, confirmLabel);
   checkbox.type = 'checkbox';
   confirmLabel.append(' I confirm that the video content and timeline remain unchanged.');
-  const accept = button(review, 'Confirm source changes', async () => {
+  const accept = button(review, result.relocating ? 'Accept changes and relocate' : 'Confirm source changes', async () => {
     if (!checkbox.checked) throw Error('Confirm that the video content and timeline remain unchanged.');
-    await request('/api/accept-source-changes', {id, inspection:result.inspection, confirmed:true});
+    await request('/api/accept-source-changes', {id, path, inspection:result.inspection, confirmed:true});
     await render();
-    status.textContent = 'Source changes accepted. Existing work is available.';
+    status.textContent = result.relocating ? 'Source changes accepted and location updated.'
+      : 'Source changes accepted. Existing work is available.';
   });
   checkbox.onchange = () => { accept.disabled = !checkbox.checked; };
   accept.disabled = true;
@@ -763,7 +766,18 @@ async function render(data) {
       const path = await browsePath('Select the movie file for revision ' + source.revision_number,
         {initial:current?.path});
       if (!path) return;
-      await request('/api/relocate', {id:source.source_revision_id, path});
+      node.querySelector('.relocation-review')?.remove();
+      try {
+        await request('/api/relocate', {id:source.source_revision_id, path});
+      } catch (error) {
+        if (!error.reviewSourceChanges) throw error;
+        const failure = el('div', undefined, node);
+        failure.className = 'relocation-review';
+        el('p', error.message, failure);
+        el('p', path, failure);
+        button(failure, 'Accept source changes', () => reviewSourceChanges(source.source_revision_id, failure, path));
+        return;
+      }
       await render();
       status.textContent = 'Location verified for revision ' + source.revision_number;
     });

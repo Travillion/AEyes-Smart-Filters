@@ -1743,7 +1743,8 @@ def _mkv_video_packets(path):
     ], timeout=60))
 
 
-def test_accept_mkv_audio_default_change_preserves_native_work(tmp_path, generated, stub, monkeypatch):
+@pytest.mark.parametrize("relocating", [False, True])
+def test_accept_mkv_audio_default_change_preserves_native_work(tmp_path, generated, stub, monkeypatch, relocating):
     from aeyes.project import pass1_native_execution, pass2_evidence, source
     from aeyes.project.dsa_native_review import apply_native_review
     from aeyes.project.frame_recovery import regenerate_frame_image
@@ -1800,7 +1801,13 @@ def test_accept_mkv_audio_default_change_preserves_native_work(tmp_path, generat
         scan = create_native_pass1_scan(db, project, model="pass1", end="1", ollama_url=url)
         queued_pass2 = create_native_pass2(db, target, project, revision, settings)
 
-    edited.replace(movie)
+    original_path = movie
+    if relocating:
+        movie.rename(tmp_path / "original.mkv")
+        movie = edited
+    else:
+        edited.replace(movie)
+    selection = {"id": sid, **({"path": str(movie)} if relocating else {})}
     fingerprint_file = source.fingerprint_file
 
     def bounded_fingerprint(*args, **kwargs):
@@ -1815,11 +1822,12 @@ def test_accept_mkv_audio_default_change_preserves_native_work(tmp_path, generat
         bounded.setattr(pass2_evidence, "fingerprint_file", bounded_fingerprint)
         bounded.setattr(pass2_evidence, "_software_decode_timing", no_reindex)
         with closing(connect_database(target)) as db:
-            with pytest.raises(source.SourceSnapshotMismatchError):
-                execute_native_run(db, project, pending)
-            with pytest.raises(source.SourceSnapshotMismatchError):
-                regenerate_frame_image(db, acquisition)
-            assert list_project(db, managed_asset_root(db))["sources"][0]["locations"][0]["snapshot_changed"]
+            if not relocating:
+                with pytest.raises(source.SourceSnapshotMismatchError):
+                    execute_native_run(db, project, pending)
+                with pytest.raises(source.SourceSnapshotMismatchError):
+                    regenerate_frame_image(db, acquisition)
+                assert list_project(db, managed_asset_root(db))["sources"][0]["locations"][0]["snapshot_changed"]
             history = {
                 table: db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in tables
             }
@@ -1834,20 +1842,27 @@ def test_accept_mkv_audio_default_change_preserves_native_work(tmp_path, generat
                     status, payload, _ = _action(host, token, "/api/" + path, method="POST", body=body)
                     return status, payload
 
-                status, failure = call("regenerate", {"id": acquisition})
-                assert status == 409 and failure["source_revision_id"] == sid
-                status, inspection = call("source-changes", {"id": sid})
+                if relocating:
+                    status, failure = call("relocate", selection)
+                    assert status == 409 and failure["review_source_changes"]
+                    with closing(connect_database(target)) as db:
+                        assert db.execute("SELECT path FROM source_media_location WHERE is_current=1").fetchone()[0] == str(original_path)
+                else:
+                    status, failure = call("regenerate", {"id": acquisition})
+                    assert status == 409 and failure["source_revision_id"] == sid
+                status, inspection = call("source-changes", selection)
                 assert status == 200 and inspection["compatible"]
+                assert inspection["relocating"] is relocating
                 assert inspection["default_audio_streams"] == [2]
                 assert {"File size (bytes)", "Sampled SHA-256"} <= {
                     row["field"] for row in inspection["differences"]
                 }
-                body = {"id": sid, "inspection": inspection["inspection"]}
+                body = {**selection, "inspection": inspection["inspection"]}
                 assert call("accept-source-changes", body)[0] == 400
                 before = movie.stat()
                 os.utime(movie, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
                 assert call("accept-source-changes", {**body, "confirmed": True})[0] == 400
-                status, inspection = call("source-changes", {"id": sid})
+                status, inspection = call("source-changes", selection)
                 assert status == 200
                 body["inspection"] = inspection["inspection"]
                 status, accepted = call("accept-source-changes", {**body, "confirmed": True})
@@ -1863,7 +1878,12 @@ def test_accept_mkv_audio_default_change_preserves_native_work(tmp_path, generat
             assert export_pass2_editorial_result(db, result) == expected
             assert composition(db, "inspect", revision=saved["revision"])["entries"] == saved["entries"]
             catalog = list_project(db, managed_asset_root(db))
-            location, = catalog["sources"][0]["locations"]
+            location = catalog["sources"][0]["locations"][0]
+            assert location["is_current"] and location["path"] == str(movie)
+            if relocating:
+                old = catalog["sources"][0]["locations"][1]
+                assert not old["is_current"] and old["path"] == str(original_path)
+                assert db.execute("SELECT count(*) FROM source_location_snapshot").fetchone()[0] == 1
             assert not location["snapshot_changed"]
             assert location["source_acceptance"]["id"] == accepted["acceptance_id"]
             assert pass2_evidence.observe_pass2_decode(db, stream_id, movie) == index
@@ -1896,6 +1916,11 @@ def test_accept_mkv_audio_default_change_preserves_native_work(tmp_path, generat
         with pytest.raises(source.SourceSnapshotMismatchError):
             regenerate_frame_image(db, acquisition)
         assert db.execute("SELECT count(*) FROM source_change_acceptance").fetchone()[0] == 1
+        if relocating:
+            assert source.inspect_source_changes(db, sid)["compatible"]
+            original = source.relocate_source_location(db, tmp_path / "original.mkv", source_revision_id=sid)
+            assert original.fingerprint.full_sha256 == created.fingerprint.full_sha256
+            assert regenerate_frame_image(db, acquisition).matches_original
 
 
 @pytest.mark.parametrize(("options", "field"), [
@@ -1914,6 +1939,8 @@ def test_reject_material_source_changes(tmp_path, generated, options, field):
     replacement = tmp_path / "replacement.mkv"
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(generated),
                     *options, str(replacement)], check=True, timeout=60)
+    with closing(connect_database(target)) as db:
+        assert not inspect_source_changes(db, created.source_revision_id, candidate=replacement)["compatible"]
     replacement.replace(generated)
     with closing(connect_database(target)) as db:
         inspection = inspect_source_changes(db, created.source_revision_id)
