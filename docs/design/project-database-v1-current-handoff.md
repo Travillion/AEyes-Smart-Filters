@@ -12,6 +12,16 @@ For implementation commit `3d91df3`, the local suite passed 1,148 tests with
 and [Windows and NTFS qualification](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51890991757)
 also passed.
 
+## Next production refinements
+
+The [production workflow backlog](production-workflow-backlog.md) prioritizes
+full scene revision editing, chronological group snapshot actions and a
+collapsible Movie EDL section. It records implementation and regression
+criteria for each. The [Pass 2 seek investigation](pass2-random-access-end-boundaries.md)
+documents the current evidence and a physical Kodi comparison. Any change to
+boundary selection needs user approval. Existing workstation qualifications
+carry forward.
+
 ## Shared project snapshots
 
 D-029 supersedes the view-local ownership used by the earlier Block Builder
