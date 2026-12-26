@@ -1500,7 +1500,8 @@ def test_movie_edl_native_scenes(tmp_path, generated, stub):
         # Simulate a stale Trash entry from an older client. The database pin still wins.
         db.execute("INSERT INTO dashboard_trash VALUES (?, 'pass2', ?, 'stale')", (project, job))
         db.commit()
-        with pytest.raises(OperationConflictError, match="references"):
+        assert dashboard_catalog(db, assets)["trash_purge_details"][job]["movie_revisions"] == [saved["revision"]]
+        with pytest.raises(OperationConflictError, match=f"Movie EDL revisions {saved['revision']}"):
             purge_trash_item(db, project, "pass2", job, confirmed=True)
         set_trashed(db, assets, project, "pass2", job, trashed=False)
         assert [r[:3] for r in saved["entries"]] == [
@@ -2081,3 +2082,74 @@ def test_dashboard_rename_preserves_scene_evidence_and_uses_display_name(tmp_pat
         finally:
             dashboard.shutdown()
             thread.join()
+
+
+def test_trash_lists_scene_dependencies_and_confirms_review_and_export_removal(tmp_path, generated, stub):
+    from aeyes.project.dashboard_trash import dashboard_catalog
+    from aeyes.project.dsa_native_review import apply_native_review
+    from aeyes.project.native_exports import record_export
+
+    url = stub[0]
+    target = tmp_path / "trash.aeyes"
+    project = create_project_database(target, generated).project_id
+    spec = {**SPEC, "scene": {**SPEC["scene"], "end_seconds": "2"}}
+    settings = Pass2RunConfig(
+        decoder="software", scdet=ScdetBoundaryConfig(threshold=Decimal(100)),
+        vision=BoundaryVisionConfig(base_url=url, model="stub"),
+    )
+    with closing(connect_database(target)) as db:
+        def reviewed_scene(label):
+            definition = {**spec, "scene": {**spec["scene"], "title": label}}
+            scene_id = create_native_scene(db, project, definition, fps=2)
+            run_id = create_native_run(db, project, scene_id, model="stub", batch_size=2, ollama_url=url)
+            assert execute_native_run(db, project, run_id) == "completed"
+            session = open_native_review(db, target, project, run_id)
+            apply_native_review(session, {session.frames[0].frame_key: "CLEAR"},
+                                load_native_review_state(session).version)
+            return scene_id, run_id, session
+
+        scene, run, review = reviewed_scene("Delete")
+        other, _, other_review = reviewed_scene("Keep")
+        apply_native_review(review, {review.frames[0].frame_key: "WITHDRAW"},
+                            load_native_review_state(review).version)
+        overrides = {review.frames[i].frame_key: "keep" for i in (0, 2)}
+        revision = save_native_block_revision(review, overrides, {}, load_native_review_state(review).version)[
+            "revision_id"
+        ]
+        pass2 = create_native_pass2(db, target, project, revision, settings)
+        result = execute_native_pass2(db, target, project, pass2)["result_id"]
+        exported = tmp_path / "scene.edl"
+        payload = reconstruct_pass2_edl(db, result).encode()
+        exported.write_bytes(payload)
+        root = managed_asset_root(db)
+        record_export(db, result, "edl", exported, root)
+
+        set_trashed(db, root, project, "scene", scene, trashed=True)
+        catalog = dashboard_catalog(db, root)
+        [dependency] = catalog["trash_blockers"][scene]
+        assert dependency["kind"] == "dsa" and dependency["item_id"] == run and not dependency["trashed"]
+        assert catalog["trash_purge_details"][scene] == {"review_count": 2}
+
+        for kind, identity in (("dsa", run), ("editorial", revision), ("pass2", pass2)):
+            set_trashed(db, root, project, kind, identity, trashed=True)
+        catalog = dashboard_catalog(db, root)
+        assert catalog["trash_blockers"][scene][0]["trashed"]
+        assert catalog["trash_purge_details"][pass2]["export_paths"] == [str(exported)]
+        with pytest.raises(OperationConflictError, match="export listings"):
+            purge_trash_item(db, project, "pass2", pass2, confirmed=True)
+        assert db.execute("SELECT 1 FROM dashboard_export WHERE result_id=?", (result,)).fetchone()
+        purge_trash_item(db, project, "pass2", pass2, confirmed=True, export_count=1)
+        assert exported.read_bytes() == payload
+        assert not db.execute("SELECT 1 FROM dashboard_export WHERE result_id=?", (result,)).fetchone()
+        purge_trash_item(db, project, "editorial", revision, confirmed=True)
+        purge_trash_item(db, project, "dsa", run, confirmed=True)
+        with pytest.raises(OperationConflictError, match="saved human review records"):
+            purge_trash_item(db, project, "scene", scene, confirmed=True, review_count=1)
+        assert db.execute("SELECT count(*) FROM human_assessment WHERE review_scope_id=?", (scene,)).fetchone()[0] == 2
+        purge_trash_item(db, project, "scene", scene, confirmed=True, review_count=2)
+        assert not db.execute("SELECT 1 FROM review_scope WHERE review_scope_id=?", (scene,)).fetchone()
+        assert db.execute("SELECT count(*) FROM human_assessment WHERE review_scope_id=?", (other,)).fetchone()[0] == 1
+        assert load_native_review_state(other_review).decisions
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("DELETE FROM human_assessment WHERE review_scope_id=?", (other,))

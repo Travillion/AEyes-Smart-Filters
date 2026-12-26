@@ -45,11 +45,20 @@ def _revision_label(revision):
 def _blockers(data, trash):
     revisions = _native_revisions(data)
     tagged = {(row["kind"], row["item_id"]) for row in trash}
+    labels = {(kind, identity): label for kind, identity, label in _items(data)}
+    scenes = {(kind, identity): scene for scene in data["directed_scenes"] for kind, identity in (
+        ("scene", scene["scene_id"]), ("preparation", scene.get("preparation_id")),
+    )}
     result = {}
     for item in trash:
         kind, identity = item["kind"], item["item_id"]
         field = {"pass1": "scan_id", "dsa": "model_run_id"}.get(kind)
-        if field:
+        scene = scenes.get((kind, identity))
+        if scene:
+            dependencies = [
+                ("dsa", run["model_run_id"], labels["dsa", run["model_run_id"]]) for run in scene["runs"]
+            ]
+        elif field:
             dependencies = [("editorial", row["block_builder_revision_id"], _revision_label(row))
                             for row in revisions if row.get(field) == identity]
         elif kind == "editorial":
@@ -62,6 +71,30 @@ def _blockers(data, trash):
             for kind, child, label in dependencies
         ]
     return result
+
+
+def _purge_details(db, data, trash):
+    scene_ids = {scene["scene_id"]: scene["scene_id"] for scene in data["directed_scenes"]}
+    scene_ids.update({scene["preparation_id"]: scene["scene_id"] for scene in data["directed_scenes"]
+                      if scene.get("preparation_id")})
+    result_ids = {run["run_id"]: run["result_id"] for run in data["native_pass2"] if run.get("result_id")}
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+    details = {}
+    for item in trash:
+        kind, identity = item["kind"], item["item_id"]
+        if kind in {"scene", "preparation"} and identity in scene_ids:
+            count = db.execute("SELECT count(*) FROM human_assessment WHERE review_scope_id=?",
+                               (scene_ids[identity],)).fetchone()[0]
+            if count:
+                details[identity] = {"review_count": count}
+        if kind == "pass2" and identity in result_ids:
+            result = result_ids[identity]
+            exports = [row["path"] for row in data["exports"] if row.get("result_id") == result]
+            pins = [row[0] for row in db.execute(
+                "SELECT revision FROM movie_result_pin WHERE result=? ORDER BY revision", (result,),
+            )] if "movie_result_pin" in tables else []
+            details[identity] = {"export_paths": exports, "movie_revisions": pins}
+    return details
 
 
 def _scene_label(scene, display_name):
@@ -96,6 +129,7 @@ def dashboard_catalog(db, asset_root):
     hidden = runs | scans | pass2 | preparations
     data.update(
         trash=trash, trash_blockers=_blockers(data, trash), hidden_activity_ids=sorted(hidden),
+        trash_purge_details=_purge_details(db, data, trash),
         directed_scenes=[dict(scene, runs=[run for run in scene["runs"] if run["model_run_id"] not in runs])
                          for scene in data["directed_scenes"] if scene["scene_id"] not in scenes],
         scene_preparations=[row for row in data["scene_preparations"] if row["preparation_id"] not in preparations],

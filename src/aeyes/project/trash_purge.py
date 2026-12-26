@@ -127,14 +127,20 @@ def _delete_dsa_run(db, project, identity, locks):
     return snapshots
 
 
-def _delete_scene(db, project, identity):
+def _delete_scene(db, project, identity, review_count):
     scene, _, frames = _load_scene(db, project, identity)
     if db.execute("SELECT 1 FROM dsa_request WHERE input_frame_set_id=?", (scene["frame_set_id"],)).fetchone():
         raise OperationConflictError("Delete the scene’s analysis runs before deleting the scene")
-    if db.execute("SELECT 1 FROM human_assessment WHERE review_scope_id=?", (identity,)).fetchone():
-        raise OperationConflictError("The scene still contains saved human review decisions")
-    with _allow_deletes(db, (*_FRAME_SET_GUARDS, "frame_acquisition_delete_guard",
-                            "review_scope_immutable_delete_guard", "dsa_original_evidence_delete")):
+    count = db.execute("SELECT count(*) FROM human_assessment WHERE review_scope_id=?", (identity,)).fetchone()[0]
+    if count != review_count:
+        raise OperationConflictError("Review the scene’s saved human review records in Trash and confirm their deletion")
+    guards = (*_FRAME_SET_GUARDS, "frame_acquisition_delete_guard",
+              "review_scope_immutable_delete_guard", "dsa_original_evidence_delete")
+    if count:
+        guards = (*guards, "human_assessment_immutable_delete_guard")
+    with _allow_deletes(db, guards):
+        if count:
+            db.execute("DELETE FROM human_assessment WHERE review_scope_id=?", (identity,))
         db.executemany("DELETE FROM frame_acquisition WHERE acquisition_id=?",
                        ((acquisition,) for _, acquisition in frames.values()))
         _delete_frame_set(db, scene["frame_set_id"])
@@ -218,12 +224,29 @@ def _delete_editorial(db, project, identity, locks):
     return snapshots
 
 
-def purge_trash_item(db, project, kind, identity, *, confirmed):
+def _remove_export_listings(db, result, export_count):
+    if _has_table(db, "movie_result_pin"):
+        pins = [str(row[0]) for row in db.execute(
+            "SELECT revision FROM movie_result_pin WHERE result=? ORDER BY revision", (result,),
+        )]
+        if pins:
+            raise OperationConflictError(f"Saved Movie EDL revisions {', '.join(pins)} require this Pass 2 result")
+    count = (db.execute("SELECT count(*) FROM dashboard_export WHERE result_id=?", (result,)).fetchone()[0]
+             if _has_table(db, "dashboard_export") else 0)
+    if count != export_count:
+        raise OperationConflictError("Review the export listings in Trash and confirm their removal")
+    if count:
+        db.execute("DELETE FROM dashboard_export WHERE result_id=?", (result,))
+
+
+def purge_trash_item(db, project, kind, identity, *, confirmed, review_count=0, export_count=0):
     """Delete one explicitly confirmed native item and its exclusively scoped display copies."""
     if confirmed is not True or not isinstance(identity, str) or not isinstance(kind, str):
         raise ValueError("Confirm permanent deletion of the selected Trash item")
     if kind not in {*_NATIVE_OPERATIONS, "dsa", "editorial"}:
         raise ValueError("Select a saved scene or run in Trash")
+    if type(review_count) is not int or review_count < 0 or type(export_count) is not int or export_count < 0:
+        raise ValueError("Confirm the displayed review and export counts")
     # Validate membership before creating an operation lock for a client-supplied ID.
     if (kind, identity) not in {(row["kind"], row["item_id"]) for row in _entries(db, project)}:
         raise ValueError("Select a saved scene or run in Trash")
@@ -243,7 +266,7 @@ def purge_trash_item(db, project, kind, identity, *, confirmed):
                 if owner != identity:
                     locks.enter_context(native_operation_lock(db, owner))
                 if kind in {"scene", "preparation"} and operation["scene_id"]:
-                    _delete_scene(db, project, operation["scene_id"])
+                    _delete_scene(db, project, operation["scene_id"], review_count)
                 if kind == "pass1":
                     snapshots = _take_snapshots(db, locks, (f"pass1-review:{identity}",))
                     _delete_pass1_projections(db, project, identity)
@@ -255,6 +278,7 @@ def purge_trash_item(db, project, kind, identity, *, confirmed):
                         AND json_extract(result_json,'$.workflow.manifest.run_id')=?
                     """, (result, identity)).fetchone():
                         raise ValueError("Pass 2 result differs from its saved run")
+                    _remove_export_listings(db, result, export_count)
                     guards = (*guards, "pass2_editorial_result_delete")
                 with _allow_deletes(db, guards):
                     if result:

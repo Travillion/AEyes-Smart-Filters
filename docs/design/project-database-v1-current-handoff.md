@@ -318,12 +318,20 @@ dashboard visibility and preserves the underlying evidence, assets and exported
 files. Stop active work before moving it or its parent to Trash.
 
 **Delete permanently** in **Trash** removes database-native scene and run
-records after confirmation. Saved Block Builder revisions, exports, and other
-dependencies can block deletion. A prepared scene must have no remaining
-analysis runs or human review decisions. Run purge removes only older view-local
-copies owned by the selected run. It retains source-level frame caches and
-registered assets, which can also serve other workflows. Legacy file-backed
-work retains the reversible Trash action.
+records after confirmation. Trash lists the analysis runs owned by a scene
+and links to dependent work already in Trash. Follow that chain through
+Block Builder revisions and Pass 2 runs before deleting the scene. Once
+those dependencies are removed, the scene confirmation includes its saved
+human review records, including earlier changes and withdrawals. The
+confirmation applies only to the selected scene's review scope.
+
+For Pass 2 runs, the confirmation lists the associated export paths.
+Deleting the run can remove those listings from Artifacts while leaving the
+files on disk. Trash identifies saved Movie EDL revisions that pin a result.
+Those revisions still protect their inputs. Run purge removes only older
+view-local copies owned by that run. Source-level caches and registered
+assets can continue to serve other workflows. Legacy file-backed work
+retains the reversible Trash action.
 
 Pass 1 Human Review keeps the individual decision controls next to the frame
 and advances to the next pending finding in review order. It keeps the current

@@ -1091,24 +1091,54 @@ async function render(data) {
     const kind = {scene:'Scene', preparation:'Scene draft', dsa:'Analysis run', pass1:'Pass 1', pass2:'Pass 2',
       editorial:'Editorial'}[item.kind];
     const row = el('div', undefined, trash);
+    row.id = 'trash-' + item.item_id;
     el('span', kind + ' · ' + item.label + ' ', row);
     trashButton(row, projectId, item.kind, item.item_id, item.label, false);
+    const info = data.trash_purge_details?.[item.item_id] ?? {};
+    const reviewCount = info.review_count ?? 0;
+    const exportPaths = info.export_paths ?? [];
+    const movieRevisions = info.movie_revisions ?? [];
+    const consequences = [];
+    if (reviewCount) consequences.push('Delete all ' + reviewCount + ' saved human review records for this scene.');
+    if (exportPaths.length) consequences.push('Remove ' + exportPaths.length + ' export listings. Files stay on disk.');
     const remove = button(row, 'Delete permanently', async () => {
-      if (!confirm('Permanently delete ' + item.label + '? This cannot be undone.')) return;
+      if (!confirm(['Permanently delete ' + item.label + '?', ...consequences,
+        'This cannot be undone.'].join('\n'))) return;
       await request('/api/trash/delete', {
         project_id:projectId, kind:item.kind, item_id:item.item_id, confirmed:true,
+        review_count:reviewCount, export_count:exportPaths.length,
       });
       await render();
       status.textContent = item.label + ' permanently deleted.';
     });
+    for (const consequence of consequences) el('p', consequence, row);
+    if (exportPaths.length) {
+      const exports = el('details', undefined, row);
+      el('summary', 'Export listings to remove', exports);
+      for (const path of exportPaths) el('p', path, exports);
+    }
+    if (movieRevisions.length) {
+      remove.disabled = true;
+      const message = el('p', 'This result is pinned by ', row);
+      const link = el('a', 'Movie EDL revision' + (movieRevisions.length > 1 ? 's ' : ' ') +
+        movieRevisions.join(', '), message);
+      link.href = '#movie-edl';
+      link.onclick = () => { document.getElementById('movie-edl').open = true; };
+    }
     const dependencies = data.trash_blockers?.[item.item_id] ?? [];
     if (dependencies.length) {
       remove.disabled = true;
       el('p', 'Permanently delete the dependent work first.', row);
       const list = el('ul', undefined, row);
       for (const entry of dependencies) {
-        const child = el('li', entry.label + (entry.trashed ? ' · In Trash' : ' '), list);
-        if (!entry.trashed) trashButton(child, projectId, entry.kind, entry.item_id, entry.label);
+        const child = el('li', undefined, list);
+        if (entry.trashed) {
+          const link = el('a', entry.label + ' · In Trash', child);
+          link.href = '#trash-' + entry.item_id;
+        } else {
+          el('span', entry.label + ' ', child);
+          trashButton(child, projectId, entry.kind, entry.item_id, entry.label);
+        }
       }
     }
   }
