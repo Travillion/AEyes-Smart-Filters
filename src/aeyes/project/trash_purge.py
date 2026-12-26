@@ -146,6 +146,9 @@ def _delete_scene(db, project, identity, review_count):
         _delete_frame_set(db, scene["frame_set_id"])
         db.execute("DELETE FROM review_scope WHERE review_scope_id=?", (identity,))
         db.execute("DELETE FROM dsa_original_evidence WHERE owner_id=?", (identity,))
+        if _has_table(db, "dsa_registered_scene_display_name"):
+            db.execute("DELETE FROM dsa_registered_scene_display_name WHERE project_id=? AND scene_id=?",
+                       (project, identity))
 
 
 def _delete_pass1_projections(db, project, identity):

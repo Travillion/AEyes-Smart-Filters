@@ -2050,7 +2050,9 @@ def test_dashboard_rename_preserves_scene_evidence_and_uses_display_name(tmp_pat
                 cached = {path: path.read_bytes() for path in managed_asset_root(db).rglob("*.jpg")}
             assert cached
             assert rename("Bad\nname")[0] == 400
-            assert rename("  Fixture  ") == (200, {"display_name": "Fixture"})
+            assert api("dsa-native/rename", {
+                "project_id": project, "scene_id": scene, "display_name": "  Fixture  ",
+            }) == (200, {"display_name": "Fixture"})
             assert review_session()["scene_title"] == "Fixture"
             assert review_session()["exact_export_filename"] == "Fixture-cut-intervals.json"
 
@@ -2153,3 +2155,73 @@ def test_trash_lists_scene_dependencies_and_confirms_review_and_export_removal(t
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             db.execute("DELETE FROM human_assessment WHERE review_scope_id=?", (other,))
+
+
+def test_dashboard_renames_legacy_dsa_scene_without_preparation(tmp_path, generated, stub):
+    definition = tmp_path / "spec.json"
+    definition.write_text(json.dumps(SPEC), encoding="utf-8")
+    archive = prepare_directed_scene_archive(
+        generated, definition, tmp_path / "legacy", fps=2, decoder="software", qualify_database=True,
+    )
+    database = tmp_path / "legacy.aeyes"
+    manifest = run_directed_scene_assessment(
+        archive, archive.parent / "runs/check", model="stub", batch_size=2,
+        ollama_url=stub[0], project_database=database,
+    )
+    with closing(connect_database(database)) as db:
+        evidence = db.execute("SELECT owner_id,name,sha256,payload FROM dsa_original_evidence").fetchall()
+        assert evidence
+    with create_project_server(database) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host, token = server.dashboard_url.split("/?token=")
+        try:
+            _, catalog, _ = _action(host, token, "/api/project")
+            scene, = catalog["directed_scenes"]
+            assert not scene.get("preparation_id") and scene["scene"]["title"] == SPEC["scene"]["title"]
+            payload = {"project_id": catalog["project"]["project_id"],
+                       "scene_id": scene["scene_id"], "display_name": "Archived scene"}
+            status, _, _ = _action(host, token, "/api/dsa-native/rename", method="POST", body=payload)
+            assert status == 200
+            _, updated, _ = _action(host, token, "/api/project")
+            [renamed] = updated["directed_scenes"]
+            assert renamed["display_name"] == "Archived scene"
+            assert renamed["scene_id"] == scene["scene_id"] and renamed["scene"] == scene["scene"]
+            [run] = renamed["runs"]
+            status, review, _ = _action(host, token, "/api/review", method="POST", body={
+                "workflow": "dsa", "id": run["model_run_id"], "path": str(manifest.parent),
+            })
+            assert status == 200, review
+            review_host, review_token = review["url"].split("/?token=")
+            status, session, _ = _action(review_host, review_token, "/api/session")
+            assert status == 200 and session["scene_title"] == "Archived scene"
+        finally:
+            server.shutdown()
+            thread.join()
+    with closing(connect_database(database)) as db:
+        assert db.execute("SELECT owner_id,name,sha256,payload FROM dsa_original_evidence").fetchall() == evidence
+
+
+
+def test_dashboard_hides_retained_frame_cache_after_scene_purge(tmp_path, generated):
+    from aeyes.project.dashboard_trash import dashboard_catalog
+
+    database = tmp_path / "retained-cache.aeyes"
+    created = create_project_database(database, generated)
+    with closing(connect_database(database)) as db:
+        root = managed_asset_root(db)
+        scene = create_native_scene(db, created.project_id, SPEC, fps=2)
+        cached = db.execute("SELECT relative_path FROM artifact WHERE role='dsa_frame'").fetchall()
+        assert cached and all((root / row[0]).is_file() for row in cached)
+        db.execute("""
+            INSERT INTO artifact(artifact_id,project_id,role,relative_path)
+            VALUES ('output',?,'optional_export','output.json')
+        """, (created.project_id,))
+        db.commit()
+        assert [row["artifact_id"] for row in dashboard_catalog(db, root)["artifacts"]] == ["output"]
+        set_trashed(db, root, created.project_id, "scene", scene, trashed=True)
+        purge_trash_item(db, created.project_id, "scene", scene, confirmed=True)
+        inventory = [row for row in list_project(db, root)["artifacts"] if row["role"] == "dsa_frame"]
+        assert len(inventory) == len(cached) and all(row["acquisition_id"] is None for row in inventory)
+        assert [row["artifact_id"] for row in dashboard_catalog(db, root)["artifacts"]] == ["output"]
+        assert all((root / row[0]).is_file() for row in cached)

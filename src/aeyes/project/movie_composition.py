@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from .dashboard_trash import dashboard_catalog
 from .database import read_snapshot
 from .dsa_evidence import original
-from .dsa_native import native_scene_names
+from .dsa_native import scene_display_names
 from .movie_edl import normalize, parse, render
 from .native_exports import export_target, imported_edl_path, publish_export
 from .pass2_outputs import _load_intervals
@@ -365,8 +365,11 @@ def _dispatch(db, assets, body):
         if pins != set(recipe["results"]):
             raise ValueError("Saved result dependencies do not match the movie revision")
     labels = None
-    if action == "inspect" and recipe["results"] and native_scene_names(db):
-        labels = _display_labels(_choices(db, dashboard_catalog(db, assets), source))
+    if action == "inspect" and recipe["results"]:
+        project_id = db.execute("SELECT project_id FROM source_media_revision WHERE source_revision_id=?",
+                                (source,)).fetchone()[0]
+        if scene_display_names(db, project_id):
+            labels = _display_labels(_choices(db, dashboard_catalog(db, assets), source))
     preview = _build(db, recipe, duration, display_labels=labels)
     if recipe["source"] != source or _digest(recipe, preview) != row[1]:
         raise ValueError("Saved composition differs from its pins")

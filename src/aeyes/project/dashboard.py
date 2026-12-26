@@ -34,7 +34,7 @@ from .dsa_native import (
     define_native_scene,
     execute_native_run,
     prepare_native_scene,
-    rename_native_scene,
+    rename_scene,
     revise_native_scene,
 )
 from .dsa_native_pass2 import create_native_pass2, execute_native_pass2
@@ -543,7 +543,10 @@ def create_project_server(database, *, asset_root=None):
                 self.send_json({"preparation_id" if define else "scene_id": identity}, 201)
             elif path == "/api/dsa-native/rename":
                 with closing(connect_database(database)) as db:
-                    name = rename_native_scene(db, project_id, body["preparation_id"], body["display_name"])
+                    name = rename_scene(
+                        db, project_id, body["display_name"],
+                        preparation_id=body.get("preparation_id"), scene_id=body.get("scene_id"),
+                    )
                 self.send_json({"display_name": name})
             elif path == "/api/dsa-native/revise":
                 with closing(connect_database(database)) as db:

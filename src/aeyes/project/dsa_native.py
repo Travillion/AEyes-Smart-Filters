@@ -161,47 +161,88 @@ def revise_native_scene(db, project_id, preparation_id, start_seconds, end_secon
     return revised_id
 
 
-def rename_native_scene(db, project_id, preparation_id, display_name):
-    """Change the presentation name of a draft or prepared native scene."""
+def _scene_preparation(db, project_id, scene_id):
+    row = db.execute("""
+        SELECT operation_id FROM project_operation
+        WHERE project_id=? AND operation_type=? AND status='completed'
+        AND json_extract(state_json,'$.scene_id')=?
+    """, (project_id, _PREPARATION, scene_id)).fetchone()
+    return row[0] if row else None
+
+
+def rename_scene(db, project_id, display_name, *, preparation_id=None, scene_id=None):
+    """Change the presentation name assigned to a saved DSA scene."""
     name = display_name.strip() if isinstance(display_name, str) else ""
     if not name or not name.isprintable():
         raise ValueError("Enter a non-empty scene name on one line")
+    if (preparation_id is None) == (scene_id is None):
+        raise ValueError("Select one saved scene from this project")
     with _write_scope(db):
-        if not db.execute("""
-            SELECT 1 FROM project_operation
-            WHERE project_id=? AND operation_id=? AND operation_type=?
-        """, (project_id, preparation_id, _PREPARATION)).fetchone():
-            raise ValueError("Select a saved scene from this project")
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS dsa_scene_display_name(
-                preparation_id TEXT PRIMARY KEY REFERENCES project_operation(operation_id) ON DELETE CASCADE,
-                display_name TEXT NOT NULL
-            )
-        """)
-        db.execute("""
-            INSERT INTO dsa_scene_display_name VALUES (?,?)
-            ON CONFLICT(preparation_id) DO UPDATE SET display_name=excluded.display_name
-        """, (preparation_id, name))
+        if scene_id is not None:
+            preparation_id = _scene_preparation(db, project_id, scene_id)
+        if preparation_id is not None:
+            if not db.execute("""
+                SELECT 1 FROM project_operation
+                WHERE project_id=? AND operation_id=? AND operation_type=?
+            """, (project_id, preparation_id, _PREPARATION)).fetchone():
+                raise ValueError("Select a saved scene from this project")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS dsa_scene_display_name(
+                    preparation_id TEXT PRIMARY KEY REFERENCES project_operation(operation_id) ON DELETE CASCADE,
+                    display_name TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                INSERT INTO dsa_scene_display_name VALUES (?,?)
+                ON CONFLICT(preparation_id) DO UPDATE SET display_name=excluded.display_name
+            """, (preparation_id, name))
+        else:
+            if not db.execute("""
+                SELECT 1 FROM review_scope s JOIN dsa_target_revision USING(target_revision_id)
+                JOIN dsa_target USING(target_id)
+                WHERE project_id=? AND s.review_scope_id=? AND scope_type='dsa_target'
+                UNION ALL
+                SELECT 1 FROM model_run WHERE project_id=? AND workflow_type='dsa'
+                AND coalesce(json_extract(configuration_json,'$.review_scope_id'),dsa_request_id)=?
+            """, (project_id, scene_id, project_id, scene_id)).fetchone():
+                raise ValueError("Select a saved scene from this project")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS dsa_registered_scene_display_name(
+                    project_id TEXT NOT NULL REFERENCES project(project_id),
+                    scene_id TEXT NOT NULL,
+                    display_name TEXT NOT NULL,
+                    PRIMARY KEY(project_id,scene_id)
+                )
+            """)
+            db.execute("""
+                INSERT INTO dsa_registered_scene_display_name VALUES (?,?,?)
+                ON CONFLICT(project_id,scene_id) DO UPDATE SET display_name=excluded.display_name
+            """, (project_id, scene_id, name))
     return name
 
 
-def native_scene_names(db):
-    if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='dsa_scene_display_name'").fetchone():
-        return {}
-    return dict(db.execute("SELECT preparation_id,display_name FROM dsa_scene_display_name"))
+def scene_display_names(db, project_id):
+    tables = {row[0] for row in db.execute("""
+        SELECT name FROM sqlite_schema WHERE name IN ('dsa_scene_display_name','dsa_registered_scene_display_name')
+    """)}
+    names = {}
+    if "dsa_scene_display_name" in tables:
+        names.update(db.execute("""
+            SELECT preparation_id,display_name FROM dsa_scene_display_name
+            JOIN project_operation ON operation_id=preparation_id WHERE project_id=?
+        """, (project_id,)))
+    if "dsa_registered_scene_display_name" in tables:
+        names.update(db.execute("""
+            SELECT scene_id,display_name FROM dsa_registered_scene_display_name WHERE project_id=?
+        """, (project_id,)))
+    return names
 
 
-def native_scene_display_name(db, project_id, scope, title):
-    names = native_scene_names(db)
-    if names:
-        row = db.execute("""
-            SELECT operation_id FROM project_operation
-            WHERE project_id=? AND operation_type=? AND status='completed'
-            AND json_extract(state_json,'$.scene_id')=?
-        """, (project_id, _PREPARATION, scope)).fetchone()
-        if row:
-            return names.get(row[0], title)
-    return title
+def scene_display_name(db, project_id, scope, title):
+    names = scene_display_names(db, project_id)
+    if not names:
+        return title
+    return names.get(_scene_preparation(db, project_id, scope)) or names.get(scope, title)
 
 
 def pending_native_scenes(db, project_id):
@@ -210,7 +251,7 @@ def pending_native_scenes(db, project_id):
         WHERE project_id=? AND operation_type=? AND status<>'completed'
         ORDER BY created_at,operation_id
     """, (project_id, _PREPARATION))
-    names = native_scene_names(db)
+    names = scene_display_names(db, project_id)
     scenes = []
     for identity, stored_status, state_json in rows:
         definition = _object(original(db, identity, "scene", "preparation-definition"))

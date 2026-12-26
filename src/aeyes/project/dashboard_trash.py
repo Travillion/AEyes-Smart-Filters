@@ -16,7 +16,7 @@ def _entries(db, project_id):
 
 def _items(data):
     for scene in data["directed_scenes"]:
-        title = _scene_label(scene["scene"], scene.get("display_name")) if scene.get("scene") else scene["target"]
+        title = _scene_label(scene["scene"], scene.get("display_name")) if scene.get("scene") else scene.get("display_name") or scene["target"]
         yield "scene", scene["scene_id"], title
         for run in scene["runs"]:
             yield "dsa", run["model_run_id"], f"{title} · {run['model_name']}"
@@ -120,6 +120,10 @@ def _hidden(data, trash):
 @read_snapshot
 def dashboard_catalog(db, asset_root):
     data = list_project(db, asset_root)
+    # An acquisition can be deleted while its reusable frame asset remains.
+    data["artifacts"] = [
+        row for row in data["artifacts"] if row["role"] != "dsa_frame" and not row["acquisition_id"]
+    ]
     trash = _entries(db, data["project"]["project_id"])
     if not trash:
         return data

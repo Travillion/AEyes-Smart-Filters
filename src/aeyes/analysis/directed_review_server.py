@@ -39,6 +39,7 @@ from aeyes.analysis.pass2_models import Pass2Error
 from aeyes.analysis.pass2_orchestrator import Pass2RunConfig, run_pass2
 from aeyes.analysis.pass2_vision import BoundaryVisionConfig
 from aeyes.project.database import connect_database
+from aeyes.project.dsa_native import scene_display_name
 from aeyes.project.dsa_native_editorial import (
     load_native_block_revision,
     native_block_draft,
@@ -886,6 +887,15 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None, 
                         snapshot = load_native_review_state(active) if native else None
                         decisions = snapshot.decisions if snapshot else load_human_decisions(active)
                         display_name = snapshot.display_name if snapshot else active.scene_title
+                        if not native and snapshot_run_id is not None:
+                            with closing(connect_database(active.project_database)) as db:
+                                registered = db.execute("""
+                                    SELECT project_id,coalesce(json_extract(configuration_json,'$.review_scope_id'),
+                                                               dsa_request_id)
+                                    FROM model_run WHERE model_run_id=? AND workflow_type='dsa'
+                                """, (snapshot_run_id,)).fetchone()
+                                if registered:
+                                    display_name = scene_display_name(db, *registered, display_name)
                         grouped = _session_groups(active, decisions)
                         output_groups = {}
                         for name, records in grouped.items():

@@ -45,8 +45,9 @@ the [foundation branch workflows](https://github.com/Travillion/AEyes-Smart-Filt
 ## Renaming a directed scene
 
 **Directed scenes → Rename scene** updates the display name of a draft or
-prepared database-native DSA scene. The optional name is keyed by the
-preparation ID, so a draft keeps its name when preparation completes.
+prepared DSA scene. A draft keeps its name when preparation completes.
+Older saved scenes, including legacy DSA archives linked to the project,
+can also be renamed by their registered scene ID.
 **Revise scene** edits the analytical definition and creates a separate
 scene revision. The analytical title participates in model prompts and the
 archived evidence digest that identifies the review scope.
@@ -57,6 +58,11 @@ default to the display name. Existing export paths, sealed evidence, and
 saved Movie EDL recipes and pins retain their original values. Opening a
 project without a display name uses the analytical title and requires no
 migration.
+
+The dashboard's Artifacts section excludes frame caches by role, including
+retained DSA images whose acquisition was removed during Trash cleanup.
+The files and database artifact records remain available to cache reuse and
+diagnostics.
 
 The generated-media regression exercises renaming a draft and a completed
 scene, reopening review, preserving saved work, and exporting a saved Movie

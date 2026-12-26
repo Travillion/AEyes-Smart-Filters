@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .database import read_snapshot
 from .dsa_evidence import latest_original, original
-from .dsa_native import native_scene_names, pending_native_scenes
+from .dsa_native import pending_native_scenes, scene_display_names
 from .dsa_native_pass2 import native_pass2_runs
 from .native_exports import export_destinations
 from .native_worker import worker_status
@@ -100,7 +100,7 @@ def list_project(db, asset_root, project_id=None):
         """, sid)
 
     scenes = {}
-    names = native_scene_names(db)
+    names = scene_display_names(db, key)
     if "dsa_original_evidence" in tables:
         preparations = {row["scene_id"]: row["operation_id"] for row in _rows(db, """
             SELECT operation_id,json_extract(state_json,'$.scene_id') AS scene_id
@@ -119,13 +119,14 @@ def list_project(db, asset_root, project_id=None):
         """, key):
             archive = json.loads(latest_original(db, row["scene_id"], "archive"))
             preparation_id = preparations.get(row["scene_id"])
+            display_name = names.get(preparation_id) or names.get(row["scene_id"])
             raw_definition = original(db, preparation_id, "scene", "preparation-definition") if preparation_id else None
             definition = json.loads(raw_definition) if raw_definition else None
             revision_settings = ({field: definition[field] for field in ("fps", "decoder", "occurrence_decoder")}
                                  if definition else None)
             scenes[row["scene_id"]] = dict(row, scene=archive["scene"], sampling=archive["sampling"],
                                            revision_settings=revision_settings,
-                                           preparation_id=preparation_id, display_name=names.get(preparation_id),
+                                           preparation_id=preparation_id, display_name=display_name,
                                            decode_id=archive["decode_id"], mode="native", runs=[],
                                            occurrence_decoder=archive.get(
                                                "occurrence_decoder", archive["sampling"]["decoder"],
@@ -147,7 +148,7 @@ def list_project(db, asset_root, project_id=None):
         scene = scenes.setdefault(scene_id, {
             "scene_id": scene_id, "source_revision_id": run["source_revision_id"],
             "stream_id": config.get("stream_id"), "target_revision_id": run["target_revision_id"],
-            "target": run["target_name"], "prompt": run["prompt"],
+            "target": run["target_name"], "prompt": run["prompt"], "display_name": names.get(scene_id),
             "scene": archive.get("scene"), "sampling": archive.get("sampling"), "runs": [],
         })
         run["legacy_run_id"] = config.get("legacy_run_id")
@@ -299,8 +300,8 @@ def list_project(db, asset_root, project_id=None):
     source_paths = {item["source_revision_id"]: location["path"] for item in sources
                     for location in item["locations"] if location["is_current"]}
     scene_titles = {
-        scene_id: scene.get("display_name") or scene["scene"].get("title")
-        for scene_id, scene in scenes.items() if scene.get("scene")
+        scene_id: scene.get("display_name") or (scene.get("scene") or {}).get("title")
+        for scene_id, scene in scenes.items()
     }
     revision_scopes = {item["block_builder_revision_id"]: item.get("review_scope_id") for item in revisions}
     for result in qualified:
