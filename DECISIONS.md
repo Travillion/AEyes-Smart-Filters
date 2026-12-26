@@ -308,7 +308,8 @@ and source provenance under D-003 and D-007.
 
 ### D-026 — Explicit, scoped snapshot stewardship
 
-**Status:** Accepted by user request.
+**Status** View ownership superseded by D-029 on 2026-12-26.
+Explicit regeneration, decoder choice and evidence safeguards remain in force.
 
 Project browsing and native snapshot reads only display available images.
 Each interface can explicitly regenerate or delete its own snapshots.
@@ -341,6 +342,26 @@ A saved revision is authoritative for regeneration. A sidecar is a replaceable
 product. The [v1 contract](docs/design/movie-edl.md) documents supported
 formats, dashboard publication and physical acceptance. No authority switch
 or movie-level preview is implied.
+
+### D-029 — Shared frame snapshot lifecycle (2026-12-26)
+
+**Status** Accepted by explicit user clarification.
+
+Conceal and Reveal control visibility. Delete and Regenerate manage storage.
+The project’s canonical frame ID binds a stream and exact source PTS across
+acquisitions, scenes, findings, model runs and saved revisions. A confirmed
+deletion removes managed snapshots for the selected frames across all project
+interfaces. Another frame using identical JPEG bytes keeps its copy until its
+last reference is released. Regeneration restores a verified display image to
+all interfaces. Preserve original acquisition hashes, decoder provenance,
+human decisions, movie files and external archives. Display pixels never
+relax original digest requirements for analysis or Pass 2.
+
+The selection still comes from the initiating interface. Pass 1 rejected-only
+bulk cleanup excludes frames with kept or undecided findings in that scan.
+Explicitly deleting a single selected frame includes all its findings. Do not
+infer a new project-wide delete request from historical view-local suppression.
+No automatic migration or storage cleanup.
 
 ## Recording future decisions
 

@@ -486,7 +486,7 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
                 **action, "action": "delete", "confirmed": True,
             })[0] == 200
             assert review("/api/image/" + key_path)[0] == 404
-            assert review("/api/image/" + key_path + "?view=blocks")[0] == 200
+            assert review("/api/image/" + key_path + "?view=blocks")[0] == 404
             assert review("/api/snapshots", method="POST", body={
                 **action, "keys": ["outside-this-scene"], "action": "regenerate",
             })[0] == 400
@@ -520,19 +520,19 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
                 assert review("/api/image/" + key_path)[0] == 200
                 assert decoders == ["d3d11va"]
             with closing(connect_database(target)) as db:
-                pin = db.execute("SELECT digest,decoder FROM review_snapshot").fetchone()
+                pin = db.execute("SELECT digest,decoder FROM frame_snapshot").fetchone()
                 assert pin["digest"] and pin["decoder"] == "d3d11va"
             assert review("/api/snapshots", method="POST", body={
                 **action, "action": "delete", "confirmed": True,
             })[0] == 200
             with closing(connect_database(target)) as db:
-                assert db.execute("SELECT digest FROM review_snapshot").fetchone()[0] is None
+                assert db.execute("SELECT digest FROM frame_snapshot").fetchone()[0] is None
                 from aeyes.project.frame_cache import frame_locator
 
                 acquisition = load_native_review_state(
                     open_native_review(db, target, project, run),
                 ).frames[frame["frame_key"]][1]
-                snapshot_file = frame_locator(f"display:dsa-review:{run}:{acquisition}", pin["digest"])
+                snapshot_file = frame_locator(source_id, pin["digest"])
                 assert not (managed_asset_root(db) / snapshot_file).exists()
             assert review("/api/image/" + key_path)[0] == 404
             assert review("/api/snapshots", method="POST", body={
@@ -648,18 +648,18 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             assert old["block_thresholds"] == saved["block_thresholds"]
             _, revisions, _ = changed_review("/api/blocks/revisions")
             assert revisions["revisions"][0]["model_run_id"] == run
-            # Only the first run's regenerated Human Review copy remains available.
+            # All runs and revisions share one regenerated snapshot.
             with closing(connect_database(target)) as db:
                 row, _, digest = frame_recovery.frame_image_identity(db, acquisition)
                 prepared = managed_asset_root(db) / frame_locator(row["source_revision_id"], digest)
-            moved = prepared.rename(tmp_path / "prepared.jpg")
+            assert prepared.is_file()
             image_path = "/api/image/" + key_path
             blocks = image_path + "?view=blocks"
             historical = blocks + "&revision=" + quote(saved["revision_id"], safe="")
             status, reviewed_image, _ = review(image_path)
             assert status == 200
             assert review(blocks)[:2] == (200, reviewed_image)
-            assert changed_review(blocks)[0] == 404
+            assert changed_review(blocks)[:2] == (200, reviewed_image)
             assert changed_review(historical)[:2] == (200, reviewed_image)
             block_action = {**action, "view": "blocks", "decoder": "software"}
             assert review("/api/snapshots", method="POST", body={
@@ -668,10 +668,16 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             assert review("/api/snapshots", method="POST", body={
                 **block_action, "action": "delete", "confirmed": True,
             })[0] == 200
+            assert not prepared.exists()
             assert review(blocks)[0] == 404
+            assert review(image_path)[0] == 404
+            assert changed_review(historical)[0] == 404
+            assert changed_review("/api/snapshots", method="POST", body={
+                **block_action, "action": "regenerate", "revision": saved["revision_id"],
+            })[:2] == (200, {"changed": 1})
             assert review(image_path)[:2] == (200, reviewed_image)
-            assert changed_review(historical)[:2] == (200, reviewed_image)
-            moved.rename(prepared)
+            assert review(blocks)[:2] == (200, reviewed_image)
+            assert prepared.is_file()
             assert opposite("/api/blocks/load", method="POST", body={"revision": 1})[0] == 400
             exact = dashboard_action("/api/editorial?id=" + quote(saved["revision_id"], safe=""))
             assert exact["sealed_editorial"]["legacy_block"] == saved["draft"]
@@ -815,23 +821,19 @@ def test_purge_dsa_run_preserves_shared_acquisition_and_other_display(tmp_path, 
         other = create_native_run(db, project, config["review_scope_id"], model="stub", batch_size=2, ollama_url=stub[0])
         assert execute_native_run(db, project, run) == "completed"
         assert execute_native_run(db, project, other) == "completed"
-        acquisition, original, digest = db.execute("""
-            SELECT a.acquisition_id,t.relative_path,t.sha256 FROM frame_acquisition a JOIN artifact t USING(artifact_id)
+        acquisition, original = db.execute("""
+            SELECT a.acquisition_id,t.relative_path FROM frame_acquisition a JOIN artifact t USING(artifact_id)
             ORDER BY a.requested_time_num LIMIT 1
         """).fetchone()
         root = managed_asset_root(db)
-        # Suppress the shared original, then generate a copy in each run's display scope.
-        copies = []
-        for identity in (run, other):
-            scope = f"dsa-review:{identity}"
-            update_snapshots(db, scope, [acquisition], "delete")
-            update_snapshots(db, scope, [acquisition], "regenerate", decoder="software")
-            copies.append(root / frame_locator(f"display:{scope}:{acquisition}", digest))
-        assert all(file.is_file() for file in copies)
+        scope = f"dsa-review:{run}"
+        update_snapshots(db, scope, [acquisition], "delete")
+        assert not (root / original).exists()
+        update_snapshots(db, scope, [acquisition], "regenerate", decoder="software")
+        assert (root / original).is_file()
         set_trashed(db, root, project, "dsa", run, trashed=True)
         purge_trash_item(db, project, "dsa", run, confirmed=True)
-        assert not copies[0].exists()
-        assert copies[1].is_file() and (root / original).is_file()
+        assert (root / original).is_file()
         assert db.execute("SELECT model_run_id FROM model_run").fetchone()[0] == other
         assert not db.execute("SELECT 1 FROM dsa_original_evidence WHERE owner_id=?", (run,)).fetchone()
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
@@ -1591,3 +1593,56 @@ def test_movie_import_only_and_distinct_encodes(tmp_path, generated):
         [product] = dashboard_catalog(db, assets)["exports"]
         assert Path(product["path"]) == assets / output.name
         assert action("inspect", revision=revision)["entries"][0][:3] == [125, 1100, 1]
+
+
+def test_project_snapshot_shared_bytes_and_old_scoped_copies(tmp_path, generated):
+    from hashlib import sha256
+
+    from aeyes.project.frame_cache import save_frame
+    from aeyes.project.snapshots import snapshot_image
+
+    # Distinct frame IDs with identical pixels share one prepared cache file.
+    movie = tmp_path / "constant.mkv"
+    subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=black:size=64x48:rate=4",
+        "-frames:v", "8", "-c:v", "ffv1", str(movie),
+    ], check=True, timeout=30)
+    target = tmp_path / "constant.aeyes"
+    project = create_project_database(target, movie).project_id
+    with closing(connect_database(target)) as db:
+        create_native_scene(db, project, SPEC, fps=2)
+        create_native_scene(db, project, SPEC, fps=2)
+        rows = db.execute("""
+            SELECT a.frame_id,a.acquisition_id,t.relative_path FROM frame_acquisition a
+            JOIN artifact t USING(artifact_id) ORDER BY a.actual_pts
+        """).fetchall()
+        assert len(rows) == 6 and len({r["relative_path"] for r in rows}) == 1
+        root = managed_asset_root(db)
+        prepared = root / rows[0]["relative_path"]
+        raw = prepared.read_bytes()
+        first, same, *others = [r["acquisition_id"] for r in rows]
+        scope = "dsa-review:old-run"
+        namespace = f"display:{scope}:{first}"
+        save_frame(root, namespace, raw)
+        legacy = root / frame_locator(namespace, sha256(raw).hexdigest())
+        db.execute("CREATE TABLE review_snapshot(scope TEXT,acquisition_id TEXT,digest TEXT,decoder TEXT)")
+        db.execute("INSERT INTO review_snapshot VALUES (?,?,?,'software')", (scope, first, sha256(raw).hexdigest()))
+        db.commit()
+        moved = prepared.rename(tmp_path / "original.jpg")
+        assert snapshot_image(db, "dsa-blocks:other", same).payload == raw
+        moved.rename(prepared)
+        assert update_snapshots(db, scope, [first, same], "delete") == {"changed": 1}
+        assert not legacy.exists() and prepared.exists()
+        assert snapshot_image(db, scope, same) is None
+        assert snapshot_image(db, scope, others[0]).payload == raw
+    with closing(connect_database(target)) as db:
+        assert snapshot_image(db, "dashboard-findings", first) is None
+        assert update_snapshots(db, scope, others, "delete") == {"changed": 2}
+        assert not prepared.exists()
+        events = []
+        assert update_snapshots(db, scope, [same, first], "regenerate", decoder="software",
+                                progress=events.append) == {"changed": 1}
+        assert events[-1]["ids"] == [same, first]
+        assert prepared.read_bytes() == raw
+        assert snapshot_image(db, "dsa-blocks:other", first).payload == raw
+        assert snapshot_image(db, scope, others[0]) is None

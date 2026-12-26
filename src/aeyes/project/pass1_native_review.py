@@ -139,13 +139,13 @@ class NativePass1Review:
                 raise ValueError("Select observations from this scan")
             acquisitions = list(dict.fromkeys(bindings[item][-1] for item in observations))
             preserved = set()
-            if action == "delete":
-                outside = {binding[-1] for key, binding in bindings.items() if key not in wanted}
-                preserved = set(acquisitions) & outside
-                acquisitions = [item for item in acquisitions if item not in preserved]
-                if rejected_only:
-                    acquisitions = [item for item in acquisitions if snapshot_available(db, self.snapshot_scope, item)]
-                    preserved = {item for item in outside if snapshot_available(db, self.snapshot_scope, item)}
+            if rejected_only:
+                # Bulk cleanup still selects only frames whose findings were all rejected.
+                outside = {binding[0] for key, binding in bindings.items() if key not in wanted}
+                present = {binding[0]: binding[-1] for binding in bindings.values()
+                           if snapshot_available(db, self.snapshot_scope, binding[-1])}
+                preserved = outside & present.keys()
+                acquisitions = [item for frame, item in present.items() if frame not in outside]
             display_ids = {}
             if progress is not None:
                 for observation, binding in bindings.items():

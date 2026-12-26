@@ -1,26 +1,30 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** Movie EDL integration, December 25, 2026
+**Updated:** Shared frame snapshots, December 26, 2026
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
 
 
-## DSA Block Builder snapshot reuse
+## Shared project snapshots
 
-When only a regenerated Human Review JPEG remained, the same frame in
-Block Builder returned HTTP 404 and displayed its ID. Block Builder now
-borrows the matching acquisition from the review run if its normal image
-is unavailable. Historical revisions use the saved run. A deliberate
-Block Builder deletion still hides the image in that view until regeneration.
-Borrowing is read-only and regeneration skips available frames. No change
-to D-026 ownership, analysis, editorial decisions or source verification.
+D-029 supersedes the view-local ownership used by the earlier Block Builder
+fallback in `1fd4f25` ([Ubuntu and database](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51889423952),
+[Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51889423925)).
+Snapshot reads and actions now use canonical frame IDs. The initiating scope
+still controls selection, progress and cancellation. The optional
+`frame_snapshot` table records a shared digest and decoder or an explicit
+deletion. Old view-local deletion markers no longer suppress available
+images. Old display copies remain readable and a confirmed delete also
+removes those managed copies. No existing projects are rewritten on open.
 
-The generated dashboard regression reproduced the 404 before the fix and
-passed afterward, including historical revisions, rerun isolation and
-deletion. Ruff passed. See [branch checks](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation).
-For a workstation check restart the dashboard, reopen the affected run
-and compare the frame in Human Review, the chronological editor and zoom.
+Ruff, JavaScript syntax checks and four focused tests passed. Coverage
+includes two scenes sharing a canonical frame, distinct
+frames with identical JPEGs, older display copies, multiple findings, dashboard
+and review access, saved revisions, cancellation and analysis-run purge.
+See [branch checks](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation).
+On Windows, check the [updated snapshot steps](project-database-native-production-requalification.md#assets-review-and-outputs)
+on a disposable project. Earlier unrelated qualifications carry forward.
 
 ## Movie EDL milestone
 
@@ -193,19 +197,14 @@ verification finishes. Use the explicit snapshot controls below for missing hist
 
 ### Explicit snapshot controls
 
-D-026 supersedes automatic native review-image regeneration on a cache miss.
-Directed Scene review, its enlarged image view and Block Builder, native Pass 1
-review, and dashboard finding images read only existing snapshots. The
-project-linked legacy Directed Scene editor also uses scoped display copies,
-leaving its original archive files available to the legacy workflow. Each view
-owns its generated display snapshots. Use **Regenerate frames** to fill
-missing snapshots with hardware decoding by default, or choose software.
-Regeneration counts the missing snapshots in the current selection and
-streams the count and newly available images as each cache entry commits.
-**Delete frames** removes a view-owned copy and hides its shared prepared
-image in that view. Native Pass 1 preserves snapshots referenced by other
-findings outside the selection. Evidence replay by analysis and Pass 2 still
-uses the acquisition route and original digest requirements.
+Use **Conceal** or **Reveal** to change visibility without touching files.
+**Delete frames** removes the selected frames’ managed JPEGs from every
+project interface. A different canonical frame with identical bytes keeps
+the file until its last use. **Regenerate frames** fills missing frames
+once each using hardware by default or software by selection. Open views
+refresh on return. Review and Block Builder revisions, Pass 1 findings and
+dashboard previews all use the restored snapshot. Legacy archives are never
+deleted. Analysis and Pass 2 retain their original digest requirements.
 
 ### Review navigation and stopping work
 
@@ -247,7 +246,7 @@ files. Stop active work before moving it or its parent to Trash.
 **Delete permanently** in **Trash** removes database-native scene and run
 records after confirmation. Saved Block Builder revisions, exports, and other
 dependencies can block deletion. A prepared scene must have no remaining
-analysis runs or human review decisions. Deletion removes only the display
+analysis runs or human review decisions. Run purge removes only older view-local
 copies owned by the selected run. It retains source-level frame caches and
 registered assets, which can also serve other workflows. Legacy file-backed
 work retains the reversible Trash action.

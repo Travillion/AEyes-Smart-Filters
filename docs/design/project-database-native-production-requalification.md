@@ -71,10 +71,14 @@ Report PASS, FAIL, or SKIPPED for the checks below.
 1. Confirm DSA preparation populated the assets folder with the selected JPEGs.
    Reopen review, run a second model assessment, and open Block Builder. Check
    that valid images are reused. Use **Delete frames** for one snapshot in the
-   enlarged review view. Reopen and confirm it stays missing in Review and
-   remains available to Block Builder if already prepared. Use **Regenerate
-   frames** and confirm the hardware option is selected. Check that the
-   previous model outcomes, human decisions and saved revisions still appear.
+   enlarged review view of a disposable project after checking that Conceal
+   and Reveal leave the file intact. Reopen Review and Block Builder and
+   confirm the same frame is missing in both, including saved revisions.
+   Verify the unique JPEG was removed from assets. Use **Regenerate frames**
+   in Block Builder with the default hardware option. Verify the image returns
+   in both interfaces, including zoom. Repeat with deletion in Block Builder
+   and software regeneration in Review. Confirm model outcomes, human decisions
+   and saved revisions are unchanged.
 2. Close the dashboard, move the database and sibling assets directory together,
    and reopen. Confirm the cached image and saved work both resolve. Then move
    the assets directory separately, refresh, and confirm **Movie** shows the

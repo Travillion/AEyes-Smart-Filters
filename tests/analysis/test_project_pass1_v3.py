@@ -386,13 +386,30 @@ def test_native_pass1_scan_plan_retry_fallback_and_resume(tmp_path, monkeypatch)
             jpeg = action("/api/evidence/" + quote(first["id"], safe=""))
             assert jpeg.startswith(b"\xff\xd8") and backend.image(first["id"]).matches_original
             snapshot_path = "/api/evidence/" + quote(first["id"], safe="")
-            body = {"observation_ids": [first["id"], second["id"]], "confirmed": True}
+            # Explicit deletion even for one category applies to the whole frame.
+            body = {"observation_ids": [first["id"]], "confirmed": True}
             result = json.loads(action("/api/snapshots", "POST", {**body, "action": "delete"}))
             assert result["changed"] >= 1
             with pytest.raises(HTTPError, match="404"):
                 action(snapshot_path)
             current = json.loads(action("/api/session"))["items"]
             assert not any(item["has_evidence"] for item in current)
+            from aeyes.project.snapshots import snapshot_image, update_snapshots
+
+            with closing(connect_database(database)) as db:
+                acquisition = db.execute("""
+                    SELECT f.acquisition_id FROM model_assessment m
+                    JOIN invocation_frame f USING(invocation_frame_id) LIMIT 1
+                """).fetchone()[0]
+                assert snapshot_image(db, "dashboard-findings", acquisition) is None
+                assert not list((asset_root_for_project(database) / "frames").glob("*.jpg"))
+                update_snapshots(db, "dashboard-findings", [acquisition], "regenerate", decoder="software")
+            assert action(snapshot_path) == jpeg
+            assert all(item["has_evidence"] for item in json.loads(action("/api/session"))["items"])
+            with closing(connect_database(database)) as db:
+                update_snapshots(db, "dashboard-findings", [acquisition], "delete")
+            with pytest.raises(HTTPError, match="404"):
+                action(snapshot_path)
             with pytest.raises(HTTPError, match="400"):
                 action("/api/snapshots", "POST", {**body, "action": "regenerate", "qualifying_only": True})
             streamed = action("/api/snapshots", "POST", {

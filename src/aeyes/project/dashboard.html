@@ -411,6 +411,7 @@ function findingSnapshot(node, id) {
   const display = el('figure', undefined, node);
   const image = el('img', undefined, display);
   image.alt = 'Pass 1 finding snapshot';
+  image.className = 'finding-snapshot';
   image.loading = 'lazy';
   const feedback = el('figcaption', '', display);
   let revision = 0;
@@ -419,6 +420,7 @@ function findingSnapshot(node, id) {
     feedback.textContent = '';
     image.src = '/api/frame-snapshot?' + new URLSearchParams({id, token, v:revision++});
   };
+  image.refreshSnapshot = show;
   image.onerror = () => {
     image.hidden = true;
     feedback.textContent = 'Snapshot unavailable. Use Regenerate frames.';
@@ -426,15 +428,19 @@ function findingSnapshot(node, id) {
   const progress = el('p', '', node);
   progress.setAttribute('role', 'status');
   button(node, 'Regenerate frames', async () => {
-    await regenerateWithProgress('/api/frame-snapshot', token, {id, decoder:decoder.value}, progress, show);
+    await regenerateWithProgress('/api/frame-snapshot', token, {id, decoder:decoder.value}, progress, refreshFindingSnapshots);
   });
   button(node, 'Delete frames', async () => {
-    if (!confirm('Delete this finding snapshot from the dashboard?')) return;
+    if (!confirm('Delete this frame snapshot from all project views, including other findings on this frame?')) return;
     await request('/api/frame-snapshot', {id, action:'delete', confirmed:true});
-    show();
+    refreshFindingSnapshots();
   });
   show();
 }
+function refreshFindingSnapshots() {
+  document.querySelectorAll('.finding-snapshot').forEach(image=>image.refreshSnapshot());
+}
+window.addEventListener('focus',refreshFindingSnapshots);
 function download(parent, label, kind, id, filename) {
   button(parent, label, async () => {
     const result = await request('/api/' + kind + '?' + new URLSearchParams(id));

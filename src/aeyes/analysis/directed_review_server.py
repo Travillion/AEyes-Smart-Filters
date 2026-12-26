@@ -154,7 +154,7 @@ function snapshotUrl(key,view='review',revision){
  if(revision)query.set('revision',revision);
  return '/api/image/'+encodeURIComponent(key)+'?'+query;
 }
-function snapshotControls(parent,keys,view,revision,refresh){
+function snapshotControls(parent,keys,view,revision){
  if(!data.manages_snapshots||!keys.length)return;
  const controls=document.createElement('div');controls.className='groupactions';
  const decoder=document.createElement('select');decoder.setAttribute('aria-label','Snapshot decoder');
@@ -166,21 +166,21 @@ function snapshotControls(parent,keys,view,revision,refresh){
  for(const [action,title] of [['regenerate','Regenerate frames'],['delete','Delete frames']]){
   const button=document.createElement('button');button.textContent=title;controls.append(button);
   button.onclick=async()=>{
-   if(action==='delete'&&!confirm('Delete snapshots for these '+keys.length+' frames in this view?'))return;
+   if(action==='delete'&&!confirm('Delete the selected frame snapshots from all project views? This removes stored images. Use Conceal to hide them instead.'))return;
    controls.querySelectorAll('button').forEach(b=>b.disabled=true);
    try{
     const body={keys,view,revision,action,decoder:decoder.value,confirmed:action==='delete'};
     if(action==='regenerate'){
      await regenerateWithProgress('/api/snapshots',TOKEN,body,status,ids=>{
       snapshotRefresh++;
-      refreshSnapshots(document,{ids,view,revision});
+      refreshSnapshots(document,{ids});
      });
     }else{
      status.textContent='Deleting snapshots…';
      const result=await api('/api/snapshots',{method:'POST',body:JSON.stringify(body)});
      status.textContent=result.changed+' snapshots updated.';
      snapshotRefresh++;
-     refresh();
+     refreshSnapshots(document);
     }
    }catch(error){status.textContent=error.message}
    finally{
@@ -194,13 +194,14 @@ function refreshSnapshots(parent,scope){
  parent.querySelectorAll('img[src]').forEach(img=>{
   const url=new URL(img.src);
   if(!url.pathname.startsWith('/api/image/'))return;
-  if(scope&&(url.searchParams.get('view')!==scope.view||
-     url.searchParams.get('revision')!==(scope.revision||null)||
-     !scope.ids.includes(decodeURIComponent(url.pathname.split('/').pop()))))return;
+  if(scope&&!scope.ids.includes(decodeURIComponent(url.pathname.split('/').pop())))return;
   url.searchParams.set('v',snapshotRefresh);
   img.src=url;
  });
 }
+window.addEventListener('focus',()=>{
+ if(data?.manages_snapshots){snapshotRefresh++;refreshSnapshots(document)}
+});
 function metric(value){return value===null||value===undefined?'N/A':(value*100).toFixed(1)+'%'}
 function renderMetrics(){
  if(data.model_id==='No model loaded'){$('metricContent').textContent='Load a model run manifest to calculate performance against the human review.';return}
@@ -250,7 +251,7 @@ function render(){
   section.append(grid);host.append(section);
  }
  if(!host.childElementCount)host.innerHTML='<div class="empty">No frames in this view.</div>';
- snapshotControls(host,activeFrames().map(frame=>frame.frame_key),'review',null,()=>refreshSnapshots(host));
+ snapshotControls(host,activeFrames().map(frame=>frame.frame_key),'review',null);
 }
 async function refresh(){const y=window.scrollY;data=await api('/api/session');$('manifestButton').hidden=Boolean(data.review_version);$('run').textContent=data.movie_path+' · '+data.scene_title+' · '+time(data.scene_start)+'–'+time(data.scene_end)+' · '+data.model_id+' · '+data.sampling_rate+' · batch '+data.batch_size;render();window.scrollTo(0,y)}
 function blockThumbs(keys,frameMap){
@@ -340,7 +341,7 @@ async function loadBlockBuilder(){
    if(input.value)blockThresholds[input.dataset.threshold]=input.value;
    else delete blockThresholds[input.dataset.threshold];
   });
-  snapshotControls(host,d.frames.map(frame=>frame.frame_key),'blocks',result.revision_id,()=>refreshSnapshots(host));
+  snapshotControls(host,d.frames.map(frame=>frame.frame_key),'blocks',result.revision_id);
   await refreshSavedBlockRevisions();
   if(readOnly)$('savedBlockRevision').value=String(result.revision);
   const edit=$('editBlockDraft');
@@ -510,7 +511,7 @@ let imageFrames=null;
 let imageView='review',imageRevision;
 function showImageAt(index,frames=activeFrames()){if(!frames.length)return;imageFrames=frames;imageIndex=(index+frames.length)%frames.length;const frame=frames[imageIndex];const dialog=$('imageDialog');$('largeImage').src=snapshotUrl(frame.frame_key,imageView,imageRevision);
  dialog.querySelector('.groupactions')?.remove();
- snapshotControls(dialog,[frame.frame_key],imageView,imageRevision,()=>refreshSnapshots(dialog));$('largeCaption').textContent=frame.frame_id+' · requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp)+' · '+(imageIndex+1)+' of '+frames.length;$('previousImage').disabled=frames.length<2;$('nextImage').disabled=frames.length<2}
+ snapshotControls(dialog,[frame.frame_key],imageView,imageRevision);$('largeCaption').textContent=frame.frame_id+' · requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp)+' · '+(imageIndex+1)+' of '+frames.length;$('previousImage').disabled=frames.length<2;$('nextImage').disabled=frames.length<2}
 function openImage(key,frames=activeFrames(),view='review',revision){imageView=view;imageRevision=revision;const index=frames.findIndex(x=>x.frame_key===key);if(index<0)return;showImageAt(index,frames);$('imageDialog').showModal()}
 function allArchiveFrames(){return (data?.groups?.all||[]).flatMap(group=>group.frames)}
 function openBlockImage(key){openImage(key,allArchiveFrames(),'blocks',savedNativeBuild?.revision_id)}
@@ -1183,9 +1184,9 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None):
                         view = query.get("view", ["review"])[0]
                         revision = query.get("revision", [None])[0]
                         with closing(connect_database(session.project_database)) as db:
-                            scope, review_run = self.snapshot_scopes(db, view, revision)
+                            scope = self.snapshot_scope(db, view, revision)
                             acquisition = self.snapshot_bindings(db, [key])[0]
-                            image = snapshot_image(db, scope, acquisition, review_run=review_run)
+                            image = snapshot_image(db, scope, acquisition)
                             if image is None and not native and frame.image_path is not None:
                                 image = archived_snapshot(db, scope, acquisition, frame.image_path,
                                                           session.archive_directory or session.run_directory)
@@ -1193,7 +1194,7 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None):
                         self.send_json(409, {"error": str(exc)})
                     else:
                         if image is None:
-                            self.send_json(404, {"error": "Snapshot missing. Use Regenerate frames for this view."})
+                            self.send_json(404, {"error": "Snapshot missing. Use Regenerate frames."})
                         else:
                             self.send_bytes(200, image.payload, "image/jpeg", image=image)
                     return
@@ -1245,7 +1246,7 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None):
                     if action == "delete" and body.get("confirmed") is not True:
                         raise ValueError("Confirm deletion of the selected snapshots")
                     with closing(connect_database(session.project_database)) as db:
-                        scope, review_run = self.snapshot_scopes(db, body["view"], body.get("revision"))
+                        scope = self.snapshot_scope(db, body["view"], body.get("revision"))
                         if action == "stop":
                             self.send_json(200, stop_snapshot_update(db, scope, body.get("request_id")))
                             return
@@ -1256,7 +1257,6 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None):
                         result = snapshot_response(self, action, lambda progress: update_snapshots(
                             db, scope, acquisitions, action, decoder=body.get("decoder", "d3d11va"),
                             progress=progress, display_ids=display_ids, request_id=body.get("request_id"),
-                            review_run=review_run,
                         ))
                     if result is not None:
                         self.send_json(200, result)
@@ -1529,14 +1529,14 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None):
                 )
                 self.send_json(status, {"error": str(exc)})
 
-        def snapshot_scopes(self, db, view, revision):
+        def snapshot_scope(self, db, view, revision):
             run = snapshot_run_id or session.run_id
             if view == "review" and revision is None:
-                return f"dsa-review:{run}", None
+                return f"dsa-review:{run}"
             if view == "blocks":
                 if revision is not None:
-                    run = self.check_native_revision(db, revision)["model_run_id"]
-                return f"dsa-blocks:{revision or run}", run
+                    self.check_native_revision(db, revision)
+                return f"dsa-blocks:{revision or run}"
             raise ValueError("Unknown snapshot view")
 
         def snapshot_bindings(self, db, keys):
