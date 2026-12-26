@@ -1,10 +1,16 @@
 # AEyes Project Database v1 — Current Handoff
 
-**Updated:** Shared frame snapshots, December 26, 2026
+**Updated:** Production qualifications complete, December 26, 2026
 **Branch:** `feature/project-database-foundation`  
 **PR:** not created; branch has not been merged.  
-**Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
+**Qualification complete.** The user reports all physical Windows qualifications
+are passing, including Movie EDL and shared frame snapshots. Database-native
+DSA remains the primary production workflow. No workstation checks remain open.
 
+For implementation commit `3d91df3`, the local suite passed 1,148 tests with
+12 skips. Hosted [Ubuntu and database checks](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51890991758)
+and [Windows and NTFS qualification](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51890991757)
+also passed.
 
 ## Shared project snapshots
 
@@ -23,8 +29,8 @@ includes two scenes sharing a canonical frame, distinct
 frames with identical JPEGs, older display copies, multiple findings, dashboard
 and review access, saved revisions, cancellation and analysis-run purge.
 See [branch checks](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation).
-On Windows, check the [updated snapshot steps](project-database-native-production-requalification.md#assets-review-and-outputs)
-on a disposable project. Earlier unrelated qualifications carry forward.
+The user confirmed the [shared snapshot workstation checks](project-database-native-production-requalification.md#assets-review-and-outputs)
+passed. Earlier qualifications carry forward.
 
 ## Movie EDL milestone
 
@@ -46,7 +52,7 @@ save, replacement confirmation and Artifacts. See [current branch CI](https://gi
 for subsequent checks. Movie EDL commit `18a75e8` passed
 [foundation](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51845571139)
 and [Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51845571081).
-Physical acceptance of the new Movie EDL UI is pending.
+The user confirmed [Movie EDL Windows acceptance](movie-edl.md#focused-windows-acceptance) passed.
 Kodi 21 shared endpoints require particular attention. No other new production
 blocker has been identified for the qualified native DSA path.
 
@@ -918,9 +924,7 @@ connections, and process termination immediately before and after disposition.
 
 ## Remaining work
 
-Carry forward the reported Windows qualifications and completed requalification
-above. Only [Movie EDL acceptance](movie-edl.md#focused-windows-acceptance)
-is newly requested. The functional native Pass 1 Block Builder is impractical
+Carry forward all completed qualifications. The functional native Pass 1 Block Builder is impractical
 for everyday work. Defer integrating Pass 1 frame selection and editorial
 ranges into the practical DSA Block Builder interface. DSA remains primary.
 Separate cutover approval and equivalent Linux handle-based cleanup remain
