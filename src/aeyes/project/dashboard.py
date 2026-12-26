@@ -79,6 +79,7 @@ from .source import (
     verify_source_in_full,
 )
 from .staging_files import pinned_root
+from .storage import delete_project_snapshots, open_assets_folder, project_storage
 from .trash_purge import purge_trash_item
 from .verification import verify_database
 
@@ -188,6 +189,8 @@ def create_project_server(database, *, asset_root=None):
                         self.send_json(dashboard_catalog(
                             db, project_assets(db), hide_frame_artifacts=args.get("view") == ["dashboard"],
                         ))
+                    elif url.path == "/api/project-storage":
+                        self.send_json(project_storage(db))
                     elif url.path == "/api/frame-snapshot":
                         acquisition = args["id"][0]
                         scope = self.finding_snapshot_scope(db, acquisition)
@@ -309,6 +312,16 @@ def create_project_server(database, *, asset_root=None):
                     with closing(connect_database(database)) as db:
                         root = relink_asset_root(db, body["path"])
                     self.send_json({"path": str(root)})
+                    return
+                if path == "/api/project-storage/delete-snapshots":
+                    with closing(connect_database(database)) as db:
+                        result = delete_project_snapshots(db, body["asset_root"], confirmed=body.get("confirmed"))
+                    self.send_json(result)
+                    return
+                if path == "/api/project-storage/open-assets":
+                    with closing(open_pass2_readonly(database)) as db:
+                        open_assets_folder(db)
+                    self.send_json({"opened": True})
                     return
                 if path == "/api/backup":
                     result = copy_project_database(database, body["path"], expected_project_id=body["project_id"])

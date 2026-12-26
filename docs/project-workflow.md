@@ -93,6 +93,23 @@ the folder for this project. The default sibling for `Alien.aeyes` is
 
 [Movie EDL details](design/movie-edl.md)
 
+## Manage project storage
+
+Open **Movie → Project storage** for current file sizes. The total includes
+the project database and its SQLite sidecars, tracked frame snapshots, and
+registered preview videos saved in the assets folder. Shared JPEGs count
+once per file. **Open assets folder** opens the registered location in the
+file manager on the computer running AEyes.
+
+After completing a movie, choose **Delete all regenerable snapshots** and
+confirm. Stop active movie work first. AEyes removes verified project
+snapshot JPEGs across the movie's source revisions and reports the bytes
+reclaimed. It skips unverified or inaccessible files and leaves unknown
+files, external legacy archives, previews and source media in place.
+Analysis evidence, review decisions, Block Builder, Pass 2, and saved Movie
+EDLs remain available. Use the existing **Regenerate frames** action with
+the verified source if you need images again.
+
 ## Back up and restore
 
 In **Movie**, choose **Backup project**, select a destination and edit the

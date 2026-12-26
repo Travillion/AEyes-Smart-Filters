@@ -136,11 +136,12 @@ def _prepared_files(db, source):
         )}
         for frame, label in json.loads(bindings):
             files[frame].add(submitted[label])
-    for frame, digest in db.execute("""
-        SELECT frame_id,digest FROM frame_snapshot JOIN canonical_frame USING(frame_id)
-        WHERE source_revision_id=? AND digest IS NOT NULL
-    """, (source,)):
-        files[frame].add(digest)
+    if _has_table(db, "frame_snapshot"):
+        for frame, digest in db.execute("""
+            SELECT frame_id,digest FROM frame_snapshot JOIN canonical_frame USING(frame_id)
+            WHERE source_revision_id=? AND digest IS NOT NULL
+        """, (source,)):
+            files[frame].add(digest)
     return files
 
 
@@ -173,6 +174,14 @@ def _delete(db, root, selected):
     return {"changed": changed}
 
 
+def _install_snapshot_table(db):
+    db.execute("CREATE INDEX IF NOT EXISTS snapshot_frame_lookup ON frame_acquisition(frame_id)")
+    db.execute("""CREATE TABLE IF NOT EXISTS frame_snapshot (
+        frame_id TEXT PRIMARY KEY NOT NULL REFERENCES canonical_frame(frame_id),
+        digest TEXT, decoder TEXT
+    )""")
+
+
 @native_worker("scope", request_name="request_id")
 def update_snapshots(db, scope, acquisitions, action, *, decoder="d3d11va", progress=None,
                      display_ids=None, request_id=None):
@@ -197,11 +206,7 @@ def update_snapshots(db, scope, acquisitions, action, *, decoder="d3d11va", prog
         raise ValueError("Snapshot management requires a project assets folder")
     with native_operation_lock(db, "project-frame-snapshots"):
         with _write_scope(db):
-            db.execute("CREATE INDEX IF NOT EXISTS snapshot_frame_lookup ON frame_acquisition(frame_id)")
-            db.execute("""CREATE TABLE IF NOT EXISTS frame_snapshot (
-                frame_id TEXT PRIMARY KEY NOT NULL REFERENCES canonical_frame(frame_id),
-                digest TEXT, decoder TEXT
-            )""")
+            _install_snapshot_table(db)
         selected = defaultdict(dict)
         ids = defaultdict(list)
         for acquisition in dict.fromkeys(acquisitions):

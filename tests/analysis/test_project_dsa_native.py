@@ -1483,6 +1483,8 @@ def test_movie_edl_native_scenes(tmp_path, generated, stub):
     from aeyes.project.dsa_native import revise_native_scene
     from aeyes.project.dsa_native_review import apply_native_review
     from aeyes.project.movie_composition import movie_action
+    from aeyes.project.native_exports import record_export
+    from aeyes.project.snapshots import snapshot_image
 
     url, requests, *_ = stub
     target = tmp_path / "movie.aeyes"
@@ -1566,12 +1568,50 @@ def test_movie_edl_native_scenes(tmp_path, generated, stub):
         assert reviews
         count = len(requests)
 
-    # Use the live dashboard backup endpoint, then restore elsewhere without any assets.
+        media_preview = assets / "retained-preview.mp4"
+        media_preview.write_bytes(b"fixture preview bytes")
+        for _ in range(2):
+            record_export(db, ids[0], "preview", media_preview, assets)
+        database_history = {
+            table: db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+            for table in ("human_assessment", "model_assessment", "block_builder_revision",
+                          "pass2_editorial_result", "movie_revision", "movie_import", "artifact")
+        }
+        acquisition = load_native_review_state(session).frames[session.frames[0].frame_key][1]
+        assert snapshot_image(db, "fixture", acquisition) is not None
+
+    # Use the live dashboard storage, cleanup and backup endpoints.
     with create_project_server(target) as dashboard:
         host, token = dashboard.dashboard_url.split("/?token=")
         thread = Thread(target=dashboard.serve_forever, daemon=True)
         thread.start()
         try:
+            assert _action(host, "invalid", "/api/project-storage")[0] == 403
+            status, storage, _ = _action(host, token, "/api/project-storage")
+            assert status == 200 and storage["asset_availability"] == "present"
+            assert storage["database_bytes"] == target.stat().st_size
+            assert storage["preview_bytes"] == media_preview.stat().st_size
+            assert storage["snapshot_files"] > 0
+            assert storage["total_bytes"] == sum(storage[k] for k in (
+                "database_bytes", "preview_bytes", "snapshot_bytes",
+            ))
+            delete_url = "/api/project-storage/delete-snapshots"
+            payload = {"asset_root": str(assets)}
+            assert _action(host, token, delete_url, method="POST", body=payload)[0] == 400
+            status, removed, _ = _action(host, token, delete_url, method="POST",
+                                          body={**payload, "confirmed": True})
+            assert status == 200 and removed == {
+                "deleted_files": storage["snapshot_files"], "deleted_bytes": storage["snapshot_bytes"],
+                "skipped_files": 0,
+            }
+            status, updated, _ = _action(host, token, "/api/project-storage")
+            assert status == 200 and updated["snapshot_bytes"] == updated["snapshot_files"] == 0
+            assert updated["preview_bytes"] == storage["preview_bytes"]
+            with closing(connect_database(target)) as db:
+                for table, rows in database_history.items():
+                    assert db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() == rows
+                assert snapshot_image(db, "fixture", acquisition) is None
+
             status, suggestion, _ = _action(host, token, "/api/backup-destination")
             assert status == 200 and Path(suggestion["path"]).name.startswith("movie-backup-")
             payload = {"path": suggestion["path"], "project_id": project}
@@ -1634,7 +1674,7 @@ def test_movie_edl_native_scenes(tmp_path, generated, stub):
         output.rename(tmp_path / "old.edl")
         action("export", **args)
         assert output.read_bytes() == expected
-        assert dashboard_catalog(db, assets)["exports"][0]["revision"] == revision
+        assert any(row.get("revision") == revision for row in dashboard_catalog(db, assets)["exports"])
         assert len(requests) == count
 
 
@@ -1698,7 +1738,9 @@ def test_project_snapshot_shared_bytes_and_old_scoped_copies(tmp_path, generated
     from hashlib import sha256
 
     from aeyes.project.frame_cache import save_frame
+    from aeyes.project.native_worker import native_operation_lock
     from aeyes.project.snapshots import snapshot_image
+    from aeyes.project.storage import delete_project_snapshots, project_storage
 
     # Distinct frame IDs with identical pixels share one prepared cache file.
     movie = tmp_path / "constant.mkv"
@@ -1745,6 +1787,42 @@ def test_project_snapshot_shared_bytes_and_old_scoped_copies(tmp_path, generated
         assert prepared.read_bytes() == raw
         assert snapshot_image(db, "dsa-blocks:other", first).payload == raw
         assert snapshot_image(db, scope, others[0]) is None
+
+        save_frame(root, namespace, raw)
+        db.execute("INSERT INTO review_snapshot VALUES (?,?,?,'software')", (scope, first, sha256(raw).hexdigest()))
+        orphan = b"registered reusable cache"
+        source = db.execute("SELECT source_revision_id FROM source_media_revision").fetchone()[0]
+        orphan_path = frame_locator(source, sha256(orphan).hexdigest())
+        save_frame(root, source, orphan)
+        db.execute("""INSERT INTO artifact(artifact_id,project_id,source_revision_id,role,relative_path,sha256)
+                      VALUES ('retained',?,?,'dsa_frame',?,?)""",
+                   (project, source, orphan_path, sha256(orphan).hexdigest()))
+        db.commit()
+        unknown = root / "frames" / "unknown.jpg"
+        unknown.write_bytes(b"keep")
+        recovered = prepared.with_name("recovered-" + prepared.name)
+        recovered.write_bytes(b"replacement does not match its registered digest")
+        tally = project_storage(db)
+        assert tally["snapshot_files"] == 4
+        assert tally["snapshot_bytes"] == len(raw) * 2 + len(orphan) + recovered.stat().st_size
+        with (native_operation_lock(db, "project-frame-snapshots"),
+              pytest.raises(OperationConflictError, match="already running")):
+            delete_project_snapshots(db, str(root), confirmed=True)
+        with pytest.raises(OperationConflictError, match="assets moved"):
+            delete_project_snapshots(db, str(tmp_path / "elsewhere"), confirmed=True)
+        assert delete_project_snapshots(db, str(root), confirmed=True) == {
+            "deleted_files": 3, "deleted_bytes": len(raw) * 2 + len(orphan), "skipped_files": 1,
+        }
+        assert not prepared.exists() and not legacy.exists() and not (root / orphan_path).exists()
+        assert recovered.read_bytes().startswith(b"replacement")
+        assert unknown.read_bytes() == b"keep"
+        assert project_storage(db)["snapshot_files"] == 1
+        recovered.write_bytes(raw)
+        assert delete_project_snapshots(db, str(root), confirmed=True)["deleted_files"] == 1
+        assert snapshot_image(db, scope, first) is None
+        assert delete_project_snapshots(db, str(root), confirmed=True)["deleted_files"] == 0
+        assert update_snapshots(db, scope, [first], "regenerate", decoder="software") == {"changed": 1}
+        assert snapshot_image(db, scope, first).payload == raw
 
 
 

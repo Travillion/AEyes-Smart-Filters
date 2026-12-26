@@ -4,6 +4,27 @@
 - **Branch** `feature/project-database-foundation`
 - **Merge status** Unmerged, with no pull request
 
+## Project-wide snapshot storage
+
+**Movie → Project storage** shows the on-disk size of SQLite and its
+sidecars, tracked project JPEGs and registered preview videos under assets.
+Opening the disclosure or refreshing measures current file sizes. The
+confirmed delete action covers all source revisions, including registered
+caches retained after Trash cleanup and older scoped display copies. It
+fences explicit snapshot updates, blocks active movie work, verifies cache
+bytes against their digests and reports skipped files. It retains analytical
+and editorial records and supports existing frame regeneration under D-029.
+Unknown files and external archives remain outside the operation.
+
+The generated regression checks shared filenames, older scoped copies,
+orphaned registrations, unverified bytes, repeat cleanup and regeneration.
+The dashboard regression checks preview totals, cleanup and subsequent
+backup, restore and byte-for-byte Movie EDL export with the durable records
+preserved. Physical acceptance can use a finished disposable project to check
+Explorer launch, cleanup totals and subsequent regeneration.
+[Workflow](../project-workflow.md#manage-project-storage) ·
+[Branch checks](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
+
 ## Database foundation closeout
 
 Movie now offers **Backup project** through the local file picker. The copy

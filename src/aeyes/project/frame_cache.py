@@ -3,7 +3,7 @@
 import logging
 import os
 import stat
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from tempfile import NamedTemporaryFile
 
 from .paths import managed_asset_root
@@ -90,24 +90,33 @@ def delete_frame(root, namespace, digest):
         with pinned_root(root) as tree:
             frames = tree.child_for_read(tree.root, "frames")
             for name in (filename, "recovered-" + filename):
-                try:
-                    if frames.fd is None:
-                        from .windows_staging import delete_payload, open_cleanup_payload
-                        handle = open_cleanup_payload(frames.path, name)
-                    else:
-                        handle = frames.open_read(name)
-                except FileNotFoundError:
-                    continue
-                with handle:
-                    info = os.fstat(handle.fileno())
-                    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                            or sha256(handle.read()).hexdigest() != digest):
-                        raise ValueError("Snapshot file differs from the registered display copy")
-                    frames.check_file(info, name)
-                    tree.check()
-                    if frames.fd is None:
-                        delete_payload(handle)
-                    else:
-                        os.unlink(name, dir_fd=frames.fd)
+                delete_snapshot_file(tree, frames, name, digest)
     except FileNotFoundError:
         pass
+
+
+def delete_snapshot_file(tree, frames, name, digest):
+    """Delete one verified JPEG from a pinned directory and return its byte size."""
+    try:
+        if frames.fd is None:
+            from .windows_staging import open_cleanup_payload
+
+            handle = open_cleanup_payload(frames.path, name)
+        else:
+            handle = frames.open_read(name)
+    except FileNotFoundError:
+        return None
+    with handle:
+        info = os.fstat(handle.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or file_digest(handle, 'sha256').hexdigest() != digest):
+            raise ValueError("Snapshot file differs from the registered display copy")
+        frames.check_file(info, name)
+        tree.check()
+        if frames.fd is None:
+            from .windows_staging import delete_payload
+
+            delete_payload(handle)
+        else:
+            os.unlink(name, dir_fd=frames.fd)
+    return info.st_size

@@ -91,11 +91,14 @@ revisions across preference changes.
 
 ## 6. Project-wide storage management
 
-Show database, snapshot and preview storage at movie level. Investigate
-explicit bulk deletion for regenerable assets and safe database space
-reclamation. Protect shared frame references, durable evidence, and any
-active worker or reader. Pair significant maintenance with verified backup
-and measure disk headroom.
+Implemented **Movie → Project storage**, the file manager shortcut and
+confirmed cleanup of verified project snapshots. Shared JPEGs count once per
+file. Source media, historical evidence, previews and external assets are
+retained. [Windows project workflow](../project-workflow.md#manage-project-storage)
+
+Database space reclamation remains deferred. Evaluate disk headroom,
+reader and worker coordination, and verified backup if maintenance is
+added.
 
 ## 7. Pass 1 integration and scene discovery
 

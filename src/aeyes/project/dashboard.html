@@ -28,6 +28,9 @@ dialog::backdrop { background:#0009 }
 .path-entries button { text-align:left; overflow-wrap:anywhere }
 .path-location { overflow-wrap:anywhere }
 #movie-edl .card { overflow:auto }
+.storage-total { display:block; font-size:clamp(1.8rem,4vw,2.5rem); letter-spacing:-.035em; margin:.55rem 0 }
+.storage-breakdown { display:grid; grid-template-columns:1fr auto; gap:.3rem 1rem; max-width:24rem }
+.storage-breakdown dd { margin:0; font-variant-numeric:tabular-nums; text-align:right }
 table { width:100%; text-align:left; font-variant-numeric:tabular-nums }
 td, th { padding:.3rem; border-bottom:1px solid #39463e }
 select { max-width:100% }
@@ -720,6 +723,67 @@ async function reviewSourceChanges(id, parent, path) {
   checkbox.onchange = () => { accept.disabled = !checkbox.checked; };
   accept.disabled = true;
 }
+function storageSize(bytes) {
+  let amount = bytes;
+  let unit = 0;
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  while (amount >= 1000 && unit < units.length - 1) {
+    amount /= 1000;
+    unit++;
+  }
+  return amount.toLocaleString(undefined, {maximumFractionDigits:unit ? 2 : 0}) + ' ' + units[unit];
+}
+function renderProjectStorage(parent) {
+  const node = detail(parent, 'Project storage');
+  const content = el('div', undefined, node);
+  async function load() {
+    if (!node.open || content.childNodes.length) return;
+    const loading = el('p', 'Measuring project storage…', content);
+    loading.setAttribute('role', 'status');
+    try {
+      const data = await (await request('/api/project-storage')).json();
+      if (!node.isConnected) return;
+      content.replaceChildren();
+      const total = el('strong', storageSize(data.total_bytes), content);
+      total.className = 'storage-total';
+      total.setAttribute('aria-label', 'Total tracked storage ' + total.textContent);
+      const breakdown = el('dl', undefined, content);
+      breakdown.className = 'storage-breakdown';
+      for (const [label, bytes] of [['Project database', data.database_bytes],
+        ['Frame snapshots', data.snapshot_bytes], ['Preview videos', data.preview_bytes]]) {
+        el('dt', label, breakdown);
+        el('dd', storageSize(bytes), breakdown);
+      }
+      el('p', 'Tracked files in this project and its assets folder.', content).className = 'meta';
+      const available = data.asset_availability === 'present';
+      if (!available) el('p', 'Assets folder ' + data.asset_availability + '.', content).className = 'warning';
+      const remove = button(content, 'Delete all regenerable snapshots', async () => {
+        if (!confirm('Delete all regenerable snapshots for this movie? Analysis, review, edits and previews will remain available.')) return;
+        const result = await (await request('/api/project-storage/delete-snapshots', {
+          confirmed:true, asset_root:data.asset_root,
+        })).json();
+        await render();
+        const files = result.deleted_files === 1 ? ' snapshot file' : ' snapshot files';
+        status.textContent = 'Deleted ' + result.deleted_files + files + ' · ' + storageSize(result.deleted_bytes) +
+          ' reclaimed.' + (result.skipped_files ? ' Skipped ' + result.skipped_files + ' unverified or inaccessible files.' : '');
+      });
+      remove.disabled = !available || !data.snapshot_files;
+      const open = button(content, 'Open assets folder', async () => {
+        await request('/api/project-storage/open-assets', {});
+      });
+      open.disabled = !available;
+    } catch (error) {
+      content.replaceChildren();
+      el('p', error.message, content).className = 'warning';
+      button(content, 'Retry storage measurement', async () => {
+        content.replaceChildren();
+        await load();
+      });
+    }
+  }
+  node.addEventListener('toggle', load);
+  if (node.open) load();
+}
 async function render(data) {
   const version = ++renderVersion;
   data ??= await (await request('/api/project?view=dashboard')).json();
@@ -744,6 +808,7 @@ async function render(data) {
     const result = await (await request('/api/backup', {path, project_id:data.project.project_id})).json();
     status.textContent = 'Verified project backup saved · ' + result.path;
   });
+  renderProjectStorage(sources);
   const missingAssets = data.asset_root_availability !== 'present';
   let assetNotice;
   if (missingAssets) {
