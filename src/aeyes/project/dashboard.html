@@ -767,7 +767,8 @@ async function reviewStorageCleanup(group) {
       })).json();
       dialog.close();
       await render();
-      status.textContent = 'Deleted ' + result.deleted_files + ' files · ' + storageSize(result.deleted_bytes) +
+      const files = result.deleted_files === 1 ? ' file' : ' files';
+      status.textContent = 'Deleted ' + result.deleted_files + files + ' · ' + storageSize(result.deleted_bytes) +
         ' reclaimed.' + (result.skipped_files ? ' Skipped ' + result.skipped_files + ' files.' : '');
     } catch (error) {
       dialog.close();
@@ -806,8 +807,8 @@ function renderProjectStorage(parent) {
       }
       el('p', 'Tracked files in this project and its assets folder.', content).className = 'meta';
       if (data.worker_files) {
-        el('p', data.worker_files + ' worker lock files coordinate jobs across AEyes processes.', content)
-          .className = 'meta';
+        const description = data.worker_files === 1 ? ' worker lock file coordinates ' : ' worker lock files coordinate ';
+        el('p', data.worker_files + description + 'jobs across AEyes processes.', content).className = 'meta';
       }
       const available = data.asset_availability === 'present';
       if (!available) el('p', 'Assets folder ' + data.asset_availability + '.', content).className = 'warning';
