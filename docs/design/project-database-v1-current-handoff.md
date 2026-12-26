@@ -6,6 +6,22 @@
 **Status:** fresh project database creation, source relocation, read-only verification/reporting, the reconstruction planner, strict reconstruction checkpoint transitions, a pure deterministic Pass 2 export builder, trusted in-memory dispatch, and explicit Pass 2 reconstruction through transactional registration and operation completion are implemented. Opt-in v2 recovery and staging cleanup are explicit. Assessment runs on Windows and Ubuntu. Only a proven payload on a supported local Windows NTFS volume can be removed. Existing analysis workflows and project data remain untouched.
 
 
+## DSA Block Builder snapshot reuse
+
+When only a regenerated Human Review JPEG remained, the same frame in
+Block Builder returned HTTP 404 and displayed its ID. Block Builder now
+borrows the matching acquisition from the review run if its normal image
+is unavailable. Historical revisions use the saved run. A deliberate
+Block Builder deletion still hides the image in that view until regeneration.
+Borrowing is read-only and regeneration skips available frames. No change
+to D-026 ownership, analysis, editorial decisions or source verification.
+
+The generated dashboard regression reproduced the 404 before the fix and
+passed afterward, including historical revisions, rerun isolation and
+deletion. Ruff passed. See [branch checks](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation).
+For a workstation check restart the dashboard, reopen the affected run
+and compare the frame in Human Review, the chronological editor and zoom.
+
 ## Movie EDL milestone
 
 Baseline `393c3c7` passed [foundation](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51843082778)
@@ -23,7 +39,10 @@ locations. Ruff and 25 focused tests passed, including stale Trash rejection,
 different encodes, asset relocation and Pass 1 compatibility. A local DOM check
 against the loopback server exercised preview, ambiguity, sidecar inclusion,
 save, replacement confirmation and Artifacts. See [current branch CI](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
-for subsequent checks. Physical acceptance of the new Movie EDL UI is pending.
+for subsequent checks. Movie EDL commit `18a75e8` passed
+[foundation](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51845571139)
+and [Windows](https://github.com/Travillion/AEyes-Smart-Filters/actions/runs/51845571081).
+Physical acceptance of the new Movie EDL UI is pending.
 Kodi 21 shared endpoints require particular attention. No other new production
 blocker has been identified for the qualified native DSA path.
 

@@ -136,7 +136,7 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 <span class="summary" id="summary">Loading classifications…</span><div class="review-legend"><span><i class="legend-mark agreement"></i>Model and human agree</span><span><i class="legend-mark disagreement"></i>Model and human disagree</span><span><i class="legend-mark neutral"></i>Not yet comparable</span><span><i class="legend-mark window"></i>Model window start</span></div></div>
 <section class="metrics" id="metrics"><h2>Model performance against human review</h2><div id="metricContent">Load a model manifest and review frames to calculate performance.</div></section>
 <div id="groups"></div></main>
-<dialog id="imageDialog"><img id="largeImage" alt="Enlarged review frame"><div class="dialogbar">
+<dialog id="imageDialog"><img id="largeImage" alt="Snapshot unavailable"><div class="dialogbar">
 <button id="previousImage">← Previous</button><span id="largeCaption"></span><button id="nextImage">Next →</button><button id="closeImage">Close</button>
 </div></dialog>
 <script>
@@ -258,7 +258,7 @@ function blockThumbs(keys,frameMap){
  for(const key of keys){
   const frame=frameMap.get(key);
   if(!frame)continue;
-  html+='<button class="thumb" data-frame-key="'+esc(key)+'"><img loading="lazy" src="'+esc(snapshotUrl(key,'blocks',savedNativeBuild?.revision_id))+'" alt="Frame '+esc(frame.frame_id)+'"><span>'+time(frame.requested_timestamp)+'</span></button>';
+  html+='<button class="thumb" data-frame-key="'+esc(key)+'"><img loading="lazy" src="'+esc(snapshotUrl(key,'blocks',savedNativeBuild?.revision_id))+'" alt="Snapshot unavailable · '+esc(frame.frame_id)+'"><span>'+time(frame.requested_timestamp)+'</span></button>';
  }
  return html+'</div>';
 }
@@ -301,7 +301,7 @@ async function loadBlockBuilder(){
    const imageHidden=hideAllFrames||(hideFlaggedInBlocks&&item.content_classification==='flagged');
    const status=item.editorial_status;
    frameHtml+='<article class="editorial-frame '+status+'">'+
-    '<button class="editorial-image" data-open-frame="'+esc(item.frame_key)+'" title="'+(imageHidden?'Image concealed':'Open full-size image')+'" '+(imageHidden?'disabled':'')+'><img class="'+(imageHidden?'image-hidden':'')+'" loading="lazy" src="'+esc(snapshotUrl(item.frame_key,'blocks',savedNativeBuild?.revision_id))+'" alt="Frame '+esc(frame.frame_id)+'"></button>'+
+    '<button class="editorial-image" data-open-frame="'+esc(item.frame_key)+'" title="'+(imageHidden?'Image concealed':'Open full-size image')+'" '+(imageHidden?'disabled':'')+'><img class="'+(imageHidden?'image-hidden':'')+'" loading="lazy" src="'+esc(snapshotUrl(item.frame_key,'blocks',savedNativeBuild?.revision_id))+'" alt="Snapshot unavailable · '+esc(frame.frame_id)+'"></button>'+
     '<div class="editorial-time">'+time(item.requested_timestamp)+'</div>'+
     '<div class="editorial-meta">Content: '+esc(item.content_classification)+' · '+(item.decision_source==='human'?'Human review':'Model')+'</div>'+
     '<button class="editorial-toggle '+status+'" data-toggle-frame="'+esc(item.frame_key)+'" '+(readOnly?'disabled':'')+'>'+
@@ -1183,9 +1183,9 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None):
                         view = query.get("view", ["review"])[0]
                         revision = query.get("revision", [None])[0]
                         with closing(connect_database(session.project_database)) as db:
-                            scope = self.snapshot_scope(db, view, revision)
+                            scope, review_run = self.snapshot_scopes(db, view, revision)
                             acquisition = self.snapshot_bindings(db, [key])[0]
-                            image = snapshot_image(db, scope, acquisition)
+                            image = snapshot_image(db, scope, acquisition, review_run=review_run)
                             if image is None and not native and frame.image_path is not None:
                                 image = archived_snapshot(db, scope, acquisition, frame.image_path,
                                                           session.archive_directory or session.run_directory)
@@ -1245,7 +1245,7 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None):
                     if action == "delete" and body.get("confirmed") is not True:
                         raise ValueError("Confirm deletion of the selected snapshots")
                     with closing(connect_database(session.project_database)) as db:
-                        scope = self.snapshot_scope(db, body["view"], body.get("revision"))
+                        scope, review_run = self.snapshot_scopes(db, body["view"], body.get("revision"))
                         if action == "stop":
                             self.send_json(200, stop_snapshot_update(db, scope, body.get("request_id")))
                             return
@@ -1256,6 +1256,7 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None):
                         result = snapshot_response(self, action, lambda progress: update_snapshots(
                             db, scope, acquisitions, action, decoder=body.get("decoder", "d3d11va"),
                             progress=progress, display_ids=display_ids, request_id=body.get("request_id"),
+                            review_run=review_run,
                         ))
                     if result is not None:
                         self.send_json(200, result)
@@ -1528,13 +1529,14 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None):
                 )
                 self.send_json(status, {"error": str(exc)})
 
-        def snapshot_scope(self, db, view, revision):
+        def snapshot_scopes(self, db, view, revision):
+            run = snapshot_run_id or session.run_id
             if view == "review" and revision is None:
-                return f"dsa-review:{snapshot_run_id or session.run_id}"
+                return f"dsa-review:{run}", None
             if view == "blocks":
                 if revision is not None:
-                    self.check_native_revision(db, revision)
-                return f"dsa-blocks:{revision or snapshot_run_id or session.run_id}"
+                    run = self.check_native_revision(db, revision)["model_run_id"]
+                return f"dsa-blocks:{revision or run}", run
             raise ValueError("Unknown snapshot view")
 
         def snapshot_bindings(self, db, keys):
@@ -1555,8 +1557,10 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None):
             return [_id("acquisition", config["review_scope_id"], bindings[key]) for key in keys]
 
         def check_native_revision(self, db, revision_id):
-            if revision_id not in {row["revision_id"] for row in native_block_revisions(db, session)}:
-                raise DirectedReviewError("Select a saved Block Builder revision from this scene.")
+            for row in native_block_revisions(db, session):
+                if row["revision_id"] == revision_id:
+                    return row
+            raise DirectedReviewError("Select a saved Block Builder revision from this scene.")
 
         def native_pass2_action(self, body):
             revision_id = body["revision_id"]

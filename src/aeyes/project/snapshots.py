@@ -41,9 +41,20 @@ def snapshot_available(db, scope, acquisition_id):
     return path.is_file() or path.with_name("recovered-" + path.name).is_file()
 
 
-def snapshot_image(db, scope, acquisition_id):
+def snapshot_image(db, scope, acquisition_id, *, review_run=None):
     row, original, namespace, digest = _snapshot_file(db, scope, acquisition_id)
-    payload = load_frame(managed_asset_root(db), namespace, digest) if digest else None
+    root = managed_asset_root(db)
+    payload = load_frame(root, namespace, digest) if digest else None
+    # Borrow only a verified display copy for the same acquisition. A null
+    # Block Builder pin is an explicit deletion and must suppress fallback.
+    if payload is None and review_run and scope.startswith("dsa-blocks:"):
+        if digest is None and _snapshot_pin(db, scope, acquisition_id) is not None:
+            return None
+        review_scope = f"dsa-review:{review_run}"
+        pin = _snapshot_pin(db, review_scope, acquisition_id)
+        if pin and pin["digest"]:
+            digest = pin["digest"]
+            payload = load_frame(root, f"display:{review_scope}:{acquisition_id}", digest)
     if payload is None:
         return None
     return _image_record(db, acquisition_id, row, original, digest, payload)
@@ -82,7 +93,7 @@ def stop_snapshot_update(db, scope, request_id):
 
 @native_worker("scope", request_name="request_id")
 def update_snapshots(db, scope, acquisitions, action, *, decoder="d3d11va", progress=None,
-                     display_ids=None, request_id=None):
+                     display_ids=None, request_id=None, review_run=None):
     """Update only the view-owned copies selected by a validated caller."""
     if action not in {"regenerate", "delete"} or decoder not in {"d3d11va", "software"}:
         raise ValueError("Select a snapshot action and decoder")
@@ -116,7 +127,7 @@ def update_snapshots(db, scope, acquisitions, action, *, decoder="d3d11va", prog
         missing = []
         for acquisition in selected:
             check_cancelled()
-            if snapshot_image(db, scope, acquisition) is None:
+            if snapshot_image(db, scope, acquisition, review_run=review_run) is None:
                 missing.append(acquisition)
         selected = missing
         if progress is not None:

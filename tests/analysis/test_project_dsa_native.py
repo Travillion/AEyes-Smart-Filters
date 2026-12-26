@@ -648,6 +648,30 @@ def test_native_dashboard_review_uses_only_database_and_source(tmp_path, generat
             assert old["block_thresholds"] == saved["block_thresholds"]
             _, revisions, _ = changed_review("/api/blocks/revisions")
             assert revisions["revisions"][0]["model_run_id"] == run
+            # Only the first run's regenerated Human Review copy remains available.
+            with closing(connect_database(target)) as db:
+                row, _, digest = frame_recovery.frame_image_identity(db, acquisition)
+                prepared = managed_asset_root(db) / frame_locator(row["source_revision_id"], digest)
+            moved = prepared.rename(tmp_path / "prepared.jpg")
+            image_path = "/api/image/" + key_path
+            blocks = image_path + "?view=blocks"
+            historical = blocks + "&revision=" + quote(saved["revision_id"], safe="")
+            status, reviewed_image, _ = review(image_path)
+            assert status == 200
+            assert review(blocks)[:2] == (200, reviewed_image)
+            assert changed_review(blocks)[0] == 404
+            assert changed_review(historical)[:2] == (200, reviewed_image)
+            block_action = {**action, "view": "blocks", "decoder": "software"}
+            assert review("/api/snapshots", method="POST", body={
+                **block_action, "action": "regenerate",
+            })[:2] == (200, {"changed": 0})
+            assert review("/api/snapshots", method="POST", body={
+                **block_action, "action": "delete", "confirmed": True,
+            })[0] == 200
+            assert review(blocks)[0] == 404
+            assert review(image_path)[:2] == (200, reviewed_image)
+            assert changed_review(historical)[:2] == (200, reviewed_image)
+            moved.rename(prepared)
             assert opposite("/api/blocks/load", method="POST", body={"revision": 1})[0] == 400
             exact = dashboard_action("/api/editorial?id=" + quote(saved["revision_id"], safe=""))
             assert exact["sealed_editorial"]["legacy_block"] == saved["draft"]
