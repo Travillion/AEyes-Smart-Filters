@@ -118,12 +118,13 @@ def _hidden(data, trash):
 
 
 @read_snapshot
-def dashboard_catalog(db, asset_root):
+def dashboard_catalog(db, asset_root, *, hide_frame_artifacts=False):
     data = list_project(db, asset_root)
-    # An acquisition can be deleted while its reusable frame asset remains.
-    data["artifacts"] = [
-        row for row in data["artifacts"] if row["role"] != "dsa_frame" and not row["acquisition_id"]
-    ]
+    if hide_frame_artifacts:
+        # An acquisition can be deleted while its reusable frame asset remains.
+        data["artifacts"] = [
+            row for row in data["artifacts"] if row["role"] != "dsa_frame" and not row["acquisition_id"]
+        ]
     trash = _entries(db, data["project"]["project_id"])
     if not trash:
         return data

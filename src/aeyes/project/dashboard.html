@@ -722,7 +722,7 @@ async function reviewSourceChanges(id, parent, path) {
 }
 async function render(data) {
   const version = ++renderVersion;
-  data ??= await (await request('/api/project')).json();
+  data ??= await (await request('/api/project?view=dashboard')).json();
   if (version !== renderVersion) return;
   currentRuns = new Map();
   catalogRuns = new Set(data.native_pass2.map(row => row.run_id));

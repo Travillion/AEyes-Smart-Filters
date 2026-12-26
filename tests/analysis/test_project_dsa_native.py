@@ -2218,10 +2218,23 @@ def test_dashboard_hides_retained_frame_cache_after_scene_purge(tmp_path, genera
             VALUES ('output',?,'optional_export','output.json')
         """, (created.project_id,))
         db.commit()
-        assert [row["artifact_id"] for row in dashboard_catalog(db, root)["artifacts"]] == ["output"]
+        assert [row["artifact_id"] for row in dashboard_catalog(db, root, hide_frame_artifacts=True)["artifacts"]] == ["output"]
         set_trashed(db, root, created.project_id, "scene", scene, trashed=True)
         purge_trash_item(db, created.project_id, "scene", scene, confirmed=True)
         inventory = [row for row in list_project(db, root)["artifacts"] if row["role"] == "dsa_frame"]
         assert len(inventory) == len(cached) and all(row["acquisition_id"] is None for row in inventory)
-        assert [row["artifact_id"] for row in dashboard_catalog(db, root)["artifacts"]] == ["output"]
+        assert [row["artifact_id"] for row in dashboard_catalog(db, root, hide_frame_artifacts=True)["artifacts"]] == ["output"]
         assert all((root / row[0]).is_file() for row in cached)
+
+    with create_project_server(database) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host, token = server.dashboard_url.split("/?token=")
+        try:
+            status, catalog, _ = _action(host, token, "/api/project?view=dashboard")
+            assert status == 200 and [row["artifact_id"] for row in catalog["artifacts"]] == ["output"]
+            status, full, _ = _action(host, token, "/api/project")
+            assert status == 200 and len(full["artifacts"]) == len(cached) + 1
+        finally:
+            server.shutdown()
+            thread.join()

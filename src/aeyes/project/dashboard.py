@@ -174,7 +174,9 @@ def create_project_server(database, *, asset_root=None):
                     return
                 with closing(open_pass2_readonly(database)) as db:
                     if url.path == "/api/project":
-                        self.send_json(dashboard_catalog(db, project_assets(db)))
+                        self.send_json(dashboard_catalog(
+                            db, project_assets(db), hide_frame_artifacts=args.get("view") == ["dashboard"],
+                        ))
                     elif url.path == "/api/frame-snapshot":
                         acquisition = args["id"][0]
                         scope = self.finding_snapshot_scope(db, acquisition)
