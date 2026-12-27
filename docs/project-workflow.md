@@ -24,7 +24,7 @@ journals. If sidecars remain, reopen and close cleanly before taking a plain
 file copy, or use SQLite's online backup command. Keep your qualified media
 tools and local models if you need to resume work with pinned settings. Rerun
 `python.exe -m pip install .` through the same virtual environment after
-updating the checkout. The foundation closeout still uses project schema v1.
+updating the checkout. AEyes uses project schema v1.
 Existing production files open directly and keep their stored source, settings
 and history.
 
@@ -68,7 +68,7 @@ the folder for this project. The default sibling for `Alien.aeyes` is
 2. Use **Rename scene** for a display label change. Use **Revise scene** for
    changes to the analytical definition or sampling. It creates a new
    preparation and retains earlier analyses, decisions and compositions.
-3. Open **Human Review** on the completed run. Saved human decisions belong
+3. Choose **Open human review** on the completed run. Saved decisions belong
    to the scene's review scope and survive model reruns. In **Block Builder**,
    review the inherited choices, make any explicit overrides, and save a
    revision. Reopen a saved revision to inspect the choices and review
@@ -80,10 +80,10 @@ the folder for this project. The default sibling for `Alien.aeyes` is
 5. For a movie-wide sidecar, open **Movie EDL**, select the source revision
    and intended scene results, and import existing Kodi cut/mute EDLs
    as needed. Confirm each import belongs to that source. Inspect the preview
-   and edit origins, save the composition, then export the saved revision to
-   the chosen destination. The original imported EDLs can be unavailable
-   during regeneration. Check the Kodi guidance for touching edits and review
-   a sidecar before confirming replacement.
+   and the origin of each edit. Save the composition and use **Export saved
+   revision** to publish it. The saved composition can regenerate its EDL
+   from imported data in the database. Check the Kodi guidance for touching
+   edits and review a sidecar before confirming replacement.
 6. Use **Regenerate frames** when a cached JPEG is missing. It needs the
    verified source and a suitable decoder. **Delete frames** applies to the
    selected canonical frames across views and retains durable history.
@@ -98,8 +98,10 @@ the folder for this project. The default sibling for `Alien.aeyes` is
 Open **Movie → Project storage** for current file sizes. The total includes
 the project database and its SQLite sidecars, tracked frame snapshots,
 registered previews and generated exports in the assets folder, and worker
-lock files beside the database. Shared JPEGs count once per file. **Open assets folder** opens the registered location in the
-file manager on the computer running AEyes.
+lock files beside the database. Shared JPEGs count once per file. Open the
+section or refresh the dashboard to remeasure. Use **Open assets folder**
+to open the registered location in the file manager on the computer running
+AEyes.
 
 After completing a movie, choose **Delete all regenerable snapshots** and
 confirm. Stop active movie work first. AEyes removes verified project
@@ -116,21 +118,20 @@ New previews carry a checksum. For older previews, include them only after
 recognizing their paths in the review. Generated exports include copies of
 scene EDLs, exact interval JSON and Movie EDLs. Imported EDLs, the movie's
 playback sidecar, and exports outside the project assets are protected.
-Export receipts stay in the project so the missing outputs can be identified
-and generated again.
+The dashboard reports reclaimed space and skipped files. Export receipts
+stay in the project so missing outputs can be identified and generated again.
 
-The hidden `.<project>.aeyes-workers` folder beside the database holds small,
-usually empty lock files. Their stable names let separate AEyes dashboards and
-commands agree on which process owns a job. Their presence does not indicate
-a running worker. AEyes retains them during live cleanup. If you want to
-remove that folder, first close every AEyes dashboard server and command
-using that project. AEyes will recreate the locks as needed.
+The worker lock folder sits beside the database. For `Alien.aeyes`, its name
+is `.Alien.aeyes-workers`. It holds small, usually empty files that let
+separate AEyes processes coordinate jobs. The files can remain after a job
+finishes. To remove the folder, first close every AEyes dashboard server and
+command using that project. AEyes recreates the locks as needed.
 
 ## Back up and restore
 
-In **Movie**, choose **Backup project**, select a destination and edit the
-timestamped `.aeyes` name if desired. Use a directory on a filesystem that
-supports atomic hard links, such as local NTFS. You can choose a different
+Project backups are manual. In **Movie**, choose **Backup project**, select a
+destination and edit the timestamped `.aeyes` name if desired. Use a directory
+on a filesystem that supports atomic hard links, such as local NTFS. You can choose a different
 local disk. AEyes verifies the SQLite structure, foreign keys, schema and
 project ID before publishing the backup. Existing files and SQLite sidecar
 names are protected. Wait for **Verified project backup saved** before closing.
@@ -152,13 +153,13 @@ a new project filename.
 .\.venv\Scripts\aeyes.exe project open "D:\Recovery\Alien-restored.aeyes"
 ```
 
-Restore verifies the backup and preserves the project ID stored in it.
-If you have an expected ID, append `--project-id "EXPECTED-PROJECT-ID"` to
-catch a backup mix-up. To identify a backup before restoring, run
-`aeyes project report` on the backup file itself. Check the
-source and asset paths after opening. Before working in the restored project,
-use a dedicated asset folder, especially if it retained an absolute locator
-to production assets. Create a fresh folder and use **Relink assets folder**,
+The backup alone is sufficient for restoration. AEyes verifies the backup
+and preserves the project ID stored in it. If you have an expected ID,
+append `--project-id "EXPECTED-PROJECT-ID"` to catch a backup mix-up. To identify a backup before restoring, run
+`aeyes project report` with the backup path. Check the source and asset
+paths after opening. Before working in the restored project, use a dedicated
+asset folder, especially if the project retained an absolute path to production
+assets. Create a fresh folder and use **Relink assets folder**,
 or use `aeyes project init-assets` for the default sibling and relink to it
 if needed. Relocate sources through Movie if their paths changed. Inspect a
 known review, revision and EDL composition before resuming production.
