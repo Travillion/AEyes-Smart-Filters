@@ -7,6 +7,7 @@ from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 
+from aeyes.analysis.ffmpeg_scdet import ScdetDetection
 from aeyes.analysis.ffmpeg_scdet_runner import ScdetRunnerError
 from aeyes.analysis.pass2_models import BoundarySide, BoundaryTask
 from aeyes.analysis.pass2_scdet import (
@@ -90,6 +91,8 @@ def resolve_boundary(
     vision_refiner: VisionRefiner,
     scdet_config: ScdetBoundaryConfig | None = None,
     stream_index: int | None = None,
+    allow_singleton_fallback: bool = False,
+    shot_allowed: Callable[[ScdetDetection], bool] | None = None,
     logger: logging.Logger | None = None,
 ) -> BoundaryResolution:
     """Resolve a boundary using scdet first, then vision on absence OR detector failure.
@@ -103,14 +106,17 @@ def resolve_boundary(
     log = logger or logging.getLogger(__name__)
     evidence: ScdetBoundaryEvidence | None = None
     scdet_error: str | None = None
+    scdet_attempted = not allow_singleton_fallback or task.envelope.end > task.envelope.start
 
     try:
-        evidence = detect_scdet_boundary(
-            task,
-            movie_path,
-            stream_index=stream_index,
-            config=scdet_config,
-        )
+        if scdet_attempted:
+            evidence = detect_scdet_boundary(
+                task,
+                movie_path,
+                stream_index=stream_index,
+                config=scdet_config,
+                **({"candidate_allowed": shot_allowed} if shot_allowed is not None else {}),
+            )
     except (ScdetRunnerError, OSError, TimeoutError) as exc:
         scdet_error = f"{type(exc).__name__}: {exc}"
         log.warning(
@@ -126,7 +132,7 @@ def resolve_boundary(
             task_id=task.task_id,
             status=BoundaryResolutionStatus.SHOT_ALIGNED,
             boundary_timestamp=evidence.selected_detection.timestamp,
-            scdet_attempted=True,
+            scdet_attempted=scdet_attempted,
             scdet_evidence=evidence,
             scdet_error=None,
             vision_attempted=False,
@@ -141,7 +147,7 @@ def resolve_boundary(
                 task_id=task.task_id,
                 status=BoundaryResolutionStatus.DEFAULTED,
                 boundary_timestamp=fallback_timestamp,
-                scdet_attempted=True,
+                scdet_attempted=scdet_attempted,
                 scdet_evidence=evidence,
                 scdet_error=scdet_error,
                 vision_attempted=_vision_request_attempted(vision_refiner),
@@ -163,7 +169,7 @@ def resolve_boundary(
             task_id=task.task_id,
             status=BoundaryResolutionStatus.DEFAULTED,
             boundary_timestamp=fallback_timestamp,
-            scdet_attempted=True,
+            scdet_attempted=scdet_attempted,
             scdet_evidence=evidence,
             scdet_error=scdet_error,
             vision_attempted=_vision_request_attempted(vision_refiner),
@@ -175,7 +181,7 @@ def resolve_boundary(
         task_id=task.task_id,
         status=BoundaryResolutionStatus.CONTENT_REFINED,
         boundary_timestamp=vision_timestamp,
-        scdet_attempted=True,
+        scdet_attempted=scdet_attempted,
         scdet_evidence=evidence,
         scdet_error=scdet_error,
         vision_attempted=True,

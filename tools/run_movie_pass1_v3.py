@@ -132,6 +132,14 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="TIME",
         help="Exclusive movie timestamp (default: movie end).",
     )
+    parser.add_argument(
+        "--qualify-database", action="store_true",
+        help="Retain source and attempt evidence for later project parity without writing SQLite.",
+    )
+    parser.add_argument(
+        "--project-database", type=Path,
+        help="Mirror a newly opted-in v3 run to an existing fully verified .aeyes project.",
+    )
     return parser
 
 
@@ -373,6 +381,16 @@ def main(argv: list[str] | None = None) -> int:
             model = processing.model_id
             start, end = schedule.time_range.start, schedule.time_range.end
 
+        if (args.qualify_database or args.project_database) and not args.resume:
+            from uuid import uuid4
+
+            from aeyes.project.pass1_v3 import pin_pass1_source
+
+            configuration["project_source_pin"] = pin_pass1_source(media, decoder)
+            configuration["project_run_token"] = uuid4().hex
+        elif (args.qualify_database or args.project_database) and not configuration.get("project_source_pin"):
+            raise ValueError("Only runs opted in at creation can mirror to a project database.")
+
         print("AEyes Smart Filters — Pass 1 v3")
         print(f"Media: {media}")
         print(f"Model: {model}")
@@ -406,6 +424,10 @@ def main(argv: list[str] | None = None) -> int:
                     "output_directory": str(output),
                     "manifest_path": str(output / "run-manifest.json"),
                 }
+                if args.project_database:
+                    from aeyes.project.pass1_v3 import checkpoint_pass1_v3
+
+                    checkpoint_pass1_v3(args.project_database, output)
                 print("This run is already complete; nothing to resume.")
                 print(json.dumps(summary, indent=2))
                 print(f"Run manifest: {output / 'run-manifest.json'}")
@@ -442,21 +464,30 @@ def main(argv: list[str] | None = None) -> int:
             decoder=decoder,
             budget=budget,
             fallback_analyzer=fallback_analyzer,
+            retain_attempts=bool(configuration.get("project_source_pin")),
         )
 
-        result: Pass1V3MovieRunResult = run_pass1_v3_movie(
-            processor=processor,
-            plan=None if args.resume else plan,
-            run_id=run_id,
-            movie=movie,
-            processing=processing,
-            output_directory=output,
-            configuration=configuration,
-            resume=args.resume,
-            progress_callback=_report_progress,
-            max_consecutive_unresolved=args.max_consecutive_unresolved,
-            max_total_unresolved=args.max_total_unresolved,
-        )
+        try:
+            result: Pass1V3MovieRunResult = run_pass1_v3_movie(
+                processor=processor,
+                plan=None if args.resume else plan,
+                run_id=run_id,
+                movie=movie,
+                processing=processing,
+                output_directory=output,
+                configuration=configuration,
+                resume=args.resume,
+                progress_callback=_report_progress,
+                max_consecutive_unresolved=args.max_consecutive_unresolved,
+                max_total_unresolved=args.max_total_unresolved,
+            )
+        finally:
+            if args.project_database and (output / "run-manifest.json").is_file():
+                from aeyes.project.pass1_v3 import checkpoint_pass1_v3
+
+                projected = checkpoint_pass1_v3(args.project_database, output)
+                if projected:
+                    print(f"Pass 1 database parity matched: {projected['run_key']}")
         manifest = read_movie_run_manifest(result.manifest_path)
         summary = {
             "run_id": result.run_id,

@@ -27,6 +27,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--image-max-side", type=int, default=1280)
     parser.add_argument("--jpeg-quality", type=int, default=90)
+    parser.add_argument(
+        "--qualify-database", action="store_true",
+        help="Pin the full source fingerprint for an opt-in database run.",
+    )
+    parser.add_argument("--video-stream-index", type=int, help="Absolute input stream index for database qualification.")
     return parser
 
 
@@ -40,6 +45,8 @@ def main(argv: list[str] | None = None) -> int:
         decoder=args.decoder,
         image_max_side=args.image_max_side,
         jpeg_quality=args.jpeg_quality,
+        qualify_database=args.qualify_database,
+        video_stream_index=args.video_stream_index,
     )
     payload = json.loads(manifest.read_text(encoding="utf-8"))
     print(f"Canonical archive: {manifest}")

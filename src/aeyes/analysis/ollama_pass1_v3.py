@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from base64 import b64decode
 from dataclasses import dataclass
 from decimal import Decimal
+from hashlib import sha256
 
 from aeyes.analysis.ollama import (
     DEFAULT_IMAGE_MAX_SIDE,
@@ -33,6 +35,9 @@ class Pass1V3AnalyzerResult:
 
     raw_response: str
     manifest: Pass1InputManifest
+    system_prompt: str | None = None
+    user_prompt: str | None = None
+    image_sha256: tuple[str, ...] = ()
 
 
 class LocalOllamaPass1V3Analyzer(LocalOllamaAnalyzer):
@@ -84,6 +89,7 @@ class LocalOllamaPass1V3Analyzer(LocalOllamaAnalyzer):
             _encode_image(frame.image, self.image_max_side, self.jpeg_quality)
             for frame in manifest.frames
         ]
+        user_prompt = build_pass1_v3_user_prompt(manifest)
         payload = {
             "model": self.model,
             "stream": False,
@@ -95,13 +101,13 @@ class LocalOllamaPass1V3Analyzer(LocalOllamaAnalyzer):
                 {"role": "system", "content": PASS1_V3_SYSTEM_PROMPT},
                 {
                     "role": "user",
-                    "content": build_pass1_v3_user_prompt(manifest),
+                    "content": user_prompt,
                     "images": encoded_images,
                 },
             ],
         }
 
-        response = self._request_json("POST", "/api/chat", payload)
+        response = self._submit_assessment(payload, manifest, window.index)
         try:
             content = response["message"]["content"]
         except (KeyError, TypeError) as exc:
@@ -124,4 +130,13 @@ class LocalOllamaPass1V3Analyzer(LocalOllamaAnalyzer):
                 "Ollama returned an empty Pass 1 v3 assistant response. " + ", ".join(details) + "."
             )
 
-        return Pass1V3AnalyzerResult(raw_response=content, manifest=manifest)
+        return Pass1V3AnalyzerResult(
+            raw_response=content,
+            manifest=manifest,
+            system_prompt=PASS1_V3_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            image_sha256=tuple(sha256(b64decode(image)).hexdigest() for image in encoded_images),
+        )
+
+    def _submit_assessment(self, payload, manifest, window_index):
+        return self._request_json("POST", "/api/chat", payload)

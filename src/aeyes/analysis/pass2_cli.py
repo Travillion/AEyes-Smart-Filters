@@ -4,6 +4,7 @@ import argparse
 import json
 import logging
 import math
+import sqlite3
 from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -56,6 +57,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Resume the specified existing Pass 2 run.",
     )
+    parser.add_argument("--source-manifest", type=Path, help="Selected DSA run manifest.")
+    parser.add_argument("--project-database", type=Path)
+    parser.add_argument("--editorial-revision-id")
     parser.add_argument("--decoder", choices=("d3d11va", "software"), default="d3d11va")
     parser.add_argument(
         "--model",
@@ -120,8 +124,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.revision,
             config,
             progress_callback=report_progress,
+            source_manifest_path=args.source_manifest,
+            project_database=args.project_database,
+            editorial_revision_id=args.editorial_revision_id,
         )
-    except (Pass2Error, OSError, ValueError) as exc:
+    except (Pass2Error, OSError, ValueError, sqlite3.Error) as exc:
         logging.getLogger(__name__).error("Pass 2 could not complete: %s", exc)
         return 2
 

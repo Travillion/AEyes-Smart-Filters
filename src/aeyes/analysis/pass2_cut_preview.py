@@ -27,6 +27,7 @@ class CutPreview:
     cut_intervals: tuple[tuple[Decimal, Decimal], ...]
     keep_intervals: tuple[tuple[Decimal, Decimal], ...]
     has_audio: bool
+    sha256: str | None = None
 
 
 def _source_properties(source: Path) -> tuple[Decimal, bool, dict[str, str]]:
@@ -101,6 +102,7 @@ def write_cut_preview(
     padding_seconds: Decimal | str = Decimal(5),
     ffmpeg: str = "ffmpeg",
     timeout_seconds: float = 900,
+    source_timeline_origin_seconds: Decimal = Decimal(0),
 ) -> CutPreview:
     """Create one edited MP4: KEEP footage between padded outer CUT boundaries."""
     try:
@@ -158,6 +160,8 @@ def write_cut_preview(
                 + "".join(f"[asrc{index}]" for index in range(len(keep)))
             )
     for index, (start, end) in enumerate(keep):
+        start += source_timeline_origin_seconds
+        end += source_timeline_origin_seconds
         video_source = f"[vsrc{index}]" if len(keep) > 1 else "[0:v:0]"
         filters.append(
             f"{video_source}trim=start={format(start, 'f')}:end={format(end, 'f')},"

@@ -36,7 +36,7 @@ class Pass1V3ReviewItem:
     window_start: Decimal
     window_end: Decimal
     artifact_path: str
-    evidence_path: Path
+    evidence_path: Path | None
     frame_metadata: Mapping[str, object]
     subcategory: str | None = None
     request_round: int | None = None
@@ -46,7 +46,7 @@ class Pass1V3ReviewItem:
 class Pass1V3ReviewSession:
     """Review view over validated, completed Pass 1 v3 window artifacts."""
 
-    run_directory: Path
+    run_directory: Path | None
     run_id: str
     run_status: str
     movie_path: str
@@ -331,6 +331,7 @@ def rebuild_review_evidence_v3_batch(
     observation_ids: tuple[str, ...] | list[str],
     *,
     progress_callback: Callable[[Decimal, int, int], None] | None = None,
+    decoder: str = "software",
 ) -> dict[str, Path]:
     """Rebuild missing v3 snapshots with one ordered decode of the source movie."""
     items_by_id = {item.observation_id: item for item in session.items}
@@ -376,7 +377,7 @@ def rebuild_review_evidence_v3_batch(
         )
 
     timestamps = tuple(sorted(missing_by_timestamp))
-    frames = iter(iter_frames_at_timestamps(source, timestamps, decoder="software"))
+    frames = iter(iter_frames_at_timestamps(source, timestamps, decoder=decoder))
     for timestamp_index, timestamp in enumerate(timestamps, start=1):
         try:
             frame = next(frames)
@@ -421,6 +422,8 @@ def rebuild_review_evidence_v3_batch(
 def rebuild_review_evidence_v3(
     session: Pass1V3ReviewSession,
     observation_id: str,
+    *,
+    decoder: str = "software",
 ) -> Path:
     """Recreate one v3 evidence image from the verified original source frame."""
-    return rebuild_review_evidence_v3_batch(session, (observation_id,))[observation_id]
+    return rebuild_review_evidence_v3_batch(session, (observation_id,), decoder=decoder)[observation_id]

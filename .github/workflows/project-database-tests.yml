@@ -1,0 +1,76 @@
+name: Project database foundation
+
+on:
+  push:
+    branches:
+      - feature/project-database-foundation
+  pull_request:
+    branches:
+      - main
+      - feature/project-database-foundation
+
+concurrency:
+  group: project-database-v9-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  project-database-tests:
+    name: Python 3.12 / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install test runner
+        run: python -m pip install --upgrade pytest ruff build
+      - name: Lint project database package and tests
+        run: ruff check src/aeyes/project tests/test_project_database.py tests/test_project_fingerprint.py tests/test_project_semantics.py tests/test_project_verification.py tests/test_project_operations.py tests/test_project_cli.py tests/test_project_creation.py tests/test_project_source.py tests/video/test_probe.py
+      - name: Run project database tests
+        env:
+          PYTHONPATH: src
+        run: >-
+          python -m pytest -q
+          tests/test_project_database.py
+          tests/test_project_fingerprint.py
+          tests/test_project_semantics.py
+          tests/test_project_verification.py
+          tests/test_project_operations.py
+          tests/test_project_cli.py
+          tests/test_project_creation.py
+          tests/test_project_source.py
+          tests/video/test_probe.py
+      - name: Build wheel
+        run: python -m build --wheel
+      - name: Install wheel without dependencies
+        run: >-
+          python -c "import glob,subprocess,sys; subprocess.check_call([sys.executable,'-m','pip','install','--no-deps','--target','wheel-smoke',glob.glob('dist/*.whl')[0]])"
+      - name: Smoke-test packaged schema resource
+        env:
+          PYTHONPATH: wheel-smoke
+        run: >-
+          python -c "import sqlite3; from aeyes.project import initialize_database; c=sqlite3.connect(':memory:'); initialize_database(c); assert c.execute('PRAGMA integrity_check').fetchone()[0]=='ok'; print('packaged schema initialized successfully')"
+
+  full-repository-suite:
+    name: Full repository suite / Ubuntu
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Install project and development dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Run full AEyes test suite
+        run: python -m pytest -q
+      - name: Exercise qualification harness
+        run: python -I -B tools/qualify_project.py --smoke

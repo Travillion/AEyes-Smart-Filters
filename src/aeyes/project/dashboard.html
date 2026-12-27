@@ -1,0 +1,1313 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AEyes project</title>
+<style>
+:root { color-scheme: dark; font: 16px/1.5 system-ui; background:#121715; color:#e8eee9 }
+body { max-width: 74rem; margin: auto; padding: 2.5rem clamp(1rem,4vw,3rem) }
+header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:1rem }
+h1 { font-size:clamp(2rem,5vw,3.3rem); letter-spacing:-.04em; margin:.3rem 0 }
+h2 { font-size:1.32rem; margin-top:2rem; border-top:1px solid #39463e; padding-top:1.2rem }
+nav { display:flex; gap:1rem; flex-wrap:wrap; margin:1rem 0 2rem }
+a { color:#afebc4 } small, .meta { color:#b3c3b9; overflow-wrap:anywhere }
+details, .card { background:#1b241e; border:1px solid #34443a; padding:.9rem 1.1rem; border-radius:.65rem; margin:.65rem 0 }
+summary { cursor:pointer; font-weight:650 }
+button, .action { font:inherit; color:#e7f9eb; background:#284636; border:1px solid #527361; border-radius:.35rem; padding:.35rem .65rem; cursor:pointer; margin:.25rem .4rem .25rem 0 }
+form { display:grid; gap:.65rem; max-width:32rem }
+label { display:grid; gap:.15rem }
+input, select, textarea { font:inherit; color:inherit; background:#121715; border:1px solid #527361; border-radius:.25rem; padding:.35rem }
+form button { justify-self:start }
+pre { overflow:auto; padding:.5rem; white-space:pre-wrap; overflow-wrap:anywhere }
+img { display:block; max-width:100%; margin:.6rem 0 }
+#status { min-height:1.5rem; color:#ffe2ab }
+.warning { color:#ffe2ab; overflow-wrap:anywhere }
+dialog { width:min(44rem, 94vw); background:#1b241e; color:inherit; border:1px solid #527361; border-radius:.65rem }
+dialog::backdrop { background:#0009 }
+.path-entries { display:grid; max-height:45vh; overflow:auto; margin:.5rem 0 }
+.path-entries button { text-align:left; overflow-wrap:anywhere }
+.path-location { overflow-wrap:anywhere }
+#movie-edl .card { overflow:auto }
+.storage-total { display:block; font-size:clamp(1.8rem,4vw,2.5rem); letter-spacing:-.035em; margin:.55rem 0 }
+.storage-breakdown { display:grid; grid-template-columns:1fr auto; gap:.3rem 1rem; max-width:24rem }
+.storage-breakdown dd { margin:0; font-variant-numeric:tabular-nums; text-align:right }
+table { width:100%; text-align:left; font-variant-numeric:tabular-nums }
+td, th { padding:.3rem; border-bottom:1px solid #39463e }
+select { max-width:100% }
+</style>
+<header><div><small>AEyes Smart Filters</small><h1 id="title">Project</h1></div>
+<div><button id="refresh">Refresh</button></div></header>
+<nav id="navigation" aria-label="Project sections"></nav>
+<div id="status" role="status"></div>
+<main id="content"></main>
+<script>
+__SNAPSHOT_PROGRESS__
+const token = new URLSearchParams(location.search).get('token');
+const reviewLink = new URLSearchParams(location.search);
+const content = document.querySelector('#content');
+const status = document.querySelector('#status');
+const headers = {'X-AEyes-Token': token, 'Content-Type': 'application/json'};
+async function request(path, body) {
+  const response = await fetch(path, body === undefined ? {headers} :
+    {headers, method:'POST', body:JSON.stringify(body)});
+  if (!response.ok) {
+    const failure = await response.json();
+    throw Object.assign(Error(failure.error), {
+      sourceRevisionId:failure.source_revision_id, reviewSourceChanges:failure.review_source_changes,
+    });
+  }
+  return response;
+}
+function el(tag, value, parent) {
+  const element = document.createElement(tag);
+  if (value !== undefined) element.textContent = value;
+  if (parent) parent.append(element);
+  return element;
+}
+function button(parent, label, action) {
+  const control = el('button', label, parent);
+  control.onclick = async () => {
+    control.disabled = true;
+    control.textContent = 'Working…';
+    const feedback = el('span', '', parent);
+    feedback.setAttribute('role', 'status');
+    try { await action(); }
+    catch (error) {
+      sourceFailure(feedback.isConnected ? feedback : status, error.message, error.sourceRevisionId);
+    }
+    finally {
+      if (!feedback.textContent) feedback.remove();
+      control.disabled = false;
+      control.textContent = label;
+    }
+  };
+  return control;
+}
+const openDetails = new Set();
+let revealRun;
+let currentRuns = new Map();
+let catalogRuns = new Set();
+let hiddenActivity = new Set();
+let trashFingerprint;
+let renderVersion = 0;
+function detail(parent, title, data, identity=title) {
+  const node = el('details', undefined, parent);
+  node.dataset.detailKey = (parent.closest('details')?.dataset.detailKey || parent.closest('section')?.querySelector('h2')?.id || '') + '/' + identity;
+  node.open = openDetails.has(node.dataset.detailKey);
+  node.ontoggle = () => {
+    if (!node.isConnected) return;
+    if (node.open) openDetails.add(node.dataset.detailKey);
+    else openDetails.delete(node.dataset.detailKey);
+  };
+  el('summary', title, node);
+  if (data !== undefined) {
+    const record = el('details', undefined, node);
+    el('summary', 'Technical details', record);
+    el('pre', JSON.stringify(data, null, 2), record);
+  }
+  return node;
+}
+function section(label, key) {
+  const link = el('a', label, document.querySelector('#navigation'));
+  link.href = '#' + key;
+  const target = el('section', undefined, content);
+  el('h2', label, target).id = key;
+  return target;
+}
+async function openReview(path, body) {
+  // Reserve the tab during the click so popup blockers do not intercept the async launch.
+  const tab = window.open('about:blank', '_blank');
+  if (tab) tab.opener = null;
+  try {
+    const result = await (await request(path, body)).json();
+    if (tab) tab.location.replace(result.url);
+    else window.location.assign(result.url);
+  } catch (error) {
+    tab?.close();
+    throw error;
+  }
+}
+function browsePath(title, {initial, mode = 'file'} = {}) {
+  return new Promise(resolve => {
+    const dialog = el('dialog', undefined, document.body);
+    dialog.setAttribute('aria-label', title);
+    el('h2', title, dialog);
+    const places = el('select', undefined, dialog);
+    places.setAttribute('aria-label', 'Places');
+    const location = el('p', '', dialog);
+    location.className = 'path-location';
+    const up = el('button', 'Parent folder', dialog);
+    const entries = el('div', undefined, dialog);
+    entries.className = 'path-entries';
+    const feedback = el('p', '', dialog);
+    feedback.setAttribute('role', 'status');
+    let selection, listing;
+    let filename;
+    if (mode === 'save') {
+      const label = el('label', 'File name', dialog);
+      filename = el('input', undefined, label);
+      filename.value = initial?.split(/[\\/]/).at(-1) || '';
+    }
+    const choose = el('button', mode === 'folder' ? 'Use this folder' : 'Use this file name', dialog);
+    choose.hidden = mode === 'file';
+    choose.disabled = true;
+    const cancel = el('button', 'Cancel', dialog);
+    const select = path => { selection = path; dialog.close(); };
+    let requestNumber = 0;
+    async function navigate(path) {
+      const requestId = ++requestNumber;
+      feedback.textContent = 'Loading folder…';
+      up.disabled = choose.disabled = true;
+      entries.replaceChildren();
+      try {
+        const query = new URLSearchParams({directories:mode === 'folder' ? '1' : '0'});
+        if (path) query.set('path', path);
+        const result = await (await request('/api/path-browser?' + query)).json();
+        if (!dialog.open || requestId !== requestNumber) return;
+        listing = result;
+        places.replaceChildren(el('option', 'Choose a location'));
+        for (const place of new Set(result.places)) el('option', place, places).value = place;
+        location.textContent = result.directory;
+        up.disabled = !result.parent;
+        choose.disabled = false;
+        for (const entry of result.entries) {
+          const row = el('button', entry.name + (entry.directory ? result.separator : ''), entries);
+          row.onclick = () => {
+            if (entry.directory) navigate(entry.path);
+            else if (filename) filename.value = entry.name;
+            else select(entry.path);
+          };
+        }
+        feedback.textContent = '';
+      } catch (error) {
+        if (dialog.open && requestId === requestNumber) feedback.textContent = error.message;
+      }
+    }
+    up.onclick = () => navigate(listing.parent);
+    places.onchange = () => navigate(places.value);
+    choose.onclick = () => {
+      if (!filename) return select(listing.directory);
+      const name = filename.value.trim();
+      if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) {
+        feedback.textContent = 'Enter a file name within this folder.';
+        return;
+      }
+      const {directory, separator} = listing;
+      select(directory + (directory.endsWith(separator) ? '' : separator) + name);
+    };
+    cancel.onclick = () => dialog.close();
+    dialog.addEventListener('close', () => { dialog.remove(); resolve(selection); }, {once:true});
+    dialog.showModal();
+    navigate(initial);
+  });
+}
+function review(node, workflow, id, state) {
+  el('p', state, node);
+  if (state === 'legacy run unknown') return;
+  button(node, 'Check legacy files and open editor', async () => {
+    const path = await browsePath('Select the legacy run folder', {mode:'folder'});
+    if (path) await openReview('/api/review', {workflow, id, path});
+  });
+}
+function collapseForm(node) {
+  openDetails.delete(node.dataset.detailKey);
+  node.open = false;
+}
+function revealNext(node, control) {
+  node.open = true;
+  openDetails.add(node.dataset.detailKey);
+  revealRun = undefined;
+  (control || node.querySelector('summary')).focus({preventScroll:true});
+  (control || node).scrollIntoView({block:'nearest'});
+}
+function nativeForm(parent, fields, submitLabel, submit) {
+  const form = el('form', undefined, parent);
+  for (const [name, label, type, value, options] of fields) {
+    const row = el('label', label, form);
+    const input = el(type === 'select' || type === 'textarea' ? type : 'input', undefined, row);
+    if (input.tagName === 'INPUT') input.type = type;
+    if (type === 'select') for (const choice of options) {
+      const [value, text] = Array.isArray(choice) ? choice : [choice, choice];
+      el('option', text, input).value = value;
+    }
+    input.name = name;
+    if (value !== undefined) input.value = value;
+    input.required = !['exclusions', 'end', 'fallback_model', 'occurrence_decoder'].includes(name);
+    if (name === 'batch_size') input.min = 1;
+  }
+  const action = el('button', submitLabel, form);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    action.disabled = true;
+    action.textContent = 'Working…';
+    const feedback = el('span', '', form);
+    feedback.setAttribute('role', 'status');
+    try { await submit(Object.fromEntries(new FormData(form))); }
+    catch (error) {
+      sourceFailure(feedback.isConnected ? feedback : status, error.message, error.sourceRevisionId);
+    }
+    finally {
+      if (!feedback.textContent) feedback.remove();
+      action.disabled = false;
+      action.textContent = submitLabel;
+    }
+  };
+  return form;
+}
+function sceneFields(scene = {}, settings = {}, titleLabel = 'Scene title') {
+  const filter = scene.filters?.[0] ?? {};
+  const fps = String(settings.fps ?? 4);
+  return [
+    ['title', titleLabel, 'text', scene.title],
+    ['description', 'Scene description', 'textarea', scene.description],
+    ['start_seconds', 'Start (seconds or HH:MM:SS)', 'text', scene.start_seconds],
+    ['end_seconds', 'End (seconds or HH:MM:SS)', 'text', scene.end_seconds],
+    ['category', 'Filter category', 'text', filter.category],
+    ['instructions', 'What should the model flag?', 'textarea', filter.instructions],
+    ['exclusions', 'Exclusions, one per line', 'textarea', (filter.exclusions ?? []).join('\n')],
+    ['fps', 'Sampling rate (fps)', 'select', fps, [...new Set(['2','4','6','12',fps])]],
+    ['decoder', 'Image decoder', 'select', settings.decoder ?? 'software', ['software','d3d11va']],
+    ['occurrence_decoder', 'Occurrence indexing', 'select', settings.occurrence_decoder ?? '', [
+      ['', 'Prefer a compatible saved index'], ['d3d11va', 'Intel D3D11VA (qualified Windows)'],
+      ['software', 'Software (full decode if no reusable index)'],
+    ]],
+  ];
+}
+function sceneExclusions(value) {
+  return value.split('\n').map(line => line.trim()).filter(Boolean);
+}
+function nativeSceneForm(parent, project_id) {
+  const node = detail(parent, 'Define a database-native scene');
+  nativeForm(node, sceneFields(), 'Save scene definition', async values => {
+    const {title, description, start_seconds, end_seconds, category, instructions, exclusions} = values;
+    const specification = {schema_version:'1.0.0', scene:{
+      id:crypto.randomUUID(), title, description, start_seconds, end_seconds,
+      filters:[{category, instructions, exclusions:sceneExclusions(exclusions)}],
+    }};
+    const record = await (await request('/api/dsa-native/define', {
+      project_id, specification, fps:Number(values.fps), decoder:values.decoder,
+      occurrence_decoder:values.occurrence_decoder,
+    })).json();
+    collapseForm(node);
+    revealRun = record.preparation_id;
+    await render();
+  });
+}
+function nativeRunForm(parent, project_id, scene_id) {
+  const node = detail(parent, 'Create an analysis run');
+  nativeForm(node, [
+    ['model', 'Installed Ollama model', 'text'],
+    ['batch_size', 'Images per request', 'number', '4'],
+    ['ollama_url', 'Local Ollama URL', 'url', 'http://127.0.0.1:11434'],
+  ], 'Create run', async values => {
+    const result = await (await request('/api/dsa-native/run', {
+      ...values, project_id, scene_id, batch_size:Number(values.batch_size),
+    })).json();
+    collapseForm(node);
+    revealRun = result.run_id;
+    await render();
+  });
+}
+function renameSceneForm(parent, project_id, sceneKey, display_name) {
+  const node = detail(parent, 'Rename scene');
+  nativeForm(node, [['display_name', 'Display name', 'text', display_name]],
+    'Save name', async values => {
+      await request('/api/dsa-native/rename', {...values, project_id, ...sceneKey});
+      collapseForm(node);
+      await render();
+    });
+}
+function reviseSceneForm(parent, project_id, preparation_id, scene, settings) {
+  const node = detail(parent, 'Revise scene');
+  el('p', 'Save these edits as a new scene revision.', node);
+  nativeForm(node, sceneFields(scene, settings, 'Analytical scene title'), 'Save revised scene', async values => {
+    const record = await (await request('/api/dsa-native/revise', {
+      ...values, project_id, preparation_id, fps:Number(values.fps),
+      exclusions:sceneExclusions(values.exclusions),
+    })).json();
+    collapseForm(node);
+    revealRun = record.preparation_id;
+    await render();
+  });
+}
+function trashButton(parent, project_id, kind, item_id, label, trashed = true) {
+  button(parent, trashed ? 'Move to Trash' : 'Restore', async () => {
+    await request('/api/trash', {project_id, kind, item_id, trashed});
+    await render();
+    status.textContent = label + (trashed ? ' moved to Trash.' : ' restored.');
+  });
+}
+function sceneLabel(scene, displayName) {
+  return (displayName || scene.title) + ' · ' + scene.start_seconds + '–' + scene.end_seconds + ' sec';
+}
+function trackRun(node, id, run, label) {
+  const summary = node.querySelector('summary');
+  const phase = el('p', '', node);
+  phase.setAttribute('role', 'status');
+  const update = row => {
+    const progress = row.progress || {};
+    summary.textContent = label(row);
+    const metrics = [];
+    if (row.status === 'running') {
+      metrics.push(progress.phase || 'Starting…');
+      if (progress.elapsed_seconds !== undefined) metrics.push(progress.elapsed_seconds.toFixed(1) + ' s');
+      if (progress.total_bytes && progress.bytes_read !== undefined) {
+        metrics.push(Math.floor(100 * progress.bytes_read / progress.total_bytes) + '% read');
+      }
+      if (progress.decoded_frames !== undefined) metrics.push(progress.decoded_frames + ' frames decoded');
+    }
+    phase.textContent = progress.cancellation_requested ? 'Cancellation requested. Finishing current work.'
+      : metrics.join(' · ');
+  };
+  const entry = {run, status:run.status, update};
+  currentRuns.set(id, entry);
+  update(run);
+  if (run.status === 'running') button(node, 'Cancel operation', async () => {
+    await request('/api/cancel', {id});
+    phase.textContent = 'Cancellation requested. Finishing current work.';
+  });
+}
+function runAnalysis(path, body) {
+  return request(path, body).then(response => response.json());
+}
+function nativeRunActions(node, project_id, run) {
+  const run_id = run.model_run_id;
+  if (run.status === 'completed') {
+    return button(node, 'Open human review', () => openReview('/api/dsa-native/review', {project_id, run_id}));
+  }
+  if (['pending', 'interrupted', 'cancelled'].includes(run.status)) {
+    return button(node, run.status === 'pending' ? 'Start analysis' : 'Resume analysis', async () => {
+      const result = await runAnalysis('/api/dsa-native/resume', {project_id, run_id});
+      await render();
+      status.textContent = result.status === 'completed' ? 'Analysis completed.' : result.status === 'cancelled'
+        ? 'Analysis stopped. Resume analysis to continue from saved progress.' : 'Analysis incomplete. Resume this run to continue.';
+    });
+  }
+}
+function pass1Pass2Form(parent, project_id, revision) {
+  const node = detail(parent, 'Run Pass 2');
+  const fields = revision.cut_blocks ? [
+    ['category', 'Vision target category', 'text'],
+    ['instructions', 'What should boundary vision identify?', 'textarea'],
+    ['exclusions', 'Exclusions, one per line', 'textarea'],
+  ] : [];
+  nativeForm(node, [...fields,
+    ['model', 'Local Ollama vision model', 'text', 'qwen3-vl:8b-instruct'],
+    ['ollama_url', 'Local Ollama URL', 'url', 'http://127.0.0.1:11434'],
+  ], 'Start Pass 2', async values => {
+    const {category, instructions, exclusions, model, ollama_url} = values;
+    const vision_target = revision.cut_blocks ? {
+      category, instructions, exclusions:exclusions.split('\n').map(line=>line.trim()).filter(Boolean),
+    } : null;
+    const state = await (await request('/api/pass2-native/run', {
+      project_id, revision_id:revision.block_builder_revision_id, vision_target, model, ollama_url,
+    })).json();
+    await render();
+    sourceFailure(status, state.result_id ? 'Pass 2 completed. Open Pass 2 results.'
+      : state.error || 'Pass 2 incomplete. Resume it in Pass 2 results.');
+  });
+}
+function pass1WindowPlan(node, project_id, scan_id, window) {
+  const rows = new Map();
+  for (const finding of window.findings) {
+    if (!rows.has(finding.frame_id)) rows.set(finding.frame_id, []);
+    rows.get(finding.frame_id).push(finding);
+  }
+  const fields = [...rows].map(([frame_id, findings]) => [
+    frame_id, findings.map(finding => finding.category + ' · ' + finding.description).join(' / '),
+    'select', '', ['', 'keep', 'cut'],
+  ]);
+  let save;
+  nativeForm(node, fields, 'Check single-window boundary plan', async overrides => {
+    const plan = await (await request('/api/pass1-native/handoff', {
+      project_id, scan_id, run_id:window.model_run_id, overrides,
+    })).json();
+    status.textContent = 'Planned ' + plan.cut_frames + ' CUT frames in ' + plan.cut_blocks + ' blocks.';
+    save?.remove();
+    save = button(node, 'Save this Block Builder plan', async () => {
+      await request('/api/pass1-native/editorial', {
+        project_id, scan_id, run_id:window.model_run_id, overrides, plan_version:plan.plan_version,
+      });
+      await render();
+      status.textContent = 'Saved to Editorial revisions.';
+    });
+  });
+}
+function findingSnapshot(node, id) {
+  const decoderLabel = el('label', 'Snapshot decoder', node);
+  const decoder = el('select', undefined, decoderLabel);
+  el('option', 'Hardware (D3D11VA)', decoder).value = 'd3d11va';
+  el('option', 'Software', decoder).value = 'software';
+  const display = el('figure', undefined, node);
+  const image = el('img', undefined, display);
+  image.alt = 'Pass 1 finding snapshot';
+  image.className = 'finding-snapshot';
+  image.loading = 'lazy';
+  const feedback = el('figcaption', '', display);
+  let revision = 0;
+  const show = () => {
+    image.hidden = false;
+    feedback.textContent = '';
+    image.src = '/api/frame-snapshot?' + new URLSearchParams({id, token, v:revision++});
+  };
+  image.refreshSnapshot = show;
+  image.onerror = () => {
+    image.hidden = true;
+    feedback.textContent = 'Snapshot unavailable. Use Regenerate frames.';
+  };
+  const progress = el('p', '', node);
+  progress.setAttribute('role', 'status');
+  button(node, 'Regenerate frames', async () => {
+    await regenerateWithProgress('/api/frame-snapshot', token, {id, decoder:decoder.value}, progress, refreshFindingSnapshots);
+  });
+  button(node, 'Delete frames', async () => {
+    if (!confirm('Delete this frame snapshot from all project views, including other findings on this frame?')) return;
+    await request('/api/frame-snapshot', {id, action:'delete', confirmed:true});
+    refreshFindingSnapshots();
+  });
+  show();
+}
+function refreshFindingSnapshots() {
+  document.querySelectorAll('.finding-snapshot').forEach(image=>image.refreshSnapshot());
+}
+window.addEventListener('focus',refreshFindingSnapshots);
+function download(parent, label, kind, id, filename) {
+  button(parent, label, async () => {
+    const result = await request('/api/' + kind + '?' + new URLSearchParams(id));
+    const link = el('a');
+    link.href = URL.createObjectURL(await result.blob());
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  });
+}
+function exportForm(parent, row, kind, label) {
+  const panel = detail(parent, label);
+  const form = nativeForm(panel, [['output', 'Destination', 'text', row.destinations[kind]]], label, async values => {
+    const body = {id:row.result_id, kind, output:values.output};
+    let result;
+    try {
+      result = await (await request('/api/export', body)).json();
+    } catch (error) {
+      if (!error.message.startsWith('Destination exists.')) throw error;
+      if (!confirm('Replace the existing file at ' + values.output + '?')) return;
+      result = await (await request('/api/export', {...body, overwrite:true})).json();
+    }
+    await render();
+    status.textContent = 'Saved ' + result.path;
+  });
+  const output = form.elements.output;
+  output.readOnly = true;
+  const browse = button(panel, 'Browse destination', async () => {
+    const path = await browsePath('Select export destination', {initial:output.value, mode:'save'});
+    if (path) output.value = path;
+  });
+  form.before(browse);
+}
+const movieEditors = new Map();
+function movieSection(data) {
+  const sectionNode = section('Movie EDL', 'movie-edl');
+  const heading = sectionNode.querySelector('h2');
+  const parent = detail(sectionNode, 'Movie EDL', undefined, 'composition');
+  parent.id = heading.id;
+  heading.remove();
+  document.querySelector('#navigation a[href="#movie-edl"]').onclick = () => { parent.open = true; };
+  if (location.hash === '#movie-edl' && renderVersion === 1) parent.open = true;
+  el('p', 'Combine selected scene cuts and language mutes. Unselected or unfinished scenes remain unchecked. Saving does not write a sidecar.', parent);
+  for (const source of data.sources) {
+    const id = source.source_revision_id;
+    const name = 'Movie revision ' + source.revision_number + ' · ' + source.selection;
+    const api = async (action, fields={}) =>
+      (await request('/api/movie-edl', {action, source:id, ...fields})).json();
+    const panel = movieEditors.get(id) || document.createElement('div');
+    button(parent, 'Open ' + name, async () => {
+      if (panel.childElementCount && !confirm('Reload saved compositions and discard any unsaved selection?')) return;
+      const catalog = await api('open');
+      movieEditors.set(id, panel);
+      editMovie(panel, catalog, name, api, catalog.revisions[0]);
+    });
+    parent.append(panel);
+  }
+}
+function editMovie(panel, catalog, name, api, saved) {
+  panel.replaceChildren();
+  panel.className = 'card';
+  el('h3', name, panel);
+  const history = el('select', undefined, panel);
+  history.setAttribute('aria-label','Saved movie EDL revisions');
+  history.add(new Option('New draft', ''));
+  for (const row of catalog.revisions)
+    history.add(new Option('Saved revision ' + row.revision + ' · ' + row.created + ' UTC', row.revision));
+  history.value = saved?.revision || '';
+  history.onchange = () => editMovie(panel,catalog,name,api,
+    catalog.revisions.find(row => row.revision === Number(history.value)));
+  const state = el('p', '', panel);
+  const fields = el('div', undefined, panel);
+  const preview = el('div', undefined, panel);
+  const selected = [], included = [];
+  let clean = !!saved;
+  let generation = 0;
+  function changed() {
+    clean = false;
+    generation++;
+    state.textContent = 'Unsaved draft · save a new revision to export these selections';
+    preview.replaceChildren();
+  }
+  if (clean) state.textContent = 'Saved revision ' + saved.revision + ' · changing selections creates a draft';
+  else changed();
+  el('h4','Scene results',fields);
+  for (const group of catalog.groups) {
+    const label = el('label',group.title,fields);
+    const options = group.options;
+    if (!options.length) {
+      el('small','Unfinished or no compatible completed result · excluded',label);
+      continue;
+    }
+    if (group.unfinished) el('small','Additional unfinished work · excluded',label);
+    const select = el('select',undefined,label);
+    selected.push(select);
+    if (options.length > 1) select.add(new Option('Choose a result or exclude this scene','?'));
+    select.add(new Option('Excluded',''));
+    for (const [i,row] of options.entries()) {
+      const title = row.display_name && row.display_name !== group.title ? row.display_name + ' · ' : '';
+      select.add(new Option(title + row.label +
+        (i === options.length-1 ? ' · latest result' : ' · newer result available'), row.id));
+    }
+    const ids = Object.keys(saved?.results || {});
+    select.value = saved ? options.find(o=>ids.includes(o.id))?.id || '' :
+      options.length === 1 ? options[0].id : '?';
+    select.onchange = changed;
+  }
+  el('h4','Imported EDLs',fields);
+  const imports = el('div',undefined,fields);
+  function add(row, checked) {
+    const label = el('label',undefined,imports);
+    label.style.display='block';
+    const box = el('input',undefined,label);
+    box.type='checkbox';
+    box.value=row.digest;
+    box.checked=checked;
+    box.onchange=changed;
+    included.push(box);
+    label.append(' ' + row.path + ' · ' + row.created + ' UTC');
+    label.title='SHA-256 ' + row.digest;
+  }
+  for (const row of catalog.imports) add(row, saved?.imports.includes(row.digest) || false);
+  async function importFile(path) {
+    if (!path || !confirm('Assign ' + path + ' to ' + name + '? Movie identity cannot be verified from an EDL.')) return;
+    const row = await api('import',{path,associate:true});
+    const existing = included.find(box=>box.value===row.digest);
+    if (existing) existing.checked=true;
+    else { catalog.imports.push(row); add(row,true); }
+    changed();
+  }
+  button(fields,'Import EDL…',async()=>importFile(await browsePath('Select a Kodi EDL',{initial:catalog.output})));
+  if (catalog.existing) button(fields,'Import existing sidecar',()=>importFile(catalog.output));
+  function choices() {
+    if (selected.some(s=>s.value==='?')) throw Error('Resolve each alternative or explicitly exclude its scene.');
+    return {results:selected.map(s=>s.value).filter(Boolean), imports:included.filter(b=>b.checked).map(b=>b.value)};
+  }
+  async function show() {
+    const version = ++generation;
+    const result = clean ? await api('inspect',{revision:saved.revision}) : await api('preview',choices());
+    if (generation !== version) return;
+    preview.replaceChildren();
+    const rows = result.entries;
+    const seconds = ms=>(ms/1000).toFixed(3);
+    const totals = ['cuts','mutes'].map((action,k)=>{
+      const matches=rows.filter(row=>row[2]===k);
+      return matches.length+' '+action+' · '+seconds(matches.reduce((sum,[a,b])=>sum+b-a,0))+' s';
+    });
+    el('h4',totals.join('  /  '),preview);
+    for (const warning of result.warnings) el('p',warning,preview).className='warning';
+    const table = el('table',undefined,preview);
+    const head = el('tr',undefined,table);
+    for (const text of ['Action','Start (s)','End (s)','Duration (s)','Origin']) el('th',text,head);
+    for (const [a,b,k,labels] of rows) {
+      const tr=el('tr',undefined,table);
+      for (const text of [k?'Mute':'Cut',seconds(a),seconds(b),seconds(b-a)]) el('td',text,tr);
+      const info=el('details',undefined,el('td',undefined,tr));
+      el('summary',labels.length+' sources',info);
+      for (const text of labels) el('small',text,el('div',undefined,info));
+    }
+    if (!rows.length) el('p','No effective edits to export.',preview);
+    if (!clean || !rows.length) return;
+    const output=el('input',undefined,el('label','Movie EDL destination',preview));
+    output.value=catalog.output;
+    output.readOnly=true;
+    button(preview,'Browse destination',async()=>{
+      const path=await browsePath('Select export destination',{initial:output.value,mode:'save'});
+      if(path) output.value=path;
+    });
+    button(preview,'Export saved revision '+saved.revision,async()=>{
+      if(result.warnings.length && !confirm('Kodi 21 can skip touching edits. Export for a player supporting half-open intervals?')) return;
+      const body={revision:saved.revision,output:output.value,half_open:true};
+      let response=await api('export',body);
+      if(response.confirm) {
+        const warning=response.included?'':'This file is not included. Cancel and import it first to retain its edits. ';
+        if(!confirm(warning+'Replace '+response.path+'?')) return;
+        response=await api('export',{...body,replace_digest:response.confirm});
+        if(response.confirm) throw Error('Destination changed. Review before replacing.');
+      }
+      if (response.path===catalog.output && !catalog.existing) {
+        catalog.existing=true;
+        button(fields,'Import existing sidecar',()=>importFile(catalog.output));
+      }
+      el('p','Exported '+response.path,preview);
+      await render();
+    });
+  }
+  button(fields,'Preview merged entries',show);
+  button(fields,'Save as new revision',async()=>{
+    const version=generation;
+    const result=await api('save',choices());
+    const next=await api('open');
+    if(version===generation) editMovie(panel,next,name,api,next.revisions.find(r=>r.revision===result.revision));
+    else el('p','Earlier selection saved as revision '+result.revision,panel);
+  });
+  if(clean) show().catch(error=>el('p',error.message,preview).className='warning');
+}
+function sourceFailure(parent, message, revisionId) {
+  parent.textContent = message;
+  if (!message.includes('Accept source changes in Movie')) return;
+  const link = el('a', 'Accept source changes', parent);
+  link.href = '#movie';
+  parent.insertBefore(document.createTextNode(' '), link);
+  link.onclick = event => {
+    if (!revisionId) return;
+    const source = document.getElementById('source-' + revisionId);
+    if (!source) return;
+    event.preventDefault();
+    source.open = true;
+    source.scrollIntoView({block:'nearest'});
+    const action = source.querySelector('.accept-source');
+    if (action) action.click();
+    else reviewSourceChanges(revisionId, source).catch(error => el('p', error.message, source));
+  };
+}
+async function reviewSourceChanges(id, parent, path) {
+  parent.querySelector('.source-change-review')?.remove();
+  const result = await (await request('/api/source-changes', {id, path})).json();
+  const review = el('div', undefined, parent);
+  review.className = 'source-change-review';
+  el('h4', 'Detected file changes', review);
+  for (const row of result.differences)
+    el('p', row.field + ' · ' + (row.previous ?? 'Unavailable') + ' → ' + row.current, review);
+  el('p', 'Current default audio stream indexes · ' +
+    (result.default_audio_streams.join(', ') || 'None reported'), review);
+  const checks = el('details', undefined, review);
+  checks.open = true;
+  el('summary', 'Video compatibility checks', checks);
+  for (const row of result.video_checks) {
+    const before = row.previous ?? 'Unavailable';
+    const after = row.current ?? 'Unavailable';
+    const label = row.status === 'match' ? String(after) : before + ' → ' + after;
+    el('p', row.field + ' · ' + label + ' · ' + row.status, checks);
+  }
+  if (!result.compatible) {
+    el('p', 'Video stream or timeline differences require a new source revision.', review).className = 'warning';
+    return;
+  }
+  el('p', 'These checks compare metadata. Acceptance records your confirmation that existing work still applies.', review);
+  const confirmLabel = el('label', undefined, review);
+  const checkbox = el('input', undefined, confirmLabel);
+  checkbox.type = 'checkbox';
+  confirmLabel.append(' I confirm that the video content and timeline remain unchanged.');
+  const accept = button(review, result.relocating ? 'Accept changes and relocate' : 'Confirm source changes', async () => {
+    if (!checkbox.checked) throw Error('Confirm that the video content and timeline remain unchanged.');
+    await request('/api/accept-source-changes', {id, path, inspection:result.inspection, confirmed:true});
+    await render();
+    status.textContent = result.relocating ? 'Source changes accepted and location updated.'
+      : 'Source changes accepted. Existing work is available.';
+  });
+  checkbox.onchange = () => { accept.disabled = !checkbox.checked; };
+  accept.disabled = true;
+}
+function storageSize(bytes) {
+  let amount = bytes;
+  let unit = 0;
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  while (amount >= 1000 && unit < units.length - 1) {
+    amount /= 1000;
+    unit++;
+  }
+  return amount.toLocaleString(undefined, {maximumFractionDigits:unit ? 2 : 0}) + ' ' + units[unit];
+}
+async function reviewStorageCleanup(group) {
+  const query = new URLSearchParams({group});
+  const selection = await (await request('/api/project-storage/review-outputs?' + query)).json();
+  if (!selection.files.length) {
+    await render();
+    status.textContent = 'No matching export files are present.';
+    return;
+  }
+  const title = group === 'previews' ? 'Delete preview videos' : 'Delete generated exports';
+  const dialog = el('dialog', undefined, document.body);
+  dialog.setAttribute('aria-label', title);
+  el('h2', title, dialog);
+  el('p', 'These copies can be generated again from saved work.', dialog);
+  const list = el('ul', undefined, dialog);
+  list.className = 'path-entries';
+  for (const file of selection.files) {
+    el('li', file.path + ' · ' + storageSize(file.bytes) +
+      (file.older_preview ? ' · Older preview' : ''), list).className = 'path-location';
+  }
+  const older = selection.files.some(file => file.older_preview);
+  let includeOlder;
+  if (older) {
+    const label = el('label', undefined, dialog);
+    includeOlder = el('input', undefined, label);
+    includeOlder.type = 'checkbox';
+    label.append(' Include older previews I recognize. AEyes saved their paths before it recorded file checksums.');
+  }
+  const remove = button(dialog, title, async () => {
+    try {
+      const result = await (await request('/api/project-storage/delete-outputs', {
+        group, review_key:selection.review_key, confirmed:true, include_older:includeOlder?.checked ?? false,
+      })).json();
+      dialog.close();
+      await render();
+      const files = result.deleted_files === 1 ? ' file' : ' files';
+      status.textContent = 'Deleted ' + result.deleted_files + files + ' · ' + storageSize(result.deleted_bytes) +
+        ' reclaimed.' + (result.skipped_files ? ' Skipped ' + result.skipped_files + ' files.' : '');
+    } catch (error) {
+      dialog.close();
+      status.textContent = error.message;
+    }
+  });
+  if (selection.files.every(file => file.older_preview)) {
+    remove.disabled = true;
+    includeOlder.onchange = () => { remove.disabled = !includeOlder.checked; };
+  }
+  el('button', 'Cancel', dialog).onclick = () => dialog.close();
+  dialog.addEventListener('close', () => dialog.remove(), {once:true});
+  dialog.showModal();
+}
+function renderProjectStorage(parent) {
+  const node = detail(parent, 'Project storage');
+  const content = el('div', undefined, node);
+  async function load() {
+    if (!node.open || content.childNodes.length) return;
+    const loading = el('p', 'Measuring project storage…', content);
+    loading.setAttribute('role', 'status');
+    try {
+      const data = await (await request('/api/project-storage')).json();
+      if (!node.isConnected) return;
+      content.replaceChildren();
+      const total = el('strong', storageSize(data.total_bytes), content);
+      total.className = 'storage-total';
+      total.setAttribute('aria-label', 'Total tracked storage ' + total.textContent);
+      const breakdown = el('dl', undefined, content);
+      breakdown.className = 'storage-breakdown';
+      for (const [label, bytes] of [['Project database', data.database_bytes],
+        ['Frame snapshots', data.snapshot_bytes], ['Preview videos', data.preview_bytes],
+        ['Generated exports', data.export_bytes], ['Worker locks', data.worker_bytes]]) {
+        el('dt', label, breakdown);
+        el('dd', storageSize(bytes), breakdown);
+      }
+      el('p', 'Tracked files in this project and its assets folder.', content).className = 'meta';
+      if (data.worker_files) {
+        const description = data.worker_files === 1 ? ' worker lock file coordinates ' : ' worker lock files coordinate ';
+        el('p', data.worker_files + description + 'jobs across AEyes processes.', content).className = 'meta';
+      }
+      const available = data.asset_availability === 'present';
+      if (!available) el('p', 'Assets folder ' + data.asset_availability + '.', content).className = 'warning';
+      const remove = button(content, 'Delete all regenerable snapshots', async () => {
+        if (!confirm('Delete all regenerable snapshots for this movie? Analysis, review, edits and previews will remain available.')) return;
+        const result = await (await request('/api/project-storage/delete-snapshots', {
+          confirmed:true, asset_root:data.asset_root,
+        })).json();
+        await render();
+        const files = result.deleted_files === 1 ? ' snapshot file' : ' snapshot files';
+        status.textContent = 'Deleted ' + result.deleted_files + files + ' · ' + storageSize(result.deleted_bytes) +
+          ' reclaimed.' + (result.skipped_files ? ' Skipped ' + result.skipped_files + ' unverified or inaccessible files.' : '');
+      });
+      remove.disabled = !available || !data.snapshot_files;
+      const previews = button(content, 'Delete preview videos', () => reviewStorageCleanup('previews'));
+      previews.disabled = !available || !data.preview_files;
+      const outputs = button(content, 'Delete generated exports', () => reviewStorageCleanup('exports'));
+      outputs.disabled = !available || !data.export_files;
+      const open = button(content, 'Open assets folder', async () => {
+        await request('/api/project-storage/open-assets', {});
+      });
+      open.disabled = !available;
+    } catch (error) {
+      content.replaceChildren();
+      el('p', error.message, content).className = 'warning';
+      button(content, 'Retry storage measurement', async () => {
+        content.replaceChildren();
+        await load();
+      });
+    }
+  }
+  node.addEventListener('toggle', load);
+  if (node.open) load();
+}
+async function render(data) {
+  const version = ++renderVersion;
+  data ??= await (await request('/api/project?view=dashboard')).json();
+  if (version !== renderVersion) return;
+  currentRuns = new Map();
+  catalogRuns = new Set(data.native_pass2.map(row => row.run_id));
+  hiddenActivity = new Set(data.hidden_activity_ids);
+  trashFingerprint = JSON.stringify(data.trash ?? []);
+  const projectId = data.project.project_id;
+  document.querySelector('#title').textContent = data.project.name;
+  const movieDisclosure = document.getElementById('movie-edl');
+  if (movieDisclosure?.open) openDetails.add(movieDisclosure.dataset.detailKey);
+  else if (movieDisclosure) openDetails.delete(movieDisclosure.dataset.detailKey);
+  content.replaceChildren();
+  document.querySelector('#navigation').replaceChildren();
+  const sources = section('Movie', 'movie');
+  button(sources, 'Backup project', async () => {
+    const suggestion = await (await request('/api/backup-destination')).json();
+    const path = await browsePath('Choose a new project backup file', {initial:suggestion.path, mode:'save'});
+    if (!path) return;
+    status.textContent = 'Creating and verifying project backup…';
+    const result = await (await request('/api/backup', {path, project_id:data.project.project_id})).json();
+    status.textContent = 'Verified project backup saved · ' + result.path;
+  });
+  renderProjectStorage(sources);
+  const missingAssets = data.asset_root_availability !== 'present';
+  let assetNotice;
+  if (missingAssets) {
+    assetNotice = el('div', undefined, sources);
+    const warning = el('p', data.asset_root_availability === 'missing'
+      ? 'Assets folder missing · ' + data.asset_root
+      : 'Assets folder inaccessible · ' + data.asset_root, assetNotice);
+    warning.className = 'warning';
+    warning.setAttribute('role', 'status');
+  }
+  const sceneNodes = new Map(), scanNodes = new Map(), revisionNodes = new Map();
+  const mediaPresent = new Set();
+  for (const source of data.sources) {
+    const current = source.locations.find(item => item.is_current);
+    if (current?.availability === 'present (identity unchecked)') mediaPresent.add(source.source_revision_id);
+    const node = detail(sources, 'Revision ' + source.revision_number + ' · ' + source.selection +
+      ' · ' + (current?.snapshot_changed ? 'source changes detected' :
+        current?.source_acceptance ? 'source changes accepted' : current?.availability || 'no current location'),
+      source, source.source_revision_id);
+    node.id = 'source-' + source.source_revision_id;
+    if (current) el('p', current.path, node);
+    if (current?.snapshot_changed && source.verification_status === 'verified') {
+      if (location.hash === '#movie') node.open = true;
+      button(node, 'Accept source changes', () => reviewSourceChanges(source.source_revision_id, node))
+        .classList.add('accept-source');
+    }
+    if (current?.source_acceptance) {
+      const date = new Date(current.source_acceptance.at).toLocaleString();
+      el('p', 'Video compatibility confirmed by the user · ' + date, node);
+      if (data.project.source_policy === 'full-sha256' && !current.source_acceptance.full_digest_recorded)
+        el('p', 'Verify source in full to establish the accepted file’s digest for the full SHA-256 policy.', node);
+    }
+    button(node, 'Verify source in full', async () => {
+      const result = await (await request('/api/verify-source', {id:source.source_revision_id})).json();
+      const label = result.user_asserted_compatibility ? 'Accepted file SHA-256' : 'Full SHA-256';
+      await render();
+      status.textContent = label + (result.matched_prior_full_digest ? ' matched · ' : ' recorded · ') + result.sha256;
+    });
+    button(node, 'Relocate this source revision', async () => {
+      const path = await browsePath('Select the movie file for revision ' + source.revision_number,
+        {initial:current?.path});
+      if (!path) return;
+      node.querySelector('.relocation-review')?.remove();
+      try {
+        await request('/api/relocate', {id:source.source_revision_id, path});
+      } catch (error) {
+        if (!error.reviewSourceChanges) throw error;
+        const failure = el('div', undefined, node);
+        failure.className = 'relocation-review';
+        el('p', error.message, failure);
+        el('p', path, failure);
+        button(failure, 'Accept source changes', () => reviewSourceChanges(source.source_revision_id, failure, path));
+        return;
+      }
+      await render();
+      status.textContent = 'Location verified for revision ' + source.revision_number;
+    });
+  }
+  const settings = detail(sources, 'Project settings');
+  el('p', 'Project ID · ' + data.project.project_id, settings);
+  if (!missingAssets) el('p', 'Assets folder · ' + data.asset_root, settings);
+  button(assetNotice || settings, 'Relink assets folder', async () => {
+    const path = await browsePath('Select the assets folder', {initial:data.asset_root, mode:'folder'});
+    if (!path) return;
+    await request('/api/relink-assets', {path});
+    await render();
+  });
+  nativeForm(settings, [['policy', 'Routine source verification', 'select', data.project.source_policy, [
+    ['registered-metadata', 'Trust registered source and check metadata'],
+    ['full-sha256', 'Verify full SHA-256'],
+  ]]], 'Save verification setting', async values => {
+    await request('/api/source-policy', {...values, project_id:data.project.project_id});
+    el('p', 'Setting saved.', settings);
+  });
+  const advanced = detail(sources, 'Advanced diagnostics');
+  button(advanced, 'Verify project', async () => {
+    const result = await (await request('/api/verify')).json();
+    advanced.querySelector('#verification-result')?.remove();
+    const node = detail(advanced, 'Project verification · ' + (result.ok ? 'passed' : 'needs attention'), result);
+    node.id = 'verification-result';
+    node.open = true;
+    for (const finding of result.findings.filter(row => row.code === 'SOURCE_SNAPSHOT_CHANGED'))
+      sourceFailure(el('p', undefined, node), finding.message, finding.subject_id);
+  });
+  const activeSource = data.sources.find(source => source.selection === 'active');
+  const indexes = detail(advanced, 'Occurrence indexes');
+  const activeIndexes = data.occurrence_indexes.filter(row => row.source_revision_id === activeSource?.source_revision_id);
+  if (!activeIndexes.length) el('p', 'The active source has no saved occurrence index.', indexes);
+  for (const index of activeIndexes) {
+    const route = index.decoder === 'ffmpeg-d3d11va' ? 'Intel D3D11VA' : 'Software';
+    const reusable = index.registered_source_matches && index.status !== 'unsupported'
+      ? 'Eligible for reuse after source and decoder verification' : 'Unavailable for reuse';
+    detail(indexes, route + ' · stream ' + index.stream_index + ' · ' + reusable, index);
+  }
+  el('p', 'Intel D3D11VA indexing is available for qualified Windows sources. If it fails, select software indexing explicitly. A new software index decodes the full selected stream.', indexes);
+  const scenes = section('Directed scenes', 'scenes');
+  if (activeSource) nativeSceneForm(scenes, data.project.project_id);
+  for (const draft of data.scene_preparations) {
+    const label = row => sceneLabel(row.specification.scene, row.display_name) + ' · ' +
+      (row.status === 'queued' ? 'Ready to prepare' : row.status);
+    const node = detail(scenes, label(draft), draft, draft.preparation_id);
+    trackRun(node, draft.preparation_id, draft, label);
+    renameSceneForm(node, projectId, {preparation_id:draft.preparation_id},
+      draft.display_name || draft.specification.scene.title);
+    reviseSceneForm(node, projectId, draft.preparation_id, draft.specification.scene, draft);
+    if (draft.status !== 'running') {
+      trashButton(node, projectId, 'preparation', draft.preparation_id, draft.display_name || draft.specification.scene.title);
+    }
+    let prepare;
+    if (draft.error && draft.status !== 'running')
+      sourceFailure(el('p', undefined, node), draft.error, draft.source_revision_id);
+    if (draft.status !== 'running' && mediaPresent.has(draft.source_revision_id)) {
+      const matching = activeIndexes.some(index => index.registered_source_matches &&
+        index.source_revision_id === draft.source_revision_id &&
+        (draft.occurrence_decoder === 'software' ? index.decoder === 'pyav-software' :
+         draft.decoder === 'd3d11va' || draft.occurrence_decoder === 'd3d11va'
+          ? index.decoder === 'ffmpeg-d3d11va' && index.status === 'compatible'
+          : index.status !== 'unsupported'));
+      el('p', matching ? 'A saved index is available for compatibility checks.'
+        : 'No saved index for this selection. Preparing can require a whole-stream decode.', node);
+      prepare = button(node, draft.status === 'queued' ? 'Prepare scene' : 'Resume preparation', async () => {
+        try {
+          const result = await (await request('/api/dsa-native/prepare', {
+            project_id:data.project.project_id, preparation_id:draft.preparation_id,
+          })).json();
+          revealRun = result.scene_id;
+        } finally {
+          await render();
+        }
+      });
+    } else if (!mediaPresent.has(draft.source_revision_id)) {
+      el('p', 'Relocate the source in Movie to prepare this scene.', node);
+    }
+    if (revealRun === draft.preparation_id) revealNext(node, prepare);
+  }
+  const sceneByScope = new Map(data.directed_scenes.map(scene => [scene.scene_id, scene]));
+  const revisionById = new Map(data.block_builder_revisions.map(row => [row.block_builder_revision_id, row]));
+  const nativeResultIds = new Set(data.native_pass2.map(run => run.result_id).filter(Boolean));
+  for (const {runs, ...scene} of data.directed_scenes) {
+    const name = scene.display_name || scene.scene?.title || scene.target;
+    const title = scene.scene ? sceneLabel(scene.scene, name) : name;
+    const decoder = scene.sampling?.decoder === 'd3d11va' ? 'D3D11VA' : 'Software';
+    const node = detail(scenes, scene.mode === 'native' ? title + ' · ' + decoder : title, scene, scene.scene_id);
+    sceneNodes.set(scene.scene_id, node);
+    if (revealRun === scene.scene_id) {
+      node.open = true;
+      revealRun = undefined;
+      node.scrollIntoView({block:'nearest'});
+    }
+    const hasMedia = mediaPresent.has(scene.source_revision_id);
+    renameSceneForm(node, projectId, {scene_id:scene.scene_id}, name);
+    if (scene.revision_settings) {
+      reviseSceneForm(node, projectId, scene.preparation_id, scene.scene, scene.revision_settings);
+    }
+    trashButton(node, projectId, 'scene', scene.scene_id, title);
+    if (scene.mode === 'native' && !hasMedia) el('p', 'Source unavailable. Relocate it in Sources.', node);
+    for (const run of runs) {
+      const entry = detail(node, run.model_name + ' · ' + run.status, run, run.model_run_id);
+      if (run.status !== 'running') trashButton(entry, projectId, 'dsa', run.model_run_id, run.model_name);
+      if (scene.mode === 'native') {
+        trackRun(entry, run.model_run_id, run, row => {
+          const total = Object.values(row.coverage).reduce((sum, count) => sum + count, 0);
+          const label = row.status === 'pending' ? 'Ready to start' : row.status;
+          return row.model_name + ' · ' + label + ' · ' + (row.coverage.completed || 0) + '/' + total + ' frames assessed';
+        });
+        const start = (hasMedia || run.status === 'completed')
+          ? nativeRunActions(entry, data.project.project_id, run) : null;
+        if (revealRun === run.model_run_id) {
+          node.open = true;
+          openDetails.add(node.dataset.detailKey);
+          revealNext(entry, start);
+        }
+      } else review(entry, 'dsa', run.model_run_id, run.review);
+    }
+    if (scene.mode === 'native' && hasMedia) nativeRunForm(node, data.project.project_id, scene.scene_id);
+  }
+  const scans = section('Full-movie analysis', 'scans');
+  if (activeSource && mediaPresent.has(activeSource.source_revision_id)) {
+    const setup = detail(scans, 'Plan a database-native Pass 1 scan');
+    nativeForm(setup, [
+      ['model', 'Installed Ollama model', 'text'],
+      ['fallback_model', 'Fallback model (optional)', 'text'],
+      ['start', 'Start (seconds)', 'text', '0'],
+      ['end', 'End (blank for end of movie)', 'text'],
+      ['selection_rate', 'Selection rate (frames:seconds)', 'text', '1:1'],
+      ['image_bucket_size', 'Images per window, including reserve', 'number', '20'],
+      ['follow_up_reserve', 'Images reserved for follow-up', 'number', '4'],
+      ['decoder', 'Image decoder', 'select', 'software', ['software','d3d11va']],
+      ['occurrence_decoder', 'Occurrence indexing', 'select', '', [
+        ['', 'Prefer a compatible saved index'], ['d3d11va', 'Intel D3D11VA (qualified Windows)'],
+        ['software', 'Software (full decode if no reusable index)'],
+      ]],
+      ['ollama_url', 'Local Ollama URL', 'url', 'http://127.0.0.1:11434'],
+    ], 'Save scan plan', async values => {
+      const scan = await (await request('/api/pass1-native/scan', {
+        ...values, project_id:data.project.project_id,
+      })).json();
+      collapseForm(setup);
+      revealRun = scan.scan_id;
+      await render();
+      status.textContent = 'Pass 1 scan plan saved.';
+    });
+  }
+  for (const scan of data.native_pass1) {
+    const label = row => row.model + ' · ' + row.start_seconds + '–' + row.end_seconds +
+      ' sec · ' + row.completed_windows + '/' + row.planned_windows + ' windows completed · ' +
+      row.assessed_frames + '/' + row.planned_frames + ' frames assessed · ' + row.status;
+    const node = detail(scans, label(scan), scan, scan.scan_id);
+    scanNodes.set(scan.scan_id, node);
+    trackRun(node, scan.scan_id, scan, label);
+    if (scan.status !== 'running') trashButton(node, projectId, 'pass1', scan.scan_id, scan.model);
+    if (scan.image_budget) el('p', scan.image_budget.image_bucket_size + ' images per window · ' +
+      scan.image_budget.follow_up_reserve + ' reserved · ' + scan.selection_rate + ' selection rate', node);
+    if (scan.completed_windows > 0) {
+      button(node, 'Open Pass 1 review', () => openReview('/api/pass1-native/review', {
+        project_id:data.project.project_id, scan_id:scan.scan_id,
+      }));
+    }
+    for (const window of scan.projected_windows || []) {
+      const entry = detail(node, 'Window ' + (window.window_index + 1) + ' · ' +
+        window.assessed_frames + ' assessed frames · ' + window.findings.length + ' findings', window, window.model_run_id);
+      pass1WindowPlan(entry, data.project.project_id, scan.scan_id, window);
+      if (reviewLink.get('scan') === scan.scan_id && reviewLink.get('window') === String(window.window_index)) {
+        node.open = true;
+        openDetails.add(node.dataset.detailKey);
+        revealNext(entry);
+        reviewLink.delete('scan');
+      }
+    }
+    if (scan.error) sourceFailure(el('p', undefined, node), scan.error, scan.source_revision_id);
+    let start;
+    if (!mediaPresent.has(scan.source_revision_id)) {
+      el('p', 'Source unavailable. Relocate it in Sources.', node);
+    } else if (['queued', 'interrupted'].includes(scan.status)) {
+      start = button(node, scan.status === 'queued' ? 'Start Pass 1' : 'Resume Pass 1', async () => {
+        const result = await runAnalysis('/api/pass1-native/resume', {
+          project_id:data.project.project_id, scan_id:scan.scan_id,
+        });
+        await render();
+        sourceFailure(status, result.status === 'completed' ? 'Pass 1 completed.' : result.error || 'Pass 1 incomplete.');
+      });
+    }
+    if (revealRun === scan.scan_id) revealNext(node, start);
+  }
+  for (const {projected_windows = [], ...scan} of data.pass1_scans) {
+    const assessed = projected_windows.reduce((n, row) => n + row.assessed_frames, 0);
+    const node = detail(scans, scan.legacy_run_id + ' · ' + scan.status + ' · ' +
+      projected_windows.length + '/' + scan.windows.length + ' windows · ' + assessed + ' frames assessed', scan);
+    if (scan.status !== 'running') trashButton(node, projectId, 'pass1', scan.run_key, scan.legacy_run_id);
+    review(node, 'pass1', scan.run_key, scan.review);
+    for (const {findings, ...window} of projected_windows) {
+      const entry = detail(node, 'Window ' + window.window_index + ' · ' + findings.length +
+        ' findings · ' + window.assessed_clear_frames + ' assessed clear', window);
+      for (const finding of findings) {
+        const observation = detail(entry, finding.category + ' · ' + finding.description, finding);
+        findingSnapshot(observation, finding.acquisition_id);
+      }
+    }
+  }
+  for (const window of data.ungrouped_pass1_windows) detail(scans, 'Legacy run unknown', window);
+  const editorial = detail(advanced, 'Editorial diagnostics');
+  for (const row of data.handoffs) detail(editorial, 'Handoff · ' + row.status, row);
+  for (const row of data.block_builder_revisions) {
+    const scene = sceneByScope.get(row.review_scope_id);
+    const sceneName = scene?.display_name || scene?.scene?.title;
+    const prefix = sceneName ? sceneName + ' · ' : row.workflow === 'pass1' ? 'Pass 1 · ' : '';
+    const parent = sceneNodes.get(row.review_scope_id) || scanNodes.get(row.scan_id) || editorial;
+    const node = detail(parent, prefix + 'Block Builder revision ' + (row.legacy_revision || row.revision_number) +
+      ' · ' + (row.selection || row.status), row, row.block_builder_revision_id);
+    revisionNodes.set(row.block_builder_revision_id, node);
+    if (row.workflow === 'pass1' || scene?.mode === 'native') {
+      trashButton(node, projectId, 'editorial', row.block_builder_revision_id,
+        'Block Builder revision ' + (row.legacy_revision || row.revision_number));
+    }
+    if (scene?.mode === 'native') {
+      nativeRunActions(node, data.project.project_id, {model_run_id:row.model_run_id, status:'completed'});
+    }
+    if (row.workflow === 'pass1') {
+      if (mediaPresent.has(row.source_revision_id)) pass1Pass2Form(node, data.project.project_id, row);
+      else el('p', 'Relocate the source in Sources to run Pass 2.', node);
+    }
+    let loaded;
+    button(node, 'Show saved frame decisions', async () => {
+      if (loaded) { loaded.open = true; return; }
+      const query = new URLSearchParams({id:row.block_builder_revision_id});
+      const revision = await (await request('/api/editorial?' + query)).json();
+      loaded = detail(node, 'Pinned decisions', revision);
+      loaded.open = true;
+    });
+  }
+  const results = detail(advanced, 'Pass 2 records');
+  for (const run of data.native_pass2.filter(run=>run.status!=='completed')) {
+    const label = row => 'Pass 2 · ' + row.status + ' · ' + row.completed_blocks +
+      '/' + row.total_blocks + ' blocks completed';
+    const node = detail(revisionNodes.get(run.revision_id) || results, label(run), run, run.run_id);
+    trackRun(node, run.run_id, run, label);
+    if (run.status !== 'running') trashButton(node, projectId, 'pass2', run.run_id, 'Pass 2');
+    if (run.error) sourceFailure(el('p', undefined, node), run.error, revisionById.get(run.revision_id)?.source_revision_id);
+    if (run.completed_blocks < run.total_blocks && !mediaPresent.has(revisionById.get(run.revision_id)?.source_revision_id)) {
+      el('p', 'Relocate the source in Sources to resume Pass 2.', node);
+      continue;
+    }
+    if (['queued', 'interrupted', 'cancelled'].includes(run.status)) button(node, 'Resume Pass 2', async () => {
+      const state = await (await request('/api/pass2-native/resume', {
+        project_id:data.project.project_id, run_id:run.run_id,
+      })).json();
+      await render();
+      sourceFailure(status, state.result_id ? 'Pass 2 completed.' : state.error || 'Pass 2 incomplete.');
+    });
+  }
+  for (const row of data.pass2_runs) detail(results, 'Pass 2 · ' + row.status, row);
+  for (const row of data.pass2_results) {
+    const revision = revisionById.get(row.block_builder_revision_id);
+    const scene = sceneByScope.get(revision?.review_scope_id);
+    const sceneName = scene?.display_name || scene?.scene?.title;
+    const prefix = sceneName ? sceneName + ' · revision ' + revision.legacy_revision + ' · '
+      : revision?.workflow === 'pass1' ? 'Pass 1 · revision ' + revision.revision_number + ' · ' : '';
+    const node = detail(revisionNodes.get(row.block_builder_revision_id) || results,
+      prefix + row.intervals.length + ' exact cut intervals', row, row.result_id);
+    const run = data.native_pass2.find(run => run.result_id === row.result_id);
+    if (run) trashButton(node, projectId, 'pass2', run.run_id, 'Pass 2');
+    for (const interval of row.intervals) {
+      const startMethod = interval.start_boundary?.method || 'saved boundary';
+      const endMethod = interval.end_boundary?.method || 'saved boundary';
+      el('p', 'Start · ' + startMethod.replaceAll('_', ' ') + ' · End · ' + endMethod.replaceAll('_', ' '), node);
+    }
+    download(node, 'Exact interval JSON', 'exact', {id:row.result_id}, 'cut-intervals.json');
+    if (row.schema_version !== 2) continue;
+    el('p', 'This EDL contains cuts from this editorial result only.', node);
+    exportForm(node, row, 'edl', 'Save scene-only Kodi EDL');
+    exportForm(node, row, 'exact', 'Save exact interval JSON');
+    const native = nativeResultIds.has(row.result_id);
+    if (native && !row.intervals.length) continue;
+    if (!mediaPresent.has(row.source_revision_id)) {
+      el('p', 'Relocate the source in Movie to render a preview.', node);
+      continue;
+    }
+    exportForm(node, row, 'preview', 'Render approximate preview');
+  }
+  movieSection(data);
+  const assets = section('Artifacts', 'artifacts');
+  for (const item of data.exports) {
+    el('p', item.kind.toUpperCase() + ' · ' + item.path + ' · ' + item.availability, assets);
+  }
+  for (const row of data.artifacts) {
+    detail(assets, row.role + ' · ' + row.observed_status, row, row.artifact_id);
+  }
+  const recovery = detail(advanced, 'Recovery and operation history');
+  for (const row of data.reconstruction) {
+    const node = detail(recovery, row.recipe_type + ' · ' + row.status, row);
+    if (row.status === 'ready') download(node, 'Download rebuilt JSON', 'reconstruction',
+      {project:data.project.project_id, recipe:row.recipe_id, artifact:row.output_artifact_id},
+      'rebuilt-intervals.json');
+  }
+  for (const row of data.operations) detail(recovery, row.operation_type + ' · ' + row.status, row);
+  const trash = section('Trash', 'trash');
+  for (const item of data.trash ?? []) {
+    const kind = {scene:'Scene', preparation:'Scene draft', dsa:'Analysis run', pass1:'Pass 1', pass2:'Pass 2',
+      editorial:'Editorial'}[item.kind];
+    const row = el('div', undefined, trash);
+    row.id = 'trash-' + item.item_id;
+    el('span', kind + ' · ' + item.label + ' ', row);
+    trashButton(row, projectId, item.kind, item.item_id, item.label, false);
+    const info = data.trash_purge_details?.[item.item_id] ?? {};
+    const reviewCount = info.review_count ?? 0;
+    const exportPaths = info.export_paths ?? [];
+    const movieRevisions = info.movie_revisions ?? [];
+    const consequences = [];
+    if (reviewCount) consequences.push('Delete all ' + reviewCount + ' saved human review records for this scene.');
+    if (exportPaths.length) consequences.push('Remove ' + exportPaths.length + ' export listings. Files stay on disk.');
+    const remove = button(row, 'Delete permanently', async () => {
+      if (!confirm(['Permanently delete ' + item.label + '?', ...consequences,
+        'Permanent deletion cannot be undone.'].join('\n'))) return;
+      await request('/api/trash/delete', {
+        project_id:projectId, kind:item.kind, item_id:item.item_id, confirmed:true,
+        review_count:reviewCount, export_count:exportPaths.length,
+      });
+      await render();
+      status.textContent = item.label + ' permanently deleted.';
+    });
+    for (const consequence of consequences) el('p', consequence, row);
+    if (exportPaths.length) {
+      const exports = el('details', undefined, row);
+      el('summary', 'Export listings to remove', exports);
+      for (const path of exportPaths) el('p', path, exports);
+    }
+    if (movieRevisions.length) {
+      remove.disabled = true;
+      const message = el('p', 'This result is pinned by ', row);
+      const link = el('a', 'Movie EDL revision' + (movieRevisions.length > 1 ? 's ' : ' ') +
+        movieRevisions.join(', '), message);
+      link.href = '#movie-edl';
+      link.onclick = () => { document.getElementById('movie-edl').open = true; };
+    }
+    const dependencies = data.trash_blockers?.[item.item_id] ?? [];
+    if (dependencies.length) {
+      remove.disabled = true;
+      el('p', 'Permanently delete the dependent work first.', row);
+      const list = el('ul', undefined, row);
+      for (const entry of dependencies) {
+        const child = el('li', undefined, list);
+        if (entry.trashed) {
+          const link = el('a', entry.label + ' · In Trash', child);
+          link.href = '#trash-' + entry.item_id;
+        } else {
+          el('span', entry.label + ' ', child);
+          trashButton(child, projectId, entry.kind, entry.item_id, entry.label);
+        }
+      }
+    }
+  }
+  for (const area of content.children) if (area.children.length === 1) el('p', 'No records yet.', area);
+}
+document.querySelector('#refresh').onclick = () => render().catch(error => status.textContent = error.message);
+async function pollRuns() {
+  try {
+    const version = renderVersion;
+    const activity = await (await request('/api/activity?include_trash=1')).json();
+    if (version !== renderVersion) return;
+    if (trashFingerprint !== JSON.stringify(activity.trash)) { await render(); return; }
+    const runs = activity.runs.filter(row =>
+      !hiddenActivity.has(row.model_run_id || row.scan_id || row.run_id || row.preparation_id));
+    const ids = new Set(runs.map(row => row.model_run_id || row.scan_id || row.run_id || row.preparation_id));
+    if ([...currentRuns.keys()].some(id => !ids.has(id))) { await render(); return; }
+    for (const row of runs) {
+      const id = row.model_run_id || row.scan_id || row.run_id || row.preparation_id;
+      const old = currentRuns.get(id);
+      if (old && old.status === row.status) {
+        old.update({...old.run, ...row});
+      } else if (old || !catalogRuns.has(id)) {
+        await render();
+        break;
+      }
+    }
+  } catch {
+    // Explicit refresh and action responses report request failures.
+  } finally {
+    setTimeout(pollRuns, 2000);
+  }
+}
+render().catch(error => status.textContent = error.message).finally(() => setTimeout(pollRuns, 1500));
+</script>
+</html>

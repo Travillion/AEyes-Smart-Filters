@@ -6,9 +6,11 @@ import logging
 import mimetypes
 import secrets
 import shutil
+import sqlite3
 import tempfile
 import threading
 import webbrowser
+from contextlib import closing
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -36,13 +38,43 @@ from aeyes.analysis.directed_review import (
 from aeyes.analysis.pass2_models import Pass2Error
 from aeyes.analysis.pass2_orchestrator import Pass2RunConfig, run_pass2
 from aeyes.analysis.pass2_vision import BoundaryVisionConfig
+from aeyes.project.database import connect_database
+from aeyes.project.dsa_native import scene_display_name
+from aeyes.project.dsa_native_editorial import (
+    load_native_block_revision,
+    native_block_draft,
+    native_block_revisions,
+    save_native_block_revision,
+)
+from aeyes.project.dsa_native_pass2 import (
+    create_native_pass2,
+    execute_native_pass2,
+    native_pass2_runs,
+)
+from aeyes.project.dsa_native_review import (
+    ReviewConflict,
+    apply_native_review,
+    load_native_review_state,
+)
+from aeyes.project.native_exports import _filename
+from aeyes.project.native_worker import request_cancellation
+from aeyes.project.operations import OperationConflictError
+from aeyes.project.pass2_editorial import export_pass2_editorial_result
+from aeyes.project.snapshot_progress import snapshot_progress_script, snapshot_response
+from aeyes.project.snapshots import (
+    archived_snapshot,
+    snapshot_image,
+    stop_snapshot_update,
+    update_snapshots,
+)
+from aeyes.video.sampler import MediaSamplingError
 
 LOGGER = logging.getLogger(__name__)
 MAX_BODY = 20 * 1024 * 1024
 IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 
-def _page(token: str) -> bytes:
+def _page(token: str, dashboard_url=None) -> bytes:
     page = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AEyes · Directed Scene Review</title>
@@ -106,17 +138,72 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 <span class="summary" id="summary">Loading classifications…</span><div class="review-legend"><span><i class="legend-mark agreement"></i>Model and human agree</span><span><i class="legend-mark disagreement"></i>Model and human disagree</span><span><i class="legend-mark neutral"></i>Not yet comparable</span><span><i class="legend-mark window"></i>Model window start</span></div></div>
 <section class="metrics" id="metrics"><h2>Model performance against human review</h2><div id="metricContent">Load a model manifest and review frames to calculate performance.</div></section>
 <div id="groups"></div></main>
-<dialog id="imageDialog"><img id="largeImage" alt="Enlarged review frame"><div class="dialogbar">
+<dialog id="imageDialog"><img id="largeImage" alt="Snapshot unavailable"><div class="dialogbar">
 <button id="previousImage">← Previous</button><span id="largeCaption"></span><button id="nextImage">Next →</button><button id="closeImage">Close</button>
 </div></dialog>
 <script>
+__SNAPSHOT_PROGRESS__
 const TOKEN=__TOKEN__;let data=null,filter='all',imageIndex=0,editorialOverrides={},hideAllFrames=false,hideFlaggedInReview=false,hideFlaggedInBlocks=true;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function time(s){let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(n/3600),m=Math.floor(n%3600/60),v=(n%60).toFixed(3);return [h,m,v].map((x,i)=>String(x).padStart(i===2?6:2,'0')).join(':')}
-async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
+async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...(data?.review_version ? {'X-AEyes-Review-Version':data.review_version} : {}),...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
 function setFilter(next){filter=next;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.filter===filter));render()}
 function updateVisibilityControls(){const all=$('toggleAllFrames'),flagged=$('toggleFlaggedFrames');all.textContent=hideAllFrames?'Reveal all images':'Conceal all images';flagged.textContent=(filter==='blocks'?hideFlaggedInBlocks:hideFlaggedInReview)?'Reveal flagged images':'Conceal flagged images';flagged.disabled=hideAllFrames;if(filter==='blocks'){all.onclick=()=>{hideAllFrames=!hideAllFrames;loadBlockBuilder()};flagged.onclick=()=>{hideFlaggedInBlocks=!hideFlaggedInBlocks;loadBlockBuilder()}}else{all.onclick=()=>{hideAllFrames=!hideAllFrames;render()};flagged.onclick=()=>{hideFlaggedInReview=!hideFlaggedInReview;render()}}}
+let snapshotRefresh=0;
+function snapshotUrl(key,view='review',revision){
+ const query=new URLSearchParams({token:TOKEN,view,v:snapshotRefresh});
+ if(revision)query.set('revision',revision);
+ return '/api/image/'+encodeURIComponent(key)+'?'+query;
+}
+function snapshotControls(parent,keys,view,revision){
+ if(!data.manages_snapshots||!keys.length)return;
+ const controls=document.createElement('div');controls.className='groupactions';
+ const decoder=document.createElement('select');decoder.setAttribute('aria-label','Snapshot decoder');
+ for(const [value,label] of [['d3d11va','Hardware (D3D11VA)'],['software','Software']]){
+  const option=document.createElement('option');option.value=value;option.textContent=label;decoder.append(option);
+ }
+ const label=document.createElement('label');label.textContent='Snapshot decoder ';label.append(decoder);controls.append(label);
+ const status=document.createElement('span');status.setAttribute('role','status');
+ for(const [action,title] of [['regenerate','Regenerate frames'],['delete','Delete frames']]){
+  const button=document.createElement('button');button.textContent=title;controls.append(button);
+  button.onclick=async()=>{
+   if(action==='delete'&&!confirm('Delete the selected frame snapshots from all project views? This removes stored images. Use Conceal to hide them instead.'))return;
+   controls.querySelectorAll('button').forEach(b=>b.disabled=true);
+   try{
+    const body={keys,view,revision,action,decoder:decoder.value,confirmed:action==='delete'};
+    if(action==='regenerate'){
+     await regenerateWithProgress('/api/snapshots',TOKEN,body,status,ids=>{
+      snapshotRefresh++;
+      refreshSnapshots(document,{ids});
+     });
+    }else{
+     status.textContent='Deleting snapshots…';
+     const result=await api('/api/snapshots',{method:'POST',body:JSON.stringify(body)});
+     status.textContent=result.changed+' snapshots updated.';
+     snapshotRefresh++;
+     refreshSnapshots(document);
+    }
+   }catch(error){showSourceFailure(status,error.message,__DASHBOARD_URL__)}
+   finally{
+    controls.querySelectorAll('button').forEach(b=>b.disabled=false);
+   }
+  };
+ }
+ controls.append(status);parent.prepend(controls);return controls;
+}
+function refreshSnapshots(parent,scope){
+ parent.querySelectorAll('img[src]').forEach(img=>{
+  const url=new URL(img.src);
+  if(!url.pathname.startsWith('/api/image/'))return;
+  if(scope&&!scope.ids.includes(decodeURIComponent(url.pathname.split('/').pop())))return;
+  url.searchParams.set('v',snapshotRefresh);
+  img.src=url;
+ });
+}
+window.addEventListener('focus',()=>{
+ if(data?.manages_snapshots){snapshotRefresh++;refreshSnapshots(document)}
+});
 function metric(value){return value===null||value===undefined?'N/A':(value*100).toFixed(1)+'%'}
 function renderMetrics(){
  if(data.model_id==='No model loaded'){$('metricContent').textContent='Load a model run manifest to calculate performance against the human review.';return}
@@ -151,7 +238,7 @@ function render(){
   const grid=document.createElement('div');grid.className='frames';
   for(const frame of visibleFrames){
    const card=document.createElement('article');card.className='frame'+(frame.human_classification?' human':'')+(frame.review_status==='agreement'?' agreement':frame.review_status==='disagreement'?' disagreement':'')+(frame.window_start?' window-start':'');
-   const image=document.createElement('img');image.loading='lazy';image.alt='Frame '+frame.frame_id;image.src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);const imageHidden=hideAllFrames||(hideFlaggedInReview&&(frame.human_classification||frame.model_classification)==='flagged');if(imageHidden)image.className='image-hidden';image.tabIndex=imageHidden?-1:0;image.style.cursor=imageHidden?'default':'zoom-in';image.onclick=()=>{if(!imageHidden)openImage(frame.frame_key)};image.onkeydown=e=>{if(!imageHidden&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openImage(frame.frame_key)}};
+   const image=document.createElement('img');image.loading='lazy';image.alt='Snapshot unavailable · '+frame.frame_id;image.src=snapshotUrl(frame.frame_key);const imageHidden=hideAllFrames||(hideFlaggedInReview&&(frame.human_classification||frame.model_classification)==='flagged');if(imageHidden)image.className='image-hidden';image.tabIndex=imageHidden?-1:0;image.style.cursor=imageHidden?'default':'zoom-in';image.onclick=()=>{if(!imageHidden)openImage(frame.frame_key)};image.onkeydown=e=>{if(!imageHidden&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openImage(frame.frame_key)}};
    const timestamp=document.createElement('div');timestamp.className='time';timestamp.textContent='Requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp);
    const labels=document.createElement('div');labels.className='labels';const model=document.createElement('span');model.className='pill '+frame.model_classification;model.textContent='Model: '+frame.model_classification;labels.append(model);
    if(frame.window_start){const window=document.createElement('span');window.className='pill window';window.textContent='Window '+(frame.batch_index+1);labels.append(window)}
@@ -163,17 +250,20 @@ function render(){
    if(frame.human_classification){const clear=document.createElement('button');clear.className='clear';clear.textContent='Clear';clear.title='Remove human decision';clear.onclick=()=>clearDecision(frame.frame_key);actions.append(clear)}
    card.append(image,timestamp,labels,actions);if(frame.reason){const reason=document.createElement('p');reason.className='reason';reason.textContent=frame.reason;card.append(reason)}grid.append(card);
   }
-  section.append(grid);host.append(section);
+  section.append(grid);
+  if(filter==='all')snapshotControls(head,visibleFrames.map(frame=>frame.frame_key),'review',null);
+  host.append(section);
  }
  if(!host.childElementCount)host.innerHTML='<div class="empty">No frames in this view.</div>';
+ snapshotControls(host,activeFrames().map(frame=>frame.frame_key),'review',null);
 }
-async function refresh(){const y=window.scrollY;data=await api('/api/session');$('run').textContent=data.movie_path+' · '+data.scene_title+' · '+time(data.scene_start)+'–'+time(data.scene_end)+' · '+data.model_id+' · '+data.sampling_rate+' · batch '+data.batch_size;render();window.scrollTo(0,y)}
+async function refresh(){const y=window.scrollY;data=await api('/api/session');$('manifestButton').hidden=Boolean(data.review_version);$('run').textContent=data.movie_path+' · '+data.scene_title+' · '+time(data.scene_start)+'–'+time(data.scene_end)+' · '+data.model_id+' · '+data.sampling_rate+' · batch '+data.batch_size;render();window.scrollTo(0,y)}
 function blockThumbs(keys,frameMap){
  let html='<div class="thumbstrip">';
  for(const key of keys){
   const frame=frameMap.get(key);
   if(!frame)continue;
-  html+='<button class="thumb" data-frame-key="'+esc(key)+'"><img loading="lazy" src="/api/image/'+encodeURIComponent(key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"><span>'+time(frame.requested_timestamp)+'</span></button>';
+  html+='<button class="thumb" data-frame-key="'+esc(key)+'"><img loading="lazy" src="'+esc(snapshotUrl(key,'blocks',savedNativeBuild?.revision_id))+'" alt="Snapshot unavailable · '+esc(frame.frame_id)+'"><span>'+time(frame.requested_timestamp)+'</span></button>';
  }
  return html+'</div>';
 }
@@ -195,12 +285,20 @@ function blockTimeline(d){
  }
  return html+'</div><div class="timeline-legend"><span class="cut-swatch"></span> Cut (70% opacity)　 <span class="keep-swatch"></span> Keep (full opacity)</div></section>';
 }
+let savedNativeBuild=null,blockThresholds={},blockMembership={};
 async function loadBlockBuilder(){
  updateVisibilityControls();
  try{
-  const result=await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:false})});
+  const native=Boolean(data.review_version),readOnly=Boolean(savedNativeBuild);
+  const result=savedNativeBuild||await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:false})});
   const d=result.draft,host=$('groups'),frames=allArchiveFrames();
-  editorialOverrides=d.editorial_overrides||{};
+  if(!readOnly)editorialOverrides=d.editorial_overrides||{};
+  const settings=readOnly?result.block_thresholds:blockThresholds;
+  if(native&&!readOnly){
+   const membership=Object.fromEntries(d.blocks.map(block=>[block.block_id,JSON.stringify(block.frame_keys)]));
+   for(const id of Object.keys(settings))if(membership[id]!==blockMembership[id])delete settings[id];
+   blockMembership=membership;
+  }
   const frameByKey=new Map(frames.map(frame=>[frame.frame_key,frame]));
   let frameHtml='';
   for(const item of d.frames){
@@ -208,10 +306,11 @@ async function loadBlockBuilder(){
    const imageHidden=hideAllFrames||(hideFlaggedInBlocks&&item.content_classification==='flagged');
    const status=item.editorial_status;
    frameHtml+='<article class="editorial-frame '+status+'">'+
-    '<button class="editorial-image" data-open-frame="'+esc(item.frame_key)+'" title="'+(imageHidden?'Image concealed':'Open full-size image')+'" '+(imageHidden?'disabled':'')+'><img class="'+(imageHidden?'image-hidden':'')+'" loading="lazy" src="/api/image/'+encodeURIComponent(item.frame_key)+'?token='+encodeURIComponent(TOKEN)+'" alt="Frame '+esc(frame.frame_id)+'"></button>'+
+    '<button class="editorial-image" data-open-frame="'+esc(item.frame_key)+'" title="'+(imageHidden?'Image concealed':'Open full-size image')+'" '+(imageHidden?'disabled':'')+'><img class="'+(imageHidden?'image-hidden':'')+'" loading="lazy" src="'+esc(snapshotUrl(item.frame_key,'blocks',savedNativeBuild?.revision_id))+'" alt="Snapshot unavailable · '+esc(frame.frame_id)+'"></button>'+
     '<div class="editorial-time">'+time(item.requested_timestamp)+'</div>'+
     '<div class="editorial-meta">Content: '+esc(item.content_classification)+' · '+(item.decision_source==='human'?'Human review':'Model')+'</div>'+
-    '<button class="editorial-toggle '+status+'" data-toggle-frame="'+esc(item.frame_key)+'">'+(status==='cut'?'CUT · click to KEEP':'KEEP · click to CUT')+'</button>'+
+    '<button class="editorial-toggle '+status+'" data-toggle-frame="'+esc(item.frame_key)+'" '+(readOnly?'disabled':'')+'>'+
+    (readOnly?status.toUpperCase():(status==='cut'?'CUT · click to KEEP':'KEEP · click to CUT'))+'</button>'+
     (item.editorial_override?'<div class="editorial-override">Editorial override</div>':'')+'</article>';
   }
   let blockHtml='';
@@ -220,18 +319,19 @@ async function loadBlockBuilder(){
    blockHtml+='<article class="block-card"><div class="block-cardhead"><h3>Pass 2 window '+(index+1)+'</h3><span class="pill flagged">'+block.frame_keys.length+' frames</span></div>'+
     '<div class="block-meta">'+time(block.start_timestamp)+' – '+time(block.end_timestamp)+' · '+duration.toFixed(3)+' sec</div>'+
     '<div class="block-meta">'+block.model_only_count+' model-only · '+block.human_overridden_count+' human-reviewed · '+block.editorial_override_count+' editorial overrides</div>'+
-    '<div class="block-meta">Window membership is represented by the chronological cut frames above.</div></article>';
+    (native?'<label class="block-meta">Scene-cut threshold <input type="number" min="0" step="any" data-threshold="'+esc(block.block_id)+'" value="'+esc(settings[block.block_id]??'')+'" '+(readOnly?'disabled':'')+'></label>':'<div class="block-meta">Window membership is represented by the chronological cut frames above.</div>')+'</article>';
   });
   const cutCount=d.cut_frame_keys.length,keepCount=d.keep_frame_keys.length,overrideCount=Object.keys(d.editorial_overrides).length;
   const visibleFrameCount=d.frames.length;const concealedImageCount=d.frames.filter(item=>hideAllFrames||(hideFlaggedInBlocks&&item.content_classification==='flagged')).length;
-  host.innerHTML='<section class="metrics"><h2>Block Builder · Editorial decisions</h2><div class="metric-grid">'+
+  const revisionNotice=readOnly?'<p>Saved revision '+d.revision+(result.historical?' · Earlier analysis or review':'')+'</p>':'';
+  host.innerHTML='<section class="metrics"><h2>Block Builder · Editorial decisions</h2>'+revisionNotice+'<div class="metric-grid">'+
    '<div class="metric"><strong>'+cutCount+'</strong><span>Frames cut</span></div><div class="metric"><strong>'+keepCount+'</strong><span>Frames retained</span></div>'+
    '<div class="metric"><strong>'+d.blocks.length+'</strong><span>Pass 2 windows</span></div><div class="metric"><strong>'+overrideCount+'</strong><span>Editorial overrides</span></div></div>'+
    '<div class="metric-sub">Starting point: flagged content is cut; cleared content is kept. Click a frame’s CUT/KEEP control to make an editorial decision. These choices never change model or human content decisions. Cut frames are dimmed to 70%; kept frames remain at full opacity.</div></section>'+
    blockTimeline(d)+
    '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">Showing '+visibleFrameCount+' assessed frames · '+concealedImageCount+' images concealed · click a visible image to inspect</span></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
-   '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><div class="visibility-controls"><select id="savedBlockRevision"><option value="">Choose saved revision…</option></select><button id="loadBlockRevision">Load saved build</button><button id="saveBlockDraft" class="confirm">Save block revision</button></div></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>'+
-  '<section class="group" id="pass2Launch"><div class="block-section-title"><h2>Pass 2 · Directed Scene boundary resolution</h2><span class="groupmeta">One run processes every CUT block in the selected revision.</span></div><div class="visibility-controls"><select id="pass2Decoder"><option value="d3d11va">Hardware decoder · D3D11VA</option><option value="software">Software decoder</option></select><input id="pass2Model" value="'+esc(data.pass2_default_model||'qwen3-vl:8b-instruct')+'" aria-label="Ollama model" placeholder="Ollama vision model"><input id="pass2RunId" aria-label="Optional Pass 2 run ID" placeholder="Optional run ID"><label>Cut preview padding (seconds) <input id="pass2Padding" type="number" min="0" step="1" value="5" aria-label="Cut preview lead-in and lead-out padding in seconds" style="width:90px"></label><label><input id="pass2Resume" type="checkbox"> Resume existing run</label><button id="runPass2" class="confirm" disabled>Run Pass 2 for this Directed Scene</button></div><div class="metric-sub">To resume after restarting the review server, enter the existing Pass 2 run ID and select Resume.</div><div id="pass2Status" class="metric-sub">Save or select a Block Builder revision to enable Pass 2.</div><div id="pass2Results"></div></section>';
+   '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><div class="visibility-controls"><select id="savedBlockRevision"><option value="">Choose saved revision…</option></select><button id="loadBlockRevision">Load saved build</button>'+(readOnly?'<button id="editBlockDraft">'+(result.historical?'New draft from current review':'Edit a copy of this revision')+'</button>':'<button id="saveBlockDraft" class="confirm">Save block revision</button>')+'</div></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>'+
+  (native?'':'<section class="group" id="pass2Launch"><div class="block-section-title"><h2>Pass 2 · Directed Scene boundary resolution</h2><span class="groupmeta">One run processes every CUT block in the selected revision.</span></div><div class="visibility-controls"><select id="pass2Decoder"><option value="d3d11va">Hardware decoder · D3D11VA</option><option value="software">Software decoder</option></select><input id="pass2Model" value="'+esc(data.pass2_default_model||'qwen3-vl:8b-instruct')+'" aria-label="Ollama model" placeholder="Ollama vision model"><input id="pass2RunId" aria-label="Optional Pass 2 run ID" placeholder="Optional run ID"><label>Cut preview padding (seconds) <input id="pass2Padding" type="number" min="0" step="1" value="5" aria-label="Cut preview lead-in and lead-out padding in seconds" style="width:90px"></label><label><input id="pass2Resume" type="checkbox"> Resume existing run</label><button id="runPass2" class="confirm" disabled>Run Pass 2 for this Directed Scene</button></div><div class="metric-sub">To resume after restarting the review server, enter the existing Pass 2 run ID and select Resume.</div><div id="pass2Status" class="metric-sub">Save or select a Block Builder revision to enable Pass 2.</div><div id="pass2Results"></div></section>');
   host.querySelectorAll('[data-open-frame]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.openFrame));
   host.querySelectorAll('[data-toggle-frame]').forEach(button=>button.onclick=()=>{
    const item=d.frames.find(frame=>frame.frame_key===button.dataset.toggleFrame);
@@ -241,7 +341,33 @@ async function loadBlockBuilder(){
    else editorialOverrides[item.frame_key]=nextStatus;
    loadBlockBuilder();
   });
-  await refreshSavedBlockRevisions();const load=$('loadBlockRevision');if(load)load.onclick=async()=>{const revision=$('savedBlockRevision').value;if(!revision){alert('Choose a saved revision first.');return}try{const loaded=await api('/api/blocks/load',{method:'POST',body:JSON.stringify({revision:Number(revision)})});editorialOverrides=loaded.draft.editorial_overrides||{};await loadBlockBuilder()}catch(error){alert('Could not load saved block: '+error.message)}};const save=$('saveBlockDraft');
+  host.querySelectorAll('[data-threshold]').forEach(input=>input.oninput=()=>{
+   if(input.value)blockThresholds[input.dataset.threshold]=input.value;
+   else delete blockThresholds[input.dataset.threshold];
+  });
+  snapshotControls(host,d.frames.map(frame=>frame.frame_key),'blocks',result.revision_id);
+  await refreshSavedBlockRevisions();
+  if(readOnly)$('savedBlockRevision').value=String(result.revision);
+  const edit=$('editBlockDraft');
+  if(edit)edit.onclick=()=>{
+   editorialOverrides=result.historical?{}:{...d.editorial_overrides};
+   blockThresholds=result.historical?{}:{...result.block_thresholds};
+   blockMembership=Object.fromEntries(d.blocks.map(block=>[block.block_id,JSON.stringify(block.frame_keys)]));
+   savedNativeBuild=null;
+   loadBlockBuilder();
+  };
+  const load=$('loadBlockRevision');
+  if(load)load.onclick=async()=>{
+   const revision=$('savedBlockRevision').value;
+   if(!revision){alert('Choose a saved revision first.');return}
+   try{
+    const loaded=await api('/api/blocks/load',{method:'POST',body:JSON.stringify({revision:Number(revision)})});
+    if(native)savedNativeBuild=loaded;
+    else editorialOverrides=loaded.draft.editorial_overrides||{};
+    await loadBlockBuilder();
+   }catch(error){alert('Could not load saved block: '+error.message)}
+  };
+  const save=$('saveBlockDraft');
   const pass2Button=$('runPass2'),revisionSelect=$('savedBlockRevision');
   if(pass2Button&&revisionSelect){pass2Button.disabled=!revisionSelect.value;revisionSelect.onchange=()=>{pass2Button.disabled=!revisionSelect.value}}
   if(pass2Button)pass2Button.onclick=async()=>{
@@ -251,10 +377,20 @@ async function loadBlockBuilder(){
    catch(error){alert('Could not start Pass 2: '+error.message);pass2Button.disabled=false;pass2Button.textContent='Run Pass 2 for this Directed Scene'}
   };
   await refreshPass2Status(true);
+  if(native&&readOnly)await showNativePass2(host,result.revision_id);
   if(save)save.onclick=async()=>{
    try{
-    const saved=await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:true})});
-    alert('Saved '+saved.path);const revision=Number(saved.path.match(/revision-(\d+)\.json$/)?.[1]);await refreshSavedBlockRevisions();if(revision)$('savedBlockRevision').value=String(revision);
+    const saved=await api('/api/blocks',{
+     method:'POST',headers:native?{'X-AEyes-Review-Version':result.review_version}:{},
+     body:JSON.stringify({editorial_overrides:editorialOverrides,block_thresholds:blockThresholds,save:true}),
+    });
+    if(native){
+     savedNativeBuild={...saved,revision:saved.draft.revision,historical:false};
+     await loadBlockBuilder();
+    }else{
+     alert('Saved '+saved.path);const revision=Number(saved.path.match(/revision-(\d+)\.json$/)?.[1]);
+     await refreshSavedBlockRevisions();if(revision)$('savedBlockRevision').value=String(revision);
+    }
    }catch(error){alert('Could not save block revision: '+error.message)}
   };
  }catch(error){
@@ -311,6 +447,61 @@ async function loadPass2Results(){
  try{const result=await api('/api/pass2/results');renderPass2Results(result)}
  catch(error){host.innerHTML='<div class="metric-sub">Pass 2 evidence is not available yet: '+esc(error.message)+'</div>'}
 }
+async function showNativePass2(host,revision_id){
+ const section=document.createElement('section');section.className='group';host.append(section);
+ section.innerHTML='<h2>Pass 2 boundary resolution</h2><form id="nativePass2Form" class="visibility-controls">'+
+  '<label>Local Ollama model <input name="model" required></label>'+
+  '<label>Local Ollama URL <input name="ollama_url" type="url" value="http://127.0.0.1:11434" required></label>'+
+  '<label>Preview padding (seconds) <input name="cut_preview_padding_seconds" type="number" min="0" step="any" value="5" required></label>'+
+  '<button class="confirm">Run Pass 2</button></form><p role="status"></p><div class="native-pass2-runs"></div>';
+ const form=section.querySelector('form'),notice=section.querySelector('[role=status]');
+ form.elements.model.value=data.pass2_default_model;
+ let submitting=false;
+ async function run(body,button){
+  submitting=true;button.disabled=true;notice.textContent='Resolving boundaries…';
+  try{
+   const state=await api('/api/pass2/native',{method:'POST',body:JSON.stringify({revision_id,...body})});
+   showSourceFailure(notice,state.result_id?'Pass 2 completed. Results are available in the project dashboard.':state.error||'Pass 2 incomplete.',__DASHBOARD_URL__);
+  }catch(error){showSourceFailure(notice,error.message,__DASHBOARD_URL__)}
+  finally{submitting=false;button.disabled=false;await refreshRuns()}
+ }
+ async function refreshRuns(){
+  const result=await api('/api/pass2/native?'+new URLSearchParams({revision_id}));
+  const list=section.querySelector('.native-pass2-runs');list.replaceChildren();
+  const running=result.runs.some(job=>job.status==='running');
+  form.querySelector('button').disabled=submitting||running;
+  for(const job of result.runs){
+   const row=document.createElement('div');list.append(row);
+   row.textContent=job.status+' · '+job.completed_blocks+'/'+job.total_blocks+' blocks'+
+    (job.progress.phase?' · '+job.progress.phase:'')+(job.error?' · '+job.error:'')+' ';
+   if(job.result_id){
+    const exportLink=document.createElement('a');row.append(exportLink);
+    exportLink.textContent='Exact interval JSON';
+    exportLink.href='/api/pass2/native?'+new URLSearchParams({revision_id,result_id:job.result_id,token:TOKEN});
+    exportLink.download=data.exact_export_filename;
+   }
+   if(job.status==='running'){
+    const stop=document.createElement('button');row.append(stop);
+    stop.textContent=job.progress.cancellation_requested?'Stopping after the current step…':'Cancel Pass 2';
+    stop.disabled=Boolean(job.progress.cancellation_requested);
+    stop.onclick=async()=>{stop.disabled=true;try{
+     await api('/api/pass2/native',{method:'POST',body:JSON.stringify({revision_id,run_id:job.run_id,cancel:true})});
+    }catch(error){notice.textContent=error.message}};
+   }else if(['queued','interrupted','cancelled'].includes(job.status)){
+    const resume=document.createElement('button');resume.textContent='Resume Pass 2';row.append(resume);
+    resume.disabled=submitting||running;
+    resume.onclick=()=>run({run_id:job.run_id},resume);
+   }
+  }
+ }
+ form.onsubmit=event=>{event.preventDefault();run(Object.fromEntries(new FormData(form)),form.querySelector('button'))};
+ async function poll(){
+  if(!section.isConnected)return;
+  try{await refreshRuns()}catch(error){notice.textContent=error.message}
+  if(section.isConnected)setTimeout(poll,1500);
+ }
+ await poll();
+}
 async function refreshPass2Status(poll=true){const host=$('pass2Status');if(!host)return;try{const result=await api('/api/pass2/status'),job=result.job;if(!job){host.textContent='Save or select a Block Builder revision to enable Pass 2.';return}host.innerHTML='Run '+esc(job.run_id)+' · '+esc(job.status)+' · '+job.completed_blocks+'/'+job.total_blocks+' blocks completed'+(job.failed_blocks?' · '+job.failed_blocks+' failed':'')+(job.current_block_id?' · '+esc(job.current_block_id)+' ('+esc(job.phase)+')':'')+(job.error?' · '+esc(job.error):'')+(job.output_directory?' · Output: '+esc(job.output_directory):'')+(job.cut_preview_status==='failed'?' · Cut preview generation failed; see run-summary.json.':'');const button=$('runPass2');if(button){const active=job.status==='running';button.disabled=active||!$('savedBlockRevision')?.value;button.textContent=active?'Pass 2 running…':job.status==='completed'?'Run Pass 2 again':'Run Pass 2 for this Directed Scene'}if(job.status==='completed'||job.status==='completed_with_failures')await loadPass2Results();if(poll&&job.status==='running')setTimeout(()=>refreshPass2Status(true),1500)}catch(error){host.textContent='Unable to read Pass 2 status: '+error.message}}
 async function refreshSavedBlockRevisions(){const select=$('savedBlockRevision');if(!select)return;try{const result=await api('/api/blocks/revisions');select.innerHTML='<option value="">Choose saved revision…</option>'+result.revisions.map(item=>'<option value="'+item.revision+'">Revision '+String(item.revision).padStart(3,'0')+' · '+esc(item.created_at)+' · '+item.cut_count+' cut</option>').join('')}catch(error){select.innerHTML='<option value="">Could not load saved revisions</option>'}}
 async function frameDecision(key,action){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});editorialOverrides={};await refresh()}catch(e){alert('Could not save human decision: '+e.message)}}
@@ -321,15 +512,20 @@ $('manifestButton').onclick=()=>$('manifestFile').click();
 $('manifestFile').onchange=async()=>{const file=$('manifestFile').files[0];if(!file)return;try{const manifest=JSON.parse(await file.text());editorialOverrides={};await api('/api/manifest',{method:'POST',body:JSON.stringify({manifest})});await refresh();}catch(e){alert('Could not load model manifest: '+e.message)}finally{$('manifestFile').value=''}};
 function activeFrames(){return (data?.groups?.[filter]||[]).flatMap(group=>group.frames)}
 let imageFrames=null;
-function showImageAt(index,frames=activeFrames()){if(!frames.length)return;imageFrames=frames;imageIndex=(index+frames.length)%frames.length;const frame=frames[imageIndex];$('largeImage').src='/api/image/'+encodeURIComponent(frame.frame_key)+'?token='+encodeURIComponent(TOKEN);$('largeCaption').textContent=frame.frame_id+' · requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp)+' · '+(imageIndex+1)+' of '+frames.length;$('previousImage').disabled=frames.length<2;$('nextImage').disabled=frames.length<2}
-function openImage(key,frames=activeFrames()){const index=frames.findIndex(x=>x.frame_key===key);if(index<0)return;showImageAt(index,frames);$('imageDialog').showModal()}
+let imageView='review',imageRevision;
+function showImageAt(index,frames=activeFrames()){if(!frames.length)return;imageFrames=frames;imageIndex=(index+frames.length)%frames.length;const frame=frames[imageIndex];const dialog=$('imageDialog');$('largeImage').src=snapshotUrl(frame.frame_key,imageView,imageRevision);
+ dialog.querySelector('.groupactions')?.remove();
+ snapshotControls(dialog,[frame.frame_key],imageView,imageRevision);$('largeCaption').textContent=frame.frame_id+' · requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp)+' · '+(imageIndex+1)+' of '+frames.length;$('previousImage').disabled=frames.length<2;$('nextImage').disabled=frames.length<2}
+function openImage(key,frames=activeFrames(),view='review',revision){imageView=view;imageRevision=revision;const index=frames.findIndex(x=>x.frame_key===key);if(index<0)return;showImageAt(index,frames);$('imageDialog').showModal()}
 function allArchiveFrames(){return (data?.groups?.all||[]).flatMap(group=>group.frames)}
-function openBlockImage(key){openImage(key,allArchiveFrames())}
+function openBlockImage(key){openImage(key,allArchiveFrames(),'blocks',savedNativeBuild?.revision_id)}
 $('previousImage').onclick=()=>showImageAt(imageIndex-1,imageFrames||activeFrames());$('nextImage').onclick=()=>showImageAt(imageIndex+1,imageFrames||activeFrames());$('closeImage').onclick=()=>$('imageDialog').close();
 $('imageDialog').addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){e.preventDefault();showImageAt(imageIndex-1)}if(e.key==='ArrowRight'){e.preventDefault();showImageAt(imageIndex+1)}});
 refresh().catch(e=>{$('groups').innerHTML='<div class="empty">Unable to load review session: '+esc(e.message)+'</div>'});
 </script></body></html>"""
-    return page.replace("__TOKEN__", json.dumps(token)).encode("utf-8")
+    return (page.replace("__TOKEN__", json.dumps(token))
+            .replace("__DASHBOARD_URL__", json.dumps(dashboard_url))
+            .replace("__SNAPSHOT_PROGRESS__", snapshot_progress_script()).encode("utf-8"))
 
 
 def _session_groups(session, decisions):
@@ -463,10 +659,12 @@ def _performance(session, decisions):
     }
 
 
-def create_directed_review_server(session, *, token=None):
+def create_directed_review_server(session, *, token=None, snapshot_run_id=None, dashboard_url=None):
     access_token = token or secrets.token_urlsafe(32)
     lock = threading.RLock()
     state = {"session": session, "pass2_job": None}
+    native = session.native_project_id is not None
+    manages_snapshots = native or snapshot_run_id is not None
     pass2_job_lock = threading.RLock()
 
     def start_pass2_job(
@@ -611,19 +809,29 @@ def create_directed_review_server(session, *, token=None):
         def log_message(self, fmt, *args):
             LOGGER.info("directed review server: " + fmt, *args)
 
-        def send_bytes(self, status, body, content_type, cache_control="no-store"):
+        def log_request(self, code="-", size="-"):
+            path = urlparse(self.path).path
+            self.log_message('"%s %s %s" %s %s', self.command, path, self.request_version, code, size)
+
+        def send_bytes(self, status, body, content_type, cache_control="no-store", *, image=None):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", cache_control)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
+            if image is not None:
+                self.send_header("X-AEyes-Image-SHA256", image.sha256)
+                self.send_header("X-AEyes-Original-Match", str(image.matches_original).lower())
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
             )
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.end_headers()
+                self.wfile.write(body)
+            except ConnectionError:
+                self.close_connection = True
 
         def send_json(self, status, payload):
             self.send_bytes(
@@ -648,15 +856,46 @@ def create_directed_review_server(session, *, token=None):
                 if not secrets.compare_digest(supplied, access_token):
                     self.send_bytes(403, b"Invalid local review token.", "text/plain")
                 else:
-                    self.send_bytes(200, _page(access_token), "text/html; charset=utf-8")
+                    self.send_bytes(200, _page(access_token, dashboard_url), "text/html; charset=utf-8")
                 return
             if not self.authorized(query=True):
+                return
+            if native and parsed.path == "/api/pass2/native":
+                try:
+                    query = parse_qs(parsed.query)
+                    revision_id = query.get("revision_id", [""])[0]
+                    with closing(connect_database(session.project_database)) as db:
+                        self.check_native_revision(db, revision_id)
+                        runs = native_pass2_runs(db, session.native_project_id, revision_id)
+                        if "result_id" in query:
+                            result_id = query["result_id"][0]
+                            if not any(run.get("result_id") == result_id for run in runs):
+                                raise ValueError("Select a completed result for this revision")
+                            self.send_bytes(200, export_pass2_editorial_result(db, result_id), "application/json")
+                            return
+                    self.send_json(200, {"runs": runs})
+                except (ValueError, OSError, sqlite3.Error) as exc:
+                    self.send_json(400, {"error": str(exc)})
+                return
+            if native and parsed.path.startswith("/api/pass2"):
+                self.send_json(404, {"error": "This action is unavailable in the native review editor."})
                 return
             if parsed.path == "/api/session":
                 try:
                     with lock:
                         active = state["session"]
-                        decisions = load_human_decisions(active)
+                        snapshot = load_native_review_state(active) if native else None
+                        decisions = snapshot.decisions if snapshot else load_human_decisions(active)
+                        display_name = snapshot.display_name if snapshot else active.scene_title
+                        if not native and snapshot_run_id is not None:
+                            with closing(connect_database(active.project_database)) as db:
+                                registered = db.execute("""
+                                    SELECT project_id,coalesce(json_extract(configuration_json,'$.review_scope_id'),
+                                                               dsa_request_id)
+                                    FROM model_run WHERE model_run_id=? AND workflow_type='dsa'
+                                """, (snapshot_run_id,)).fetchone()
+                                if registered:
+                                    display_name = scene_display_name(db, *registered, display_name)
                         grouped = _session_groups(active, decisions)
                         output_groups = {}
                         for name, records in grouped.items():
@@ -704,7 +943,8 @@ def create_directed_review_server(session, *, token=None):
                                 "run_id": active.run_id,
                                 "movie_path": active.movie_path,
                                 "scene_id": active.scene_id,
-                                "scene_title": active.scene_title,
+                                "scene_title": display_name,
+                                "exact_export_filename": _filename(display_name, "-cut-intervals.json") if native else None,
                                 "scene_start": str(active.scene_start),
                                 "scene_end": str(active.scene_end),
                                 "pass2_default_model": BoundaryVisionConfig().model,
@@ -728,9 +968,11 @@ def create_directed_review_server(session, *, token=None):
                                     },
                                 },
                                 "metrics": performance["metrics"],
+                                "manages_snapshots": manages_snapshots,
+                                **({"review_version": snapshot.version} if snapshot else {}),
                             },
                         )
-                except DirectedReviewError as exc:
+                except (ValueError, sqlite3.Error, OSError) as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
             if parsed.path == "/api/pass2/status":
@@ -807,15 +1049,22 @@ def create_directed_review_server(session, *, token=None):
                 try:
                     with lock:
                         active = state["session"]
-                        draft = build_block_draft(active, load_human_decisions(active))
-                        self.send_json(200, {"draft": block_draft_payload(draft)})
-                except (DirectedReviewError, ValueError) as exc:
+                        if native:
+                            self.send_json(200, native_block_draft(active))
+                        else:
+                            draft = build_block_draft(active, load_human_decisions(active))
+                            self.send_json(200, {"draft": block_draft_payload(draft)})
+                except (ValueError, OSError, sqlite3.Error) as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
             if parsed.path == "/api/blocks/revisions":
                 try:
                     with lock:
                         active = state["session"]
+                        if native:
+                            with closing(connect_database(active.project_database)) as db:
+                                self.send_json(200, {"revisions": native_block_revisions(db, active)})
+                            return
                         directory = (
                             (active.archive_directory or active.run_directory)
                             / "review"
@@ -847,7 +1096,7 @@ def create_directed_review_server(session, *, token=None):
                             except (OSError, ValueError, TypeError):
                                 continue
                     self.send_json(200, {"revisions": revisions})
-                except (DirectedReviewError, OSError) as exc:
+                except (ValueError, OSError, sqlite3.Error) as exc:
                     self.send_json(409, {"error": str(exc)})
                 return
             if parsed.path == "/api/reference":
@@ -855,7 +1104,8 @@ def create_directed_review_server(session, *, token=None):
                     with lock:
                         active = state["session"]
                         reference = export_human_reference(active)
-                        write_human_reference(active)
+                        if not native:
+                            write_human_reference(active)
                     self.send_json(200, reference)
                 except (DirectedReviewError, OSError) as exc:
                     self.send_json(409, {"error": str(exc)})
@@ -940,6 +1190,31 @@ def create_directed_review_server(session, *, token=None):
                     self.send_json(500, {"error": f"Unable to stream scene context preview: {exc}"})
                 return
             if parsed.path.startswith("/api/image/"):
+                if manages_snapshots:
+                    key = unquote(parsed.path.removeprefix("/api/image/"))
+                    frame = next((item for item in session.frames if item.frame_key == key), None)
+                    if frame is None:
+                        self.send_json(404, {"error": "Frame image not found."})
+                        return
+                    try:
+                        query = parse_qs(parsed.query)
+                        view = query.get("view", ["review"])[0]
+                        revision = query.get("revision", [None])[0]
+                        with closing(connect_database(session.project_database)) as db:
+                            scope = self.snapshot_scope(db, view, revision)
+                            acquisition = self.snapshot_bindings(db, [key])[0]
+                            image = snapshot_image(db, scope, acquisition)
+                            if image is None and not native and frame.image_path is not None:
+                                image = archived_snapshot(db, scope, acquisition, frame.image_path,
+                                                          session.archive_directory or session.run_directory)
+                    except (ValueError, OSError, sqlite3.Error, MediaSamplingError) as exc:
+                        self.send_json(409, {"error": str(exc)})
+                    else:
+                        if image is None:
+                            self.send_json(404, {"error": "Snapshot missing. Use Regenerate frames."})
+                        else:
+                            self.send_bytes(200, image.payload, "image/jpeg", image=image)
+                    return
                 with lock:
                     active = state["session"]
                     key = unquote(parsed.path.removeprefix("/api/image/"))
@@ -976,8 +1251,36 @@ def create_directed_review_server(session, *, token=None):
             if not self.authorized():
                 return
             path = urlparse(self.path).path
+            if native and path not in {
+                "/api/group-decisions", "/api/blocks", "/api/blocks/load", "/api/pass2/native", "/api/snapshots",
+            }:
+                self.send_json(404, {"error": "This action is unavailable in the native review editor."})
+                return
             try:
                 body = self._read_body()
+                if manages_snapshots and path == "/api/snapshots":
+                    action = body["action"]
+                    if action == "delete" and body.get("confirmed") is not True:
+                        raise ValueError("Confirm deletion of the selected snapshots")
+                    with closing(connect_database(session.project_database)) as db:
+                        scope = self.snapshot_scope(db, body["view"], body.get("revision"))
+                        if action == "stop":
+                            self.send_json(200, stop_snapshot_update(db, scope, body.get("request_id")))
+                            return
+                        acquisitions = self.snapshot_bindings(db, body["keys"])
+                        display_ids = {}
+                        for key, acquisition in zip(body["keys"], acquisitions, strict=True):
+                            display_ids.setdefault(acquisition, []).append(key)
+                        result = snapshot_response(self, action, lambda progress: update_snapshots(
+                            db, scope, acquisitions, action, decoder=body.get("decoder", "d3d11va"),
+                            progress=progress, display_ids=display_ids, request_id=body.get("request_id"),
+                        ))
+                    if result is not None:
+                        self.send_json(200, result)
+                    return
+                if native and path == "/api/pass2/native":
+                    self.native_pass2_action(body)
+                    return
                 if path == "/api/manifest":
                     manifest = body.get("manifest")
                     if not isinstance(manifest, dict):
@@ -1037,7 +1340,9 @@ def create_directed_review_server(session, *, token=None):
                                 existing_path = persisted_manifest.resolve()
 
                             state["session"] = replace(
-                                validated_session, manifest_path=existing_path
+                                validated_session, manifest_path=existing_path,
+                                project_database=session.project_database,
+                                persist_editorial=session.persist_editorial,
                             )
                         finally:
                             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -1049,6 +1354,9 @@ def create_directed_review_server(session, *, token=None):
                         raise ValueError("A positive saved revision number is required.")
                     with lock:
                         active = state["session"]
+                        if native:
+                            self.send_json(200, load_native_block_revision(active, revision))
+                            return
                         directory = (
                             (active.archive_directory or active.run_directory)
                             / "review"
@@ -1091,12 +1399,23 @@ def create_directed_review_server(session, *, token=None):
                         )
                     with lock:
                         active = state["session"]
+                        if native:
+                            thresholds = body.get("block_thresholds", {})
+                            if not isinstance(thresholds, dict):
+                                raise ValueError("Block thresholds must map block IDs to decimal values.")
+                            result = (save_native_block_revision(
+                                active, overrides, thresholds, self.headers.get("X-AEyes-Review-Version"),
+                            ) if body.get("save") is True else native_block_draft(active, overrides))
+                            self.send_json(200, result)
+                            return
                         draft = build_block_draft(
                             active,
                             load_human_decisions(active),
                             overrides,
                         )
                         path = save_block_draft(active, draft) if body.get("save") is True else None
+                        if path is not None and active.persist_editorial:
+                            _mirror_editorial_save(active, path)
                     self.send_json(
                         200,
                         {
@@ -1168,7 +1487,10 @@ def create_directed_review_server(session, *, token=None):
                     filter_name = group_id.split(":", 1)[0]
                 with lock:
                     active = state["session"]
-                    decisions = load_human_decisions(active)
+                    snapshot = load_native_review_state(active) if native else None
+                    if snapshot and self.headers.get("X-AEyes-Review-Version") != snapshot.version:
+                        raise ReviewConflict("Review decisions changed. Refresh the editor before saving.")
+                    decisions = snapshot.decisions if snapshot else load_human_decisions(active)
                     groups = _session_groups(active, decisions)
                     records = {r["id"]: r for r in groups.get(filter_name, [])}
                     record = records.get(group_id)
@@ -1196,19 +1518,25 @@ def create_directed_review_server(session, *, token=None):
                                     "cleared" if classification == "flagged" else "flagged"
                                 )
                         classifications[frame.frame_key] = classification
-                    updated = (
-                        save_human_classifications(active, classifications)
-                        if classifications
-                        else {}
-                    )
+                    if native:
+                        updated = self.native_review_edit(active, {
+                            key: "FLAG" if label == "flagged" else "CLEAR"
+                            for key, label in classifications.items()
+                        })
+                    else:
+                        updated = save_human_classifications(active, classifications) if classifications else {}
                 self.send_json(
                     200, {"updated": len(updated), "preserved_existing_human_decisions": True}
                 )
+            except (ReviewConflict, OperationConflictError) as exc:
+                self.send_json(409, {"error": str(exc)})
             except (
+                sqlite3.Error,
                 ValueError,
                 TypeError,
-                DirectedReviewError,
                 OSError,
+                KeyError,
+                MediaSamplingError,
                 json.JSONDecodeError,
             ) as exc:
                 status = (
@@ -1217,6 +1545,72 @@ def create_directed_review_server(session, *, token=None):
                     else 400
                 )
                 self.send_json(status, {"error": str(exc)})
+
+        def snapshot_scope(self, db, view, revision):
+            run = snapshot_run_id or session.run_id
+            if view == "review" and revision is None:
+                return f"dsa-review:{run}"
+            if view == "blocks":
+                if revision is not None:
+                    self.check_native_revision(db, revision)
+                return f"dsa-blocks:{revision or run}"
+            raise ValueError("Unknown snapshot view")
+
+        def snapshot_bindings(self, db, keys):
+            from aeyes.project.dsa_native import _load_run
+            from aeyes.project.dsa_writer import _id
+
+            if not isinstance(keys, list) or not all(isinstance(key, str) for key in keys):
+                raise ValueError("Select snapshots from this scene")
+            bindings = {frame.frame_key: frame.frame_id for frame in session.frames}
+            if not set(keys) <= bindings.keys():
+                raise ValueError("Select snapshots from this scene")
+            if native:
+                _, config = _load_run(db, session.native_project_id, session.run_id)
+            else:
+                config = json.loads(db.execute("""
+                    SELECT configuration_json FROM model_run WHERE model_run_id=?
+                """, (snapshot_run_id,)).fetchone()[0])
+            return [_id("acquisition", config["review_scope_id"], bindings[key]) for key in keys]
+
+        def check_native_revision(self, db, revision_id):
+            for row in native_block_revisions(db, session):
+                if row["revision_id"] == revision_id:
+                    return row
+            raise DirectedReviewError("Select a saved Block Builder revision from this scene.")
+
+        def native_pass2_action(self, body):
+            revision_id = body["revision_id"]
+            database = session.project_database
+            project = session.native_project_id
+            with closing(connect_database(database)) as db:
+                self.check_native_revision(db, revision_id)
+                if body.get("run_id"):
+                    run_id = body["run_id"]
+                    if run_id not in {row["run_id"] for row in native_pass2_runs(db, project, revision_id)}:
+                        raise DirectedReviewError("Select a Pass 2 run for this saved revision.")
+                    if body.get("cancel") is True:
+                        request_cancellation(db, run_id)
+                        self.send_json(202, {"status": "cancellation requested"})
+                        return
+                else:
+                    try:
+                        padding = Decimal(str(body.get("cut_preview_padding_seconds", "5")))
+                    except InvalidOperation as exc:
+                        raise ValueError("Preview padding must be a non-negative decimal.") from exc
+                    settings = Pass2RunConfig(
+                        decoder="software", cut_preview_padding_seconds=padding,
+                        vision=BoundaryVisionConfig(
+                            base_url=body.get("ollama_url", BoundaryVisionConfig().base_url),
+                            model=body.get("model", BoundaryVisionConfig().model),
+                        ),
+                    )
+                    run_id = create_native_pass2(db, database, project, revision_id, settings)
+                state = execute_native_pass2(db, database, project, run_id)
+            self.send_json(200, {"run_id": run_id, **state})
+
+        def native_review_edit(self, active, changes):
+            return apply_native_review(active, changes, self.headers.get("X-AEyes-Review-Version"))
 
         def do_PUT(self):
             if not self.authorized():
@@ -1247,7 +1641,12 @@ def create_directed_review_server(session, *, token=None):
                         classification = frame.model_classification
                         if action == "reject":
                             classification = "cleared" if classification == "flagged" else "flagged"
-                    decision = save_human_classification(active, key, classification)
+                    if native:
+                        decision = self.native_review_edit(active, {
+                            key: "FLAG" if classification == "flagged" else "CLEAR",
+                        })[key]
+                    else:
+                        decision = save_human_classification(active, key, classification)
                 self.send_json(
                     200,
                     {
@@ -1255,7 +1654,9 @@ def create_directed_review_server(session, *, token=None):
                         "updated_at": decision.updated_at,
                     },
                 )
-            except (ValueError, TypeError, DirectedReviewError, json.JSONDecodeError) as exc:
+            except ReviewConflict as exc:
+                self.send_json(409, {"error": str(exc)})
+            except (ValueError, TypeError, OSError, sqlite3.Error) as exc:
                 self.send_json(400, {"error": str(exc)})
 
         def do_DELETE(self):
@@ -1269,9 +1670,14 @@ def create_directed_review_server(session, *, token=None):
             key = unquote(path.removeprefix(prefix))
             try:
                 with lock:
-                    clear_human_classification(state["session"], key)
+                    if native:
+                        self.native_review_edit(state["session"], {key: "WITHDRAW"})
+                    else:
+                        clear_human_classification(state["session"], key)
                 self.send_json(200, {"cleared": True})
-            except (DirectedReviewError, OSError) as exc:
+            except ReviewConflict as exc:
+                self.send_json(409, {"error": str(exc)})
+            except (ValueError, OSError, sqlite3.Error) as exc:
                 self.send_json(400, {"error": str(exc)})
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -1293,13 +1699,33 @@ def _resolve_initial_session(archive_directory: str | Path, manifest_path: str |
     return load_directed_review_session_from_archive(supplied, manifest_path)
 
 
+def _mirror_editorial_save(session, path):
+    from aeyes.project.database import connect_database
+    from aeyes.project.dsa_editorial import persist_dsa_editorial
+
+    try:
+        if session.archive_directory is None or session.manifest_path is None:
+            raise ValueError("Editorial persistence requires a canonical DSA archive and model run")
+        database = session.project_database.resolve(strict=True)
+        with closing(connect_database(database, timeout=2)) as db:
+            revision = persist_dsa_editorial(
+                db, session.archive_directory, session.manifest_path.parent, path
+            )
+        LOGGER.info("DSA database editorial revision saved: %s", revision)
+    except Exception as exc:  # noqa: BLE001 - legacy saves remain authoritative.
+        LOGGER.warning("DSA database editorial projection incomplete or divergent: %s", exc)
+
+
 def serve_directed_review_session(
     archive_directory: str | Path,
     *,
     manifest_path: str | Path | None = None,
     open_browser: bool = True,
+    project_database: Path | None = None,
+    persist_editorial: bool = False,
 ) -> None:
     session = _resolve_initial_session(archive_directory, manifest_path)
+    session = replace(session, project_database=project_database, persist_editorial=persist_editorial)
     server = create_directed_review_server(session)
     url = f"http://127.0.0.1:{server.server_port}/?token={quote(server.review_token)}"
     decisions = load_human_decisions(session)
@@ -1334,9 +1760,16 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="Optional run-manifest.json for a model assessment to review.",
     )
+    parser.add_argument("--project-database", type=Path, help="Opt in to DSA review persistence.")
+    parser.add_argument("--persist-editorial", action="store_true",
+                        help="Mirror new Block Builder saves to the opted-in project database.")
     args = parser.parse_args(argv)
+    if args.persist_editorial and args.project_database is None:
+        parser.error("--persist-editorial requires --project-database")
     try:
-        serve_directed_review_session(args.archive_directory, manifest_path=args.manifest)
+        serve_directed_review_session(args.archive_directory, manifest_path=args.manifest,
+                                      project_database=args.project_database,
+                                      persist_editorial=args.persist_editorial)
     except DirectedReviewError as exc:
         parser.error(str(exc))
     return 0
