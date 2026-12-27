@@ -56,7 +56,7 @@ def _build_parser() -> argparse.ArgumentParser:
     restore = project_commands.add_parser("restore", help="verify a backup and restore it to a new project file")
     restore.add_argument("backup", type=Path)
     restore.add_argument("destination", type=Path)
-    restore.add_argument("--project-id", required=True, help="expected ID of the project being restored")
+    restore.add_argument("--project-id", help="optionally require the backup to match this project ID")
 
     create = project_commands.add_parser("create", help="create a project and register its initial source")
     create.add_argument("database", type=Path, help="destination .aeyes database path")

@@ -1674,10 +1674,11 @@ def test_movie_edl_native_scenes(tmp_path, generated, stub):
             dashboard.shutdown()
             thread.join()
 
+    target.rename(tmp_path / "original-offline.aeyes")
     restored = tmp_path / "restored"
     restored.mkdir()
     target = restored / "restored.aeyes"
-    assert main(["project", "restore", payload["path"], str(target), "--project-id", project]) == 0
+    assert main(["project", "restore", payload["path"], str(target)]) == 0
     assets = restored / "restored.assets"
     assert not assets.exists()
     with closing(connect_database(target)) as db:

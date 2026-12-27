@@ -144,18 +144,18 @@ available to restore. If AEyes is killed during a copy, a private
 closed, treat that folder as incomplete staging. Restore only from the
 published `.aeyes` name.
 
-For restoration, obtain the expected project ID from the original project's
-**Movie → Project settings**, its creation output, or
-`aeyes project report "D:\Projects\Alien.aeyes"`. Keep that ID with your
-backups. Create a new destination folder, then run these commands with the
-real ID and backup path.
+To restore, create a destination folder and give AEyes the backup file and
+a new project filename.
 
 ```powershell
-.\.venv\Scripts\aeyes.exe project restore "E:\Backups\Alien-backup-20261226T180000000000Z.aeyes" "D:\Recovery\Alien-restored.aeyes" --project-id "EXPECTED-PROJECT-ID"
+.\.venv\Scripts\aeyes.exe project restore "E:\Backups\Alien-backup-20261226T180000000000Z.aeyes" "D:\Recovery\Alien-restored.aeyes"
 .\.venv\Scripts\aeyes.exe project open "D:\Recovery\Alien-restored.aeyes"
 ```
 
-The restore command verifies the file and preserves its project ID. Check the
+Restore verifies the backup and preserves the project ID stored in it.
+If you have an expected ID, append `--project-id "EXPECTED-PROJECT-ID"` to
+catch a backup mix-up. To identify a backup before restoring, run
+`aeyes project report` on the backup file itself. Check the
 source and asset paths after opening. Before working in the restored project,
 use a dedicated asset folder, especially if it retained an absolute locator
 to production assets. Create a fresh folder and use **Relink assets folder**,

@@ -69,7 +69,7 @@ contribution. Use disposable media and asset paths.
    the identical destination and confirm the backup's SHA-256 is unchanged.
 2. Take another backup while an analysis is active on the scratch project.
    Confirm the running project can continue committing coverage. Restore the
-   copy to a new folder with the expected project ID. Review its saved state
+   copy to a new folder using only the backup and destination. Review its saved state
    and confirm that a captured running checkpoint has no live owner.
 3. Open the restored project with an empty assets folder. Reopen Human Review
    and the saved Block Builder revision. Move the test import aside and export

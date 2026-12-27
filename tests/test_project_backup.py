@@ -80,22 +80,22 @@ def test_interrupted_publication_cleans_staging(project, tmp_path, monkeypatch):
 
 def test_invalid_project_cannot_be_restored(project, tmp_path, capsys):
     destination = tmp_path / "restored.aeyes"
-    args = ["project", "restore", str(project), str(destination), "--project-id"]
+    args = ["project", "restore", str(project), str(destination)]
 
-    assert main([*args, "wrong-project"]) == 2
+    assert main([*args, "--project-id", "wrong-project"]) == 2
     assert "different project" in capsys.readouterr().err
     assert not destination.exists()
     future_schema = tmp_path / "future.aeyes"
     backup.copy_project_database(project, future_schema)
     with closing(sqlite3.connect(future_schema)) as db, db:
         db.execute("INSERT INTO schema_migration(version,description) VALUES (2,'future')")
-    assert main(["project", "restore", str(future_schema), str(destination), "--project-id", "test-project"]) == 2
+    assert main(["project", "restore", str(future_schema), str(destination)]) == 2
     assert "Unsupported project schema" in capsys.readouterr().err
     assert not destination.exists()
     with closing(sqlite3.connect(project)) as db, db:
         db.execute("CREATE TABLE fixture_link (project TEXT REFERENCES project(project_id))")
         db.execute("INSERT INTO fixture_link VALUES ('dangling')")
-    assert main([*args, "test-project"]) == 2
+    assert main(args) == 2
     assert "invalid SQLite foreign keys" in capsys.readouterr().err
     assert not destination.exists()
     broken = tmp_path / "broken.aeyes"

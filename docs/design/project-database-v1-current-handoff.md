@@ -45,8 +45,9 @@ Explorer launch, cleanup totals and subsequent regeneration.
 
 Movie now offers **Backup project** through the local file picker. The copy
 uses SQLite's online backup API and is verified and published to an unused
-destination. Use `aeyes project restore` with an expected project ID to
-create a verified project at a separate path. Backup covers the native
+destination. Use `aeyes project restore BACKUP DESTINATION` to create a verified
+project at a separate path. Restore preserves the identity stored in the backup.
+D-032 makes supplying a separate expected project ID optional. Backup covers the native
 database and excludes generated assets. Per D-031, permanent Trash deletion
 uses explicit confirmation and dependency checks. Users may back up
 separately. D-030 establishes the gate for future migrations.
