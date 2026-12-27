@@ -23,7 +23,12 @@ from .dsa_parity import _object
 from .frame_cache import store_acquired_frame
 from .hashing import canonical_json_bytes
 from .native_worker import native_worker
-from .operations import claim_operation, finish_operation, heartbeat_operation
+from .operations import (
+    OperationConflictError,
+    claim_operation,
+    finish_operation,
+    heartbeat_operation,
+)
 from .pass1_native import load_native_pass1_scan
 from .pass1_v3 import CompletedWindow, _project_window, _qualified_ticks
 from .pass2_evidence import _stream, install_pass2_editorial_schema, require_census_selection
@@ -224,7 +229,7 @@ def execute_native_pass1_scan(db, project_id, scan_id):
                 verify_original(db, scan_id, "run", "pass1/occurrences", canonical_json_bytes({"decode_id": decode}))
     except NativeOperationCancelled as exc:
         return _finish_scan(db, lease, "cancelled", str(exc))
-    except (ValueError, OSError, MediaSamplingError, SubprocessError) as exc:
+    except (OperationConflictError, ValueError, OSError, MediaSamplingError, SubprocessError) as exc:
         _finish_scan(db, lease, "interrupted", str(exc))
         raise
 

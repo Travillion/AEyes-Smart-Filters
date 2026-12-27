@@ -123,6 +123,22 @@ flow before any default authority change.
   and explicit authority-transition approval.
   [Closeout assessment](project-database-production-closeout.md#legacy-dependency-and-retirement-assessment)
 
+## 9. Standalone indexing and thumbnail review
+
+Implemented the standalone index build in Movie and the CLI. The regression
+criteria cover both decoder routes, reuse, cancellation before publication,
+and exclusion against automatic workers using the same index.
+
+Implemented individual conceal/reveal, chronological group visibility,
+and multi-selection for DSA Human Review and Block Builder. DSA supports
+Flag, Clear, and Reset review for selected frames. Regression criteria cover
+range selection, clear-on-filter and navigation, retention on in-view
+refresh, conflict rejection, agreement statistics, and preservation of
+snapshots and editorial history.
+
+Physical acceptance remains to exercise the standalone Intel option, cancel
+and retry, and verify reuse on a supported Windows workstation.
+
 ## Validation
 
 For each implementation, add the focused coverage above, run applicable lint

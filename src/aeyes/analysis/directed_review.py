@@ -7,6 +7,7 @@ import os
 import tempfile
 import threading
 from collections.abc import Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -24,6 +25,10 @@ _LOG = logging.getLogger(__name__)
 
 class DirectedReviewError(ValueError):
     """Raised when a directed-scene run or its review state is invalid."""
+
+
+class LegacyReviewConflict(DirectedReviewError):
+    """The displayed legacy review state is no longer current."""
 
 
 @dataclass(frozen=True)
@@ -489,14 +494,31 @@ def load_human_decisions(session: DirectedReviewSession) -> dict[str, HumanFrame
         from aeyes.project.dsa_native_review import load_native_review_state
 
         return load_native_review_state(session).decisions
+    return legacy_review_state(session)[0]
+
+
+def legacy_review_state(session, *, locked=False):
     path = archive_decisions_path(session)
-    if not path.exists():
-        return _migrate_legacy_run_decisions(session)
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        decisions = _migrate_legacy_run_decisions(session)
+        if decisions:
+            if not locked:
+                with _lock_review_write(session):
+                    return legacy_review_state(session, locked=True)
+            _write_decisions(session, decisions)
+            raw = path.read_bytes()
+        else:
+            raw = None
+    except OSError as exc:
         raise DirectedReviewError(f"Unable to read human review decisions: {exc}") from exc
-    return parse_archive_human_decisions(session, payload)
+    try:
+        decisions = parse_archive_human_decisions(session, json.loads(raw.decode("utf-8"))) if raw is not None else {}
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise DirectedReviewError(f"Unable to read human review decisions: {exc}") from exc
+    version = hashlib.sha256(json.dumps([session.archive_id, session.run_id]).encode() + (raw or b"")).hexdigest()
+    return decisions, version
 
 
 def parse_archive_human_decisions(
@@ -603,8 +625,6 @@ def _migrate_legacy_run_decisions(session: DirectedReviewSession) -> dict[str, H
                 )
             if previous is None or updated_at > previous.updated_at:
                 merged[key] = HumanFrameDecision(key, classification, updated_at)
-    if merged:
-        _write_decisions(session, merged)
     return merged
 
 
@@ -661,27 +681,48 @@ def _write_decisions(
             _LOG.warning("DSA database review projection incomplete or divergent: %s", exc)
 
 
+@contextmanager
+def _lock_review_write(session):
+    from aeyes.project.native_worker import _exclusive
+    from aeyes.project.staging_files import pinned_root
+
+    parent = archive_decisions_path(session).parent
+    parent.mkdir(parents=True, exist_ok=True)
+    with _DECISIONS_LOCK, pinned_root(parent), _exclusive(parent / ".decisions.lock", create=True) as available:
+        if not available:
+            raise LegacyReviewConflict("Another editor is saving. Refresh the editor before saving.")
+        yield
+
+
+def _check_review_version(version, expected_version):
+    if expected_version is not None and expected_version != version:
+        raise LegacyReviewConflict("Review decisions changed. Refresh the editor before saving.")
+
+
 def save_human_classification(
     session: DirectedReviewSession,
     frame_key: str,
     classification: str,
+    *, expected_version=None,
 ) -> HumanFrameDecision:
     if not isinstance(classification, str) or classification not in HUMAN_CLASSIFICATIONS:
         raise DirectedReviewError("Human classification must be 'flagged' or 'cleared'.")
     frames_by_key = {frame.frame_key: frame for frame in session.frames}
     if frame_key not in frames_by_key:
         raise DirectedReviewError(f"Unknown directed frame key: {frame_key!r}.")
-    with _DECISIONS_LOCK:
-        decisions = load_human_decisions(session)
+    with _lock_review_write(session):
+        decisions, version = legacy_review_state(session, locked=True)
+        _check_review_version(version, expected_version)
         decision = HumanFrameDecision(frame_key, classification, _now())
         decisions[frame_key] = decision
         _write_decisions(session, decisions, {frame_key})
         return decision
 
 
-def clear_human_classification(session: DirectedReviewSession, frame_key: str) -> None:
-    with _DECISIONS_LOCK:
-        decisions = load_human_decisions(session)
+def clear_human_classification(session: DirectedReviewSession, frame_key: str, *, expected_version=None) -> None:
+    with _lock_review_write(session):
+        decisions, version = legacy_review_state(session, locked=True)
+        _check_review_version(version, expected_version)
         if frame_key not in decisions:
             raise DirectedReviewError(f"Frame {frame_key!r} has no human classification to clear.")
         del decisions[frame_key]
@@ -757,24 +798,28 @@ def export_human_reference(session: DirectedReviewSession) -> dict[str, Any]:
 
 def save_human_classifications(
     session: DirectedReviewSession,
-    classifications: Mapping[str, str],
-) -> dict[str, HumanFrameDecision]:
-    """Persist multiple human labels with one atomic write."""
-    frames_by_key = {frame.frame_key: frame for frame in session.frames}
-    if not classifications or not set(classifications) <= set(frames_by_key):
+    classifications: Mapping[str, str | None],
+    *,
+    expected_version=None,
+) -> dict[str, HumanFrameDecision | None]:
+    """Persist classification changes and withdrawals with one atomic write."""
+    if not classifications or not classifications.keys() <= {frame.frame_key for frame in session.frames}:
         raise DirectedReviewError("Bulk human decisions contain unknown or missing frame keys.")
-    if any(
-        not isinstance(value, str) or value not in HUMAN_CLASSIFICATIONS
-        for value in classifications.values()
-    ):
+    if any(value is not None and value not in HUMAN_CLASSIFICATIONS for value in classifications.values()):
         raise DirectedReviewError("Bulk human classifications must be 'flagged' or 'cleared'.")
-    with _DECISIONS_LOCK:
-        decisions = load_human_decisions(session)
-        updated = {
-            key: HumanFrameDecision(key, value, _now()) for key, value in classifications.items()
-        }
-        decisions.update(updated)
-        _write_decisions(session, decisions, set(classifications))
+    with _lock_review_write(session):
+        decisions, version = legacy_review_state(session, locked=True)
+        _check_review_version(version, expected_version)
+        updated = {}
+        for key, value in classifications.items():
+            if value is None:
+                if key in decisions:
+                    del decisions[key]
+                    updated[key] = None
+            elif key not in decisions or decisions[key].classification != value:
+                decisions[key] = updated[key] = HumanFrameDecision(key, value, _now())
+        if updated:
+            _write_decisions(session, decisions, set(updated))
         return updated
 
 
@@ -854,8 +899,8 @@ def apply_human_reference(
                 f"Human reference classification for {frame_key!r} is invalid."
             )
         classifications[frame_key] = classification
-    with _DECISIONS_LOCK:
-        decisions = load_human_decisions(session)
+    with _lock_review_write(session):
+        decisions, _ = legacy_review_state(session, locked=True)
         updated_at = _now()
         decisions.update(
             {

@@ -44,7 +44,7 @@ def run_cancellable(command, *, timeout=None, check=False, capture_output=False,
                 if check:
                     result.check_returncode()
                 return result
-        except (NativeOperationCancelled, subprocess.TimeoutExpired):
+        except (KeyboardInterrupt, NativeOperationCancelled, subprocess.TimeoutExpired):
             if process.poll() is None:
                 process.kill()
             process.communicate()

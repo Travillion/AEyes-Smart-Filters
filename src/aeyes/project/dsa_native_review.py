@@ -110,7 +110,7 @@ def load_native_review_state(session):
         return native_review_state(db, session)
 
 
-def apply_native_review(session, changes, expected_version):
+def apply_native_review(session, changes, expected_version, *, skip_unchanged=False):
     """Apply explicit flag, clear or withdrawal only against the displayed review state."""
     with closing(connect_database(session.project_database)) as db, _write_scope(db):
         snapshot = native_review_state(db, session)
@@ -127,7 +127,10 @@ def apply_native_review(session, changes, expected_version):
                 raise DirectedReviewError("Unsupported DSA review decision.")
             frame_id, _ = snapshot.frames[key]
             head = snapshot.heads.get(frame_id)
-            if decision == "WITHDRAW" and (not head or head["decision"] == "WITHDRAW"):
+            previous = head["decision"] if head else "WITHDRAW"
+            if skip_unchanged and decision == previous:
+                continue
+            if decision == previous == "WITHDRAW":
                 raise DirectedReviewError(f"Frame {key!r} has no human classification to withdraw.")
             append_dsa_review_event(
                 db, f"dsa-native-review:{uuid4()}", scope, frame_id, decision, head,
@@ -135,6 +138,8 @@ def apply_native_review(session, changes, expected_version):
             )
             if decision != "WITHDRAW":
                 applied[key] = HumanFrameDecision(key, _CLASSIFICATIONS[decision], now)
+            elif skip_unchanged:
+                applied[key] = None
         return applied
 
 

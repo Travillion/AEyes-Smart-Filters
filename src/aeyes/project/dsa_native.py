@@ -49,7 +49,7 @@ from .dsa_writer import (
 )
 from .frame_cache import load_frame, remember_frame, save_frame
 from .native_worker import native_worker, worker_status
-from .operations import claim_operation, finish_operation
+from .operations import OperationConflictError, claim_operation, finish_operation
 from .pass2_evidence import (
     _read_decode,
     _stream,
@@ -300,7 +300,8 @@ def prepare_native_scene(db, project_id, preparation_id):
             guard = nullcontext()
         with guard, timed_phase("Prepare directed scene"):
             return _seal_scene(db, media, definition, preparation_id, end)
-    except (NativeOperationCancelled, ValueError, OSError, MediaSamplingError, SubprocessError) as exc:
+    except (NativeOperationCancelled, OperationConflictError, ValueError, OSError,
+            MediaSamplingError, SubprocessError) as exc:
         with _write_scope(db):
             outcome = "cancelled" if isinstance(exc, NativeOperationCancelled) else "failed"
             end("interrupted", {"outcome": outcome, "error": str(exc)})
