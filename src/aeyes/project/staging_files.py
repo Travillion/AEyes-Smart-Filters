@@ -37,7 +37,7 @@ class _Directory:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.fd)
         return os.fdopen(fd, "rb")
 
-    def check_file(self, original: os.stat_result, name: str = "payload.tmp") -> None:
+    def check_file(self, original: os.stat_result, name: str = "payload.tmp") -> os.stat_result:
         current = (self.path / name).lstat()
         if (
             not stat.S_ISREG(current.st_mode) or current.st_nlink != 1
@@ -45,6 +45,7 @@ class _Directory:
             or not os.path.samestat(original, current)
         ):
             raise ValueError("payload identity changed")
+        return current
 
 
 class StagingTree:
