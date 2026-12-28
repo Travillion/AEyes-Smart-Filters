@@ -1,8 +1,24 @@
 # AEyes Project Database v1 — Current Handoff
 
-- **Updated** December 27, 2026
+- **Updated** December 28, 2026
 - **Branch** `feature/project-database-foundation`
 - **Base** `705fadb` (merged foundation, PR #48)
+
+## Human Review keyboard shortcuts
+
+Directed Scene Review uses **F**, **C**, and **R** for human decisions, **V**
+for snapshot visibility, and **X** to deselect. The existing controls share
+the same handlers. Explicit selections take precedence in thumbnail and
+enlarged views. Saving retains members still in scope, and bulk review keeps
+the enlarged frame open. **V** conceals a mixed selection immediately and
+reveals it only when every target is concealed. Pass 1 applies the review
+and visibility shortcuts to its active observation and uses its usual
+advancement. Block Builder supports **V** and **X** for its image controls.
+
+Chromium regressions exercise the real review servers, including focus,
+repeated keys, an in-flight save, arrow navigation, preservation of model
+results, and persistence after restarting Directed Scene Review. The Ubuntu
+workflow installs Chromium for these tests. [Branch checks](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
 
 ## Standalone indexing and thumbnail review
 

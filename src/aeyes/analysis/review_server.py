@@ -11,6 +11,7 @@ import time
 import webbrowser
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -558,19 +559,33 @@ h2{font-size:21px;margin:0}.sub{color:var(--muted);font-size:12px}.snapshot-togg
 <section class="detail" id="detail"><div class="empty">Select an observation to review.</div></section></main>
 <script>
 __SNAPSHOT_PROGRESS__
+__REVIEW_SHORTCUTS__
 const TOKEN=__TOKEN__;let data=null,selected=null,selectedGroup=null,pinnedGroup=null,decisionPending=false,showFrameSnapshot=true,showAllSnapshots=false,shownEvidenceGroups=new Set();const $=id=>document.getElementById(id);
 const snapshotOverrides=new Map();
 const isSnapshotVisible=(id,defaultValue)=>snapshotOverrides.get(id)??defaultValue;
 const reviewStyle={keep:'review-flag',reject:'review-clear'};
 const reviewLabel=decision=>decision?.outcome==='keep'?'Flagged':decision?'Cleared':'Unreviewed';
+function setFindingSnapshotVisibility(id,visible){
+ snapshotOverrides.set(id,visible);
+ list();
+ $('detail').querySelectorAll('[data-snapshot-observation]').forEach(node=>{
+  if(node.dataset.snapshotObservation===id)node.syncSnapshotVisibility(visible);
+ });
+}
 function snapshotVisibilityButton(id,visible){
  const button=document.createElement('button');button.type='button';
  button.className='individual-visibility';
- button.textContent=visible?'Conceal':'Reveal';
- button.setAttribute('aria-label',button.textContent+' snapshot for '+id);
+ button.syncSnapshotLabel=open=>{
+  visible=open;
+  button.textContent=open?'Conceal':'Reveal';
+  const label=button.textContent+' snapshot';
+  button.setAttribute('aria-label',label+' for '+id);
+  if(id===selected)shortcutHint(button,'V',label);
+ };
+ button.syncSnapshotLabel(visible);
  button.onclick=event=>{
   event.stopPropagation();
-  snapshotOverrides.set(id,!visible);list();detail();
+  setFindingSnapshotVisibility(id,!visible);
  };
  return button;
 }
@@ -620,15 +635,58 @@ function list(){
   el.append(top,meta,count);
   let preview=visible[0]||members[0];
   if(preview)el.append(snapshotVisibilityButton(preview.id,isSnapshotVisible(preview.id,showAllSnapshots)));
-  if(preview?.has_evidence&&isSnapshotVisible(preview.id,showAllSnapshots)){let img=document.createElement('img');img.className='thumb';img.loading='lazy';img.alt='Evidence preview for '+g.category+' group';img.src='/api/evidence/'+encodeURIComponent(preview.id)+'?token='+encodeURIComponent(TOKEN);el.append(img)}
+  if(preview?.has_evidence&&isSnapshotVisible(preview.id,showAllSnapshots)){let img=document.createElement('img');img.className='thumb';img.dataset.previewObservation=preview.id;img.loading='lazy';img.alt='Evidence preview for '+g.category+' group';img.src='/api/evidence/'+encodeURIComponent(preview.id)+'?token='+encodeURIComponent(TOKEN);el.append(img)}
   host.append(el);
  }}
 function field(label,value,wide=false){let d=document.createElement('div');d.className='field'+(wide?' wide':'');let l=document.createElement('label');l.textContent=label;let p=document.createElement('p');p.textContent=value??'—';d.append(l,p);return d}
 function detail(){let x=current(),host=$('detail');if(!x){host.innerHTML='<div class="empty">No observations match these filters.</div>';return}let root=document.createElement('div');
 let h=document.createElement('h2');h.textContent=time(x.timestamp);let sub=document.createElement('div');sub.className='sub';sub.textContent=(x.category||'Uncategorized')+(x.subcategory?' / '+x.subcategory:'')+' · '+x.status+' · '+x.id;root.append(h,sub);
-let controls=document.createElement('div');controls.className='snapshot-controls';let group=currentGroup();let members=group?(group.visible_items||groupItems(group)):[];let currentIndex=members.findIndex(frame=>frame.id===x.id);let previous=document.createElement('button');previous.type='button';previous.textContent='‹';previous.setAttribute('aria-label','Previous frame');previous.title='Previous frame';previous.disabled=currentIndex<=0;previous.onclick=()=>navigateFrame(-1);let next=document.createElement('button');next.type='button';next.textContent='›';next.setAttribute('aria-label','Next frame');next.title='Next frame';next.disabled=currentIndex<0||currentIndex>=members.length-1;next.onclick=()=>navigateFrame(1);let spacer=document.createElement('span');spacer.className='spacer';let reveal=document.createElement('button');reveal.className='snapshot-toggle';let ev=document.createElement('div');ev.className='evidence';let snapshotOpen=isSnapshotVisible(x.id,showFrameSnapshot);ev.hidden=!snapshotOpen;reveal.textContent=snapshotOpen?'Conceal snapshot':'Reveal snapshot';reveal.setAttribute('aria-expanded',String(snapshotOpen));const loadSnapshot=()=>{if(ev.hasChildNodes())return;if(x.has_evidence){let img=document.createElement('img');img.alt='Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);ev.append(img);if(x.shared_categories?.length){let note=document.createElement('div');note.className='shared-note';note.textContent='This image is also flagged for other content: '+x.shared_categories.join(', ')+(data.native_snapshots?'. Snapshot changes apply to all findings on this frame.':'. It is retained because another finding still references it.');ev.append(note)}}else{let m=document.createElement('div');m.className='missing';m.textContent=data.native_snapshots?'Snapshot missing. Use Regenerate frame.':'Evidence snapshot is being prepared or is missing.';ev.append(m);if(x.can_rebuild_evidence){let b=document.createElement('button');b.textContent='Rebuild snapshot';b.onclick=()=>rebuildSnapshot(x,b,ev);ev.append(b)}}};reveal.onclick=()=>{snapshotOpen=ev.hidden;snapshotOverrides.set(x.id,snapshotOpen);ev.hidden=!snapshotOpen;reveal.textContent=snapshotOpen?'Conceal snapshot':'Reveal snapshot';reveal.setAttribute('aria-expanded',String(snapshotOpen));if(snapshotOpen)loadSnapshot();list()};if(snapshotOpen)loadSnapshot();controls.append(previous,next,spacer,reveal);root.append(controls,ev);
+const controls=document.createElement('div');controls.className='snapshot-controls';
+const group=currentGroup(),members=group?(group.visible_items||groupItems(group)):[];
+const currentIndex=members.findIndex(frame=>frame.id===x.id);
+const previous=document.createElement('button');previous.type='button';previous.textContent='‹';
+previous.setAttribute('aria-label','Previous frame');previous.title='Previous frame';
+previous.disabled=currentIndex<=0;previous.onclick=()=>navigateFrame(-1);
+const next=document.createElement('button');next.type='button';next.textContent='›';
+next.setAttribute('aria-label','Next frame');next.title='Next frame';
+next.disabled=currentIndex<0||currentIndex>=members.length-1;next.onclick=()=>navigateFrame(1);
+const spacer=document.createElement('span');spacer.className='spacer';
+const reveal=document.createElement('button');reveal.className='snapshot-toggle';
+const ev=document.createElement('div');ev.className='evidence';ev.dataset.snapshotObservation=x.id;
+const loadSnapshot=()=>{
+ if(ev.hasChildNodes())return;
+ if(x.has_evidence){
+  const img=document.createElement('img');
+  img.alt='Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);
+  ev.append(img);
+  if(x.shared_categories?.length){
+   const note=document.createElement('div');note.className='shared-note';
+   note.textContent='This image is also flagged for other content: '+x.shared_categories.join(', ')+
+    (data.native_snapshots?'. Snapshot changes apply to all findings on this frame.':
+     '. It is retained because another finding still references it.');
+   ev.append(note);
+  }
+ }else{
+  const missing=document.createElement('div');missing.className='missing';
+  missing.textContent=data.native_snapshots?'Snapshot missing. Use Regenerate frame.':'Evidence snapshot is being prepared or is missing.';
+  ev.append(missing);
+  if(x.can_rebuild_evidence){
+   const button=document.createElement('button');button.textContent='Rebuild snapshot';
+   button.onclick=()=>rebuildSnapshot(x,button,ev);ev.append(button);
+  }
+ }
+};
+ev.syncSnapshotVisibility=visible=>{
+ ev.hidden=!visible;
+ reveal.textContent=visible?'Conceal snapshot':'Reveal snapshot';
+ reveal.setAttribute('aria-expanded',String(visible));
+ shortcutHint(reveal,'V');
+ if(visible)loadSnapshot();
+};
+ev.syncSnapshotVisibility(isSnapshotVisible(x.id,showFrameSnapshot));
+reveal.onclick=()=>setFindingSnapshotVisibility(x.id,ev.hidden);
+controls.append(previous,next,spacer,reveal);root.append(controls,ev);
  if(data.native_snapshots){
-  ev.dataset.snapshotObservation=x.id;
   ev.addEventListener('snapshot-ready',()=>{
    if(!ev.hidden){ev.replaceChildren();loadSnapshot()}
   });
@@ -650,9 +708,15 @@ if(group){
   let right=document.createElement('span');right.textContent=(frame.category||'Uncategorized')+' · '+frame.status+' · '+reviewLabel(frame.decision);
   line.append(left,right);let reason=document.createElement('div');reason.className='frame-reason';reason.textContent=frame.reason||'No model explanation supplied.';
   row.append(line,reason);
-  const visible=isSnapshotVisible(frame.id,shownEvidenceGroups.has(group.id));
-  card.append(row,snapshotVisibilityButton(frame.id,visible));
-  if(visible&&frame.has_evidence)appendGroupSnapshot(row,frame);
+  const toggle=snapshotVisibilityButton(frame.id,isSnapshotVisible(frame.id,shownEvidenceGroups.has(group.id)));
+  card.append(row,toggle);
+  card.syncSnapshotVisibility=visible=>{
+   toggle.syncSnapshotLabel(visible);
+   const thumb=row.querySelector('.group-thumb');
+   if(!visible)thumb?.remove();
+   else if(!thumb&&frame.has_evidence)appendGroupSnapshot(row,frame);
+  };
+  card.syncSnapshotVisibility(isSnapshotVisible(frame.id,shownEvidenceGroups.has(group.id)));
   overview.append(card);
   if(frame.id===x.id)selectedRow=row;
  }
@@ -670,12 +734,15 @@ if(group){
 }
 let g=document.createElement('div');g.className='grid';g.append(field('Model explanation',x.reason,true),field('Model',x.model_id),field('Source window','Window '+x.window_index+' · '+x.window_start+'s–'+x.window_end+'s'),field('Source frame',x.request_round===null?x.frame_index:x.frame_index+' · request round '+x.request_round),field('Artifact',x.artifact_path,true));
 let box=document.createElement('div');box.className='review';let title=document.createElement('h3');title.textContent='Human review';box.append(title);
+const keys=document.createElement('div');keys.className='sub';
+keys.innerHTML='<kbd>F</kbd> Flag finding · <kbd>C</kbd> Clear finding · <kbd>R</kbd> Reset review · <kbd>V</kbd> Toggle snapshot';
+box.append(keys);
 let rg=document.createElement('div');rg.className='reviewgrid';
 let nw=document.createElement('div'),nl=document.createElement('label'),note=document.createElement('textarea');nl.textContent='Reviewer note';note.id='note';note.placeholder='Optional context or reason…';note.value=x.decision?.note||'';nw.append(nl,note);
 let cw=document.createElement('div'),cl=document.createElement('label'),cat=document.createElement('select');cl.textContent='Corrected category (optional)';cat.id='corrected';let blank=document.createElement('option');blank.value='';blank.textContent='Keep model category';cat.append(blank);for(let c of ['nudity','sexual_activity','violence','gore']){let o=document.createElement('option');o.value=c;o.textContent=c;cat.append(o)}cat.value=x.decision?.corrected_category||'';cw.append(cl,cat);rg.append(nw,cw);
 let actions=document.createElement('div');actions.className='actions';if(x.decision){let state=document.createElement('span');state.className='decision-state '+x.decision.outcome;state.textContent=reviewLabel(x.decision)+' finding';actions.append(state)}
-for(let [outcome,label] of [['keep','Flag finding'],['reject','Clear finding']]){let b=document.createElement('button');b.className=reviewStyle[outcome];b.textContent=label;b.onclick=()=>save(outcome);actions.append(b)}
-if(x.decision){let b=document.createElement('button');b.className='clear';b.textContent='Reset review';b.onclick=clearDecision;actions.append(b)}
+for(let [outcome,label] of [['keep','Flag finding'],['reject','Clear finding']]){let b=document.createElement('button');b.className=reviewStyle[outcome];b.textContent=label;shortcutHint(b,outcome==='keep'?'F':'C');b.onclick=()=>save(outcome);actions.append(b)}
+if(x.decision){let b=document.createElement('button');b.className='clear';b.textContent='Reset review';shortcutHint(b,'R');b.onclick=clearDecision;actions.append(b)}
 let status=document.createElement('span');status.id='status';status.textContent=x.decision?'Saved '+new Date(x.decision.updated_at).toLocaleString():'Not yet reviewed';actions.append(status);box.append(actions,rg);
 if(data.dashboard_url&&Number.isInteger(x.window_index)){
  const url=new URL(data.dashboard_url);
@@ -866,7 +933,7 @@ async function save(outcome){
 }
 async function clearDecision(){
  const item=current();
- if(!item||decisionPending)return;
+ if(!item?.decision||decisionPending)return;
  decisionPending=true;
  try{
   await api('/api/decisions/'+encodeURIComponent(item.id),{method:'DELETE',headers:{'X-AEyes-Review-Head':item.review_head||''}});
@@ -897,9 +964,34 @@ async function refreshSession(){
   if(JSON.stringify(current())!==JSON.stringify(oldItem))detail();
  }catch(e){console.warn('Review refresh failed:',e.message)}
 }
+document.addEventListener('keydown',event=>{
+ const key=reviewShortcut(event);
+ if(!key||key==='x'||!data)return;
+ const item=current();
+ if(!item)return;
+ if(key==='v'){
+  event.preventDefault();
+  const visible=isSnapshotVisible(item.id,showFrameSnapshot)||
+   [...document.querySelectorAll('img[data-preview-observation], .finding-thumbnail:has(.group-thumb)')]
+    .some(node=>(node.dataset.previewObservation??node.dataset.snapshotObservation)===item.id);
+  setFindingSnapshotVisibility(item.id,!visible);
+ }else if(!decisionPending){
+  event.preventDefault();
+  if(key==='r')clearDecision();
+  else save(key==='f'?'keep':'reject');
+ }
+});
 async function start(){try{data=await api('/api/session');init();setInterval(refreshSession,5000)}catch(e){$('detail').textContent='Unable to load review session: '+e.message}}start();
 </script></body></html>"""
-    return page.replace("__TOKEN__", token_json).replace("__SNAPSHOT_PROGRESS__", snapshot_progress_script()).encode("utf-8")
+    return (
+        page.replace("__TOKEN__", token_json)
+        .replace("__SNAPSHOT_PROGRESS__", snapshot_progress_script())
+        .replace(
+            "__REVIEW_SHORTCUTS__",
+            files("aeyes.analysis").joinpath("review_shortcuts.js").read_text(encoding="utf-8"),
+        )
+        .encode("utf-8")
+    )
 
 
 def create_review_server(session=None, *, token=None, project_database=None, native=None, dashboard_url=None):

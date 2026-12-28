@@ -110,6 +110,15 @@ registered input. Use `--decoder d3d11va` for the Intel primary-stream route.
    still in the view. Switching filters or entering or leaving Block Builder
    clears selection. Bulk review saves together against the displayed review state.
 
+   In Human Review, press **F** to flag, **C** to clear, or **R** to withdraw
+   the human review and restore the original model assessment as the effective
+   result. **V** conceals every targeted image if any are visible. Press **V**
+   again to reveal them. These keys act on the explicit thumbnail selection
+   first, then on the active frame. Focus or click a thumbnail card, or open
+   its enlarged view, to make it active. In the enlarged view, use the arrow
+   keys to browse frames. **X** clears the selection and keeps the active frame
+   and scroll position. Block Builder supports **V** and **X** for thumbnails.
+
    **Conceal** and **Reveal** affect the image while the card and its controls
    stay visible. Group controls apply to their images, and individual controls
    can override the group choice afterward. A concealed image can still belong

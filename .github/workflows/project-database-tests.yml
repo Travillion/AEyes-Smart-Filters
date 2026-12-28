@@ -70,6 +70,10 @@ jobs:
           sudo apt-get install -y ffmpeg
       - name: Install project and development dependencies
         run: python -m pip install -e ".[dev]"
+      - name: Install Chromium for review regressions
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
       - name: Run full AEyes test suite
         run: python -m pytest -q
       - name: Exercise qualification harness

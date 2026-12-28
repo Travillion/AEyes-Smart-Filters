@@ -135,12 +135,13 @@ button.confirm,button.review-clear{background:#244d39;border-color:#397b5b}butto
 @media(max-width:700px){.editorial-frame-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .empty{padding:40px;text-align:center;color:var(--muted);background:var(--panel);border-radius:10px}
 dialog#imageDialog{width:min(96vw,1500px);max-width:1500px;max-height:94vh;padding:14px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px}
-dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:block;max-width:100%;max-height:76vh;margin:auto;object-fit:contain}
+dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage[hidden]{display:none}#largeImage{display:block;max-width:100%;max-height:76vh;margin:auto;object-fit:contain}
 .dialogbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}#largeCaption{color:var(--muted);flex:1;min-width:220px}
 @media(max-width:700px){main{padding:10px}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.groupactions{width:100%;margin-left:0}.groupactions button{flex:1}#manifestButton{margin-left:0}}
 </style></head><body>
 <header><h1>AEyes · Directed Scene Review</h1><p id="run">Loading canonical image archive…</p>
 <div id="selectedFrames" role="region" aria-label="Selected frames" hidden></div>
+<p class="summary" id="reviewKeys"><kbd>F</kbd> Flag · <kbd>C</kbd> Clear · <kbd>R</kbd> Reset review · <kbd>V</kbd> Toggle snapshot · <kbd>X</kbd> Deselect all</p>
 <p class="summary" id="reviewFeedback" role="status"></p></header>
 <main>
 <div class="toolbar"><div class="primary-controls"><div class="tabs">
@@ -156,15 +157,22 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 <div id="groups"></div></main>
 <dialog id="imageDialog"><img id="largeImage" alt="Snapshot unavailable"><div class="dialogbar">
 <button id="previousImage">← Previous</button><span id="largeCaption"></span><button id="nextImage">Next →</button><button id="closeImage">Close</button>
-</div><div class="actions" id="largeActions"></div></dialog>
+</div><div class="actions" id="largeActions"></div>
+<p class="summary" id="largeReviewFeedback" role="status"></p></dialog>
 <script>
 __SNAPSHOT_PROGRESS__
 __THUMBNAIL_SELECTION__
+__REVIEW_SHORTCUTS__
 const TOKEN=__TOKEN__;
 let data=null,filter='all',imageIndex=0,editorialOverrides={};
 const selection = new ThumbnailSelection();
 const visibility = {review:new ThumbnailVisibility(),blocks:new ThumbnailVisibility(true)};
-let displayedThumbnails=[], selectionWidgets=[], reviewPending=false;
+let displayedThumbnails=[], selectionWidgets=[], reviewPending=false, activeThumbnailKey=null;
+const reviewCommands = {
+ f: ['flag', 'Flag selected'],
+ c: ['clear', 'Clear selected'],
+ r: ['reset', 'Reset selected reviews'],
+};
 
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -178,7 +186,10 @@ function control(parent,label,action){
  return button;
 }
 function setFilter(next){
- if(next!==filter){selection.clear();$('reviewFeedback').textContent=''}
+ if(next!==filter){
+  selection.clear();activeThumbnailKey=null;displayedThumbnails=[];selectionWidgets=[];
+  setReviewFeedback('');
+ }
  filter=next;
  document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.filter===filter));
  render();
@@ -197,8 +208,19 @@ function updateThumbnails(){
  for(const thumb of displayedThumbnails) thumb.update();
  for(const update of selectionWidgets) update();
 }
+function setThumbnailVisibility(keys,concealed){
+ currentVisibility().set(keys,concealed);
+ updateThumbnails();
+ if($('imageDialog').open)updateLargeImageVisibility();
+}
+function deselectThumbnails(){
+ const y=window.scrollY;
+ selection.clear();updateThumbnails();
+ window.scrollTo(window.scrollX,y);
+}
 function thumbnail(card, frame, flagged, group, keys, view, revision){
  const key=frame.frame_key, state=visibility[view];
+ card.dataset.thumbnailKey=key;
  const toolbar=document.createElement('div');toolbar.className='thumbnail-toolbar';
  const label=document.createElement('label'), checkbox=document.createElement('input');
  checkbox.type='checkbox';
@@ -208,10 +230,7 @@ function thumbnail(card, frame, flagged, group, keys, view, revision){
   selection.toggle(key,checkbox.checked,event.shiftKey,group,keys);
   updateThumbnails();
  };
- const toggle=control(toolbar,'',()=>{
-  state.set([key],!state.concealed(key,flagged));
-  updateThumbnails();
- });
+ const toggle=control(toolbar,'',()=>setThumbnailVisibility([key],!state.concealed(key,flagged)));
  const open=control(card,'',()=>view==='review'?openImage(key):openBlockImage(key));
  open.className='editorial-image';
  open.setAttribute('aria-label','Open frame '+frame.frame_id);
@@ -222,7 +241,7 @@ function thumbnail(card, frame, flagged, group, keys, view, revision){
   const hidden=state.concealed(key,flagged);
   const label=(hidden?'Reveal':'Conceal')+' image';
   toggle.textContent=hidden?'Reveal':'Conceal';
-  toggle.title=label;
+  shortcutHint(toggle,'V',label);
   toggle.setAttribute('aria-label',label+' for '+frame.frame_id);
   checkbox.checked=selection.keys.has(key);
   card.classList.toggle('thumbnail-selected',checkbox.checked);
@@ -252,18 +271,17 @@ function selectedThumbnailControls(view,revision){
  const toolbar=document.createElement('div');toolbar.className='selection-actions';
  panel.replaceChildren(toolbar);
  const counter=document.createElement('span');counter.setAttribute('role','status');toolbar.append(counter);
- const actions=[
-  control(toolbar,'Conceal selected',()=>{currentVisibility().set(selection.keys,true);updateThumbnails()}),
-  control(toolbar,'Reveal selected',()=>{currentVisibility().set(selection.keys,false);updateThumbnails()}),
- ];
+ const conceal=control(toolbar,'Conceal selected',()=>setThumbnailVisibility(selection.keys,true));
+ const reveal=control(toolbar,'Reveal selected',()=>setThumbnailVisibility(selection.keys,false));
+ const actions=[];
  if(view==='review'){
-  for(const [action,label] of [['flag','Flag selected'],['clear','Clear selected'],['reset','Reset selected reviews']]){
-   const button=control(toolbar,label,()=>selectedDecision(action,label));
+  for(const [key,[action,label]] of Object.entries(reviewCommands)){
+   const button=shortcutHint(control(toolbar,label,()=>selectedDecision(action,label)),key.toUpperCase());
    if(action!=='reset')button.className='review-'+action;
    actions.push(button);
   }
  }
- control(toolbar,'Deselect all',()=>{selection.clear();updateThumbnails()});
+ shortcutHint(control(toolbar,'Deselect all',deselectThumbnails),'X');
  let snapshots;
  if(data.manages_snapshots){
   const options=document.createElement('details');
@@ -276,6 +294,12 @@ function selectedThumbnailControls(view,revision){
  selectionWidgets.push(()=>{
   panel.hidden=!selection.keys.size;
   counter.textContent=selection.keys.size+' selected';
+  conceal.disabled=reveal.disabled=!selection.keys.size;
+  const canConceal=displayedThumbnails.some(thumb=>
+   selection.keys.has(thumb.key)&&!currentVisibility().concealed(thumb.key,thumb.flagged));
+  shortcutHint(canConceal?conceal:reveal,'V');
+  const other=canConceal?reveal:conceal;
+  other.title=other.textContent;other.removeAttribute('aria-keyshortcuts');
   for(const button of actions)button.disabled=!selection.keys.size||reviewPending;
   snapshots?.syncButtons();
  });
@@ -357,6 +381,7 @@ function renderMetrics(){
 }
 function render(){
  if(!data)return;renderMetrics();updateVisibilityControls();
+ $('reviewKeys').hidden=filter==='blocks';
  $('selectedFrames').hidden=true;
  if(filter==='blocks'){ $('groups').innerHTML='<div class="empty">Building block preview…</div>';loadBlockBuilder();return; }
  const c=data.counts;$('summary').textContent=c.flagged+' flagged · '+c.cleared+' cleared · '+c.unassessed+' model-unassessed · '+c.human_reviewed+'/'+c.total+' human reviewed · '+c.errors+' disagreements';
@@ -664,27 +689,31 @@ async function showNativePass2(host,revision_id){
 async function refreshPass2Status(poll=true){const host=$('pass2Status');if(!host)return;try{const result=await api('/api/pass2/status'),job=result.job;if(!job){host.textContent='Save or select a Block Builder revision to enable Pass 2.';return}host.innerHTML='Run '+esc(job.run_id)+' · '+esc(job.status)+' · '+job.completed_blocks+'/'+job.total_blocks+' blocks completed'+(job.failed_blocks?' · '+job.failed_blocks+' failed':'')+(job.current_block_id?' · '+esc(job.current_block_id)+' ('+esc(job.phase)+')':'')+(job.error?' · '+esc(job.error):'')+(job.output_directory?' · Output: '+esc(job.output_directory):'')+(job.cut_preview_status==='failed'?' · Cut preview generation failed; see run-summary.json.':'');const button=$('runPass2');if(button){const active=job.status==='running';button.disabled=active||!$('savedBlockRevision')?.value;button.textContent=active?'Pass 2 running…':job.status==='completed'?'Run Pass 2 again':'Run Pass 2 for this Directed Scene'}if(job.status==='completed'||job.status==='completed_with_failures')await loadPass2Results();if(poll&&job.status==='running')setTimeout(()=>refreshPass2Status(true),1500)}catch(error){host.textContent='Unable to read Pass 2 status: '+error.message}}
 async function refreshSavedBlockRevisions(){const select=$('savedBlockRevision');if(!select)return;try{const result=await api('/api/blocks/revisions');select.innerHTML='<option value="">Choose saved revision…</option>'+result.revisions.map(item=>'<option value="'+item.revision+'">Revision '+String(item.revision).padStart(3,'0')+' · '+esc(item.created_at)+' · '+item.cut_count+' cut</option>').join('')}catch(error){select.innerHTML='<option value="">Could not load saved revisions</option>'}}
 function reviewActions(parent,frame){
- control(parent,'Flag',()=>frameDecision(frame.frame_key,'flag')).className='review-flag';
- control(parent,'Clear',()=>frameDecision(frame.frame_key,'clear')).className='review-clear';
- if(frame.human_classification)control(parent,'Reset review',()=>frameDecision(frame.frame_key,'reset'));
+ shortcutHint(control(parent,'Flag',()=>frameDecision(frame.frame_key,'flag')),'F').className='review-flag';
+ shortcutHint(control(parent,'Clear',()=>frameDecision(frame.frame_key,'clear')),'C').className='review-clear';
+ if(frame.human_classification)shortcutHint(control(parent,'Reset review',()=>frameDecision(frame.frame_key,'reset')),'R');
+}
+function setReviewFeedback(message){
+ $('reviewFeedback').textContent=message;
+ $('largeReviewFeedback').textContent=$('imageDialog').open?message:'';
 }
 async function applyReview(submit, success){
  if(reviewPending)return;
  reviewPending=true;updateThumbnails();
- const feedback=$('reviewFeedback');
- feedback.textContent='Saving review…';
+ setReviewFeedback('Saving review…');
  try{
   const result=await submit();
   editorialOverrides={};
-  feedback.textContent=success(result);
+  setReviewFeedback(success(result));
  }catch(error){
-  feedback.textContent='Could not confirm review update. '+error.message;
+  setReviewFeedback('Could not confirm review update. '+error.message);
  }
- try{await refresh()}
- catch(error){feedback.textContent+=' Refresh failed. '+error.message}
+ try{await refresh();refreshReviewImage()}
+ catch(error){setReviewFeedback($('reviewFeedback').textContent+' Refresh failed. '+error.message)}
  finally{reviewPending=false;updateThumbnails()}
 }
 function frameDecision(key,action){
+ if(reviewPending)return;
  const dialog=$('imageDialog');
  if(dialog.open)dialog.close();
  const path='/api/decisions/'+encodeURIComponent(key);
@@ -694,14 +723,14 @@ function frameDecision(key,action){
  });
 }
 function groupDecision(groupId,action){
- if(!confirm((action==='flag'?'Flag':'Clear')+' all unreviewed frames in this group?'))return;
+ if(reviewPending||!confirm((action==='flag'?'Flag':'Clear')+' all unreviewed frames in this group?'))return;
  return applyReview(()=>api('/api/group-decisions',{method:'POST',body:JSON.stringify({
   group_id:groupId,action,filter,
  })}),result=>result.updated+' frames '+(action==='flag'?'flagged.':'cleared.'));
 }
 function selectedDecision(action,label){
  const keys=[...selection.keys];
- if(!keys.length||!confirm(label+' for '+keys.length+' selected frames?'))return;
+ if(reviewPending||!keys.length||!confirm(label+' for '+keys.length+' selected frames?'))return;
  return applyReview(()=>api('/api/selected-decisions',{method:'POST',body:JSON.stringify({keys,action})}),
   result=>result.updated+' reviews updated · '+result.unchanged+' already in the requested state.');
 }
@@ -711,31 +740,103 @@ $('manifestFile').onchange=async()=>{const file=$('manifestFile').files[0];if(!f
 function activeFrames(){return (data?.groups?.[filter]||[]).flatMap(group=>group.frames)}
 let imageFrames=null;
 let imageView='review',imageRevision;
-function showImageAt(index,frames=activeFrames()){if(!frames.length)return;imageFrames=frames;imageIndex=(index+frames.length)%frames.length;const frame=frames[imageIndex];const dialog=$('imageDialog'),image=$('largeImage');
- const hidden=displayedThumbnails.find(thumb=>thumb.key===frame.frame_key);
- const concealed=hidden&&visibility[imageView].concealed(hidden.key,hidden.flagged);
- image.hidden=Boolean(concealed);
- if(concealed)image.removeAttribute('src');else image.src=snapshotUrl(frame.frame_key,imageView,imageRevision);
- const actions=$('largeActions');actions.replaceChildren();
- if(imageView==='review')reviewActions(actions,frame);
- if(concealed)control(actions,'Reveal image',()=>{
-  visibility[imageView].set([frame.frame_key],false);updateThumbnails();showImageAt(imageIndex,imageFrames);
- });
+function updateLargeImageVisibility(){
+ const frame=imageFrames[imageIndex],image=$('largeImage'),toggle=$('toggleLargeImage');
+ const thumb=displayedThumbnails.find(item=>item.key===frame.frame_key);
+ const concealed=!thumb||visibility[imageView].concealed(thumb.key,thumb.flagged);
+ image.hidden=concealed;
+ if(concealed)image.removeAttribute('src');
+ else{
+  const src=snapshotUrl(frame.frame_key,imageView,imageRevision);
+  if(image.getAttribute('src')!==src)image.src=src;
+ }
+ if(toggle){
+  toggle.textContent=concealed?'Reveal image':'Conceal image';
+  shortcutHint(toggle,'V');
+ }
+}
+function showImageAt(index,frames=imageFrames||activeFrames()){
+ if(!frames.length)return;
+ imageFrames=frames;imageIndex=(index+frames.length)%frames.length;
+ const frame=frames[imageIndex],dialog=$('imageDialog'),actions=$('largeActions');
+ if(imageView==='review')activeThumbnailKey=frame.frame_key;
+ const thumb=displayedThumbnails.find(item=>item.key===frame.frame_key);
+ actions.replaceChildren();
+ if(thumb){
+  if(imageView==='review')reviewActions(actions,frame);
+  const toggle=control(actions,'',()=>{
+   setThumbnailVisibility([thumb.key],!visibility[imageView].concealed(thumb.key,thumb.flagged));
+  });
+  toggle.id='toggleLargeImage';
+ }
+ updateLargeImageVisibility();
  dialog.querySelector('.groupactions')?.remove();
- snapshotControls(dialog,[frame.frame_key],imageView,imageRevision);$('largeCaption').textContent=frame.frame_id+' · requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp)+' · '+(imageIndex+1)+' of '+frames.length;$('previousImage').disabled=frames.length<2;$('nextImage').disabled=frames.length<2}
-function openImage(key,frames=activeFrames(),view='review',revision){imageView=view;imageRevision=revision;const index=frames.findIndex(x=>x.frame_key===key);if(index<0)return;showImageAt(index,frames);$('imageDialog').showModal()}
+ if(thumb)snapshotControls(dialog,[frame.frame_key],imageView,imageRevision);
+ $('largeCaption').textContent=frame.frame_id+' · requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp)+' · '+(imageIndex+1)+' of '+frames.length;
+ $('previousImage').disabled=$('nextImage').disabled=frames.length<2;
+}
+function refreshReviewImage(){
+ if(!$('imageDialog').open||imageView!=='review')return;
+ const current=imageFrames[imageIndex],frames=activeFrames();
+ let index=frames.findIndex(frame=>frame.frame_key===current.frame_key);
+ if(index<0){
+  // Keep the dialog anchored when a bulk decision removes its frame from the filter.
+  index=Math.min(imageIndex,frames.length);
+  frames.splice(index,0,current);
+ }
+ showImageAt(index,frames);
+}
+function openImage(key,frames=activeFrames(),view='review',revision){imageView=view;imageRevision=revision;const index=frames.findIndex(x=>x.frame_key===key);if(index<0)return;showImageAt(index,frames);$('largeReviewFeedback').textContent='';$('imageDialog').showModal()}
 function allArchiveFrames(){return (data?.groups?.all||[]).flatMap(group=>group.frames)}
 function openBlockImage(key){const keys=new Set(displayedThumbnails.map(thumb=>thumb.key));openImage(key,allArchiveFrames().filter(frame=>keys.has(frame.frame_key)),'blocks',savedNativeBuild?.revision_id)}
 $('previousImage').onclick=()=>showImageAt(imageIndex-1,imageFrames||activeFrames());$('nextImage').onclick=()=>showImageAt(imageIndex+1,imageFrames||activeFrames());$('closeImage').onclick=()=>$('imageDialog').close();
 $('imageDialog').addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){e.preventDefault();showImageAt(imageIndex-1)}if(e.key==='ArrowRight'){e.preventDefault();showImageAt(imageIndex+1)}});
+function rememberThumbnail(event){
+ const card=event.target.closest('[data-thumbnail-key]');
+ if(card)activeThumbnailKey=card.dataset.thumbnailKey;
+}
+$('groups').addEventListener('focusin',rememberThumbnail);
+$('groups').addEventListener('click',rememberThumbnail,true);
+document.addEventListener('keydown',event=>{
+ const dialog=$('imageDialog'),key=reviewShortcut(event,dialog);
+ if(!key||!data)return;
+ if(key==='x'){
+  if(selection.keys.size){event.preventDefault();deselectThumbnails()}
+  return;
+ }
+ const activeKey=dialog.open?imageFrames[imageIndex].frame_key:activeThumbnailKey;
+ const targets=displayedThumbnails.filter(thumb=>
+  selection.keys.size?selection.keys.has(thumb.key):thumb.key===activeKey);
+ if(!targets.length)return;
+ if(key==='v'){
+  event.preventDefault();
+  const state=currentVisibility();
+  setThumbnailVisibility(targets.map(thumb=>thumb.key),
+   targets.some(thumb=>!state.concealed(thumb.key,thumb.flagged)));
+  return;
+ }
+ if(filter==='blocks'||reviewPending)return;
+ const [action,label]=reviewCommands[key];
+ if(selection.keys.size){
+  event.preventDefault();selectedDecision(action,label);
+ }else{
+  const frame=activeFrames().find(frame=>frame.frame_key===activeKey);
+  if(!frame||(action==='reset'&&!frame.human_classification))return;
+  event.preventDefault();frameDecision(frame.frame_key,action);
+ }
+});
 refresh().catch(e=>{$('groups').innerHTML='<div class="empty">Unable to load review session: '+esc(e.message)+'</div>'});
 </script></body></html>"""
-    return (page.replace("__TOKEN__", json.dumps(token))
-            .replace("__DASHBOARD_URL__", json.dumps(dashboard_url))
-            .replace("__SNAPSHOT_PROGRESS__", snapshot_progress_script())
-            .replace("__THUMBNAIL_SELECTION__", files("aeyes.project").joinpath(
-                "thumbnail_selection.js",
-            ).read_text(encoding="utf-8")).encode("utf-8"))
+    shortcuts = files("aeyes.analysis").joinpath("review_shortcuts.js").read_text(encoding="utf-8")
+    thumbnails = files("aeyes.project").joinpath("thumbnail_selection.js").read_text(encoding="utf-8")
+    return (
+        page.replace("__TOKEN__", json.dumps(token))
+        .replace("__DASHBOARD_URL__", json.dumps(dashboard_url))
+        .replace("__SNAPSHOT_PROGRESS__", snapshot_progress_script())
+        .replace("__REVIEW_SHORTCUTS__", shortcuts)
+        .replace("__THUMBNAIL_SELECTION__", thumbnails)
+        .encode("utf-8")
+    )
 
 
 def _session_groups(session, decisions):
