@@ -1280,6 +1280,8 @@ def test_directed_review_keyboard_shortcuts(tmp_path, review_browser):
             for index in [8, 9]:
                 cards.nth(index).get_by_role("checkbox").click()
             expect(toolbar.get_by_text("2 selected")).to_be_visible()
+            expect(page.locator("header #reviewKeys kbd")).to_have_text(["F", "C", "R", "V", "X"])
+            expect(toolbar.locator("kbd, [aria-keyshortcuts], button[title]")).to_have_count(0)
             cards.nth(8).get_by_role("button", name="Conceal image", exact=False).click()
             expect(selected_images).to_have_count(1)
             second.get_by_role("button", name="Open frame", exact=False).click()

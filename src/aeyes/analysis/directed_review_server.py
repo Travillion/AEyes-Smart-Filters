@@ -140,8 +140,8 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage[hidden]{disp
 @media(max-width:700px){main{padding:10px}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.groupactions{width:100%;margin-left:0}.groupactions button{flex:1}#manifestButton{margin-left:0}}
 </style></head><body>
 <header><h1>AEyes · Directed Scene Review</h1><p id="run">Loading canonical image archive…</p>
-<div id="selectedFrames" role="region" aria-label="Selected frames" hidden></div>
 <p class="summary" id="reviewKeys"><kbd>F</kbd> Flag · <kbd>C</kbd> Clear · <kbd>R</kbd> Reset review · <kbd>V</kbd> Toggle snapshot · <kbd>X</kbd> Deselect all</p>
+<div id="selectedFrames" role="region" aria-label="Selected frames" hidden></div>
 <p class="summary" id="reviewFeedback" role="status"></p></header>
 <main>
 <div class="toolbar"><div class="primary-controls"><div class="tabs">
@@ -275,13 +275,13 @@ function selectedThumbnailControls(view,revision){
  const reveal=control(toolbar,'Reveal selected',()=>setThumbnailVisibility(selection.keys,false));
  const actions=[];
  if(view==='review'){
-  for(const [key,[action,label]] of Object.entries(reviewCommands)){
-   const button=shortcutHint(control(toolbar,label,()=>selectedDecision(action,label)),key.toUpperCase());
+  for(const [action,label] of Object.values(reviewCommands)){
+   const button=control(toolbar,label,()=>selectedDecision(action,label));
    if(action!=='reset')button.className='review-'+action;
    actions.push(button);
   }
  }
- shortcutHint(control(toolbar,'Deselect all',deselectThumbnails),'X');
+ control(toolbar,'Deselect all',deselectThumbnails);
  let snapshots;
  if(data.manages_snapshots){
   const options=document.createElement('details');
@@ -295,11 +295,6 @@ function selectedThumbnailControls(view,revision){
   panel.hidden=!selection.keys.size;
   counter.textContent=selection.keys.size+' selected';
   conceal.disabled=reveal.disabled=!selection.keys.size;
-  const canConceal=displayedThumbnails.some(thumb=>
-   selection.keys.has(thumb.key)&&!currentVisibility().concealed(thumb.key,thumb.flagged));
-  shortcutHint(canConceal?conceal:reveal,'V');
-  const other=canConceal?reveal:conceal;
-  other.title=other.textContent;other.removeAttribute('aria-keyshortcuts');
   for(const button of actions)button.disabled=!selection.keys.size||reviewPending;
   snapshots?.syncButtons();
  });

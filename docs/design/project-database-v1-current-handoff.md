@@ -8,7 +8,8 @@
 
 Directed Scene Review uses **F**, **C**, and **R** for human decisions, **V**
 for snapshot visibility, and **X** to deselect. The existing controls share
-the same handlers. Explicit selections take precedence in thumbnail and
+the same handlers. The shortcut reference sits above the selected-frames
+toolbar in the scene header. Explicit selections take precedence in thumbnail and
 enlarged views. Saving retains members still in scope, and bulk review keeps
 the enlarged frame open. **V** conceals a mixed selection immediately and
 reveals it only when every target is concealed. Pass 1 applies the review
