@@ -102,10 +102,13 @@ registered input. Use `--decoder d3d11va` for the Intel primary-stream route.
    and **Clear remaining** apply to unreviewed frames.
 
    Use **Select** on a thumbnail, Shift-click to extend within the same group,
-   or choose **Select all in group**. The selected-frame count applies to
-   the current view. A refresh after saving retains only selected frames still
-   in the view. Switching filters or entering or leaving Block Builder clears
-   selection. Bulk review saves together against the displayed review state.
+   or choose **Select all in group**. The selection bar stays at the top of
+   the window while you scroll. It shows the count and offers **Conceal
+   selected**, **Reveal selected**, and **Deselect all** in both views. Human
+   Review also offers **Flag selected**, **Clear selected**, and **Reset
+   selected reviews**. A refresh after saving retains only selected frames
+   still in the view. Switching filters or entering or leaving Block Builder
+   clears selection. Bulk review saves together against the displayed review state.
 
    **Conceal** and **Reveal** affect the image while the card and its controls
    stay visible. Group controls apply to their images, and individual controls

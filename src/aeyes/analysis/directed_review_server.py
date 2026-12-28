@@ -100,7 +100,14 @@ button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:
 .groupmeta{color:var(--muted);font-size:12px}.groupactions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:auto}
 .thumbnail-toolbar{display:flex;align-items:center;justify-content:space-between;gap:4px;padding-bottom:5px;font-size:12px}
 .thumbnail-toolbar button{padding:4px 6px}.thumbnail-toolbar label{display:flex;align-items:center;gap:3px}
-.thumbnail-selected{outline:2px solid #a8c8ff;outline-offset:2px}.selection-actions{margin:10px 0}
+.thumbnail-selected{outline:2px solid #a8c8ff;outline-offset:2px}
+#selectedFrames{max-width:1564px;margin:10px auto 0;padding:8px 10px;border:1px solid #54749c;border-radius:8px;background:#222d3d}
+.selection-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.selection-actions>span{font-weight:700;white-space:nowrap;margin-right:4px}
+.selection-actions button{padding:5px 9px}
+#selectedFrames details{margin:6px 0 0;padding:5px 8px}
+#reviewFeedback{max-width:1564px;margin:6px auto 0}
+#reviewFeedback:empty{display:none}
 #largeImage[hidden]{display:none}
 .frames{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
 .frame{background:#11161d;border:1px solid var(--line);border-radius:8px;padding:8px;min-width:0}
@@ -132,7 +139,9 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 .dialogbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}#largeCaption{color:var(--muted);flex:1;min-width:220px}
 @media(max-width:700px){main{padding:10px}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.groupactions{width:100%;margin-left:0}.groupactions button{flex:1}#manifestButton{margin-left:0}}
 </style></head><body>
-<header><h1>AEyes · Directed Scene Review</h1><p id="run">Loading canonical image archive…</p></header>
+<header><h1>AEyes · Directed Scene Review</h1><p id="run">Loading canonical image archive…</p>
+<div id="selectedFrames" role="region" aria-label="Selected frames" hidden></div>
+<p class="summary" id="reviewFeedback" role="status"></p></header>
 <main>
 <div class="toolbar"><div class="primary-controls"><div class="tabs">
 <button class="tab active" data-filter="all">All images</button>
@@ -142,7 +151,7 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 </div>
 <button id="manifestButton">Load model manifest…</button><button class="tab" data-filter="blocks">Block Builder</button><input id="manifestFile" type="file" accept=".json,application/json" hidden></div>
 <div class="visibility-controls"><button id="toggleAllFrames">Conceal all images</button><button id="toggleFlaggedFrames">Conceal flagged images</button></div>
-<span class="summary" id="reviewFeedback" role="status"></span><span class="summary" id="summary">Loading classifications…</span><div class="review-legend"><span><i class="legend-mark agreement"></i>Model and human agree</span><span><i class="legend-mark disagreement"></i>Model and human disagree</span><span><i class="legend-mark neutral"></i>Not yet comparable</span><span><i class="legend-mark window"></i>Model window start</span></div></div>
+<span class="summary" id="summary">Loading classifications…</span><div class="review-legend"><span><i class="legend-mark agreement"></i>Model and human agree</span><span><i class="legend-mark disagreement"></i>Model and human disagree</span><span><i class="legend-mark neutral"></i>Not yet comparable</span><span><i class="legend-mark window"></i>Model window start</span></div></div>
 <section class="metrics" id="metrics"><h2>Model performance against human review</h2><div id="metricContent">Load a model manifest and review frames to calculate performance.</div></section>
 <div id="groups"></div></main>
 <dialog id="imageDialog"><img id="largeImage" alt="Snapshot unavailable"><div class="dialogbar">
@@ -238,26 +247,36 @@ function groupThumbnailControls(parent,keys){
   toggle.textContent=reveal?'Reveal group images':'Conceal group images';
  });
 }
-function selectedThumbnailControls(parent,view,revision){
- const toolbar=document.createElement('div');toolbar.className='groupactions selection-actions';
+function selectedThumbnailControls(view,revision){
+ const panel=$('selectedFrames');
+ const toolbar=document.createElement('div');toolbar.className='selection-actions';
+ panel.replaceChildren(toolbar);
  const counter=document.createElement('span');counter.setAttribute('role','status');toolbar.append(counter);
  const actions=[
-  control(toolbar,'Deselect all',()=>{selection.clear();updateThumbnails()}),
   control(toolbar,'Conceal selected',()=>{currentVisibility().set(selection.keys,true);updateThumbnails()}),
   control(toolbar,'Reveal selected',()=>{currentVisibility().set(selection.keys,false);updateThumbnails()}),
  ];
  if(view==='review'){
-  for(const [action,label] of [['flag','Flag selected'],['clear','Clear selected'],['reset','Reset review']]){
+  for(const [action,label] of [['flag','Flag selected'],['clear','Clear selected'],['reset','Reset selected reviews']]){
    actions.push(control(toolbar,label,()=>selectedDecision(action,label)));
   }
  }
- const snapshots=snapshotControls(toolbar,()=>[...selection.keys],view,revision);
+ control(toolbar,'Deselect all',()=>{selection.clear();updateThumbnails()});
+ let snapshots;
+ if(data.manages_snapshots){
+  const options=document.createElement('details');
+  const summary=document.createElement('summary');
+  summary.textContent='Selected snapshots';
+  snapshots=snapshotControls(options,()=>[...selection.keys],view,revision);
+  options.prepend(summary);
+  panel.append(options);
+ }
  selectionWidgets.push(()=>{
+  panel.hidden=!selection.keys.size;
   counter.textContent=selection.keys.size+' selected';
   for(const button of actions)button.disabled=!selection.keys.size||reviewPending;
   snapshots?.syncButtons();
  });
- parent.prepend(toolbar);
 }
 let snapshotRefresh=0;
 function snapshotUrl(key,view='review',revision){
@@ -336,6 +355,7 @@ function renderMetrics(){
 }
 function render(){
  if(!data)return;renderMetrics();updateVisibilityControls();
+ $('selectedFrames').hidden=true;
  if(filter==='blocks'){ $('groups').innerHTML='<div class="empty">Building block preview…</div>';loadBlockBuilder();return; }
  const c=data.counts;$('summary').textContent=c.flagged+' flagged · '+c.cleared+' cleared · '+c.unassessed+' model-unassessed · '+c.human_reviewed+'/'+c.total+' human reviewed · '+c.errors+' disagreements';
  const host=$('groups');host.replaceChildren();const groups=data.groups[filter]||[];
@@ -376,7 +396,7 @@ function render(){
  }
  if(!host.childElementCount)host.innerHTML='<div class="empty">No frames in this view.</div>';
  snapshotControls(host,activeFrames().map(frame=>frame.frame_key),'review',null);
- selectedThumbnailControls(host,'review');
+ selectedThumbnailControls('review');
  updateThumbnails();
 }
 async function refresh(){const y=window.scrollY;data=await api('/api/session');$('manifestButton').hidden=Boolean(data.review_version);$('run').textContent=data.movie_path+' · '+data.scene_title+' · '+time(data.scene_start)+'–'+time(data.scene_end)+' · '+data.model_id+' · '+data.sampling_rate+' · batch '+data.batch_size;render();window.scrollTo(0,y)}
@@ -464,7 +484,7 @@ async function loadBlockBuilder(){
                      'blocks',keys,'blocks',result.revision_id);
   }
   groupThumbnailControls($('blockThumbnailControls'),keys);
-  selectedThumbnailControls(host,'blocks',result.revision_id);
+  selectedThumbnailControls('blocks',result.revision_id);
   updateThumbnails();
   host.querySelectorAll('[data-toggle-frame]').forEach(button=>button.onclick=()=>{
    const item=d.frames.find(frame=>frame.frame_key===button.dataset.toggleFrame);

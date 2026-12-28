@@ -14,6 +14,9 @@ the existing append-only database transaction.
 
 Human Review supports individual, group, and selected-thumbnail visibility.
 DSA selection is keyed by frame identity and scoped to the current view.
+The selection bar appears in the sticky header when frames are selected, so
+bulk actions and **Deselect all** stay accessible while scrolling. Review
+results and conflicts also appear in the header.
 Native bulk Flag, Clear, and Reset review use one version-checked transaction
 with per-frame events. Archive review uses its existing atomic sidecar with
 version checks. Pass 1 uses equivalent labels for its observation-level
