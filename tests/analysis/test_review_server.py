@@ -2,6 +2,7 @@ import json
 import threading
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 
@@ -23,7 +24,7 @@ from aeyes.analysis.review_server import _group_items, create_review_server
 from aeyes.video.timestamps import TimeRange
 
 
-def _session(tmp_path):
+def _session(tmp_path, *, more_findings=False):
     run = tmp_path / "run"
     run.mkdir()
     movie = MovieIdentity(
@@ -63,6 +64,24 @@ def _session(tmp_path):
         model_id="test-model",
         category="nudity",
     )
+    observations = (observation,)
+    if more_findings:
+        observations += (
+            replace(
+                observation,
+                observation_id="obs-two",
+                timestamp=Decimal("2.6"),
+                pts=26,
+                source_frame_index=26,
+            ),
+            replace(
+                observation,
+                observation_id="obs-three",
+                timestamp=Decimal("2.7"),
+                pts=27,
+                source_frame_index=27,
+            ),
+        )
     artifact = WindowArtifact(
         run_id="review-server-test",
         movie=movie,
@@ -71,7 +90,7 @@ def _session(tmp_path):
         end_seconds=Decimal(10),
         processing=processing,
         interactions=(),
-        observations=(observation,),
+        observations=observations,
     )
     artifact_path = write_window_artifact(run, artifact)
     mark_movie_window_completed(manifest, window_index=0, artifact_path=artifact_path)
@@ -377,3 +396,79 @@ def test_review_page_exposes_group_evidence_controls():
     assert "Hide snapshots" in page
     assert "/api/evidence/group/build" in page
     assert "/api/evidence/group/delete" in page
+
+
+def test_pass1_review_keyboard_shortcuts(tmp_path, review_browser):
+    browser, expect = review_browser
+    session = _session(tmp_path, more_findings=True)
+    with create_review_server(session, token="test-secret") as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            page = browser.new_page()
+            mutations = []
+            page.on(
+                "request",
+                lambda request: mutations.append(request) if request.method != "GET" else None,
+            )
+            page.goto(f"http://127.0.0.1:{server.server_port}/?token=test-secret")
+            active = page.locator("#detail .sub").first
+            expect(active).to_contain_text("obs-one")
+            note = page.locator("#note")
+            note.press("f")
+            note.press("c")
+            note.press("r")
+            note.press("v")
+            expect(note).to_have_value("fcrv")
+            editable = page.locator("#editable")
+            page.evaluate("""() => {
+              const input = document.createElement('div');
+              input.id = 'editable';
+              input.contentEditable = 'true';
+              document.body.append(input);
+            }""")
+            editable.press("f")
+            expect(editable).to_have_text("f")
+            page.get_by_role("button", name="Flag finding").focus()
+            page.keyboard.press("Control+Alt+f")
+            page.keyboard.press("Shift+c")
+            expect(active).to_contain_text("obs-one")
+            assert not mutations
+
+            snapshot = page.locator(".evidence")
+            page.keyboard.press("v")
+            expect(snapshot).to_be_hidden()
+            expect(note).to_have_value("fcrv")
+            page.keyboard.press("v")
+            expect(snapshot).to_be_visible()
+            assert not mutations
+
+            page.keyboard.down("f")
+            expect(active).to_contain_text("obs-two")
+            page.keyboard.down("f")
+            expect(active).to_contain_text("obs-two")
+            page.keyboard.up("f")
+            page.keyboard.press("c")
+            expect(active).to_contain_text("obs-three")
+            assert [(request.method, request.url.rsplit("/", 1)[-1]) for request in mutations] == [
+                ("PUT", "obs-one"),
+                ("PUT", "obs-two"),
+            ]
+
+            page.locator("#filter").select_option("reject")
+            expect(active).to_contain_text("obs-two")
+            page.get_by_role("button", name="Reset review").focus()
+            page.keyboard.press("r")
+            expect(page.get_by_text("No observations match these filters.")).to_be_visible()
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+    reopened = load_review_session(session.run_directory)
+    decisions = load_review_decisions(reopened)
+    assert set(decisions) == {"obs-one"}
+    assert decisions["obs-one"].outcome.value == "keep"
+    assert decisions["obs-one"].note == "fcrv"
+    assert [item.observation for item in reopened.items] == [
+        item.observation for item in session.items
+    ]

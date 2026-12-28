@@ -1173,7 +1173,11 @@ def test_native_hardware_pass2_replays_hardware_references_and_reuses_census(
     def unexpected_software_census(*args, **kwargs):
         pytest.fail("Qualified hardware Pass 2 should reuse the hardware census")
 
-    for module in (d3d11va_occurrences, dsa_native, dsa_writer, frame_recovery, dsa_native_pass2):
+    from aeyes.project import occurrence_index
+
+    for module in (
+        d3d11va_occurrences, dsa_native, dsa_writer, frame_recovery, dsa_native_pass2, occurrence_index,
+    ):
         monkeypatch.setattr(module, "ffmpeg_build", lambda: build)
     monkeypatch.setattr(dsa_writer, "observe_d3d11va_occurrences", census)
     monkeypatch.setattr(pass2_evidence, "_software_decode_timing", unexpected_software_census)
@@ -1181,7 +1185,17 @@ def test_native_hardware_pass2_replays_hardware_references_and_reuses_census(
         monkeypatch.setattr(module, "iter_scheduled_frames", hardware_frames)
 
     target = tmp_path / "hardware.aeyes"
-    project = create_project_database(target, generated, include_full_sha256=True).project_id
+    created = create_project_database(target, generated, include_full_sha256=True)
+    project = created.project_id
+    with closing(connect_database(target)) as db:
+        built = occurrence_index.build_occurrence_index(
+            db, created.source_revision_id, 0, "d3d11va", operation_id="test-hardware-index",
+        )
+        assert built["occurrences"] == 8 and len(census_calls) == 1
+        assert occurrence_index.build_occurrence_index(
+            db, created.source_revision_id, 0, "d3d11va", operation_id="test-hardware-index",
+        ) == built
+        assert db.execute("SELECT count(*) FROM frame_acquisition").fetchone()[0] == 0
     spec = {**SPEC, "scene": {**SPEC["scene"], "end_seconds": "2"}}
     settings = Pass2RunConfig(
         decoder="software", scdet=ScdetBoundaryConfig(threshold=Decimal(100)),
@@ -1253,10 +1267,12 @@ def test_occurrence_index_reused_across_scenes_and_pass1_after_reopening(
     import os
 
     from aeyes.project import pass1_native_execution, pass2_evidence, source
+    from aeyes.project.occurrence_index import build_occurrence_index
     from aeyes.project.pass1_native import create_native_pass1_scan
 
     target = tmp_path / "reuse.aeyes"
-    project = create_project_database(target, generated, include_full_sha256=True).project_id
+    created = create_project_database(target, generated, include_full_sha256=True)
+    project = created.project_id
     software_decode = pass2_evidence._software_decode_timing
     fingerprint_file = source.fingerprint_file
     actual_provenance = pass2_evidence._software_provenance
@@ -1275,6 +1291,15 @@ def test_occurrence_index_reused_across_scenes_and_pass1_after_reopening(
     monkeypatch.setattr(pass2_evidence, "fingerprint_file", fingerprint)
     monkeypatch.setattr(source, "fingerprint_file", fingerprint)
     with closing(connect_database(target)) as db:
+        built = build_occurrence_index(
+            db, created.source_revision_id, 0, "software", operation_id="test-index",
+        )
+        assert built["occurrences"] == 8
+        assert db.execute("SELECT count(*) FROM project_operation").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM frame_acquisition").fetchone()[0] == 0
+        assert build_occurrence_index(
+            db, created.source_revision_id, 0, "software", operation_id="test-index",
+        ) == built
         first = create_native_scene(db, project, SPEC, fps=2)
     with closing(connect_database(target)) as db:
         other = create_native_scene(db, project, SPEC, fps=2)
@@ -2444,3 +2469,129 @@ def test_dashboard_hides_retained_frame_cache_after_scene_purge(tmp_path, genera
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_dashboard_occurrence_index_cancellation_and_exclusion(tmp_path, generated, monkeypatch):
+    from uuid import uuid4
+
+    from aeyes.project import pass2_evidence
+
+    database = tmp_path / "index.aeyes"
+    created = create_project_database(database, generated)
+    original = pass2_evidence._software_decode_timing
+    entered, release = Event(), Event()
+
+    def paused(*args, progress, **kwargs):
+        progress(decoded_frames=3)
+        entered.set()
+        assert release.wait(20)
+        check_cancelled()
+        return original(*args, progress=progress, **kwargs)
+
+    path = "/api/occurrence-index"
+    payload = {
+        "revision": created.source_revision_id, "stream_index": 0,
+        "decoder": "software", "request_id": str(uuid4()),
+    }
+    with create_project_server(database) as server, ThreadPoolExecutor() as worker:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base, token = server.dashboard_url.split("/?token=")
+
+        def post(path=path, body=payload):
+            return _action(base, token, path, method="POST", body=body)
+
+        try:
+            _, catalog, _ = _action(base, token, f"{path}?revision={created.source_revision_id}")
+            assert catalog["streams"][0]["decoders"]["software"]["status"] == "missing"
+            with monkeypatch.context() as patch:
+                patch.setattr(pass2_evidence, "_software_decode_timing", paused)
+                pending = worker.submit(post)
+                try:
+                    assert entered.wait(15)
+                    _, live, _ = _action(base, token, f"{path}/status?request_id={payload['request_id']}")
+                    assert live["status"] == "running" and live["progress"]["decoded_frames"] == 3
+                    status, conflict, _ = post(body={**payload, "request_id": str(uuid4())})
+                    assert status == 409 and "already running" in conflict["error"]
+                    with closing(connect_database(database)) as db:
+                        with pytest.raises(OperationConflictError, match="already running"):
+                            create_native_scene(db, created.project_id, SPEC, fps=2, occurrence_decoder="software")
+                        assert db.execute("SELECT count(*) FROM pass2_decode_evidence").fetchone()[0] == 0
+                    assert post(f"{path}/cancel", {"request_id": payload["request_id"]})[0] == 202
+                finally:
+                    release.set()
+                status, cancelled, _ = pending.result(timeout=20)
+                assert status == 409 and cancelled["error"] == "Operation cancelled"
+            with closing(connect_database(database)) as db:
+                assert db.execute("SELECT count(*) FROM pass2_decode_evidence").fetchone()[0] == 0
+                assert db.execute("SELECT count(*) FROM frame_acquisition").fetchone()[0] == 0
+            status, result, _ = post()
+            assert status == 200 and result["occurrences"] == 8
+            _, catalog, _ = _action(base, token, f"{path}?revision={created.source_revision_id}")
+            assert catalog["streams"][0]["decoders"]["software"] == {"status": "compatible", "occurrences": 8}
+            assert main(["project", "index-movie", str(database), "--decoder", "software"]) == 0
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
+def test_native_selected_review_retains_editorial_revision_and_snapshot_evidence(tmp_path, generated, stub):
+    url, _, _, replies, _ = stub
+    replies.extend([True, False, True])
+    target = tmp_path / "selected-review.aeyes"
+    project = create_project_database(target, generated).project_id
+    with closing(connect_database(target)) as db:
+        scene = create_native_scene(db, project, SPEC, fps=2)
+        run = create_native_run(db, project, scene, model="stub", batch_size=1, ollama_url=url)
+        assert execute_native_run(db, project, run) == "completed"
+        initial = open_native_review(db, target, project, run)
+        keys = [frame.frame_key for frame in initial.frames]
+        revision = save_native_block_revision(
+            initial, {keys[0]: "keep"}, {}, load_native_review_state(initial).version,
+        )["revision_id"]
+        acquisitions = db.execute("SELECT * FROM frame_acquisition ORDER BY acquisition_id").fetchall()
+
+    def selected(action, members, version):
+        return _action(base, "test", "/api/selected-decisions", method="POST",
+                       body={"keys": members, "action": action}, version=version)
+
+    with create_directed_review_server(initial, token="test") as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_port}"
+
+        def state():
+            return _action(base, "test", "/api/session")[1]
+
+        try:
+            previous = state()["review_version"]
+            status, saved, _ = selected("flag", keys[:2], previous)
+            assert status == 200 and saved == {"updated": 2, "unchanged": 0}
+            assert selected("clear", keys, previous)[0] == 409
+            current = state()
+            assert current["counts"]["true_hits"] == 1 and current["counts"]["false_rejections"] == 1
+            assert selected("clear", [keys[0], "unknown"], current["review_version"])[0] == 400
+            assert state()["review_version"] == current["review_version"]
+            assert selected("clear", [keys[0]], current["review_version"])[0] == 200
+            current = state()
+            assert current["counts"]["false_positives"] == 1
+            status, reset, _ = selected("reset", keys[1:], current["review_version"])
+            assert status == 200 and reset == {"updated": 1, "unchanged": 1}
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+    with closing(connect_database(target)) as db:
+        reopened = open_native_review(db, target, project, run)
+        decisions = load_native_review_state(reopened).decisions
+        assert {key: value.classification for key, value in decisions.items()} == {keys[0]: "cleared"}
+        assert {row[0] for row in db.execute("SELECT decision FROM human_assessment")} == {"FLAG", "CLEAR", "WITHDRAW"}
+        assert db.execute("SELECT * FROM frame_acquisition ORDER BY acquisition_id").fetchall() == acquisitions
+        from aeyes.project.dsa_native_editorial import (
+            load_native_block_revision,
+            native_block_revisions,
+        )
+
+        [saved] = native_block_revisions(db, reopened)
+        assert saved["revision_id"] == revision
+        assert load_native_block_revision(reopened, saved["revision"])["draft"]["editorial_overrides"] == {keys[0]: "keep"}

@@ -14,6 +14,7 @@ from contextlib import closing
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -25,8 +26,10 @@ from aeyes.analysis.directed_blocks import (
 from aeyes.analysis.directed_review import (
     DEFAULT_REVIEW_GROUP_SIZE,
     DirectedReviewError,
+    LegacyReviewConflict,
     clear_human_classification,
     export_human_reference,
+    legacy_review_state,
     load_directed_review_session,
     load_directed_review_session_from_archive,
     load_human_decisions,
@@ -86,7 +89,7 @@ h1{font-size:20px;margin:0 0 3px}header p{margin:0;color:var(--muted);overflow-w
 main{max-width:1600px;margin:auto;padding:18px}.toolbar{display:flex;flex-direction:column;align-items:stretch;gap:10px;margin-bottom:14px}
 .primary-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.tabs{display:flex;gap:8px;flex-wrap:wrap}.visibility-controls{display:flex;gap:8px;flex-wrap:wrap}button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:8px 12px;cursor:pointer}
 button:disabled{opacity:.45;cursor:not-allowed}.tab.active{border-color:#85a9d7;background:#263c56}
-button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:#572d30;border-color:#a84e4e}button.clear{background:transparent}
+button.confirm,button.review-clear{background:#244d39;border-color:#397b5b}button.review-flag{background:#572d30;border-color:#a84e4e}
 .primary-controls > button#manifestButton{margin-left:0;padding:10px 18px}.tab[data-filter="blocks"]{margin-left:auto}.summary{color:var(--muted);font-size:13px;width:100%}.review-legend{display:flex;gap:14px;flex-wrap:wrap;width:100%;color:var(--muted);font-size:12px}.review-legend span{display:inline-flex;align-items:center;gap:6px}.legend-mark{display:inline-block;width:13px;height:13px;border:1px solid var(--line);border-radius:3px}.legend-mark.agreement{border-left:4px solid #3f9b68}.legend-mark.disagreement{border-left:4px solid #d65b5b}.legend-mark.neutral{background:#11161d}.legend-mark.window{border-top:4px solid #d2a85d}
 .metrics{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0 18px}
 .metrics h2{font-size:16px;margin:0 0 10px}.metric-grid{display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:9px}
@@ -94,14 +97,25 @@ button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:
 .metric span{color:var(--muted);font-size:12px}.metric-sub{margin-top:10px;color:var(--muted);font-size:12px}
 .group{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin:14px 0;padding:14px}
 .grouphead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}.grouphead h2{font-size:15px;margin:0}
-.groupmeta{color:var(--muted);font-size:12px}.groupactions{display:flex;gap:8px;margin-left:auto}
+.groupmeta{color:var(--muted);font-size:12px}.groupactions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:auto}
+.thumbnail-toolbar{display:flex;align-items:center;justify-content:space-between;gap:4px;padding-bottom:5px;font-size:12px}
+.thumbnail-toolbar button{padding:4px 6px}.thumbnail-toolbar label{display:flex;align-items:center;gap:3px}
+.thumbnail-selected{outline:2px solid #a8c8ff;outline-offset:2px}
+#selectedFrames{max-width:1564px;margin:10px auto 0;padding:8px 10px;border:1px solid #54749c;border-radius:8px;background:#222d3d}
+.selection-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.selection-actions>span{font-weight:700;white-space:nowrap;margin-right:4px}
+.selection-actions button{padding:5px 9px}
+#selectedFrames details{margin:6px 0 0;padding:5px 8px}
+#reviewFeedback{max-width:1564px;margin:6px auto 0}
+#reviewFeedback:empty{display:none}
+#largeImage[hidden]{display:none}
 .frames{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
 .frame{background:#11161d;border:1px solid var(--line);border-radius:8px;padding:8px;min-width:0}
 .frame.human{border-color:#7396c5}.frame.agreement{border-left:4px solid #3f9b68}.frame.disagreement{border-left:4px solid #d65b5b}.frame.window-start{border-top:4px solid #d2a85d}
 .frame img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#080a0d;border-radius:5px}
 .time{font-variant-numeric:tabular-nums;font-weight:650;margin-top:7px}.labels{display:flex;gap:6px;flex-wrap:wrap;margin:5px 0 8px}
 .pill{font-size:11px;padding:2px 7px;border-radius:20px;background:#303a48;color:#dce5f0}
-.pill.flagged{background:#563235}.pill.cleared{background:#284638}.pill.human{background:#344d6b}.pill.window{background:#594727}
+.pill.flagged{background:#563235}.pill.cleared{background:#284638}.pill.window{background:#594727}
 .actions{display:flex;gap:6px}.actions button{flex:1;padding:6px 5px;font-size:12px}
 .reason{color:var(--muted);font-size:12px;margin:7px 0 0;max-height:3.6em;overflow:auto}
 .block-timeline{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0}.timeline-track{height:34px;position:relative;background:#303844;border-radius:6px;margin:14px 0}.timeline-segment{position:absolute;top:0;height:100%;min-width:4px;cursor:pointer;border:1px solid rgba(255,255,255,.22);border-radius:4px}.timeline-segment.sequence{background:#286d49}.timeline-segment.gap{background:#657080}.timeline-segment.unresolved{background:#9a6331}.timeline-segment.excluded{background:#9b5558}.block-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}.block-card{background:#11161d;border:1px solid var(--line);border-radius:9px;padding:10px;scroll-margin-top:90px}.block-cardhead{display:flex;justify-content:space-between;gap:8px}.thumbstrip{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px}.thumb{flex:0 0 112px;width:112px;cursor:zoom-in;background:#080a0d;border:1px solid var(--line);border-radius:5px;padding:3px;color:var(--muted);text-align:left}.thumb img{display:block;width:100%;height:62px;object-fit:contain}.thumb span,.block-meta{display:block;color:var(--muted);font-size:11px;margin-top:4px}.block-gap{display:block;background:#11161d;border:1px solid var(--line);border-radius:8px;padding:10px;margin:10px 0}.block-section-title{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.block-unresolved{border-left:4px solid #b8793c}.block-excluded{border-left:4px solid #b85c61}.scene-player{margin-top:12px;padding:12px;background:#11161d;border:1px solid var(--line);border-radius:8px}.scene-player video{display:block;width:100%;max-height:70vh;background:#000;border-radius:6px;margin-top:8px}.scene-player a{color:#a9c8f0;font-size:12px}.evidence-table{width:100%;border-collapse:collapse;margin:8px 0;font-size:12px}.evidence-table th,.evidence-table td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.evidence-table th{color:var(--muted)}details{margin:8px 0;padding:7px;background:#151a21;border:1px solid var(--line);border-radius:6px}summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;color:var(--muted);font-size:11px}.sequence-frames{display:flex;gap:8px;overflow-x:auto;padding:4px 0 8px}.sequence-frame{flex:0 0 124px;min-width:124px}.sequence-frame .thumb{width:100%}.sequence-frame label{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);padding:4px 2px}.sequence-frame input{accent-color:#b85c61}@media(max-width:700px){.block-grid{grid-template-columns:1fr}}
@@ -121,11 +135,14 @@ button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:
 @media(max-width:700px){.editorial-frame-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .empty{padding:40px;text-align:center;color:var(--muted);background:var(--panel);border-radius:10px}
 dialog#imageDialog{width:min(96vw,1500px);max-width:1500px;max-height:94vh;padding:14px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px}
-dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:block;max-width:100%;max-height:76vh;margin:auto;object-fit:contain}
+dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage[hidden]{display:none}#largeImage{display:block;max-width:100%;max-height:76vh;margin:auto;object-fit:contain}
 .dialogbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}#largeCaption{color:var(--muted);flex:1;min-width:220px}
 @media(max-width:700px){main{padding:10px}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.groupactions{width:100%;margin-left:0}.groupactions button{flex:1}#manifestButton{margin-left:0}}
 </style></head><body>
-<header><h1>AEyes · Directed Scene Review</h1><p id="run">Loading canonical image archive…</p></header>
+<header><h1>AEyes · Directed Scene Review</h1><p id="run">Loading canonical image archive…</p>
+<p class="summary" id="reviewKeys"><kbd>F</kbd> Flag · <kbd>C</kbd> Clear · <kbd>R</kbd> Reset review · <kbd>V</kbd> Toggle snapshot · <kbd>X</kbd> Deselect all</p>
+<div id="selectedFrames" role="region" aria-label="Selected frames" hidden></div>
+<p class="summary" id="reviewFeedback" role="status"></p></header>
 <main>
 <div class="toolbar"><div class="primary-controls"><div class="tabs">
 <button class="tab active" data-filter="all">All images</button>
@@ -140,16 +157,148 @@ dialog#imageDialog::backdrop{background:rgba(0,0,0,.86)}#largeImage{display:bloc
 <div id="groups"></div></main>
 <dialog id="imageDialog"><img id="largeImage" alt="Snapshot unavailable"><div class="dialogbar">
 <button id="previousImage">← Previous</button><span id="largeCaption"></span><button id="nextImage">Next →</button><button id="closeImage">Close</button>
-</div></dialog>
+</div><div class="actions" id="largeActions"></div>
+<p class="summary" id="largeReviewFeedback" role="status"></p></dialog>
 <script>
 __SNAPSHOT_PROGRESS__
-const TOKEN=__TOKEN__;let data=null,filter='all',imageIndex=0,editorialOverrides={},hideAllFrames=false,hideFlaggedInReview=false,hideFlaggedInBlocks=true;
+__THUMBNAIL_SELECTION__
+__REVIEW_SHORTCUTS__
+const TOKEN=__TOKEN__;
+let data=null,filter='all',imageIndex=0,editorialOverrides={};
+const selection = new ThumbnailSelection();
+const visibility = {review:new ThumbnailVisibility(),blocks:new ThumbnailVisibility(true)};
+let displayedThumbnails=[], selectionWidgets=[], reviewPending=false, activeThumbnailKey=null;
+const reviewCommands = {
+ f: ['flag', 'Flag selected'],
+ c: ['clear', 'Clear selected'],
+ r: ['reset', 'Reset selected reviews'],
+};
+
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function time(s){let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(n/3600),m=Math.floor(n%3600/60),v=(n%60).toFixed(3);return [h,m,v].map((x,i)=>String(x).padStart(i===2?6:2,'0')).join(':')}
-async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...(data?.review_version ? {'X-AEyes-Review-Version':data.review_version} : {}),...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
-function setFilter(next){filter=next;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.filter===filter));render()}
-function updateVisibilityControls(){const all=$('toggleAllFrames'),flagged=$('toggleFlaggedFrames');all.textContent=hideAllFrames?'Reveal all images':'Conceal all images';flagged.textContent=(filter==='blocks'?hideFlaggedInBlocks:hideFlaggedInReview)?'Reveal flagged images':'Conceal flagged images';flagged.disabled=hideAllFrames;if(filter==='blocks'){all.onclick=()=>{hideAllFrames=!hideAllFrames;loadBlockBuilder()};flagged.onclick=()=>{hideFlaggedInBlocks=!hideFlaggedInBlocks;loadBlockBuilder()}}else{all.onclick=()=>{hideAllFrames=!hideAllFrames;render()};flagged.onclick=()=>{hideFlaggedInReview=!hideFlaggedInReview;render()}}}
+async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...((data?.review_version||data?.legacy_review_version) ? {'X-AEyes-Review-Version':data.review_version||data.legacy_review_version} : {}),...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
+function control(parent,label,action){
+ const button=document.createElement('button');
+ button.textContent=label;
+ button.onclick=action;
+ parent.append(button);
+ return button;
+}
+function setFilter(next){
+ if(next!==filter){
+  selection.clear();activeThumbnailKey=null;displayedThumbnails=[];selectionWidgets=[];
+  setReviewFeedback('');
+ }
+ filter=next;
+ document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.filter===filter));
+ render();
+}
+function currentVisibility(){return visibility[filter==='blocks'?'blocks':'review']}
+function updateVisibilityControls(){
+ const state=currentVisibility(),all=$('toggleAllFrames'),flagged=$('toggleFlaggedFrames');
+ all.textContent=state.hideAll?'Reveal all images':'Conceal all images';
+ flagged.textContent=state.hideFlagged?'Reveal flagged images':'Conceal flagged images';
+ flagged.disabled=state.hideAll;
+ all.onclick=()=>{state.toggleAll();updateThumbnails()};
+ flagged.onclick=()=>{state.toggleFlagged(displayedThumbnails);updateThumbnails()};
+}
+function updateThumbnails(){
+ updateVisibilityControls();
+ for(const thumb of displayedThumbnails) thumb.update();
+ for(const update of selectionWidgets) update();
+}
+function setThumbnailVisibility(keys,concealed){
+ currentVisibility().set(keys,concealed);
+ updateThumbnails();
+ if($('imageDialog').open)updateLargeImageVisibility();
+}
+function deselectThumbnails(){
+ const y=window.scrollY;
+ selection.clear();updateThumbnails();
+ window.scrollTo(window.scrollX,y);
+}
+function thumbnail(card, frame, flagged, group, keys, view, revision){
+ const key=frame.frame_key, state=visibility[view];
+ card.dataset.thumbnailKey=key;
+ const toolbar=document.createElement('div');toolbar.className='thumbnail-toolbar';
+ const label=document.createElement('label'), checkbox=document.createElement('input');
+ checkbox.type='checkbox';
+ checkbox.setAttribute('aria-label','Select frame '+frame.frame_id);
+ label.append(checkbox,' Select');toolbar.append(label);
+ checkbox.onclick=event=>{
+  selection.toggle(key,checkbox.checked,event.shiftKey,group,keys);
+  updateThumbnails();
+ };
+ const toggle=control(toolbar,'',()=>setThumbnailVisibility([key],!state.concealed(key,flagged)));
+ const open=control(card,'',()=>view==='review'?openImage(key):openBlockImage(key));
+ open.className='editorial-image';
+ open.setAttribute('aria-label','Open frame '+frame.frame_id);
+ const image=document.createElement('img');
+ image.loading='lazy';image.alt='Snapshot unavailable · '+frame.frame_id;
+ open.append(image);card.prepend(toolbar);
+ displayedThumbnails.push({key,flagged,update(){
+  const hidden=state.concealed(key,flagged);
+  const label=(hidden?'Reveal':'Conceal')+' image';
+  toggle.textContent=hidden?'Reveal':'Conceal';
+  shortcutHint(toggle,'V',label);
+  toggle.setAttribute('aria-label',label+' for '+frame.frame_id);
+  checkbox.checked=selection.keys.has(key);
+  card.classList.toggle('thumbnail-selected',checkbox.checked);
+  open.disabled=hidden;
+  image.classList.toggle('image-hidden',hidden);
+  if(hidden)image.removeAttribute('src');
+  else if(!image.hasAttribute('src'))image.src=snapshotUrl(key,view,revision);
+ }});
+}
+function groupThumbnailControls(parent,keys){
+ const state=currentVisibility();
+ control(parent,'Select all in group',()=>{selection.select(keys);updateThumbnails()});
+ const toggle=control(parent,'',()=>{
+  state.set(keys,toggle.dataset.reveal!=='true');
+  updateThumbnails();
+ });
+ const keySet=new Set(keys);
+ const members=displayedThumbnails.filter(thumb=>keySet.has(thumb.key));
+ selectionWidgets.push(()=>{
+  const reveal=members.every(thumb=>state.concealed(thumb.key,thumb.flagged));
+  toggle.dataset.reveal=String(reveal);
+  toggle.textContent=reveal?'Reveal group images':'Conceal group images';
+ });
+}
+function selectedThumbnailControls(view,revision){
+ const panel=$('selectedFrames');
+ const toolbar=document.createElement('div');toolbar.className='selection-actions';
+ panel.replaceChildren(toolbar);
+ const counter=document.createElement('span');counter.setAttribute('role','status');toolbar.append(counter);
+ const conceal=control(toolbar,'Conceal selected',()=>setThumbnailVisibility(selection.keys,true));
+ const reveal=control(toolbar,'Reveal selected',()=>setThumbnailVisibility(selection.keys,false));
+ const actions=[];
+ if(view==='review'){
+  for(const [action,label] of Object.values(reviewCommands)){
+   const button=control(toolbar,label,()=>selectedDecision(action,label));
+   if(action!=='reset')button.className='review-'+action;
+   actions.push(button);
+  }
+ }
+ control(toolbar,'Deselect all',deselectThumbnails);
+ let snapshots;
+ if(data.manages_snapshots){
+  const options=document.createElement('details');
+  const summary=document.createElement('summary');
+  summary.textContent='Selected snapshots';
+  snapshots=snapshotControls(options,()=>[...selection.keys],view,revision);
+  options.prepend(summary);
+  panel.append(options);
+ }
+ selectionWidgets.push(()=>{
+  panel.hidden=!selection.keys.size;
+  counter.textContent=selection.keys.size+' selected';
+  conceal.disabled=reveal.disabled=!selection.keys.size;
+  for(const button of actions)button.disabled=!selection.keys.size||reviewPending;
+  snapshots?.syncButtons();
+ });
+}
 let snapshotRefresh=0;
 function snapshotUrl(key,view='review',revision){
  const query=new URLSearchParams({token:TOKEN,view,v:snapshotRefresh});
@@ -157,7 +306,10 @@ function snapshotUrl(key,view='review',revision){
  return '/api/image/'+encodeURIComponent(key)+'?'+query;
 }
 function snapshotControls(parent,keys,view,revision){
- if(!data.manages_snapshots||!keys.length)return;
+ const selected=typeof keys==='function';
+ const targets=selected?keys:()=>keys;
+ if(!data.manages_snapshots||(!selected&&!keys.length))return;
+ let busy=false;
  const controls=document.createElement('div');controls.className='groupactions';
  const decoder=document.createElement('select');decoder.setAttribute('aria-label','Snapshot decoder');
  for(const [value,label] of [['d3d11va','Hardware (D3D11VA)'],['software','Software']]){
@@ -165,13 +317,21 @@ function snapshotControls(parent,keys,view,revision){
  }
  const label=document.createElement('label');label.textContent='Snapshot decoder ';label.append(decoder);controls.append(label);
  const status=document.createElement('span');status.setAttribute('role','status');
- for(const [action,title] of [['regenerate','Regenerate frames'],['delete','Delete frames']]){
+ controls.syncButtons=()=>controls.querySelectorAll('button').forEach(button=>{
+  if(!button.dataset.snapshotAction)return;
+  button.disabled=busy||!targets().length;
+ });
+ for(const [action,title] of [['regenerate',selected?'Regenerate selected snapshots':'Regenerate frames'],
+                              ['delete',selected?'Delete selected snapshots':'Delete frames']]){
   const button=document.createElement('button');button.textContent=title;controls.append(button);
+  button.dataset.snapshotAction=action;
   button.onclick=async()=>{
+   const targetKeys=targets();
+   if(!targetKeys.length)return;
    if(action==='delete'&&!confirm('Delete the selected frame snapshots from all project views? This removes stored images. Use Conceal to hide them instead.'))return;
-   controls.querySelectorAll('button').forEach(b=>b.disabled=true);
+   busy=true;controls.syncButtons();
    try{
-    const body={keys,view,revision,action,decoder:decoder.value,confirmed:action==='delete'};
+    const body={keys:targetKeys,view,revision,action,decoder:decoder.value,confirmed:action==='delete'};
     if(action==='regenerate'){
      await regenerateWithProgress('/api/snapshots',TOKEN,body,status,ids=>{
       snapshotRefresh++;
@@ -186,7 +346,7 @@ function snapshotControls(parent,keys,view,revision){
     }
    }catch(error){showSourceFailure(status,error.message,__DASHBOARD_URL__)}
    finally{
-    controls.querySelectorAll('button').forEach(b=>b.disabled=false);
+    busy=false;controls.syncButtons();
    }
   };
  }
@@ -209,16 +369,20 @@ function renderMetrics(){
  if(data.model_id==='No model loaded'){$('metricContent').textContent='Load a model run manifest to calculate performance against the human review.';return}
  const c=data.counts,m=data.metrics;
  $('metricContent').innerHTML='<div class="metric-grid">'+
- [['True hits',c.true_hits],['True rejections',c.true_rejections],['False positives',c.false_positives],['False rejections',c.false_rejections]].map(x=>'<div class="metric"><strong>'+x[1]+'</strong><span>'+x[0]+'</span></div>').join('')+
+ [['True hits',c.true_hits],['True rejections',c.true_rejections],['False positives',c.false_positives],['False negatives',c.false_rejections]].map(x=>'<div class="metric"><strong>'+x[1]+'</strong><span>'+x[0]+'</span></div>').join('')+
  '</div><div class="metric-sub">Human review coverage: '+c.human_reviewed+' / '+c.total+' ('+metric(c.review_coverage)+') · Evaluated model frames: '+c.evaluated+' · Model unassessed: '+c.model_unassessed+
  '<br>Accuracy: '+metric(m.accuracy)+' · Precision: '+metric(m.precision)+' · Recall: '+metric(m.recall)+' · Specificity: '+metric(m.specificity)+' · F1: '+metric(m.f1)+
  '<br>Metrics compare the current model run with human labels. Unreviewed frames and model-unassessed frames are excluded from the confusion matrix.</div>';
 }
 function render(){
  if(!data)return;renderMetrics();updateVisibilityControls();
+ $('reviewKeys').hidden=filter==='blocks';
+ $('selectedFrames').hidden=true;
  if(filter==='blocks'){ $('groups').innerHTML='<div class="empty">Building block preview…</div>';loadBlockBuilder();return; }
  const c=data.counts;$('summary').textContent=c.flagged+' flagged · '+c.cleared+' cleared · '+c.unassessed+' model-unassessed · '+c.human_reviewed+'/'+c.total+' human reviewed · '+c.errors+' disagreements';
  const host=$('groups');host.replaceChildren();const groups=data.groups[filter]||[];
+ displayedThumbnails=[];selectionWidgets=[];
+ selection.retain(activeFrames().map(frame=>frame.frame_key));
  if(!groups.length){host.innerHTML='<div class="empty">No frames in this view.</div>';return}
  for(const group of groups){
   const visibleFrames=group.frames;
@@ -229,33 +393,33 @@ function render(){
   const title=document.createElement('h2');title.textContent=(filter==='all'?'Chronological group ':filter==='flagged'?'Flagged group ':filter==='errors'?'Disagreements':'Cleared group ')+(group.index+1);
   const meta=document.createElement('span');meta.className='groupmeta';meta.textContent=visibleFrames.length+' frames · '+group.reviewed_count+' reviewed';
   const controls=document.createElement('div');controls.className='groupactions';
-  const confirmButton=document.createElement('button');confirmButton.className='confirm';
-  const rejectButton=document.createElement('button');rejectButton.className='reject';
-  if(filter==='all'){confirmButton.textContent='Mark remaining flagged';rejectButton.textContent='Mark remaining cleared';confirmButton.onclick=()=>groupDecision(group.id,'mark_flagged');rejectButton.onclick=()=>groupDecision(group.id,'mark_cleared')}
-  else{confirmButton.textContent='Confirm remaining';rejectButton.textContent='Reject remaining';confirmButton.onclick=()=>groupDecision(group.id,'confirm');rejectButton.onclick=()=>groupDecision(group.id,'reject')}
-  confirmButton.disabled=group.reviewed_count===group.frame_count;rejectButton.disabled=group.reviewed_count===group.frame_count;
-  controls.append(confirmButton,rejectButton);head.append(title,meta,controls);section.append(head);
+  const flagButton=control(controls,'Flag remaining',()=>groupDecision(group.id,'flag'));
+  const clearButton=control(controls,'Clear remaining',()=>groupDecision(group.id,'clear'));
+  flagButton.className='review-flag';clearButton.className='review-clear';
+  flagButton.disabled=clearButton.disabled=group.reviewed_count===group.frame_count;
+  const keys=visibleFrames.map(frame=>frame.frame_key);
+  head.append(title,meta,controls);section.append(head);
   const grid=document.createElement('div');grid.className='frames';
   for(const frame of visibleFrames){
    const card=document.createElement('article');card.className='frame'+(frame.human_classification?' human':'')+(frame.review_status==='agreement'?' agreement':frame.review_status==='disagreement'?' disagreement':'')+(frame.window_start?' window-start':'');
-   const image=document.createElement('img');image.loading='lazy';image.alt='Snapshot unavailable · '+frame.frame_id;image.src=snapshotUrl(frame.frame_key);const imageHidden=hideAllFrames||(hideFlaggedInReview&&(frame.human_classification||frame.model_classification)==='flagged');if(imageHidden)image.className='image-hidden';image.tabIndex=imageHidden?-1:0;image.style.cursor=imageHidden?'default':'zoom-in';image.onclick=()=>{if(!imageHidden)openImage(frame.frame_key)};image.onkeydown=e=>{if(!imageHidden&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openImage(frame.frame_key)}};
+   thumbnail(card,frame,(frame.human_classification||frame.model_classification)==='flagged',group.id,keys,'review');
    const timestamp=document.createElement('div');timestamp.className='time';timestamp.textContent='Requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp);
    const labels=document.createElement('div');labels.className='labels';const model=document.createElement('span');model.className='pill '+frame.model_classification;model.textContent='Model: '+frame.model_classification;labels.append(model);
    if(frame.window_start){const window=document.createElement('span');window.className='pill window';window.textContent='Window '+(frame.batch_index+1);labels.append(window)}
-   if(frame.human_classification){const human=document.createElement('span');human.className='pill human';human.textContent='Human: '+frame.human_classification;labels.append(human)}
-   const actions=document.createElement('div');actions.className='actions';const confirmFrame=document.createElement('button');confirmFrame.className='confirm';const rejectFrame=document.createElement('button');rejectFrame.className='reject';
-   if(frame.model_classification==='unassessed'){confirmFrame.textContent='Mark flagged';rejectFrame.textContent='Mark cleared';confirmFrame.onclick=()=>frameDecision(frame.frame_key,'mark_flagged');rejectFrame.onclick=()=>frameDecision(frame.frame_key,'mark_cleared')}
-   else{confirmFrame.textContent='Confirm';rejectFrame.textContent='Reject';confirmFrame.onclick=()=>frameDecision(frame.frame_key,'confirm');rejectFrame.onclick=()=>frameDecision(frame.frame_key,'reject')}
-   actions.append(confirmFrame,rejectFrame);
-   if(frame.human_classification){const clear=document.createElement('button');clear.className='clear';clear.textContent='Clear';clear.title='Remove human decision';clear.onclick=()=>clearDecision(frame.frame_key);actions.append(clear)}
-   card.append(image,timestamp,labels,actions);if(frame.reason){const reason=document.createElement('p');reason.className='reason';reason.textContent=frame.reason;card.append(reason)}grid.append(card);
+   if(frame.human_classification){const human=document.createElement('span');human.className='pill '+frame.human_classification;human.textContent='Human: '+frame.human_classification;labels.append(human)}
+   const actions=document.createElement('div');actions.className='actions';
+   reviewActions(actions,frame);
+   card.append(timestamp,labels,actions);if(frame.reason){const reason=document.createElement('p');reason.className='reason';reason.textContent=frame.reason;card.append(reason)}grid.append(card);
   }
   section.append(grid);
+  groupThumbnailControls(controls,keys);
   if(filter==='all')snapshotControls(head,visibleFrames.map(frame=>frame.frame_key),'review',null);
   host.append(section);
  }
  if(!host.childElementCount)host.innerHTML='<div class="empty">No frames in this view.</div>';
  snapshotControls(host,activeFrames().map(frame=>frame.frame_key),'review',null);
+ selectedThumbnailControls('review');
+ updateThumbnails();
 }
 async function refresh(){const y=window.scrollY;data=await api('/api/session');$('manifestButton').hidden=Boolean(data.review_version);$('run').textContent=data.movie_path+' · '+data.scene_title+' · '+time(data.scene_start)+'–'+time(data.scene_end)+' · '+data.model_id+' · '+data.sampling_rate+' · batch '+data.batch_size;render();window.scrollTo(0,y)}
 function blockThumbs(keys,frameMap){
@@ -285,13 +449,18 @@ function blockTimeline(d){
  }
  return html+'</div><div class="timeline-legend"><span class="cut-swatch"></span> Cut (70% opacity)　 <span class="keep-swatch"></span> Keep (full opacity)</div></section>';
 }
-let savedNativeBuild=null,blockThresholds={},blockMembership={};
+let savedNativeBuild=null,blockThresholds={},blockMembership={},blockLoad=0;
 async function loadBlockBuilder(){
+ const loadVersion=++blockLoad;
  updateVisibilityControls();
  try{
   const native=Boolean(data.review_version),readOnly=Boolean(savedNativeBuild);
   const result=savedNativeBuild||await api('/api/blocks',{method:'POST',body:JSON.stringify({editorial_overrides:editorialOverrides,save:false})});
+  if(filter!=='blocks'||loadVersion!==blockLoad)return;
   const d=result.draft,host=$('groups'),frames=allArchiveFrames();
+  const keys=d.frames.map(frame=>frame.frame_key);
+  displayedThumbnails=[];selectionWidgets=[];
+  selection.retain(keys);
   if(!readOnly)editorialOverrides=d.editorial_overrides||{};
   const settings=readOnly?result.block_thresholds:blockThresholds;
   if(native&&!readOnly){
@@ -303,10 +472,8 @@ async function loadBlockBuilder(){
   let frameHtml='';
   for(const item of d.frames){
    const frame=frameByKey.get(item.frame_key);if(!frame)continue;
-   const imageHidden=hideAllFrames||(hideFlaggedInBlocks&&item.content_classification==='flagged');
    const status=item.editorial_status;
-   frameHtml+='<article class="editorial-frame '+status+'">'+
-    '<button class="editorial-image" data-open-frame="'+esc(item.frame_key)+'" title="'+(imageHidden?'Image concealed':'Open full-size image')+'" '+(imageHidden?'disabled':'')+'><img class="'+(imageHidden?'image-hidden':'')+'" loading="lazy" src="'+esc(snapshotUrl(item.frame_key,'blocks',savedNativeBuild?.revision_id))+'" alt="Snapshot unavailable · '+esc(frame.frame_id)+'"></button>'+
+   frameHtml+='<article class="editorial-frame '+status+'" data-editorial-frame="'+esc(item.frame_key)+'">'+
     '<div class="editorial-time">'+time(item.requested_timestamp)+'</div>'+
     '<div class="editorial-meta">Content: '+esc(item.content_classification)+' · '+(item.decision_source==='human'?'Human review':'Model')+'</div>'+
     '<button class="editorial-toggle '+status+'" data-toggle-frame="'+esc(item.frame_key)+'" '+(readOnly?'disabled':'')+'>'+
@@ -322,17 +489,25 @@ async function loadBlockBuilder(){
     (native?'<label class="block-meta">Scene-cut threshold <input type="number" min="0" step="any" data-threshold="'+esc(block.block_id)+'" value="'+esc(settings[block.block_id]??'')+'" '+(readOnly?'disabled':'')+'></label>':'<div class="block-meta">Window membership is represented by the chronological cut frames above.</div>')+'</article>';
   });
   const cutCount=d.cut_frame_keys.length,keepCount=d.keep_frame_keys.length,overrideCount=Object.keys(d.editorial_overrides).length;
-  const visibleFrameCount=d.frames.length;const concealedImageCount=d.frames.filter(item=>hideAllFrames||(hideFlaggedInBlocks&&item.content_classification==='flagged')).length;
+  const visibleFrameCount=d.frames.length;
   const revisionNotice=readOnly?'<p>Saved revision '+d.revision+(result.historical?' · Earlier analysis or review':'')+'</p>':'';
   host.innerHTML='<section class="metrics"><h2>Block Builder · Editorial decisions</h2>'+revisionNotice+'<div class="metric-grid">'+
    '<div class="metric"><strong>'+cutCount+'</strong><span>Frames cut</span></div><div class="metric"><strong>'+keepCount+'</strong><span>Frames retained</span></div>'+
    '<div class="metric"><strong>'+d.blocks.length+'</strong><span>Pass 2 windows</span></div><div class="metric"><strong>'+overrideCount+'</strong><span>Editorial overrides</span></div></div>'+
    '<div class="metric-sub">Starting point: flagged content is cut; cleared content is kept. Click a frame’s CUT/KEEP control to make an editorial decision. These choices never change model or human content decisions. Cut frames are dimmed to 70%; kept frames remain at full opacity.</div></section>'+
    blockTimeline(d)+
-   '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">Showing '+visibleFrameCount+' assessed frames · '+concealedImageCount+' images concealed · click a visible image to inspect</span></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
+   '<section class="group"><div class="block-section-title"><h2>Chronological frame editor</h2><span class="groupmeta">Showing '+visibleFrameCount+' assessed frames</span><div class="groupactions" id="blockThumbnailControls"></div></div><div class="editorial-frame-grid">'+(frameHtml||'<div class="empty">No frames available.</div>')+'</div></section>'+
    '<section class="group"><div class="block-section-title"><h2>Pass 2 windows</h2><div class="visibility-controls"><select id="savedBlockRevision"><option value="">Choose saved revision…</option></select><button id="loadBlockRevision">Load saved build</button>'+(readOnly?'<button id="editBlockDraft">'+(result.historical?'New draft from current review':'Edit a copy of this revision')+'</button>':'<button id="saveBlockDraft" class="confirm">Save block revision</button>')+'</div></div><div class="block-grid">'+(blockHtml||'<div class="empty">No frames are currently marked for cutting.</div>')+'</div></section>'+
   (native?'':'<section class="group" id="pass2Launch"><div class="block-section-title"><h2>Pass 2 · Directed Scene boundary resolution</h2><span class="groupmeta">One run processes every CUT block in the selected revision.</span></div><div class="visibility-controls"><select id="pass2Decoder"><option value="d3d11va">Hardware decoder · D3D11VA</option><option value="software">Software decoder</option></select><input id="pass2Model" value="'+esc(data.pass2_default_model||'qwen3-vl:8b-instruct')+'" aria-label="Ollama model" placeholder="Ollama vision model"><input id="pass2RunId" aria-label="Optional Pass 2 run ID" placeholder="Optional run ID"><label>Cut preview padding (seconds) <input id="pass2Padding" type="number" min="0" step="1" value="5" aria-label="Cut preview lead-in and lead-out padding in seconds" style="width:90px"></label><label><input id="pass2Resume" type="checkbox"> Resume existing run</label><button id="runPass2" class="confirm" disabled>Run Pass 2 for this Directed Scene</button></div><div class="metric-sub">To resume after restarting the review server, enter the existing Pass 2 run ID and select Resume.</div><div id="pass2Status" class="metric-sub">Save or select a Block Builder revision to enable Pass 2.</div><div id="pass2Results"></div></section>');
-  host.querySelectorAll('[data-open-frame]').forEach(button=>button.onclick=()=>openBlockImage(button.dataset.openFrame));
+  const cards=new Map([...host.querySelectorAll('[data-editorial-frame]')].map(card=>[card.dataset.editorialFrame,card]));
+  for(const item of d.frames){
+   const card=cards.get(item.frame_key);
+   if(card)thumbnail(card,frameByKey.get(item.frame_key),item.content_classification==='flagged',
+                     'blocks',keys,'blocks',result.revision_id);
+  }
+  groupThumbnailControls($('blockThumbnailControls'),keys);
+  selectedThumbnailControls('blocks',result.revision_id);
+  updateThumbnails();
   host.querySelectorAll('[data-toggle-frame]').forEach(button=>button.onclick=()=>{
    const item=d.frames.find(frame=>frame.frame_key===button.dataset.toggleFrame);
    const nextStatus=item.editorial_status==='cut'?'keep':'cut';
@@ -354,6 +529,7 @@ async function loadBlockBuilder(){
    blockThresholds=result.historical?{}:{...result.block_thresholds};
    blockMembership=Object.fromEntries(d.blocks.map(block=>[block.block_id,JSON.stringify(block.frame_keys)]));
    savedNativeBuild=null;
+   selection.clear();
    loadBlockBuilder();
   };
   const load=$('loadBlockRevision');
@@ -362,6 +538,7 @@ async function loadBlockBuilder(){
    if(!revision){alert('Choose a saved revision first.');return}
    try{
     const loaded=await api('/api/blocks/load',{method:'POST',body:JSON.stringify({revision:Number(revision)})});
+    selection.clear();
     if(native)savedNativeBuild=loaded;
     else editorialOverrides=loaded.draft.editorial_overrides||{};
     await loadBlockBuilder();
@@ -385,6 +562,7 @@ async function loadBlockBuilder(){
      body:JSON.stringify({editorial_overrides:editorialOverrides,block_thresholds:blockThresholds,save:true}),
     });
     if(native){
+     selection.clear();
      savedNativeBuild={...saved,revision:saved.draft.revision,historical:false};
      await loadBlockBuilder();
     }else{
@@ -394,6 +572,7 @@ async function loadBlockBuilder(){
    }catch(error){alert('Could not save block revision: '+error.message)}
   };
  }catch(error){
+  if(filter!=='blocks'||loadVersion!==blockLoad)return;
   const message=error.message.includes('remain unassessed')
    ?'Complete all content decisions in Directed Scene Review before building cut windows. '+error.message
    :error.message;
@@ -504,28 +683,155 @@ async function showNativePass2(host,revision_id){
 }
 async function refreshPass2Status(poll=true){const host=$('pass2Status');if(!host)return;try{const result=await api('/api/pass2/status'),job=result.job;if(!job){host.textContent='Save or select a Block Builder revision to enable Pass 2.';return}host.innerHTML='Run '+esc(job.run_id)+' · '+esc(job.status)+' · '+job.completed_blocks+'/'+job.total_blocks+' blocks completed'+(job.failed_blocks?' · '+job.failed_blocks+' failed':'')+(job.current_block_id?' · '+esc(job.current_block_id)+' ('+esc(job.phase)+')':'')+(job.error?' · '+esc(job.error):'')+(job.output_directory?' · Output: '+esc(job.output_directory):'')+(job.cut_preview_status==='failed'?' · Cut preview generation failed; see run-summary.json.':'');const button=$('runPass2');if(button){const active=job.status==='running';button.disabled=active||!$('savedBlockRevision')?.value;button.textContent=active?'Pass 2 running…':job.status==='completed'?'Run Pass 2 again':'Run Pass 2 for this Directed Scene'}if(job.status==='completed'||job.status==='completed_with_failures')await loadPass2Results();if(poll&&job.status==='running')setTimeout(()=>refreshPass2Status(true),1500)}catch(error){host.textContent='Unable to read Pass 2 status: '+error.message}}
 async function refreshSavedBlockRevisions(){const select=$('savedBlockRevision');if(!select)return;try{const result=await api('/api/blocks/revisions');select.innerHTML='<option value="">Choose saved revision…</option>'+result.revisions.map(item=>'<option value="'+item.revision+'">Revision '+String(item.revision).padStart(3,'0')+' · '+esc(item.created_at)+' · '+item.cut_count+' cut</option>').join('')}catch(error){select.innerHTML='<option value="">Could not load saved revisions</option>'}}
-async function frameDecision(key,action){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'PUT',body:JSON.stringify({action})});editorialOverrides={};await refresh()}catch(e){alert('Could not save human decision: '+e.message)}}
-async function clearDecision(key){try{await api('/api/decisions/'+encodeURIComponent(key),{method:'DELETE'});editorialOverrides={};await refresh()}catch(e){alert('Could not clear human decision: '+e.message)}}
-async function groupDecision(groupId,action){if(!window.confirm('Apply this decision to all remaining frames in this group? Existing human decisions will be preserved.'))return;try{await api('/api/group-decisions',{method:'POST',body:JSON.stringify({group_id:groupId,action,filter})});editorialOverrides={};await refresh()}catch(e){alert('Could not save group decision: '+e.message)}}
+function reviewActions(parent,frame){
+ shortcutHint(control(parent,'Flag',()=>frameDecision(frame.frame_key,'flag')),'F').className='review-flag';
+ shortcutHint(control(parent,'Clear',()=>frameDecision(frame.frame_key,'clear')),'C').className='review-clear';
+ if(frame.human_classification)shortcutHint(control(parent,'Reset review',()=>frameDecision(frame.frame_key,'reset')),'R');
+}
+function setReviewFeedback(message){
+ $('reviewFeedback').textContent=message;
+ $('largeReviewFeedback').textContent=$('imageDialog').open?message:'';
+}
+async function applyReview(submit, success){
+ if(reviewPending)return;
+ reviewPending=true;updateThumbnails();
+ setReviewFeedback('Saving review…');
+ try{
+  const result=await submit();
+  editorialOverrides={};
+  setReviewFeedback(success(result));
+ }catch(error){
+  setReviewFeedback('Could not confirm review update. '+error.message);
+ }
+ try{await refresh();refreshReviewImage()}
+ catch(error){setReviewFeedback($('reviewFeedback').textContent+' Refresh failed. '+error.message)}
+ finally{reviewPending=false;updateThumbnails()}
+}
+function frameDecision(key,action){
+ if(reviewPending)return;
+ const dialog=$('imageDialog');
+ if(dialog.open)dialog.close();
+ const path='/api/decisions/'+encodeURIComponent(key);
+ return applyReview(()=>api(path,action==='reset'?{method:'DELETE'}:
+  {method:'PUT',body:JSON.stringify({action})}),()=>{
+  return action==='reset'?'Review reset.':action==='flag'?'Frame flagged.':'Frame cleared.';
+ });
+}
+function groupDecision(groupId,action){
+ if(reviewPending||!confirm((action==='flag'?'Flag':'Clear')+' all unreviewed frames in this group?'))return;
+ return applyReview(()=>api('/api/group-decisions',{method:'POST',body:JSON.stringify({
+  group_id:groupId,action,filter,
+ })}),result=>result.updated+' frames '+(action==='flag'?'flagged.':'cleared.'));
+}
+function selectedDecision(action,label){
+ const keys=[...selection.keys];
+ if(reviewPending||!keys.length||!confirm(label+' for '+keys.length+' selected frames?'))return;
+ return applyReview(()=>api('/api/selected-decisions',{method:'POST',body:JSON.stringify({keys,action})}),
+  result=>result.updated+' reviews updated · '+result.unchanged+' already in the requested state.');
+}
 document.querySelectorAll('.tab').forEach(x=>x.onclick=()=>setFilter(x.dataset.filter));
 $('manifestButton').onclick=()=>$('manifestFile').click();
-$('manifestFile').onchange=async()=>{const file=$('manifestFile').files[0];if(!file)return;try{const manifest=JSON.parse(await file.text());editorialOverrides={};await api('/api/manifest',{method:'POST',body:JSON.stringify({manifest})});await refresh();}catch(e){alert('Could not load model manifest: '+e.message)}finally{$('manifestFile').value=''}};
+$('manifestFile').onchange=async()=>{const file=$('manifestFile').files[0];if(!file)return;try{const manifest=JSON.parse(await file.text());editorialOverrides={};selection.clear();await api('/api/manifest',{method:'POST',body:JSON.stringify({manifest})});await refresh();}catch(e){alert('Could not load model manifest: '+e.message)}finally{$('manifestFile').value=''}};
 function activeFrames(){return (data?.groups?.[filter]||[]).flatMap(group=>group.frames)}
 let imageFrames=null;
 let imageView='review',imageRevision;
-function showImageAt(index,frames=activeFrames()){if(!frames.length)return;imageFrames=frames;imageIndex=(index+frames.length)%frames.length;const frame=frames[imageIndex];const dialog=$('imageDialog');$('largeImage').src=snapshotUrl(frame.frame_key,imageView,imageRevision);
+function updateLargeImageVisibility(){
+ const frame=imageFrames[imageIndex],image=$('largeImage'),toggle=$('toggleLargeImage');
+ const thumb=displayedThumbnails.find(item=>item.key===frame.frame_key);
+ const concealed=!thumb||visibility[imageView].concealed(thumb.key,thumb.flagged);
+ image.hidden=concealed;
+ if(concealed)image.removeAttribute('src');
+ else{
+  const src=snapshotUrl(frame.frame_key,imageView,imageRevision);
+  if(image.getAttribute('src')!==src)image.src=src;
+ }
+ if(toggle){
+  toggle.textContent=concealed?'Reveal image':'Conceal image';
+  shortcutHint(toggle,'V');
+ }
+}
+function showImageAt(index,frames=imageFrames||activeFrames()){
+ if(!frames.length)return;
+ imageFrames=frames;imageIndex=(index+frames.length)%frames.length;
+ const frame=frames[imageIndex],dialog=$('imageDialog'),actions=$('largeActions');
+ if(imageView==='review')activeThumbnailKey=frame.frame_key;
+ const thumb=displayedThumbnails.find(item=>item.key===frame.frame_key);
+ actions.replaceChildren();
+ if(thumb){
+  if(imageView==='review')reviewActions(actions,frame);
+  const toggle=control(actions,'',()=>{
+   setThumbnailVisibility([thumb.key],!visibility[imageView].concealed(thumb.key,thumb.flagged));
+  });
+  toggle.id='toggleLargeImage';
+ }
+ updateLargeImageVisibility();
  dialog.querySelector('.groupactions')?.remove();
- snapshotControls(dialog,[frame.frame_key],imageView,imageRevision);$('largeCaption').textContent=frame.frame_id+' · requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp)+' · '+(imageIndex+1)+' of '+frames.length;$('previousImage').disabled=frames.length<2;$('nextImage').disabled=frames.length<2}
-function openImage(key,frames=activeFrames(),view='review',revision){imageView=view;imageRevision=revision;const index=frames.findIndex(x=>x.frame_key===key);if(index<0)return;showImageAt(index,frames);$('imageDialog').showModal()}
+ if(thumb)snapshotControls(dialog,[frame.frame_key],imageView,imageRevision);
+ $('largeCaption').textContent=frame.frame_id+' · requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp)+' · '+(imageIndex+1)+' of '+frames.length;
+ $('previousImage').disabled=$('nextImage').disabled=frames.length<2;
+}
+function refreshReviewImage(){
+ if(!$('imageDialog').open||imageView!=='review')return;
+ const current=imageFrames[imageIndex],frames=activeFrames();
+ let index=frames.findIndex(frame=>frame.frame_key===current.frame_key);
+ if(index<0){
+  // Keep the dialog anchored when a bulk decision removes its frame from the filter.
+  index=Math.min(imageIndex,frames.length);
+  frames.splice(index,0,current);
+ }
+ showImageAt(index,frames);
+}
+function openImage(key,frames=activeFrames(),view='review',revision){imageView=view;imageRevision=revision;const index=frames.findIndex(x=>x.frame_key===key);if(index<0)return;showImageAt(index,frames);$('largeReviewFeedback').textContent='';$('imageDialog').showModal()}
 function allArchiveFrames(){return (data?.groups?.all||[]).flatMap(group=>group.frames)}
-function openBlockImage(key){openImage(key,allArchiveFrames(),'blocks',savedNativeBuild?.revision_id)}
+function openBlockImage(key){const keys=new Set(displayedThumbnails.map(thumb=>thumb.key));openImage(key,allArchiveFrames().filter(frame=>keys.has(frame.frame_key)),'blocks',savedNativeBuild?.revision_id)}
 $('previousImage').onclick=()=>showImageAt(imageIndex-1,imageFrames||activeFrames());$('nextImage').onclick=()=>showImageAt(imageIndex+1,imageFrames||activeFrames());$('closeImage').onclick=()=>$('imageDialog').close();
 $('imageDialog').addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){e.preventDefault();showImageAt(imageIndex-1)}if(e.key==='ArrowRight'){e.preventDefault();showImageAt(imageIndex+1)}});
+function rememberThumbnail(event){
+ const card=event.target.closest('[data-thumbnail-key]');
+ if(card)activeThumbnailKey=card.dataset.thumbnailKey;
+}
+$('groups').addEventListener('focusin',rememberThumbnail);
+$('groups').addEventListener('click',rememberThumbnail,true);
+document.addEventListener('keydown',event=>{
+ const dialog=$('imageDialog'),key=reviewShortcut(event,dialog);
+ if(!key||!data)return;
+ if(key==='x'){
+  if(selection.keys.size){event.preventDefault();deselectThumbnails()}
+  return;
+ }
+ const activeKey=dialog.open?imageFrames[imageIndex].frame_key:activeThumbnailKey;
+ const targets=displayedThumbnails.filter(thumb=>
+  selection.keys.size?selection.keys.has(thumb.key):thumb.key===activeKey);
+ if(!targets.length)return;
+ if(key==='v'){
+  event.preventDefault();
+  const state=currentVisibility();
+  setThumbnailVisibility(targets.map(thumb=>thumb.key),
+   targets.some(thumb=>!state.concealed(thumb.key,thumb.flagged)));
+  return;
+ }
+ if(filter==='blocks'||reviewPending)return;
+ const [action,label]=reviewCommands[key];
+ if(selection.keys.size){
+  event.preventDefault();selectedDecision(action,label);
+ }else{
+  const frame=activeFrames().find(frame=>frame.frame_key===activeKey);
+  if(!frame||(action==='reset'&&!frame.human_classification))return;
+  event.preventDefault();frameDecision(frame.frame_key,action);
+ }
+});
 refresh().catch(e=>{$('groups').innerHTML='<div class="empty">Unable to load review session: '+esc(e.message)+'</div>'});
 </script></body></html>"""
-    return (page.replace("__TOKEN__", json.dumps(token))
-            .replace("__DASHBOARD_URL__", json.dumps(dashboard_url))
-            .replace("__SNAPSHOT_PROGRESS__", snapshot_progress_script()).encode("utf-8"))
+    shortcuts = files("aeyes.analysis").joinpath("review_shortcuts.js").read_text(encoding="utf-8")
+    thumbnails = files("aeyes.project").joinpath("thumbnail_selection.js").read_text(encoding="utf-8")
+    return (
+        page.replace("__TOKEN__", json.dumps(token))
+        .replace("__DASHBOARD_URL__", json.dumps(dashboard_url))
+        .replace("__SNAPSHOT_PROGRESS__", snapshot_progress_script())
+        .replace("__REVIEW_SHORTCUTS__", shortcuts)
+        .replace("__THUMBNAIL_SELECTION__", thumbnails)
+        .encode("utf-8")
+    )
 
 
 def _session_groups(session, decisions):
@@ -885,7 +1191,10 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None, 
                     with lock:
                         active = state["session"]
                         snapshot = load_native_review_state(active) if native else None
-                        decisions = snapshot.decisions if snapshot else load_human_decisions(active)
+                        if snapshot:
+                            decisions, version = snapshot.decisions, snapshot.version
+                        else:
+                            decisions, version = legacy_review_state(active)
                         display_name = snapshot.display_name if snapshot else active.scene_title
                         if not native and snapshot_run_id is not None:
                             with closing(connect_database(active.project_database)) as db:
@@ -969,7 +1278,7 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None, 
                                 },
                                 "metrics": performance["metrics"],
                                 "manages_snapshots": manages_snapshots,
-                                **({"review_version": snapshot.version} if snapshot else {}),
+                                "review_version" if snapshot else "legacy_review_version": version,
                             },
                         )
                 except (ValueError, sqlite3.Error, OSError) as exc:
@@ -1252,12 +1561,35 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None, 
                 return
             path = urlparse(self.path).path
             if native and path not in {
-                "/api/group-decisions", "/api/blocks", "/api/blocks/load", "/api/pass2/native", "/api/snapshots",
+                "/api/group-decisions", "/api/selected-decisions", "/api/blocks", "/api/blocks/load", "/api/pass2/native", "/api/snapshots",
             }:
                 self.send_json(404, {"error": "This action is unavailable in the native review editor."})
                 return
             try:
                 body = self._read_body()
+                if path == "/api/selected-decisions":
+                    keys, action = body.get("keys"), body.get("action")
+                    labels = {"flag": "flagged", "clear": "cleared", "reset": None}
+                    if (not isinstance(keys, list) or not keys or
+                            any(not isinstance(key, str) for key in keys) or len(set(keys)) != len(keys)
+                            or action not in labels):
+                        raise ValueError("Select distinct frame keys and a valid review action.")
+                    version = self.headers.get("X-AEyes-Review-Version")
+                    if not version:
+                        raise ReviewConflict("Refresh the editor before saving.")
+                    with lock:
+                        active = state["session"]
+                        if native:
+                            outcome = {"flag": "FLAG", "clear": "CLEAR", "reset": "WITHDRAW"}[action]
+                            updated = apply_native_review(
+                                active, dict.fromkeys(keys, outcome), version, skip_unchanged=True,
+                            )
+                        else:
+                            updated = save_human_classifications(
+                                active, dict.fromkeys(keys, labels[action]), expected_version=version,
+                            )
+                    self.send_json(200, {"updated": len(updated), "unchanged": len(keys) - len(updated)})
+                    return
                 if manages_snapshots and path == "/api/snapshots":
                     action = body["action"]
                     if action == "delete" and body.get("confirmed") is not True:
@@ -1477,6 +1809,8 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None, 
                     body.get("filter"),
                 )
                 if not isinstance(group_id, str) or action not in {
+                    "flag",
+                    "clear",
                     "confirm",
                     "reject",
                     "mark_flagged",
@@ -1501,7 +1835,9 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None, 
                     for frame in members:
                         if frame.frame_key in decisions:
                             continue
-                        if filter_name == "all" or frame.model_classification == "unassessed":
+                        if action in {"flag", "clear"}:
+                            classification = "flagged" if action == "flag" else "cleared"
+                        elif filter_name == "all" or frame.model_classification == "unassessed":
                             if action not in {"mark_flagged", "mark_cleared"}:
                                 raise DirectedReviewError(
                                     "Mixed or unassessed groups require Mark flagged or Mark cleared."
@@ -1524,11 +1860,13 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None, 
                             for key, label in classifications.items()
                         })
                     else:
-                        updated = save_human_classifications(active, classifications) if classifications else {}
+                        updated = save_human_classifications(
+                            active, classifications, expected_version=self.headers.get("X-AEyes-Review-Version"),
+                        ) if classifications else {}
                 self.send_json(
                     200, {"updated": len(updated), "preserved_existing_human_decisions": True}
                 )
-            except (ReviewConflict, OperationConflictError) as exc:
+            except (ReviewConflict, LegacyReviewConflict, OperationConflictError) as exc:
                 self.send_json(409, {"error": str(exc)})
             except (
                 sqlite3.Error,
@@ -1629,7 +1967,9 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None, 
                     frame = next((f for f in active.frames if f.frame_key == key), None)
                     if frame is None:
                         raise DirectedReviewError(f"Unknown frame key: {key!r}.")
-                    if frame.model_classification == "unassessed":
+                    if action in {"flag", "clear"}:
+                        classification = "flagged" if action == "flag" else "cleared"
+                    elif frame.model_classification == "unassessed":
                         if action not in {"mark_flagged", "mark_cleared"}:
                             raise DirectedReviewError(
                                 "Unassessed frames require Mark flagged or Mark cleared."
@@ -1646,7 +1986,9 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None, 
                             key: "FLAG" if classification == "flagged" else "CLEAR",
                         })[key]
                     else:
-                        decision = save_human_classification(active, key, classification)
+                        decision = save_human_classification(
+                            active, key, classification, expected_version=self.headers.get("X-AEyes-Review-Version"),
+                        )
                 self.send_json(
                     200,
                     {
@@ -1654,7 +1996,7 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None, 
                         "updated_at": decision.updated_at,
                     },
                 )
-            except ReviewConflict as exc:
+            except (ReviewConflict, LegacyReviewConflict) as exc:
                 self.send_json(409, {"error": str(exc)})
             except (ValueError, TypeError, OSError, sqlite3.Error) as exc:
                 self.send_json(400, {"error": str(exc)})
@@ -1673,9 +2015,11 @@ def create_directed_review_server(session, *, token=None, snapshot_run_id=None, 
                     if native:
                         self.native_review_edit(state["session"], {key: "WITHDRAW"})
                     else:
-                        clear_human_classification(state["session"], key)
+                        clear_human_classification(
+                            state["session"], key, expected_version=self.headers.get("X-AEyes-Review-Version"),
+                        )
                 self.send_json(200, {"cleared": True})
-            except ReviewConflict as exc:
+            except (ReviewConflict, LegacyReviewConflict) as exc:
                 self.send_json(409, {"error": str(exc)})
             except (ValueError, OSError, sqlite3.Error) as exc:
                 self.send_json(400, {"error": str(exc)})

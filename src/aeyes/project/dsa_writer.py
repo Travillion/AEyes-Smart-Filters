@@ -34,6 +34,7 @@ from .dsa_parity import (
 )
 from .frame_cache import frame_locator
 from .hashing import semantic_sha256
+from .native_worker import native_operation_lock
 from .pass2_evidence import (
     _compatible_hardware_census,
     _find_occurrence_index,
@@ -361,6 +362,11 @@ def observe_hardware_decode(db, stream_id, movie, full_sha256, qualification, *,
     build = ffmpeg_build()
     if build != qualification.get("ffmpeg_build"):
         raise ValueError("D3D11VA indexing requires the pinned FFmpeg build")
+    with native_operation_lock(db, f"occurrences:d3d11va:{stream_id}:{build}"):
+        return _load_or_build_hardware_index(db, stream_id, movie, full_sha256, build, verified)
+
+
+def _load_or_build_hardware_index(db, stream_id, movie, full_sha256, build, verified):
     stream = _stream(db, stream_id)
     if verified is None:
         movie, before, _ = verify_occurrence_source(stream, movie, require_full=True)

@@ -1,8 +1,54 @@
 # AEyes Project Database v1 — Current Handoff
 
-- **Updated** December 26, 2026
+- **Updated** December 28, 2026
 - **Branch** `feature/project-database-foundation`
-- **Merge status** Unmerged, with no pull request
+- **Base** `705fadb` (merged foundation, PR #48)
+
+## Human Review keyboard shortcuts
+
+Directed Scene Review uses **F**, **C**, and **R** for human decisions, **V**
+for snapshot visibility, and **X** to deselect. The existing controls share
+the same handlers. The shortcut reference sits above the selected-frames
+toolbar in the scene header. Explicit selections take precedence in thumbnail and
+enlarged views. Saving retains members still in scope, and bulk review keeps
+the enlarged frame open. **V** conceals a mixed selection immediately and
+reveals it only when every target is concealed. Pass 1 applies the review
+and visibility shortcuts to its active observation and uses its usual
+advancement. Block Builder supports **V** and **X** for its image controls.
+
+Chromium regressions exercise the real review servers, including focus,
+repeated keys, an in-flight save, arrow navigation, preservation of model
+results, and persistence after restarting Directed Scene Review. The Ubuntu
+workflow installs Chromium for these tests. [Branch checks](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
+
+## Standalone indexing and thumbnail review
+
+Each registered source revision in **Movie** exposes compatible indexes by video
+stream, explicit Intel D3D11VA and software routes, progress, and cancellation.
+`aeyes project index-movie` uses the same qualified implementation. The worker
+lock is shared with automatic builds, and completed evidence is published in
+the existing append-only database transaction.
+
+Human Review supports individual, group, and selected-thumbnail visibility.
+DSA selection is keyed by frame identity and scoped to the current view.
+The selection bar appears in the sticky header when frames are selected, so
+bulk actions and **Deselect all** stay accessible while scrolling. Review
+results and conflicts also appear in the header. Human Review uses red for
+Flag and green for Clear in Directed Scene Review and Pass 1.
+Native bulk Flag, Clear, and Reset review use one version-checked transaction
+with per-frame events. Archive review uses its existing atomic sidecar with
+version checks. Pass 1 uses equivalent labels for its observation-level
+decisions and preserves category correction. Block Builder uses thumbnail
+selection for image controls and retains its separate KEEP/CUT workflow.
+
+Generated fixtures exercise actual software indexing, the qualified hardware
+integration with a stub census, and concurrency and cancellation. The review
+regressions cover historical sidecars, SQLite reopen, conflicts, statistics,
+and editorial evidence. The local Chromium regression exercises the real
+DSA and Block Builder controls. Physical Intel D3D11VA still requires a
+supported Windows workstation.
+[Workflow](../project-workflow.md#build-a-full-movie-occurrence-index) ·
+[Branch checks](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fproject-database-foundation)
 
 ## Preview, export and worker storage
 

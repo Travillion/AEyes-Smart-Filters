@@ -58,6 +58,32 @@ For an independent move, choose **Relink assets folder** in Movie and select
 the folder for this project. The default sibling for `Alien.aeyes` is
 `Alien.assets`.
 
+## Build a full-movie occurrence index
+
+In **Movie**, expand the registered source revision and open **Occurrence
+indexes**. Select a video stream and decoder to see whether a compatible index
+is available, then choose **Build occurrence index**. AEyes suggests Intel
+D3D11VA when the Windows Intel device is available for the primary video stream.
+Choose **Software** explicitly when you want the software route or when a
+hardware build fails.
+
+The dashboard reports the current phase and the frame count as decode proceeds.
+**Cancel indexing** stops at a safe point. An index becomes available for reuse
+after the full census and database publication complete. Scene preparation
+and Pass 1 can still build a missing index automatically. Pass 2 uses its
+upstream index pin. The standalone action needs only the registered movie
+and does not extract JPEGs or start a model.
+
+To run the same operation in PowerShell:
+
+```powershell
+.\.venv\Scripts\aeyes.exe project index-movie "D:\Projects\Alien.aeyes" --decoder software
+```
+
+The command uses the active source revision and primary video stream by
+default. Use `--source-revision` and `--stream-index` to select another
+registered input. Use `--decoder d3d11va` for the Intel primary-stream route.
+
 ## Directed scenes through export
 
 1. Under **Directed scenes**, choose **Define a database-native scene**. Set
@@ -69,7 +95,35 @@ the folder for this project. The default sibling for `Alien.aeyes` is
    changes to the analytical definition or sampling. It creates a new
    preparation and retains earlier analyses, decisions and compositions.
 3. Choose **Open human review** on the completed run. Saved decisions belong
-   to the scene's review scope and survive model reruns. In **Block Builder**,
+   to the scene's review scope and survive model reruns. Use **Flag** for
+   qualifying content, **Clear** when the frame has no qualifying content, or
+   **Reset review** to withdraw a label. Either classification is available
+   for every frame, including in the enlarged view. Group **Flag remaining**
+   and **Clear remaining** apply to unreviewed frames.
+
+   Use **Select** on a thumbnail, Shift-click to extend within the same group,
+   or choose **Select all in group**. The selection bar stays at the top of
+   the window while you scroll. It shows the count and offers **Conceal
+   selected**, **Reveal selected**, and **Deselect all** in both views. Human
+   Review also offers **Flag selected**, **Clear selected**, and **Reset
+   selected reviews**. A refresh after saving retains only selected frames
+   still in the view. Switching filters or entering or leaving Block Builder
+   clears selection. Bulk review saves together against the displayed review state.
+
+   In Human Review, press **F** to flag, **C** to clear, or **R** to withdraw
+   the human review and restore the original model assessment as the effective
+   result. **V** conceals every targeted image if any are visible. Press **V**
+   again to reveal them. These keys act on the explicit thumbnail selection
+   first, then on the active frame. Focus or click a thumbnail card, or open
+   its enlarged view, to make it active. In the enlarged view, use the arrow
+   keys to browse frames. **X** clears the selection and keeps the active frame
+   and scroll position. Block Builder supports **V** and **X** for thumbnails.
+
+   **Conceal** and **Reveal** affect the image while the card and its controls
+   stay visible. Group controls apply to their images, and individual controls
+   can override the group choice afterward. A concealed image can still belong
+   to an explicitly selected card. Revealing a missing image displays its missing
+   state. Use regeneration to recover it. In **Block Builder**,
    review the inherited choices, make any explicit overrides, and save a
    revision. Reopen a saved revision to inspect the choices and review
    events that were used at the time.

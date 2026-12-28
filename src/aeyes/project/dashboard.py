@@ -15,6 +15,7 @@ from subprocess import SubprocessError
 from tempfile import TemporaryDirectory
 from time import monotonic
 from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
 
 from aeyes.analysis.directed_review import load_directed_review_session_from_archive
 from aeyes.analysis.directed_review_server import create_directed_review_server
@@ -51,8 +52,9 @@ from .native_exports import (
     publish_export,
     record_export,
 )
-from .native_worker import native_operation_lock, request_cancellation
+from .native_worker import native_operation_lock, request_cancellation, worker_status
 from .navigation import native_activity, open_block_revision
+from .occurrence_index import build_occurrence_index, occurrence_index_choices
 from .operations import OperationConflictError
 from .output_storage import delete_project_outputs, review_output_cleanup
 from .pass1_handoff import pass1_plan_version, plan_pass1_handoff, save_native_pass1_revision
@@ -84,6 +86,12 @@ from .staging_files import pinned_root
 from .storage import delete_project_snapshots, open_assets_folder, project_storage
 from .trash_purge import purge_trash_item
 from .verification import verify_database
+
+
+def occurrence_operation(request_id):
+    if not isinstance(request_id, str):
+        raise TypeError("Invalid occurrence indexing request ID")
+    return f"index-movie:{UUID(request_id)}"
 
 
 def check_review_target(db, workflow, identity, directory):
@@ -191,6 +199,11 @@ def create_project_server(database, *, asset_root=None):
                         self.send_json(dashboard_catalog(
                             db, project_assets(db), hide_frame_artifacts=args.get("view") == ["dashboard"],
                         ))
+                    elif url.path == "/api/occurrence-index":
+                        self.send_json(occurrence_index_choices(db, args["revision"][0]))
+                    elif url.path == "/api/occurrence-index/status":
+                        state, progress = worker_status(db, occurrence_operation(args["request_id"][0]), "pending")
+                        self.send_json({"status": state, "progress": progress})
                     elif url.path == "/api/project-storage":
                         self.send_json(project_storage(db))
                     elif url.path == "/api/project-storage/review-outputs":
@@ -247,7 +260,8 @@ def create_project_server(database, *, asset_root=None):
                         self.send_json({"error": "Unknown project route"}, 404)
             except OperationConflictError as exc:
                 self.send_json({"error": str(exc)}, 409)
-            except (ValueError, OSError, sqlite3.Error, TypeError, KeyError, MediaSamplingError, LocalOllamaError) as exc:
+            except (ValueError, OSError, sqlite3.Error, TypeError, KeyError, MediaSamplingError,
+                    LocalOllamaError, SubprocessError) as exc:
                 self.send_json({"error": str(exc)}, 400)
 
         def do_POST(self):
@@ -291,6 +305,19 @@ def create_project_server(database, *, asset_root=None):
                                     state.pop("phase_started", None)
 
                     context = listener.set(report)
+                if path == "/api/occurrence-index":
+                    with closing(connect_database(database)) as db:
+                        result = build_occurrence_index(
+                            db, body["revision"], body["stream_index"], body["decoder"],
+                            operation_id=occurrence_operation(body["request_id"]),
+                        )
+                    self.send_json(result)
+                    return
+                if path == "/api/occurrence-index/cancel":
+                    with closing(open_pass2_readonly(database)) as db:
+                        request_cancellation(db, occurrence_operation(body["request_id"]))
+                    self.send_json({"status": "cancellation requested"}, 202)
+                    return
                 if path == "/api/frame-snapshot":
                     action = body["action"]
                     if action == "delete" and body.get("confirmed") is not True:

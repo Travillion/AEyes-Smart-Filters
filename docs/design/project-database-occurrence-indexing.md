@@ -7,6 +7,18 @@ and Pass 1 scans pin an index. Model runs, review and Pass 2 reuse that pin.
 Reopening the database leaves the index available. Existing projects need no
 migration.
 
+## Standalone build
+
+The Movie dashboard exposes decoder compatibility by registered source revision
+and absolute stream index. The CLI exposes the same build with
+`aeyes project index-movie DATABASE --decoder software|d3d11va`. Both call the
+existing source verification and qualified census paths. Worker ownership
+fences concurrent builds for the same stream and decoder configuration, also
+when a scene or Pass 1 requests that index. Cancellation is checked through
+decode and before the single SQLite publication transaction. Previously
+completed compatible evidence is reused with the same decode ID.
+
+
 ## What reads the movie
 
 | Entry point | At the reviewed handoff | With this change |

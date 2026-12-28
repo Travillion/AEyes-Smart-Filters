@@ -843,6 +843,120 @@ function renderProjectStorage(parent) {
   node.addEventListener('toggle', load);
   if (node.open) load();
 }
+const occurrencePanels = new Map();
+function occurrencePanel(parent, source, current) {
+  const revision = source.source_revision_id;
+  const disclosure = detail(parent, 'Occurrence indexes', undefined, 'occurrences-' + revision);
+  if (!current || current.availability !== 'present (identity unchecked)' || current.snapshot_changed) {
+    el('p', 'A verified current movie location is required to build an index.', disclosure);
+  }
+  let panel = occurrencePanels.get(revision);
+  if (!panel) {
+    panel = document.createElement('div');
+    occurrencePanels.set(revision, panel);
+    const controls = el('div', undefined, panel);
+    const streamLabel = el('label', 'Video stream ', controls);
+    const stream = el('select', undefined, streamLabel);
+    const decoderLabel = el('label', ' Index decoder ', controls);
+    const decoder = el('select', undefined, decoderLabel);
+    for (const [value, label] of [['software', 'Software'], ['d3d11va', 'Intel D3D11VA']]) {
+      el('option', label, decoder).value = value;
+    }
+    const build = el('button', 'Build occurrence index', controls);
+    const cancel = el('button', 'Cancel indexing', controls);
+    cancel.hidden = true;
+    const availability = el('p', '', panel);
+    const feedback = el('p', '', panel);
+    feedback.setAttribute('role', 'status');
+    let catalog, requestId, cancellationRequested;
+    function update() {
+      const selected = catalog?.streams.find(row => row.index === Number(stream.value));
+      availability.textContent = selected ? Object.entries(selected.decoders).map(([route, state]) => {
+        const label = route === 'software' ? 'Software' : 'Intel D3D11VA';
+        const message = state.status === 'compatible' ? 'compatible · ' + state.occurrences + ' occurrences'
+          : state.status === 'missing' ? 'no compatible index' : (state.error || 'unavailable');
+        return label + ' · ' + message;
+      }).join(' | ') : '';
+      stream.disabled = decoder.disabled = Boolean(requestId) || !catalog;
+      build.disabled = Boolean(requestId) || !selected || panel.dataset.canBuild !== 'true' ||
+        (decoder.value === 'd3d11va' && Number(stream.value) !== catalog.primary_stream);
+    }
+    async function load() {
+      if (requestId) return;
+      try {
+        const chosen = stream.options.length ? stream.value : null;
+        catalog = await (await request('/api/occurrence-index?revision=' + encodeURIComponent(revision))).json();
+        stream.replaceChildren();
+        for (const row of catalog.streams) {
+          const option = el('option', String(row.index) +
+            (row.index === catalog.primary_stream ? ' (primary)' : ''), stream);
+          option.value = String(row.index);
+        }
+        if (chosen !== null) stream.value = chosen;
+        else {
+          if (catalog.primary_stream !== null) stream.value = String(catalog.primary_stream);
+          decoder.value = catalog.suggested_decoder;
+        }
+        update();
+      } catch (error) { sourceFailure(feedback, error.message, error.sourceRevisionId); }
+    }
+    stream.onchange = decoder.onchange = update;
+    cancel.onclick = async () => {
+      cancellationRequested = true;
+      cancel.disabled = true;
+      feedback.textContent = 'Cancellation requested. Stopping at the next safe point.';
+      try { await request('/api/occurrence-index/cancel', {request_id:requestId}); }
+      catch (error) {
+        cancellationRequested = false;
+        cancel.disabled = false;
+        feedback.textContent = error.message;
+      }
+    };
+    build.onclick = async () => {
+      requestId = crypto.randomUUID();
+      const query = encodeURIComponent(requestId);
+      cancellationRequested = false;
+      cancel.hidden = false;
+      cancel.disabled = true;
+      update();
+      feedback.textContent = 'Starting occurrence indexing…';
+      const timer = setInterval(async () => {
+        try {
+          const state = await (await request('/api/occurrence-index/status?request_id=' + query)).json();
+          if (requestId !== query || cancellationRequested || state.status !== 'running') return;
+          cancel.disabled = false;
+          const p = state.progress;
+          const counts = p.decoded_frames !== undefined ? p.decoded_frames + ' frames decoded'
+            : p.total_bytes ? Math.floor(100 * p.bytes_read / p.total_bytes) + '% read' : '';
+          feedback.textContent = [p.phase || 'Starting', counts, p.elapsed_seconds !== undefined
+            ? p.elapsed_seconds.toFixed(1) + ' s' : ''].filter(Boolean).join(' · ');
+        } catch (error) {
+          if (requestId === query && !cancellationRequested) feedback.textContent = error.message;
+        }
+      }, 600);
+      try {
+        const result = await (await request('/api/occurrence-index', {
+          revision, stream_index:Number(stream.value), decoder:decoder.value, request_id:requestId,
+        })).json();
+        feedback.textContent = 'Occurrence index ready · ' + result.occurrences + ' occurrences';
+      } catch (error) { sourceFailure(feedback, error.message, error.sourceRevisionId); }
+      finally {
+        clearInterval(timer);
+        requestId = null;
+        cancel.hidden = true;
+        update();
+        await load();
+      }
+    };
+    panel.load = load;
+    panel.update = update;
+  }
+  panel.dataset.canBuild = String(current?.availability === 'present (identity unchecked)' && !current.snapshot_changed);
+  panel.update();
+  disclosure.append(panel);
+  disclosure.addEventListener('toggle', () => { if (disclosure.open) panel.load(); });
+  if (disclosure.open) panel.load();
+}
 async function render(data) {
   const version = ++renderVersion;
   data ??= await (await request('/api/project?view=dashboard')).json();
@@ -889,6 +1003,7 @@ async function render(data) {
       source, source.source_revision_id);
     node.id = 'source-' + source.source_revision_id;
     if (current) el('p', current.path, node);
+    occurrencePanel(node, source, current);
     if (current?.snapshot_changed && source.verification_status === 'verified') {
       if (location.hash === '#movie') node.open = true;
       button(node, 'Accept source changes', () => reviewSourceChanges(source.source_revision_id, node))

@@ -18,6 +18,7 @@ from .database import _statements, schema_text
 from .editorial import _rows
 from .fingerprint import SourceChangedError, fingerprint_file
 from .hashing import canonical_json_bytes, semantic_sha256
+from .native_worker import native_operation_lock
 from .progress import check_cancelled, phase_event, timed_phase
 from .source import _same_snapshot, _write_scope, source_snapshot_state, verify_registered_source
 
@@ -151,6 +152,7 @@ def _store_decode(db, stream_id, evidence):
     stored = canonical_json_bytes(evidence).decode()
     decode_id = semantic_sha256("pass2-sequential-decode:v1", [stream_id, evidence])
     with _write_scope(db):
+        check_cancelled()
         db.execute("""
             INSERT INTO pass2_decode_evidence VALUES (?,?,?)
             ON CONFLICT(decode_id) DO NOTHING
@@ -275,6 +277,12 @@ def _compatible_hardware_census(stream, evidence, build, *, status="compatible")
 
 
 def _software_index(db, stream, path, before):
+    with native_operation_lock(db, f"occurrences:software:{stream['stream_id']}"):
+        return _load_or_build_software_index(db, stream, path, before)
+
+
+def _load_or_build_software_index(db, stream, path, before):
+    check_cancelled()
     with timed_phase("Load and validate occurrence index", decoder="software"):
         prior = _find_occurrence_index(db, stream, "software")
     if prior:

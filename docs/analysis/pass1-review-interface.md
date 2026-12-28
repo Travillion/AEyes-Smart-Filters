@@ -1,5 +1,10 @@
 # Pass 1 review interface
 
+Press **F** to flag the active finding, **C** to clear it, **R** to withdraw
+its human review, and **V** to toggle its snapshot. Flag and Clear save the
+current note and category correction and advance to the next unreviewed
+finding when available. Review remains scoped to the selected observation.
+
 ## Purpose
 
 Provide a local, movie-wide human review workflow for completed Pass 1 runs. The reviewer triages model-generated frame observations before those observations are handed to Pass 2.
@@ -10,13 +15,13 @@ The review interface does not run inference, change Pass 1 artifacts, consolidat
 
 1. Open a completed or partially completed Pass 1 run by selecting its run directory.
 2. Review the eligible observations in movie-timestamp order.
-3. Inspect the observation's model assessment, category, explanation, source window, and model provenance. Evidence snapshots are hidden by default; reveal one only when you want to inspect it.
+3. Inspect the observation's model assessment, category, explanation, source window, and model provenance. Use the visibility controls to conceal or reveal the current snapshot and group previews.
 4. Record one review outcome:
    - `keep`: a human has verified the finding. Pass 2 must preserve it and may refine its boundaries, but must not disqualify it.
    - `reject`: a human has disqualified the finding. Exclude it from Pass 2.
    - no decision: the observation remains unreviewed and follows normal model-driven Pass 2 analysis; Pass 2 may confirm or disqualify it.
 5. Optionally add a reviewer note and correct the category when the model's category is wrong.
-6. Reopen the run later; saved review decisions and progress are restored. After a decision is saved, the Keep/Reject controls are replaced by a decision indicator and a Clear decision action. Clearing it restores the two review controls and returns the observation to the unreviewed state.
+6. Reopen the run later; saved review decisions and progress are restored. A saved finding shows its human classification. **Reset review** returns it to the unreviewed state.
 
 ## Review unit and scope
 

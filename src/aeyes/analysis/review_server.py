@@ -11,6 +11,7 @@ import time
 import webbrowser
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -543,21 +544,51 @@ select,input,textarea{background:#111720;border:1px solid var(--line);border-rad
 .filters{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:7px}#items{overflow:auto;max-height:calc(100vh - 200px)}
 .item{padding:11px 13px;border-bottom:1px solid var(--line);cursor:pointer;border-left:3px solid transparent}.item:hover{background:var(--panel)}.item.active{background:var(--panel2);border-left-color:#78aef7}
 .itemtop{display:flex;justify-content:space-between;gap:8px}.time{font-weight:650;font-variant-numeric:tabular-nums}.meta,.reason{font-size:12px;color:var(--muted);margin-top:4px}.reason{color:#c6d0dc}.group-count{font-size:11px;color:var(--muted);margin-top:5px}.snapshot-controls{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:14px}.snapshot-controls button{padding:7px 11px}.snapshot-controls .snapshot-toggle{margin-top:0}.snapshot-controls .spacer{flex:1}.frame-overview{margin:14px 0 16px;border:1px solid var(--line);border-radius:8px;overflow-y:auto;overflow-x:hidden;max-height:42vh}.frame-overview h3{font-size:14px;margin:0;padding:11px 13px;background:var(--panel);position:sticky;top:0;z-index:1}.frame-row{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;background:transparent;padding:10px 13px;font-weight:400}.frame-row:hover,.frame-row.active{background:var(--panel2)}.frame-heading{display:flex;justify-content:space-between;gap:10px;font-size:12px}.frame-reason{white-space:pre-wrap;overflow-wrap:anywhere;color:#d1dae5;font-size:12px;margin-top:5px}.group-thumb{display:block;max-width:100%;max-height:180px;object-fit:contain;margin:9px auto 2px;border-radius:5px}.group-evidence-actions{padding:8px 10px;flex-wrap:wrap;background:var(--panel);border-bottom:1px solid var(--line)}.group-evidence-actions button{font-size:11px;padding:6px 8px}.group-actions{padding:10px 0 0;color:var(--muted);font-size:11px}
-.tag.keep{color:#82dfb9;background:#173a30}.tag.reject{color:#ffaaaa;background:#48292d}
+.tag.keep{color:#ffaaaa;background:#48292d}.tag.reject{color:#82dfb9;background:#173a30}
 .detail{padding:22px;max-width:1100px;width:100%;margin:0 auto;align-self:start;min-width:0}.empty{padding:50px 15px;text-align:center;color:var(--muted)}
-h2{font-size:21px;margin:0}.sub{color:var(--muted);font-size:12px}.snapshot-toggle{margin-top:14px}.bulk-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}.bulk-actions button{font-size:11px;padding:6px 8px}.bulk-actions[hidden]{display:none}.bulk-status{font-size:11px;color:var(--muted);margin-top:7px}.thumb{display:block;max-width:100%;max-height:110px;object-fit:contain;margin:8px auto 2px;border-radius:5px}.shared-note{margin:0 0 12px;padding:9px 11px;border:1px solid #465b75;border-radius:7px;color:#c7d9ef;background:#172333;font-size:12px}.evidence{margin:10px 0 16px;background:#090c10;border:1px solid var(--line);border-radius:9px;min-height:170px;max-height:52vh;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:auto}.evidence[hidden]{display:none}.evidence img{max-width:100%;max-height:52vh;object-fit:contain}.evidence .shared-note{width:100%;flex:none}.missing{color:var(--muted);padding:38px;text-align:center}.decision-state{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:7px;padding:9px 12px;font-weight:700}.decision-state.keep{color:#82dfb9;background:#173a30}.decision-state.reject{color:#ffaaaa;background:#48292d}
+h2{font-size:21px;margin:0}.sub{color:var(--muted);font-size:12px}.snapshot-toggle{margin-top:14px}.bulk-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}.bulk-actions button{font-size:11px;padding:6px 8px}.bulk-actions[hidden]{display:none}.bulk-status{font-size:11px;color:var(--muted);margin-top:7px}.thumb{display:block;max-width:100%;max-height:110px;object-fit:contain;margin:8px auto 2px;border-radius:5px}.shared-note{margin:0 0 12px;padding:9px 11px;border:1px solid #465b75;border-radius:7px;color:#c7d9ef;background:#172333;font-size:12px}.evidence{margin:10px 0 16px;background:#090c10;border:1px solid var(--line);border-radius:9px;min-height:170px;max-height:52vh;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:auto}.evidence[hidden]{display:none}.evidence img{max-width:100%;max-height:52vh;object-fit:contain}.evidence .shared-note{width:100%;flex:none}.missing{color:var(--muted);padding:38px;text-align:center}.decision-state{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:7px;padding:9px 12px;font-weight:700}.decision-state.keep{color:#ffaaaa;background:#48292d}.decision-state.reject{color:#82dfb9;background:#173a30}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.field,.review{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:11px;min-width:0}.field.wide{grid-column:1/-1}.field label,.review label{display:block;color:var(--muted);font-size:11px;text-transform:uppercase;margin-bottom:4px}.field p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .review{margin-top:8px;padding:12px}.reviewgrid{margin-top:10px}.review h3{font-size:14px;margin:0 0 10px}.reviewgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}textarea{width:100%;min-height:70px;resize:vertical}
-.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}button{border:1px solid var(--line);background:#293545;color:var(--text);padding:9px 14px;border-radius:7px;font:inherit;font-weight:600;cursor:pointer}button.keep{background:#174536}button.reject{background:#512d32}button.clear{background:transparent}#status{font-size:12px;color:var(--muted);margin-left:auto}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}button{border:1px solid var(--line);background:#293545;color:var(--text);padding:9px 14px;border-radius:7px;font:inherit;font-weight:600;cursor:pointer}button.review-clear{background:#244d39;border-color:#397b5b}button.review-flag{background:#572d30;border-color:#a84e4e}button.reject{background:#512d32}button.clear{background:transparent}#status{font-size:12px;color:var(--muted);margin-left:auto}
 @media(max-width:780px){main{grid-template-columns:1fr}aside{border-right:0;border-bottom:1px solid var(--line)}#items{max-height:32vh}.detail{padding:14px}.grid,.reviewgrid{grid-template-columns:1fr}.field.wide{grid-column:auto}}
+.finding-thumbnail{position:relative}.finding-thumbnail>.individual-visibility{margin:3px 0 8px}.individual-visibility{font-size:11px;padding:4px 7px}
 </style></head><body><header><h1>AEyes · Pass 1 Review</h1><p id="movie">Loading run…</p></header>
 <main><aside><div class="toolbar"><div class="counts"><span class="pill" id="total">0 observations</span><span class="pill" id="progress">0 reviewed</span></div>
-<select id="filter"><option value="all">All active groups</option><option value="unreviewed">Unreviewed</option><option value="keep">Kept</option><option value="reject">Rejected</option></select>
+<select id="filter"><option value="all">All active groups</option><option value="unreviewed">Unreviewed</option><option value="keep">Flagged</option><option value="reject">Cleared</option></select>
 <div class="filters"><select id="category"><option value="all">All categories</option></select><select id="statusfilter"><option value="all">All assessments</option><option>qualifying</option><option>suspicious</option></select></div><div class="bulk-actions"><button id="buildAll">Build all</button><label id="bulkDecoderSetting" hidden>Snapshot decoder <select id="bulkDecoder"><option value="d3d11va">Hardware (D3D11VA)</option><option value="software">Software</option></select></label><button id="deleteAll" class="reject">Delete all</button><button id="showAll">Show all</button><button id="hideAll">Hide all</button></div><div class="bulk-status" id="evidenceStatus"></div></div><div id="items"></div></aside>
 <section class="detail" id="detail"><div class="empty">Select an observation to review.</div></section></main>
 <script>
 __SNAPSHOT_PROGRESS__
+__REVIEW_SHORTCUTS__
 const TOKEN=__TOKEN__;let data=null,selected=null,selectedGroup=null,pinnedGroup=null,decisionPending=false,showFrameSnapshot=true,showAllSnapshots=false,shownEvidenceGroups=new Set();const $=id=>document.getElementById(id);
+const snapshotOverrides=new Map();
+const isSnapshotVisible=(id,defaultValue)=>snapshotOverrides.get(id)??defaultValue;
+const reviewStyle={keep:'review-flag',reject:'review-clear'};
+const reviewLabel=decision=>decision?.outcome==='keep'?'Flagged':decision?'Cleared':'Unreviewed';
+function setFindingSnapshotVisibility(id,visible){
+ snapshotOverrides.set(id,visible);
+ list();
+ $('detail').querySelectorAll('[data-snapshot-observation]').forEach(node=>{
+  if(node.dataset.snapshotObservation===id)node.syncSnapshotVisibility(visible);
+ });
+}
+function snapshotVisibilityButton(id,visible){
+ const button=document.createElement('button');button.type='button';
+ button.className='individual-visibility';
+ button.syncSnapshotLabel=open=>{
+  visible=open;
+  button.textContent=open?'Conceal':'Reveal';
+  const label=button.textContent+' snapshot';
+  button.setAttribute('aria-label',label+' for '+id);
+  if(id===selected)shortcutHint(button,'V',label);
+ };
+ button.syncSnapshotLabel(visible);
+ button.onclick=event=>{
+  event.stopPropagation();
+  setFindingSnapshotVisibility(id,!visible);
+ };
+ return button;
+}
 const time=s=>{let n=Number(s);if(!Number.isFinite(n))return s;let h=Math.floor(n/3600),m=Math.floor(n%3600/60),v=(n%60).toFixed(3);return [h,m,v].map((x,i)=>String(x).padStart(i===2?6:2,'0')).join(':')};
 async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'X-AEyes-Token':TOKEN,'Content-Type':'application/json',...(opt.headers||{})}});let b=await r.json().catch(()=>({error:'Invalid response'}));if(!r.ok)throw Error(b.error||'Request failed');return b}
 function current(){return data.items.find(x=>x.id===selected)}
@@ -598,20 +629,64 @@ function list(){
   let top=document.createElement('div');top.className='itemtop';
   let t=document.createElement('span');t.className='time';t.textContent=time(g.start_timestamp)+(g.end_timestamp!==g.start_timestamp?' – '+time(g.end_timestamp):'');
   let tag=document.createElement('span');tag.className='tag';let kept=members.filter(x=>x.decision?.outcome==='keep').length,remaining=members.filter(x=>!x.decision).length;
-  tag.textContent=g.rejected_only?'rejected':(remaining?remaining+' pending':kept+' kept');
+  tag.textContent=g.rejected_only?'cleared':(remaining?remaining+' pending':kept+' flagged');
   top.append(t,tag);let meta=document.createElement('div');meta.className='meta';meta.textContent=(g.category||'Uncategorized')+' · '+members.length+' frame'+(members.length===1?'':'s');
-  let count=document.createElement('div');count.className='group-count';count.textContent=kept+' kept · '+remaining+' unreviewed';
+  let count=document.createElement('div');count.className='group-count';count.textContent=kept+' flagged · '+remaining+' unreviewed';
   el.append(top,meta,count);
   let preview=visible[0]||members[0];
-  if(showAllSnapshots&&preview?.has_evidence){let img=document.createElement('img');img.className='thumb';img.loading='lazy';img.alt='Evidence preview for '+g.category+' group';img.src='/api/evidence/'+encodeURIComponent(preview.id)+'?token='+encodeURIComponent(TOKEN);el.append(img)}
+  if(preview)el.append(snapshotVisibilityButton(preview.id,isSnapshotVisible(preview.id,showAllSnapshots)));
+  if(preview?.has_evidence&&isSnapshotVisible(preview.id,showAllSnapshots)){let img=document.createElement('img');img.className='thumb';img.dataset.previewObservation=preview.id;img.loading='lazy';img.alt='Evidence preview for '+g.category+' group';img.src='/api/evidence/'+encodeURIComponent(preview.id)+'?token='+encodeURIComponent(TOKEN);el.append(img)}
   host.append(el);
  }}
 function field(label,value,wide=false){let d=document.createElement('div');d.className='field'+(wide?' wide':'');let l=document.createElement('label');l.textContent=label;let p=document.createElement('p');p.textContent=value??'—';d.append(l,p);return d}
 function detail(){let x=current(),host=$('detail');if(!x){host.innerHTML='<div class="empty">No observations match these filters.</div>';return}let root=document.createElement('div');
 let h=document.createElement('h2');h.textContent=time(x.timestamp);let sub=document.createElement('div');sub.className='sub';sub.textContent=(x.category||'Uncategorized')+(x.subcategory?' / '+x.subcategory:'')+' · '+x.status+' · '+x.id;root.append(h,sub);
-let controls=document.createElement('div');controls.className='snapshot-controls';let group=currentGroup();let members=group?(group.visible_items||groupItems(group)):[];let currentIndex=members.findIndex(frame=>frame.id===x.id);let previous=document.createElement('button');previous.type='button';previous.textContent='‹';previous.setAttribute('aria-label','Previous frame');previous.title='Previous frame';previous.disabled=currentIndex<=0;previous.onclick=()=>navigateFrame(-1);let next=document.createElement('button');next.type='button';next.textContent='›';next.setAttribute('aria-label','Next frame');next.title='Next frame';next.disabled=currentIndex<0||currentIndex>=members.length-1;next.onclick=()=>navigateFrame(1);let spacer=document.createElement('span');spacer.className='spacer';let reveal=document.createElement('button');reveal.className='snapshot-toggle';let ev=document.createElement('div');ev.className='evidence';let snapshotOpen=showFrameSnapshot;ev.hidden=!snapshotOpen;reveal.textContent=snapshotOpen?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(snapshotOpen));const loadSnapshot=()=>{if(ev.hasChildNodes())return;if(x.has_evidence){let img=document.createElement('img');img.alt='Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);ev.append(img);if(x.shared_categories?.length){let note=document.createElement('div');note.className='shared-note';note.textContent='This image is also flagged for other content: '+x.shared_categories.join(', ')+(data.native_snapshots?'. Snapshot changes apply to all findings on this frame.':'. It is retained because another finding still references it.');ev.append(note)}}else{let m=document.createElement('div');m.className='missing';m.textContent=data.native_snapshots?'Snapshot missing. Use Regenerate frame.':'Evidence snapshot is being prepared or is missing.';ev.append(m);if(x.can_rebuild_evidence){let b=document.createElement('button');b.textContent='Rebuild snapshot';b.onclick=()=>rebuildSnapshot(x,b,ev);ev.append(b)}}};reveal.onclick=()=>{snapshotOpen=showFrameSnapshot=ev.hidden;ev.hidden=!snapshotOpen;reveal.textContent=snapshotOpen?'Hide snapshot':'Show snapshot';reveal.setAttribute('aria-expanded',String(snapshotOpen));if(snapshotOpen)loadSnapshot()};if(snapshotOpen)loadSnapshot();controls.append(previous,next,spacer,reveal);root.append(controls,ev);
+const controls=document.createElement('div');controls.className='snapshot-controls';
+const group=currentGroup(),members=group?(group.visible_items||groupItems(group)):[];
+const currentIndex=members.findIndex(frame=>frame.id===x.id);
+const previous=document.createElement('button');previous.type='button';previous.textContent='‹';
+previous.setAttribute('aria-label','Previous frame');previous.title='Previous frame';
+previous.disabled=currentIndex<=0;previous.onclick=()=>navigateFrame(-1);
+const next=document.createElement('button');next.type='button';next.textContent='›';
+next.setAttribute('aria-label','Next frame');next.title='Next frame';
+next.disabled=currentIndex<0||currentIndex>=members.length-1;next.onclick=()=>navigateFrame(1);
+const spacer=document.createElement('span');spacer.className='spacer';
+const reveal=document.createElement('button');reveal.className='snapshot-toggle';
+const ev=document.createElement('div');ev.className='evidence';ev.dataset.snapshotObservation=x.id;
+const loadSnapshot=()=>{
+ if(ev.hasChildNodes())return;
+ if(x.has_evidence){
+  const img=document.createElement('img');
+  img.alt='Pass 1 evidence frame';img.src='/api/evidence/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(TOKEN);
+  ev.append(img);
+  if(x.shared_categories?.length){
+   const note=document.createElement('div');note.className='shared-note';
+   note.textContent='This image is also flagged for other content: '+x.shared_categories.join(', ')+
+    (data.native_snapshots?'. Snapshot changes apply to all findings on this frame.':
+     '. It is retained because another finding still references it.');
+   ev.append(note);
+  }
+ }else{
+  const missing=document.createElement('div');missing.className='missing';
+  missing.textContent=data.native_snapshots?'Snapshot missing. Use Regenerate frame.':'Evidence snapshot is being prepared or is missing.';
+  ev.append(missing);
+  if(x.can_rebuild_evidence){
+   const button=document.createElement('button');button.textContent='Rebuild snapshot';
+   button.onclick=()=>rebuildSnapshot(x,button,ev);ev.append(button);
+  }
+ }
+};
+ev.syncSnapshotVisibility=visible=>{
+ ev.hidden=!visible;
+ reveal.textContent=visible?'Conceal snapshot':'Reveal snapshot';
+ reveal.setAttribute('aria-expanded',String(visible));
+ shortcutHint(reveal,'V');
+ if(visible)loadSnapshot();
+};
+ev.syncSnapshotVisibility(isSnapshotVisible(x.id,showFrameSnapshot));
+reveal.onclick=()=>setFindingSnapshotVisibility(x.id,ev.hidden);
+controls.append(previous,next,spacer,reveal);root.append(controls,ev);
  if(data.native_snapshots){
-  ev.dataset.snapshotObservation=x.id;
   ev.addEventListener('snapshot-ready',()=>{
    if(!ev.hidden){ev.replaceChildren();loadSnapshot()}
   });
@@ -625,17 +700,24 @@ if(group){
  overview=document.createElement('section');overview.className='frame-overview';let selectedRow=null;
  let heading=document.createElement('h3');heading.textContent='Frame overview · '+group.item_count+' frame'+(group.item_count===1?'':'s');overview.append(heading);
  for(let frame of members){
-  let row=document.createElement('button');row.className='frame-row'+(frame.id===x.id?' active':'');row.type='button';row.dataset.snapshotObservation=frame.id;
+  const card=document.createElement('div');card.className='finding-thumbnail';
+  let row=document.createElement('button');row.className='frame-row'+(frame.id===x.id?' active':'');row.type='button';card.dataset.snapshotObservation=frame.id;
   row.onclick=()=>{pinnedGroup=null;selected=frame.id;list();detail()};
   let line=document.createElement('div');line.className='frame-heading';
   let left=document.createElement('strong');left.textContent=time(frame.timestamp)+' · Frame '+(frame.frame_index??'—')+' · Window '+(frame.window_index??'—');
-  let right=document.createElement('span');right.textContent=(frame.category||'Uncategorized')+' · '+frame.status+(frame.decision?' · '+frame.decision.outcome:' · unreviewed');
+  let right=document.createElement('span');right.textContent=(frame.category||'Uncategorized')+' · '+frame.status+' · '+reviewLabel(frame.decision);
   line.append(left,right);let reason=document.createElement('div');reason.className='frame-reason';reason.textContent=frame.reason||'No model explanation supplied.';
   row.append(line,reason);
-  if(shownEvidenceGroups.has(group.id)&&frame.has_evidence){
-   appendGroupSnapshot(row,frame);
-  }
-  overview.append(row);
+  const toggle=snapshotVisibilityButton(frame.id,isSnapshotVisible(frame.id,shownEvidenceGroups.has(group.id)));
+  card.append(row,toggle);
+  card.syncSnapshotVisibility=visible=>{
+   toggle.syncSnapshotLabel(visible);
+   const thumb=row.querySelector('.group-thumb');
+   if(!visible)thumb?.remove();
+   else if(!thumb&&frame.has_evidence)appendGroupSnapshot(row,frame);
+  };
+  card.syncSnapshotVisibility(isSnapshotVisible(frame.id,shownEvidenceGroups.has(group.id)));
+  overview.append(card);
   if(frame.id===x.id)selectedRow=row;
  }
  let evidenceActions=document.createElement('div');evidenceActions.className='actions group-evidence-actions';
@@ -652,10 +734,15 @@ if(group){
 }
 let g=document.createElement('div');g.className='grid';g.append(field('Model explanation',x.reason,true),field('Model',x.model_id),field('Source window','Window '+x.window_index+' · '+x.window_start+'s–'+x.window_end+'s'),field('Source frame',x.request_round===null?x.frame_index:x.frame_index+' · request round '+x.request_round),field('Artifact',x.artifact_path,true));
 let box=document.createElement('div');box.className='review';let title=document.createElement('h3');title.textContent='Human review';box.append(title);
+const keys=document.createElement('div');keys.className='sub';
+keys.innerHTML='<kbd>F</kbd> Flag finding · <kbd>C</kbd> Clear finding · <kbd>R</kbd> Reset review · <kbd>V</kbd> Toggle snapshot';
+box.append(keys);
 let rg=document.createElement('div');rg.className='reviewgrid';
 let nw=document.createElement('div'),nl=document.createElement('label'),note=document.createElement('textarea');nl.textContent='Reviewer note';note.id='note';note.placeholder='Optional context or reason…';note.value=x.decision?.note||'';nw.append(nl,note);
 let cw=document.createElement('div'),cl=document.createElement('label'),cat=document.createElement('select');cl.textContent='Corrected category (optional)';cat.id='corrected';let blank=document.createElement('option');blank.value='';blank.textContent='Keep model category';cat.append(blank);for(let c of ['nudity','sexual_activity','violence','gore']){let o=document.createElement('option');o.value=c;o.textContent=c;cat.append(o)}cat.value=x.decision?.corrected_category||'';cw.append(cl,cat);rg.append(nw,cw);
-let actions=document.createElement('div');actions.className='actions';if(x.decision){let state=document.createElement('span');state.className='decision-state '+x.decision.outcome;state.textContent=x.decision.outcome==='keep'?'Kept finding':'Rejected finding';actions.append(state);let b=document.createElement('button');b.className='clear';b.textContent='Clear decision';b.onclick=clearDecision;actions.append(b)}else{for(let [outcome,label] of [['keep','Keep finding'],['reject','Reject finding']]){let b=document.createElement('button');b.className=outcome;b.textContent=label;b.onclick=()=>save(outcome);actions.append(b)}}
+let actions=document.createElement('div');actions.className='actions';if(x.decision){let state=document.createElement('span');state.className='decision-state '+x.decision.outcome;state.textContent=reviewLabel(x.decision)+' finding';actions.append(state)}
+for(let [outcome,label] of [['keep','Flag finding'],['reject','Clear finding']]){let b=document.createElement('button');b.className=reviewStyle[outcome];b.textContent=label;shortcutHint(b,outcome==='keep'?'F':'C');b.onclick=()=>save(outcome);actions.append(b)}
+if(x.decision){let b=document.createElement('button');b.className='clear';b.textContent='Reset review';shortcutHint(b,'R');b.onclick=clearDecision;actions.append(b)}
 let status=document.createElement('span');status.id='status';status.textContent=x.decision?'Saved '+new Date(x.decision.updated_at).toLocaleString():'Not yet reviewed';actions.append(status);box.append(actions,rg);
 if(data.dashboard_url&&Number.isInteger(x.window_index)){
  const url=new URL(data.dashboard_url);
@@ -664,10 +751,10 @@ if(data.dashboard_url&&Number.isInteger(x.window_index)){
  link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';actions.append(link);
 }
 if(overview&&!group.rejected_only){
- let pending=groupItems(group).filter(frame=>!frame.decision).length;
+ let pending=members.filter(frame=>!frame.decision).length;
  let groupActions=document.createElement('div');groupActions.className='actions';
- for(let [outcome,label] of [['keep','Keep remaining frames'],['reject','Reject remaining frames']]){
-  let b=document.createElement('button');b.className=outcome;b.textContent=label+' ('+pending+')';b.disabled=pending===0;b.onclick=()=>saveGroup(outcome);groupActions.append(b);
+ for(let [outcome,label] of [['keep','Flag remaining findings'],['reject','Clear remaining findings']]){
+  let b=document.createElement('button');b.className=reviewStyle[outcome];b.textContent=label+' ('+pending+')';b.disabled=pending===0;b.onclick=()=>saveGroup(outcome);groupActions.append(b);
  }
  let hint=document.createElement('div');hint.className='group-actions';hint.textContent='Group actions affect only unreviewed frames; existing individual decisions are preserved.';
  overview.append(groupActions,hint);
@@ -700,8 +787,8 @@ function revealNativeSnapshots(ids){
   const item=items.get(node.dataset.snapshotObservation);
   if(!item)return;
   if(node.classList.contains('evidence'))node.dispatchEvent(new Event('snapshot-ready'));
-  else if(group&&shownEvidenceGroups.has(group.id)&&!node.querySelector('.group-thumb')){
-   appendGroupSnapshot(node,item);
+  else if(group&&isSnapshotVisible(item.id,shownEvidenceGroups.has(group.id))&&!node.querySelector('.group-thumb')){
+   appendGroupSnapshot(node.querySelector('.frame-row'),item);
   }
  });
 }
@@ -741,8 +828,11 @@ function nativeSnapshotControls(host,ids,reveal,{singleFrame=false}={}){
 }
 async function groupEvidenceAction(action,group){
  const ids=group.item_ids.slice();
- if(action==='show'){shownEvidenceGroups.add(group.id);list();detail();return}
- if(action==='hide'){shownEvidenceGroups.delete(group.id);list();detail();return}
+ if(action==='show'||action==='hide'){
+  if(action==='show')shownEvidenceGroups.add(group.id);else shownEvidenceGroups.delete(group.id);
+  for(const id of ids)snapshotOverrides.delete(id);
+  list();detail();return;
+ }
  if(action==='delete'&&!confirm('Delete snapshots for this group? Images shared with findings outside this group will be preserved. Findings and review decisions will not be changed.'))return;
  try{
   if(action==='build'){
@@ -815,15 +905,19 @@ function applyDecisionResult(fresh, anchor, group, successors){
 async function saveGroup(outcome){
  const group=currentGroup();
  if(!group||decisionPending)return;
- const pending=groupItems(group).filter(frame=>!frame.decision);
+ const pending=(group.visible_items||groupItems(group)).filter(frame=>!frame.decision);
  if(!pending.length)return;
- if(!confirm((outcome==='keep'?'Keep ':'Reject ')+pending.length+' unreviewed frame(s) in this '+group.category+' group? Existing individual decisions will be preserved.'))return;
+ if(!confirm((outcome==='keep'?'Flag ':'Clear ')+pending.length+' unreviewed findings in this '+group.category+' group?'))return;
  const anchor=selected,successors=laterFindings(group,group.item_ids.at(-1));
  decisionPending=true;
+ let saved=0;
  try{
-  for(const frame of pending)await api('/api/decisions/'+encodeURIComponent(frame.id),{method:'PUT',body:JSON.stringify({outcome,note:'',corrected_category:null}),headers:{'X-AEyes-Review-Head':frame.review_head||''}});
+  for(const frame of pending){await api('/api/decisions/'+encodeURIComponent(frame.id),{method:'PUT',body:JSON.stringify({outcome,note:'',corrected_category:null}),headers:{'X-AEyes-Review-Head':frame.review_head||''}});saved++}
   applyDecisionResult(await api('/api/session'),anchor,group,successors);
- }catch(e){alert('Group review may be partially saved: '+e.message)}
+ }catch(e){
+  try{applyDecisionResult(await api('/api/session'),anchor,group,successors)}catch{}
+  alert(saved+' of '+pending.length+' group updates confirmed. '+e.message);
+ }
  finally{decisionPending=false}
 }
 async function save(outcome){
@@ -839,12 +933,12 @@ async function save(outcome){
 }
 async function clearDecision(){
  const item=current();
- if(!item||decisionPending)return;
+ if(!item?.decision||decisionPending)return;
  decisionPending=true;
  try{
   await api('/api/decisions/'+encodeURIComponent(item.id),{method:'DELETE',headers:{'X-AEyes-Review-Head':item.review_head||''}});
   data=await api('/api/session');pinnedGroup=null;normalizeSelection();updateSummary();updateHeader();list();detail();
- }catch(e){alert('Could not clear decision: '+e.message)}
+ }catch(e){alert('Could not reset review: '+e.message)}
  finally{decisionPending=false}
 }
 function updateSummary(){let kept=data.items.filter(x=>x.decision?.outcome==='keep').length,rejected=data.items.filter(x=>x.decision?.outcome==='reject').length;$('total').textContent=data.item_count+' observations';$('progress').textContent=(kept+rejected)+' reviewed · '+(data.item_count-kept-rejected)+' remaining · '+data.completed_window_count+'/'+data.total_window_count+' windows';updateEvidenceStatus()}
@@ -858,7 +952,7 @@ function updateEvidenceStatus(){
  let e=data.evidence_management||{enabled:false};document.querySelector('.bulk-actions').hidden=!e.enabled;$('evidenceStatus').hidden=!e.enabled;if(!e.enabled)return;$('buildAll').disabled=false;$('deleteAll').disabled=false;$('showAll').disabled=false;$('hideAll').disabled=false;let worker=e.worker_alive?(e.worker_state||'unknown'):'not running';let batch=e.current_batch?(' · batch '+e.current_batch.completed+'/'+e.current_batch.total):'';let current=e.current_timestamp?(' · current '+time(e.current_timestamp)) : '';let stale=typeof e.last_progress_seconds_ago==='number'?(' · last progress '+e.last_progress_seconds_ago+'s ago'):'';let error=e.last_error?(' · last error: '+e.last_error):'';$('evidenceStatus').textContent=(e.completed??e.ready)+'/'+e.total+' needed snapshots completed · '+e.pending+' queued · '+e.building+' building · '+e.failed+' failed · '+e.not_needed+' rejected-only not needed · worker '+worker+batch+current+stale+error}
 function updateCategories(){for(let c of [...new Set(data.items.map(x=>x.category).filter(Boolean))]){if(![...$('category').options].some(o=>o.value===c)){let o=document.createElement('option');o.value=c;o.textContent=c;$('category').append(o)}}}
 function updateHeader(){$('movie').textContent=data.movie_path+' · '+data.run_status}
-function init(){updateSummary();updateHeader();updateCategories();normalizeSelection();list();detail();for(let id of ['filter','category','statusfilter'])$(id).onchange=()=>{pinnedGroup=null;normalizeSelection();list();detail()};$('buildAll').onclick=buildAllSnapshots;$('deleteAll').onclick=deleteAllSnapshots;$('showAll').onclick=()=>{showFrameSnapshot=showAllSnapshots=true;list();detail()};$('hideAll').onclick=()=>{showFrameSnapshot=showAllSnapshots=false;list();detail()}}
+function init(){updateSummary();updateHeader();updateCategories();normalizeSelection();list();detail();for(let id of ['filter','category','statusfilter'])$(id).onchange=()=>{pinnedGroup=null;normalizeSelection();list();detail()};$('buildAll').onclick=buildAllSnapshots;$('deleteAll').onclick=deleteAllSnapshots;$('showAll').onclick=()=>{showFrameSnapshot=showAllSnapshots=true;shownEvidenceGroups=new Set(data.groups.map(group=>group.id));snapshotOverrides.clear();list();detail()};$('hideAll').onclick=()=>{showFrameSnapshot=showAllSnapshots=false;shownEvidenceGroups.clear();snapshotOverrides.clear();list();detail()}}
 async function refreshSession(){
  if(document.hidden||!data||nativeSnapshotRequests||decisionPending)return;
  const previous=data;
@@ -870,9 +964,34 @@ async function refreshSession(){
   if(JSON.stringify(current())!==JSON.stringify(oldItem))detail();
  }catch(e){console.warn('Review refresh failed:',e.message)}
 }
+document.addEventListener('keydown',event=>{
+ const key=reviewShortcut(event);
+ if(!key||key==='x'||!data)return;
+ const item=current();
+ if(!item)return;
+ if(key==='v'){
+  event.preventDefault();
+  const visible=isSnapshotVisible(item.id,showFrameSnapshot)||
+   [...document.querySelectorAll('img[data-preview-observation], .finding-thumbnail:has(.group-thumb)')]
+    .some(node=>(node.dataset.previewObservation??node.dataset.snapshotObservation)===item.id);
+  setFindingSnapshotVisibility(item.id,!visible);
+ }else if(!decisionPending){
+  event.preventDefault();
+  if(key==='r')clearDecision();
+  else save(key==='f'?'keep':'reject');
+ }
+});
 async function start(){try{data=await api('/api/session');init();setInterval(refreshSession,5000)}catch(e){$('detail').textContent='Unable to load review session: '+e.message}}start();
 </script></body></html>"""
-    return page.replace("__TOKEN__", token_json).replace("__SNAPSHOT_PROGRESS__", snapshot_progress_script()).encode("utf-8")
+    return (
+        page.replace("__TOKEN__", token_json)
+        .replace("__SNAPSHOT_PROGRESS__", snapshot_progress_script())
+        .replace(
+            "__REVIEW_SHORTCUTS__",
+            files("aeyes.analysis").joinpath("review_shortcuts.js").read_text(encoding="utf-8"),
+        )
+        .encode("utf-8")
+    )
 
 
 def create_review_server(session=None, *, token=None, project_database=None, native=None, dashboard_url=None):

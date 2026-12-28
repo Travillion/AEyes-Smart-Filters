@@ -45,6 +45,11 @@ def _build_parser() -> argparse.ArgumentParser:
         command.add_argument("database", type=Path)
         command.add_argument("--assets-root", type=Path)
     dashboard.add_argument("--no-browser", action="store_true")
+    index = project_commands.add_parser("index-movie", help="build or reuse a full-movie occurrence index")
+    index.add_argument("database", type=Path)
+    index.add_argument("--source-revision", help="defaults to the active source revision")
+    index.add_argument("--stream-index", type=int, help="defaults to the primary video stream")
+    index.add_argument("--decoder", required=True, choices=("software", "d3d11va"))
     handoff = project_commands.add_parser("pass1-handoff", help="plan a single Pass 1 editorial window")
     handoff.add_argument("database", type=Path)
     handoff.add_argument("model_run_id")
@@ -153,6 +158,36 @@ def _dsa_native(args: argparse.Namespace) -> int:
     except (OSError, ValueError, sqlite3.Error, LocalOllamaError, MediaSamplingError, SubprocessError,
             OperationConflictError, NativeOperationCancelled) as exc:
         print(f"Unable to run database-native DSA: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _index_movie(args: argparse.Namespace) -> int:
+    from contextlib import closing
+    from uuid import uuid4
+
+    from aeyes.project.occurrence_index import build_occurrence_index
+    from aeyes.project.operations import OperationConflictError
+    from aeyes.project.progress import NativeOperationCancelled
+    from aeyes.video.sampler import MediaSamplingError
+
+    try:
+        with closing(connect_database(args.database.resolve(strict=True))) as db:
+            revision = args.source_revision
+            if revision is None:
+                rows = db.execute("SELECT active_source_revision_id FROM project").fetchall()
+                if len(rows) != 1 or not rows[0][0]:
+                    raise ValueError("Specify a registered source revision")
+                revision = rows[0][0]
+            result = build_occurrence_index(
+                db, revision, args.stream_index, args.decoder, operation_id=f"index-movie:{uuid4()}",
+            )
+            print(json.dumps(result))
+    except (KeyboardInterrupt, NativeOperationCancelled):
+        print("Occurrence indexing cancelled", file=sys.stderr)
+        return 130
+    except (OSError, ValueError, sqlite3.Error, OperationConflictError, SubprocessError, MediaSamplingError) as exc:
+        print(f"Unable to index movie: {exc}", file=sys.stderr)
         return 1
     return 0
 
@@ -435,10 +470,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run a project command or initialize the default application shell."""
     parser = _build_parser()
     args = parser.parse_args(argv)
-    if args.command == "project" and args.project_command in {"open", "create", "dsa-native"}:
+    if args.command == "project" and args.project_command in {"open", "create", "dsa-native", "index-movie"}:
         logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(message)s")
     if args.command == "project" and args.project_command in {"open", "list", "init-assets", "pass1-handoff"}:
         return _navigate_project(args)
+    if args.command == "project" and args.project_command == "index-movie":
+        return _index_movie(args)
     if args.command == "project" and args.project_command == "dsa-native":
         return _dsa_native(args)
     if args.command == "project" and args.project_command == "verify":

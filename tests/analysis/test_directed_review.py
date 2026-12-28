@@ -390,28 +390,20 @@ def test_directed_review_page_has_chronological_archive_views_and_no_export_cont
     assert "Reveal all images" in page
     assert "Reveal flagged images" in page
     assert "const visibleFrames=group.frames" in page
-    assert "image.className='image-hidden'" in page
-    assert "image-hidden{opacity:0!important}" in page
-    assert "}\\nasync function frameDecision" not in page
-    assert "hideAllFrames=false" in page
-    assert "hideFlaggedInReview=false" in page
-    assert "hideFlaggedInBlocks=true" in page
-    assert "hideFlaggedInBlocks&&item.content_classification==='flagged'" in page
-    assert (
-        "hideFlaggedInReview&&(frame.human_classification||frame.model_classification)==='flagged'"
-        in page
-    )
+    assert "thumbnail(card,frame," in page
+    assert "image.removeAttribute('src')" in page
     assert "No frames in this view" in page
     assert "image-hidden" in page
     assert "Load saved build" in page
     assert "/api/blocks/revisions" in page
     assert "/api/blocks/load" in page
-    assert "Mark flagged" in page
-    assert "Mark cleared" in page
+    assert "Flag selected" in page
+    assert "Clear selected" in page
+    assert "Reset review" in page
     assert "imageDialog" in page
     assert "previousImage" in page
-    assert "Confirm remaining" in page
-    assert "Reject remaining" in page
+    assert "Flag remaining" in page
+    assert "Clear remaining" in page
     assert "Chronological frame editor" in page
     assert "editorial_overrides" in page
     assert "CUT · click to KEEP" in page
@@ -1032,3 +1024,358 @@ def test_block_builder_launches_one_pass2_job_for_every_cut_block_in_scene_revis
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def test_historical_selected_review_version_and_withdrawal(tmp_path):
+    run, frames = _write_run(tmp_path, "history", ["flagged", "cleared", "unassessed"])
+    session = load_directed_review_session(run)
+    keys = [frame["frame_key"] for frame in frames]
+    historical = run / "review" / "decisions.json"
+    historical.parent.mkdir()
+    historical.write_text(json.dumps({
+        "schema_version": "1.0.0", "archive_id": session.archive_id,
+        "movie_fingerprint": session.movie_fingerprint, "scene_id": session.scene_id,
+        "sampling_rate": session.sampling_rate,
+        "decisions": {keys[0]: {"classification": "cleared", "updated_at": "2026-01-01T00:00:00Z"}},
+    }), encoding="utf-8")
+    before = historical.read_bytes()
+    with create_directed_review_server(session, token="test") as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def get_state():
+            status, state = _request(server, "/api/session", token="test")
+            assert status == 200
+            return json.loads(state)
+
+        def set_selected(action, keys, version):
+            return _request(
+                server, "/api/selected-decisions", token="test", method="POST",
+                body={"action": action, "keys": keys},
+                extra_headers={"X-AEyes-Review-Version": version},
+            )
+
+        try:
+            initial = get_state()
+            assert initial["counts"]["false_positives"] == 1
+            version = initial["legacy_review_version"]
+            assert set_selected("flag", keys[1:], version)[0] == 200
+            assert set_selected("clear", keys, version)[0] == 409
+            state = get_state()
+            assert state["counts"]["false_rejections"] == 1
+            assert state["counts"]["model_unassessed"] == 1
+            assert set_selected("reset", keys[1:], state["legacy_review_version"])[0] == 200
+            assert get_state()["legacy_review_version"] != version
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+    assert historical.read_bytes() == before
+    assert set(load_human_decisions(load_directed_review_session(run))) == {keys[0]}
+
+
+def test_thumbnail_selection_and_visibility_state_in_javascript():
+    import shutil
+    import subprocess
+    from importlib.resources import files
+
+    import pytest
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required to exercise thumbnail interaction state")
+    state = files("aeyes.project").joinpath("thumbnail_selection.js").read_text(encoding="utf-8")
+    subprocess.run([node, "-"], input=state + """
+const assert = require('node:assert/strict');
+const selection = new ThumbnailSelection();
+selection.toggle('b', true, false, 'one', ['a','b','c','d']);
+selection.toggle('d', true, true, 'one', ['a','b','c','d']);
+assert.deepEqual([...selection.keys], ['b','c','d']);
+selection.toggle('c', false, true, 'other', ['b','c','d']);
+assert.deepEqual([...selection.keys], ['b','d']);
+selection.select(['x','y']);
+selection.retain(['d','y','z']);
+assert.deepEqual([...selection.keys], ['d','y']);
+selection.clear();
+assert.equal(selection.keys.size, 0);
+assert.equal(selection.anchor, null);
+const visibility = new ThumbnailVisibility(true);
+assert.equal(visibility.concealed('a', true), true);
+visibility.set(['a'], false);
+assert.equal(visibility.concealed('a', true), false);
+visibility.toggleAll();
+assert.equal(visibility.concealed('a', true), true);
+visibility.set(['b'], false);
+assert.equal(visibility.concealed('b', false), false);
+visibility.toggleAll();
+assert.equal(visibility.concealed('a', true), false);
+""", encoding="utf-8", check=True, timeout=20)
+
+
+def test_directed_thumbnail_controls_in_chromium(tmp_path):
+    import re
+    import shutil
+
+    import pytest
+
+    playwright = pytest.importorskip("playwright.sync_api")
+    chromium = shutil.which("chromium")
+    if chromium is None:
+        pytest.skip("System Chromium required for the local browser regression")
+    run, frames = _write_run(tmp_path, "browser", ["flagged", "cleared"] * 7)
+    session = load_directed_review_session(run)
+    with create_directed_review_server(session, token="test") as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with playwright.sync_playwright() as driver:
+                browser = driver.chromium.launch(executable_path=chromium, args=["--no-sandbox"])
+                page = browser.new_page(viewport={"width": 1024, "height": 620})
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                mutations = []
+                page.on("request", lambda request: mutations.append(request.url) if request.method == "POST" else None)
+                page.on("dialog", lambda dialog: dialog.accept())
+                page.goto(f"http://127.0.0.1:{server.server_port}/?token=test")
+                first = page.locator("article.frame").first
+                expect = playwright.expect
+                toolbar = page.get_by_role("region", name="Selected frames")
+                expect(toolbar).to_be_hidden()
+                expect(first.get_by_role("button", name="Flag", exact=True)).to_be_visible()
+                first.get_by_role("button", name="Conceal image", exact=False).click()
+                expect(first.locator("img")).not_to_have_attribute("src", re.compile(".+"))
+                expect(first.get_by_text("Model: flagged")).to_be_visible()
+                expect(first.get_by_role("button", name="Clear", exact=True)).to_be_visible()
+                first.get_by_role("button", name="Reveal image", exact=False).click()
+                expect(first.locator("img")).to_have_attribute("src", re.compile("/api/image/"))
+                assert not mutations
+                group = page.locator("section.group").first
+                group.get_by_role("button", name="Conceal group images").click()
+                expect(group.get_by_role("button", name="Reveal image for", exact=False)).to_have_count(12)
+                first.get_by_role("button", name="Reveal image", exact=False).click()
+                expect(group.get_by_role("button", name="Reveal image for", exact=False)).to_have_count(11)
+                group.get_by_role("button", name="Conceal group images").click()
+                group.get_by_role("button", name="Reveal group images").click()
+                expect(group.get_by_role("button", name="Reveal image for", exact=False)).to_have_count(0)
+                cards = page.locator("article.frame")
+                cards.nth(8).get_by_role("checkbox").click()
+                cards.nth(10).get_by_role("checkbox").click(modifiers=["Shift"])
+                assert page.evaluate("window.scrollY") > 400
+                expect(toolbar).to_be_in_viewport()
+                expect(toolbar.get_by_text("3 selected", exact=True)).to_be_visible()
+                expect(page.locator(".thumbnail-selected")).to_have_count(3)
+                toolbar.get_by_role("button", name="Conceal selected").click()
+                expect(page.locator(".thumbnail-selected img[src]")).to_have_count(0)
+                expect(cards.nth(7).locator("img")).to_have_attribute("src", re.compile("/api/image/"))
+                toolbar.get_by_role("button", name="Reveal selected").click()
+                expect(page.locator(".thumbnail-selected img[src]")).to_have_count(3)
+                assert not mutations
+                toolbar.get_by_role("button", name="Flag selected").click()
+                expect(page.get_by_text("3 reviews updated", exact=False)).to_be_in_viewport()
+                expect(cards.nth(9).get_by_text("Human: flagged")).to_be_visible()
+                toolbar.get_by_role("button", name="Clear selected").click()
+                expect(cards.nth(9).get_by_text("Human: cleared")).to_be_visible()
+                expect(toolbar.get_by_text("3 selected", exact=True)).to_be_visible()
+                toolbar.get_by_role("button", name="Reset selected reviews").click()
+                expect(cards.nth(9).get_by_text("Human: cleared")).to_have_count(0)
+                toolbar.get_by_role("button", name="Deselect all").click()
+                expect(toolbar).to_be_hidden()
+                expect(page.locator(".thumbnail-selected")).to_have_count(0)
+                page.get_by_role("button", name="All flagged").click()
+                expect(toolbar).to_be_hidden()
+                page.locator("section.group").first.get_by_role("button", name="Select all in group").click()
+                expect(toolbar.get_by_text("7 selected", exact=True)).to_be_visible()
+                page.get_by_role("button", name="All images", exact=True).click()
+                first.get_by_role("button", name="Open frame", exact=False).click()
+                page.locator("#imageDialog").get_by_role("button", name="Clear", exact=True).click()
+                expect(page.get_by_text("Frame cleared.", exact=True)).to_be_visible()
+                first.get_by_role("button", name="Open frame", exact=False).click()
+                expect(page.locator("#imageDialog").get_by_role("button", name="Reset review")).to_be_visible()
+                page.get_by_role("button", name="Close", exact=True).click()
+                page.get_by_role("button", name="Block Builder").click()
+                editorial = page.locator(".editorial-frame").first
+                expect(editorial.get_by_role("button", name="KEEP · click to CUT")).to_be_visible()
+                editorial.get_by_role("button", name="Conceal image", exact=False).click()
+                expect(editorial.get_by_role("button", name="KEEP · click to CUT")).to_be_visible()
+                editorial.get_by_role("button", name="Reveal image", exact=False).click()
+                editorial.get_by_role("checkbox").click()
+                expect(toolbar.get_by_role("button", name="Conceal selected")).to_be_in_viewport()
+                expect(toolbar.get_by_role("button", name="Flag selected")).to_have_count(0)
+                toolbar.get_by_role("button", name="Conceal selected").click()
+                toolbar.get_by_role("button", name="Reveal selected").click()
+                page.get_by_role("button", name="All images", exact=True).click()
+                expect(toolbar).to_be_hidden()
+                assert not errors
+                browser.close()
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+    assert all(frame.image_path.read_bytes() == b"fake-jpeg" for frame in session.frames)
+    assert set(load_human_decisions(session)) == {frames[0]["frame_key"]}
+
+
+def test_directed_review_keyboard_shortcuts(tmp_path, review_browser):
+    import re
+
+    browser, expect = review_browser
+    run, _ = _write_run(tmp_path, "shortcuts", ["flagged", "cleared"] * 7)
+    session = load_directed_review_session(run)
+    page = browser.new_page(viewport={"width": 1024, "height": 620})
+    mutations = []
+    page.on(
+        "request", lambda request: mutations.append(request) if request.method != "GET" else None
+    )
+    page.on("dialog", lambda dialog: dialog.accept())
+    cards = page.locator("article.frame")
+    first, second = cards.nth(0), cards.nth(1)
+    image_dialog = page.locator("#imageDialog")
+    toolbar = page.get_by_role("region", name="Selected frames")
+    selected_images = page.locator(".thumbnail-selected img[src]")
+    snapshot = page.locator("#largeImage")
+
+    with create_directed_review_server(session, token="test") as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            page.goto(f"http://127.0.0.1:{server.server_port}/?token=test")
+            expect(first.get_by_role("button", name="Flag", exact=True)).to_be_visible()
+            page.keyboard.press("f")
+            expect(page.locator(".labels").get_by_text("Human:", exact=False)).to_have_count(0)
+            assert not mutations
+
+            first.get_by_role("button", name="Open frame", exact=False).click()
+            page.keyboard.press("ArrowRight")
+            expect(page.locator("#largeCaption")).to_contain_text("2 of")
+            page.keyboard.press("ArrowLeft")
+            expect(page.locator("#largeCaption")).to_contain_text("1 of")
+            page.keyboard.down("v")
+            expect(snapshot).to_be_hidden()
+            page.keyboard.down("v")
+            expect(snapshot).to_be_hidden()
+            page.keyboard.up("v")
+            page.keyboard.press("v")
+            expect(snapshot).to_have_attribute("src", re.compile("/api/image/"))
+            assert not mutations
+
+            for key, feedback, classification in [
+                ("F", "Frame flagged.", "flagged"),
+                ("c", "Frame cleared.", "cleared"),
+                ("r", "Review reset.", None),
+            ]:
+                # Uppercase event.key can be produced by Caps Lock with no modifiers.
+                page.evaluate(
+                    "(key) => document.activeElement.dispatchEvent(new KeyboardEvent("
+                    "'keydown', {key, bubbles: true, cancelable: true}))",
+                    key,
+                )
+                expect(page.get_by_role("status").filter(has_text=feedback)).to_be_visible()
+                expect(image_dialog).to_be_hidden()
+                if classification:
+                    expect(first.get_by_text("Human: " + classification)).to_be_visible()
+                else:
+                    expect(first.get_by_text("Human:", exact=False)).to_have_count(0)
+                    expect(first.get_by_text("Model: flagged")).to_be_visible()
+                if key != "r":
+                    first.get_by_role("button", name="Open frame", exact=False).click()
+
+            for index in [8, 9]:
+                cards.nth(index).get_by_role("checkbox").click()
+            expect(toolbar.get_by_text("2 selected")).to_be_visible()
+            expect(page.locator("header #reviewKeys kbd")).to_have_text(["F", "C", "R", "V", "X"])
+            expect(toolbar.locator("kbd, [aria-keyshortcuts], button[title]")).to_have_count(0)
+            cards.nth(8).get_by_role("button", name="Conceal image", exact=False).click()
+            expect(selected_images).to_have_count(1)
+            second.get_by_role("button", name="Open frame", exact=False).click()
+            page.keyboard.press("v")
+            expect(selected_images).to_have_count(0)
+            expect(snapshot).to_be_visible()
+            page.keyboard.press("v")
+            expect(selected_images).to_have_count(2)
+            page.keyboard.press("v")
+            expect(selected_images).to_have_count(0)
+            assert len(mutations) == 3
+
+            for key, classification in [("f", "flagged"), ("c", "cleared"), ("r", None)]:
+                with page.expect_response(
+                    lambda response: "/api/selected-decisions" in response.url
+                ):
+                    page.keyboard.press(key)
+                if classification:
+                    expect(
+                        page.locator(".thumbnail-selected").get_by_text("Human: " + classification)
+                    ).to_have_count(2)
+                else:
+                    expect(
+                        page.locator(".thumbnail-selected").get_by_text("Human:", exact=False)
+                    ).to_have_count(0)
+                    expect(cards.nth(8).get_by_text("Model: flagged")).to_be_visible()
+                    expect(cards.nth(9).get_by_text("Model: cleared")).to_be_visible()
+                expect(toolbar.get_by_text("2 selected")).to_have_count(1)
+                expect(image_dialog).to_be_visible()
+                expect(page.locator("#largeCaption")).to_contain_text("2 of")
+
+            page.get_by_role("button", name="Close", exact=True).click()
+            page.evaluate("window.scrollTo(0, 700)")
+            y = page.evaluate("window.scrollY")
+            page.keyboard.press("x")
+            expect(toolbar).to_be_hidden()
+            assert page.evaluate("window.scrollY") == y
+
+            second.get_by_role("button", name="Clear", exact=True).focus()
+            page.keyboard.press("v")
+            expect(second.locator("img")).not_to_have_attribute("src", re.compile(".+"))
+            page.evaluate("""() => {
+              const unrelated = document.createElement('dialog');
+              unrelated.innerHTML = '<button>Unrelated</button>';
+              document.body.append(unrelated);
+              unrelated.showModal();
+            }""")
+            page.keyboard.press("v")
+            expect(second.locator("img")).not_to_have_attribute("src", re.compile(".+"))
+            page.evaluate("document.querySelector('dialog:not(#imageDialog)').close()")
+
+            pending = []
+            page.route("**/api/decisions/**", pending.append)
+            page.keyboard.press("f")
+            expect(page.get_by_text("Saving review…")).to_be_visible()
+            page.keyboard.press("c")
+            page.keyboard.press("v")
+            expect(second.locator("img")).to_have_attribute("src", re.compile("/api/image/"))
+            assert len(pending) == 1
+            pending[0].continue_()
+            expect(second.get_by_text("Human: flagged")).to_be_visible()
+            page.unroute("**/api/decisions/**")
+            page.get_by_role("button", name="Block Builder").click()
+            editorial = page.locator(".editorial-frame").nth(1)
+            override = editorial.locator(".editorial-toggle")
+            expect(override).to_have_text("CUT · click to KEEP")
+            editorial.get_by_role("checkbox").click()
+            page.keyboard.press("f")
+            page.keyboard.press("c")
+            page.keyboard.press("r")
+            expect(override).to_have_text("CUT · click to KEEP")
+            assert (
+                len(
+                    [
+                        request
+                        for request in mutations
+                        if "/decisions/" in request.url or "/selected-decisions" in request.url
+                    ]
+                )
+                == 7
+            )
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+    with create_directed_review_server(load_directed_review_session(run), token="test") as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            page.goto(f"http://127.0.0.1:{server.server_port}/?token=test")
+            expect(first.get_by_text("Model: flagged")).to_be_visible()
+            expect(second.get_by_text("Human: flagged")).to_be_visible()
+            expect(page.locator(".labels").get_by_text("Human:", exact=False)).to_have_count(1)
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+    assert all(frame.image_path.read_bytes() == b"fake-jpeg" for frame in session.frames)
