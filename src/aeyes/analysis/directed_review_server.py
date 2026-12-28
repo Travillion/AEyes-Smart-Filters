@@ -89,7 +89,7 @@ h1{font-size:20px;margin:0 0 3px}header p{margin:0;color:var(--muted);overflow-w
 main{max-width:1600px;margin:auto;padding:18px}.toolbar{display:flex;flex-direction:column;align-items:stretch;gap:10px;margin-bottom:14px}
 .primary-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.tabs{display:flex;gap:8px;flex-wrap:wrap}.visibility-controls{display:flex;gap:8px;flex-wrap:wrap}button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:8px 12px;cursor:pointer}
 button:disabled{opacity:.45;cursor:not-allowed}.tab.active{border-color:#85a9d7;background:#263c56}
-button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:#572d30;border-color:#a84e4e}button.clear{background:transparent}
+button.confirm,button.review-clear{background:#244d39;border-color:#397b5b}button.review-flag{background:#572d30;border-color:#a84e4e}
 .primary-controls > button#manifestButton{margin-left:0;padding:10px 18px}.tab[data-filter="blocks"]{margin-left:auto}.summary{color:var(--muted);font-size:13px;width:100%}.review-legend{display:flex;gap:14px;flex-wrap:wrap;width:100%;color:var(--muted);font-size:12px}.review-legend span{display:inline-flex;align-items:center;gap:6px}.legend-mark{display:inline-block;width:13px;height:13px;border:1px solid var(--line);border-radius:3px}.legend-mark.agreement{border-left:4px solid #3f9b68}.legend-mark.disagreement{border-left:4px solid #d65b5b}.legend-mark.neutral{background:#11161d}.legend-mark.window{border-top:4px solid #d2a85d}
 .metrics{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0 18px}
 .metrics h2{font-size:16px;margin:0 0 10px}.metric-grid{display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:9px}
@@ -115,7 +115,7 @@ button.confirm{background:#244d39;border-color:#397b5b}button.reject{background:
 .frame img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#080a0d;border-radius:5px}
 .time{font-variant-numeric:tabular-nums;font-weight:650;margin-top:7px}.labels{display:flex;gap:6px;flex-wrap:wrap;margin:5px 0 8px}
 .pill{font-size:11px;padding:2px 7px;border-radius:20px;background:#303a48;color:#dce5f0}
-.pill.flagged{background:#563235}.pill.cleared{background:#284638}.pill.human{background:#344d6b}.pill.window{background:#594727}
+.pill.flagged{background:#563235}.pill.cleared{background:#284638}.pill.window{background:#594727}
 .actions{display:flex;gap:6px}.actions button{flex:1;padding:6px 5px;font-size:12px}
 .reason{color:var(--muted);font-size:12px;margin:7px 0 0;max-height:3.6em;overflow:auto}
 .block-timeline{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0}.timeline-track{height:34px;position:relative;background:#303844;border-radius:6px;margin:14px 0}.timeline-segment{position:absolute;top:0;height:100%;min-width:4px;cursor:pointer;border:1px solid rgba(255,255,255,.22);border-radius:4px}.timeline-segment.sequence{background:#286d49}.timeline-segment.gap{background:#657080}.timeline-segment.unresolved{background:#9a6331}.timeline-segment.excluded{background:#9b5558}.block-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}.block-card{background:#11161d;border:1px solid var(--line);border-radius:9px;padding:10px;scroll-margin-top:90px}.block-cardhead{display:flex;justify-content:space-between;gap:8px}.thumbstrip{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px}.thumb{flex:0 0 112px;width:112px;cursor:zoom-in;background:#080a0d;border:1px solid var(--line);border-radius:5px;padding:3px;color:var(--muted);text-align:left}.thumb img{display:block;width:100%;height:62px;object-fit:contain}.thumb span,.block-meta{display:block;color:var(--muted);font-size:11px;margin-top:4px}.block-gap{display:block;background:#11161d;border:1px solid var(--line);border-radius:8px;padding:10px;margin:10px 0}.block-section-title{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.block-unresolved{border-left:4px solid #b8793c}.block-excluded{border-left:4px solid #b85c61}.scene-player{margin-top:12px;padding:12px;background:#11161d;border:1px solid var(--line);border-radius:8px}.scene-player video{display:block;width:100%;max-height:70vh;background:#000;border-radius:6px;margin-top:8px}.scene-player a{color:#a9c8f0;font-size:12px}.evidence-table{width:100%;border-collapse:collapse;margin:8px 0;font-size:12px}.evidence-table th,.evidence-table td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.evidence-table th{color:var(--muted)}details{margin:8px 0;padding:7px;background:#151a21;border:1px solid var(--line);border-radius:6px}summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;color:var(--muted);font-size:11px}.sequence-frames{display:flex;gap:8px;overflow-x:auto;padding:4px 0 8px}.sequence-frame{flex:0 0 124px;min-width:124px}.sequence-frame .thumb{width:100%}.sequence-frame label{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);padding:4px 2px}.sequence-frame input{accent-color:#b85c61}@media(max-width:700px){.block-grid{grid-template-columns:1fr}}
@@ -258,7 +258,9 @@ function selectedThumbnailControls(view,revision){
  ];
  if(view==='review'){
   for(const [action,label] of [['flag','Flag selected'],['clear','Clear selected'],['reset','Reset selected reviews']]){
-   actions.push(control(toolbar,label,()=>selectedDecision(action,label)));
+   const button=control(toolbar,label,()=>selectedDecision(action,label));
+   if(action!=='reset')button.className='review-'+action;
+   actions.push(button);
   }
  }
  control(toolbar,'Deselect all',()=>{selection.clear();updateThumbnails()});
@@ -373,7 +375,7 @@ function render(){
   const controls=document.createElement('div');controls.className='groupactions';
   const flagButton=control(controls,'Flag remaining',()=>groupDecision(group.id,'flag'));
   const clearButton=control(controls,'Clear remaining',()=>groupDecision(group.id,'clear'));
-  flagButton.className='confirm';clearButton.className='reject';
+  flagButton.className='review-flag';clearButton.className='review-clear';
   flagButton.disabled=clearButton.disabled=group.reviewed_count===group.frame_count;
   const keys=visibleFrames.map(frame=>frame.frame_key);
   head.append(title,meta,controls);section.append(head);
@@ -384,7 +386,7 @@ function render(){
    const timestamp=document.createElement('div');timestamp.className='time';timestamp.textContent='Requested '+time(frame.requested_timestamp)+' · decoded '+time(frame.actual_timestamp);
    const labels=document.createElement('div');labels.className='labels';const model=document.createElement('span');model.className='pill '+frame.model_classification;model.textContent='Model: '+frame.model_classification;labels.append(model);
    if(frame.window_start){const window=document.createElement('span');window.className='pill window';window.textContent='Window '+(frame.batch_index+1);labels.append(window)}
-   if(frame.human_classification){const human=document.createElement('span');human.className='pill human';human.textContent='Human: '+frame.human_classification;labels.append(human)}
+   if(frame.human_classification){const human=document.createElement('span');human.className='pill '+frame.human_classification;human.textContent='Human: '+frame.human_classification;labels.append(human)}
    const actions=document.createElement('div');actions.className='actions';
    reviewActions(actions,frame);
    card.append(timestamp,labels,actions);if(frame.reason){const reason=document.createElement('p');reason.className='reason';reason.textContent=frame.reason;card.append(reason)}grid.append(card);
@@ -662,8 +664,8 @@ async function showNativePass2(host,revision_id){
 async function refreshPass2Status(poll=true){const host=$('pass2Status');if(!host)return;try{const result=await api('/api/pass2/status'),job=result.job;if(!job){host.textContent='Save or select a Block Builder revision to enable Pass 2.';return}host.innerHTML='Run '+esc(job.run_id)+' · '+esc(job.status)+' · '+job.completed_blocks+'/'+job.total_blocks+' blocks completed'+(job.failed_blocks?' · '+job.failed_blocks+' failed':'')+(job.current_block_id?' · '+esc(job.current_block_id)+' ('+esc(job.phase)+')':'')+(job.error?' · '+esc(job.error):'')+(job.output_directory?' · Output: '+esc(job.output_directory):'')+(job.cut_preview_status==='failed'?' · Cut preview generation failed; see run-summary.json.':'');const button=$('runPass2');if(button){const active=job.status==='running';button.disabled=active||!$('savedBlockRevision')?.value;button.textContent=active?'Pass 2 running…':job.status==='completed'?'Run Pass 2 again':'Run Pass 2 for this Directed Scene'}if(job.status==='completed'||job.status==='completed_with_failures')await loadPass2Results();if(poll&&job.status==='running')setTimeout(()=>refreshPass2Status(true),1500)}catch(error){host.textContent='Unable to read Pass 2 status: '+error.message}}
 async function refreshSavedBlockRevisions(){const select=$('savedBlockRevision');if(!select)return;try{const result=await api('/api/blocks/revisions');select.innerHTML='<option value="">Choose saved revision…</option>'+result.revisions.map(item=>'<option value="'+item.revision+'">Revision '+String(item.revision).padStart(3,'0')+' · '+esc(item.created_at)+' · '+item.cut_count+' cut</option>').join('')}catch(error){select.innerHTML='<option value="">Could not load saved revisions</option>'}}
 function reviewActions(parent,frame){
- control(parent,'Flag',()=>frameDecision(frame.frame_key,'flag')).className='confirm';
- control(parent,'Clear',()=>frameDecision(frame.frame_key,'clear')).className='reject';
+ control(parent,'Flag',()=>frameDecision(frame.frame_key,'flag')).className='review-flag';
+ control(parent,'Clear',()=>frameDecision(frame.frame_key,'clear')).className='review-clear';
  if(frame.human_classification)control(parent,'Reset review',()=>frameDecision(frame.frame_key,'reset'));
 }
 async function applyReview(submit, success){
