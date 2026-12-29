@@ -2619,7 +2619,7 @@ def test_movie_ass_native_history_and_database_only_replay(tmp_path, generated, 
         return ass_action(db, assets, {"action": name, "source": source_id, **fields})
 
     with closing(connect_database(target)) as db:
-        assert action("open")["output"] == str(generated.with_suffix(".ass"))
+        assert action("open")["output"] == str(generated.with_suffix(".en.forced.ass"))
         assert not db.execute("SELECT 1 FROM sqlite_schema WHERE name='ass_revision'").fetchone()
         ids = []
         for title in ("North", "South"):
@@ -2687,7 +2687,7 @@ def test_movie_ass_native_history_and_database_only_replay(tmp_path, generated, 
         rename_scene(db, project, "Renamed after save", scene_id=scene)
         assert any(group["title"] == "Renamed after save" for group in action("open")["groups"])
         assert action("inspect", revision=combined["revision"])["entries"] == combined["entries"]
-        output = generated.with_suffix(".ass")
+        output = generated.with_suffix(".en.forced.ass")
         output.write_bytes(b"existing")
         with pytest.raises(FileExistsError, match="Destination exists"):
             action("export", revision=combined["revision"], output=str(output))
@@ -2757,7 +2757,7 @@ def test_movie_ass_dashboard_dialogue_export(tmp_path, generated, review_browser
             expect(panel.get_by_text("1 dialogue cues", exact=False)).to_be_visible()
             panel.get_by_role("button", name="Save as new revision").click()
             destination = panel.get_by_label("Movie ASS destination")
-            expect(destination).to_have_value(str(generated.with_suffix(".ass")))
+            expect(destination).to_have_value(str(generated.with_suffix(".en.forced.ass")))
             output = tmp_path / "new.ass"
             destination.fill(str(output))
             page.get_by_role("button", name="Refresh", exact=True).click()

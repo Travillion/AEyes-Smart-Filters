@@ -305,7 +305,7 @@ def ass_action(db, assets, body):
 @read_snapshot
 def _dispatch(db, assets, body):
     source, action = body["source"], body["action"]
-    duration, sidecar = _source(db, source, ".ass")
+    duration, sidecar = _source(db, source, ".en.forced.ass")
     installed = _has_table(db, "ass_revision")
     if action in {"open", "intervals", "preview", "save"}:
         groups = _choices(db, dashboard_catalog(db, assets), source)

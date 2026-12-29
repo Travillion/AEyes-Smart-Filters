@@ -142,8 +142,9 @@ registered input. Use `--decoder d3d11va` for the Intel primary-stream route.
    select the movie revision and explicitly choose completed results and
    intervals. Optionally import a matching local SRT and enable its dialogue.
    Preview the effective blackouts, save a revision, and export to an unused
-   `.ass` path. Select that track and turn subtitles on in Kodi. An overlapping
-   Movie EDL cut skips the original interval, including its audio.
+   `.ass` path. The default is `Alien.en.forced.ass` for `Alien.mkv`. Select
+   that track and turn subtitles on in Kodi. An overlapping Movie EDL cut
+   skips the original interval, including its audio.
 7. Use **Regenerate frames** when a cached JPEG is missing. It needs the
    verified source and a suitable decoder. **Delete frames** applies to the
    selected canonical frames across views and retains durable history.

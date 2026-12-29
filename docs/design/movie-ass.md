@@ -29,9 +29,9 @@ Overlap with a mute may be intentional. Both compositions retain their
 independent revisions, selections, and original movie timeline.
 
 Save a revision, then export from its saved preview. The default is
-`Movie.ass` beside `Movie.mkv`. You can type or browse to a different absolute
-`.ass` path. Export requires an unused destination, so keep or move an existing
-sidecar before reusing its filename. Each published file is listed in Artifacts
+`Alien.en.forced.ass` beside `Alien.mkv`. You can type or browse to a different
+absolute `.ass` path. Export requires an unused destination, so keep or move an
+existing sidecar before reusing its filename. Each published file is listed in Artifacts
 with its saved revision. Reopen an older revision to regenerate it or
 change selections and save a new revision. Only the ASS sidecar is written.
 
