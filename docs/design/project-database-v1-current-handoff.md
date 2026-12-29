@@ -1,8 +1,23 @@
 # AEyes Project Database v1 — Current Handoff
 
-- **Updated** December 28, 2026
-- **Branch** `feature/project-database-foundation`
-- **Base** `705fadb` (merged foundation, PR #48)
+- **Updated** December 29, 2026
+- **Branch** `feature/movie-ass`
+- **Base** `64bf556` (merged foundation, PR #49)
+
+## Movie ASS compositions
+
+Movie ASS is a separate dashboard disclosure with explicit Pass 2 result
+and interval choices, optional local SRT import, preview and immutable
+database-native revisions. The trusted v1 exporter can regenerate the
+sidecar without the movie, original SRT or other generated artifacts. Trash
+protects its pinned inputs. Diagnostics compare the latest saved Movie EDL on
+the same source. D-017 still applies to playback.
+
+Generated FFmpeg/libass regressions cover full-pixel blackout geometry across
+six aspect/size cases, including a 4K raster, and dialogue above blackouts.
+Windows workstation and NVIDIA Shield playback remain pending.
+[Movie ASS contract and acceptance](movie-ass.md) ·
+[Feature branch workflows](https://github.com/Travillion/AEyes-Smart-Filters/actions?query=branch%3Afeature%2Fmovie-ass)
 
 ## Human Review keyboard shortcuts
 

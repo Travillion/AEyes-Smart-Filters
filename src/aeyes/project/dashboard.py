@@ -28,6 +28,7 @@ from aeyes.analysis.selection_planner import SelectionRate
 from aeyes.analysis.window_budget import Pass1ImageBudget
 from aeyes.video.sampler import MediaSamplingError
 
+from .ass_composition import ass_action
 from .backup import copy_project_database, suggested_backup_path
 from .dashboard_trash import dashboard_activity, dashboard_catalog, set_trashed
 from .database import connect_database
@@ -411,9 +412,10 @@ def create_project_server(database, *, asset_root=None):
                                     "user_asserted_compatibility": bool(acceptance),
                                     "matched_prior_full_digest": compared})
                     return
-                if path == "/api/movie-edl":
+                if path in {"/api/movie-edl", "/api/movie-ass"}:
                     with closing(connect_database(database)) as db:
-                        result = movie_action(db, project_assets(db), body)
+                        compose = ass_action if path == "/api/movie-ass" else movie_action
+                        result = compose(db, project_assets(db), body)
                     self.send_json(result)
                     return
                 if path == "/api/export":

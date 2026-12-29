@@ -27,7 +27,7 @@ dialog::backdrop { background:#0009 }
 .path-entries { display:grid; max-height:45vh; overflow:auto; margin:.5rem 0 }
 .path-entries button { text-align:left; overflow-wrap:anywhere }
 .path-location { overflow-wrap:anywhere }
-#movie-edl .card { overflow:auto }
+#movie-edl .card, #movie-ass .card { overflow:auto }
 .storage-total { display:block; font-size:clamp(1.8rem,4vw,2.5rem); letter-spacing:-.035em; margin:.55rem 0 }
 .storage-breakdown { display:grid; grid-template-columns:1fr auto; gap:.3rem 1rem; max-width:24rem }
 .storage-breakdown dd { margin:0; font-variant-numeric:tabular-nums; text-align:right }
@@ -667,6 +667,226 @@ function editMovie(panel, catalog, name, api, saved) {
   });
   if(clean) show().catch(error=>el('p',error.message,preview).className='warning');
 }
+const assEditors = new Map();
+function movieAssSection(data) {
+  const node = section('Movie ASS', 'movie-ass');
+  const heading = node.querySelector('h2');
+  const parent = detail(node, 'Movie ASS', undefined, 'composition');
+  parent.id = heading.id;
+  heading.remove();
+  document.querySelector('#navigation a[href="#movie-ass"]').onclick = () => { parent.open = true; };
+  if (location.hash === '#movie-ass' && renderVersion === 1) parent.open = true;
+  el('p', 'Select Pass 2 intervals to black out and optionally add SRT dialogue. Audio continues during blackouts. Activate the exported ASS track in Kodi.', parent);
+  for (const source of data.sources) {
+    const id = source.source_revision_id;
+    const name = 'Movie revision ' + source.revision_number + ' · ' + source.selection;
+    const api = async (action, fields={}) =>
+      (await request('/api/movie-ass', {action, source:id, ...fields})).json();
+    const panel = assEditors.get(id) || document.createElement('div');
+    button(parent, 'Open ' + name, async () => {
+      if (panel.childElementCount && !confirm('Reload saved compositions and discard any unsaved selection?')) return;
+      const catalog = await api('open');
+      assEditors.set(id, panel);
+      editMovieAss(panel, catalog, name, api, catalog.revisions[0]);
+    });
+    parent.append(panel);
+  }
+}
+function editMovieAss(panel, catalog, name, api, saved) {
+  panel.replaceChildren();
+  panel.className = 'card';
+  el('h3', name, panel);
+  const history = el('select', undefined, el('label', 'Movie ASS revision', panel));
+  history.add(new Option('New draft', ''));
+  for (const row of catalog.revisions)
+    history.add(new Option('Saved revision ' + row.revision + ' · ' + row.created + ' UTC', row.revision));
+  history.value = saved?.revision || '';
+  history.onchange = async () => {
+    try {
+      const next = await api('open');
+      if (history.isConnected) editMovieAss(panel,next,name,api,
+        next.revisions.find(row => row.revision === Number(history.value)));
+    } catch (error) { status.textContent = error.message; }
+  };
+  const state = el('p', '', panel);
+  const fields = el('div', undefined, panel);
+  const preview = el('div', undefined, panel);
+  const selection = new Map();
+  let clean = !!saved;
+  let generation = 0;
+  let loading = 0;
+  function changed() {
+    clean = false;
+    generation++;
+    state.textContent = 'Unsaved draft · save a new revision before export';
+    preview.replaceChildren();
+  }
+  if (clean) state.textContent = 'Saved revision ' + saved.revision + ' · changing selections creates a draft';
+  else changed();
+  el('h4','Blackout intervals',fields);
+  for (const group of catalog.groups) {
+    const block = el('div',undefined,fields);
+    const label = el('label',group.title,block);
+    if (group.unfinished) el('small','Unfinished work is excluded.',label);
+    if (!group.options.length) {
+      el('small','No compatible completed result.',label);
+      continue;
+    }
+    const select = el('select',undefined,label);
+    select.add(new Option('Excluded',''));
+    for (const [i,row] of group.options.entries()) {
+      const title = row.display_name && row.display_name !== group.title ? row.display_name + ' · ' : '';
+      select.add(new Option(title + row.label + (i === group.options.length-1 ? ' · latest result' : ' · older result'), row.id));
+    }
+    const intervals = el('div',undefined,block);
+    const selected = group.options.find(row => Object.hasOwn(saved?.results ?? {},row.id));
+    select.value = selected?.id || '';
+    function showIntervals(rows, ordinals) {
+      intervals.replaceChildren();
+      const chosen = new Set(ordinals);
+      if (!rows.length) el('small','This result has no blackout intervals.',intervals);
+      selection.set(select,chosen);
+      for (const [ordinal,a,b] of rows) {
+        const entry = el('label',undefined,intervals);
+        entry.style.display = 'block';
+        const checkbox = el('input',undefined,entry);
+        checkbox.type = 'checkbox';
+        checkbox.checked = chosen.has(ordinal);
+        checkbox.onchange = () => {
+          if (checkbox.checked) chosen.add(ordinal);
+          else chosen.delete(ordinal);
+          changed();
+        };
+        entry.append(' Interval ' + (ordinal+1) + ' · ' + a + ' to ' + b + ' s (exact)');
+      }
+    }
+    async function loadIntervals(ordinals) {
+      const id = select.value;
+      selection.delete(select);
+      intervals.replaceChildren();
+      if (!id) return;
+      loading++;
+      const pending = el('small','Loading intervals…',intervals);
+      try {
+        const result = await api('intervals',{result:id});
+        if (!pending.isConnected) return;
+        const rows = Object.entries(result.intervals).map(([ordinal,times])=>[Number(ordinal),...times]);
+        showIntervals(rows,ordinals ?? rows.map(row=>row[0]));
+      } catch (error) {
+        if (pending.isConnected) {
+          if (ordinals) showIntervals(saved.exact[id],ordinals);
+          else select.value = '';
+          el('small',error.message,intervals).className = 'warning';
+        }
+      } finally { loading--; }
+    }
+    select.onchange = () => { changed(); return loadIntervals(); };
+    if (selected) loadIntervals(saved.results[selected.id].ordinals);
+  }
+
+  el('h4','Dialogue subtitles',fields);
+  const track = el('select',undefined,el('label','Imported SRT track',fields));
+  track.add(new Option('No track',''));
+  function addTrack(row) {
+    track.add(new Option(row.path + ' · ' + row.encoding + ' · ' + row.digest.slice(0,8),row.id));
+  }
+  for (const row of catalog.imports) addTrack(row);
+  track.value = saved?.track ?? '';
+  const dialogueLabel = el('label',undefined,fields);
+  dialogueLabel.style.display = 'block';
+  const include = el('input',undefined,dialogueLabel);
+  include.type = 'checkbox';
+  include.checked = saved?.include_dialogue || false;
+  include.disabled = !track.value;
+  dialogueLabel.append(' Include SRT dialogue');
+  include.onchange = changed;
+  track.onchange = () => {
+    include.disabled = !track.value;
+    include.checked = !!track.value;
+    changed();
+  };
+  const encoding = el('select',undefined,el('label','Encoding for next import',fields));
+  encoding.add(new Option('UTF-8 (optional BOM)','utf-8-sig'));
+  encoding.add(new Option('UTF-16 (BOM required)','utf-16'));
+  encoding.add(new Option('Windows-1252','cp1252'));
+  button(fields,'Import SRT…',async()=>{
+    const path = await browsePath('Select SubRip subtitles',{initial:catalog.output});
+    if (!path || !confirm('Assign ' + path + ' to ' + name + ' on its original timeline?')) return;
+    const row = await api('import',{path,associate:true,encoding:encoding.value});
+    if (!panel.contains(track)) return;
+    if (!catalog.imports.some(item=>item.id===row.id)) {
+      catalog.imports.push(row);
+      addTrack(row);
+    }
+    track.value = row.id;
+    track.onchange();
+  });
+
+  function choices() {
+    if (loading) throw Error('Wait for the selected result to load.');
+    return {
+      results:Object.fromEntries([...selection].filter(([,ordinals])=>ordinals.size)
+        .map(([select,ordinals])=>[select.value,[...ordinals]])),
+      track:track.value ? Number(track.value) : null,
+      include_dialogue:include.checked,
+    };
+  }
+  async function show() {
+    const version = ++generation;
+    const result = clean ? await api('inspect',{revision:saved.revision}) : await api('preview',choices());
+    if (generation !== version || !preview.isConnected) return;
+    preview.replaceChildren();
+    const seconds = cs=>(cs/100).toFixed(2);
+    el('h4',result.entries.length+' exported blackouts · '+seconds(result.total_centiseconds)+' s · '+result.cue_count+' dialogue cues',preview);
+    if (result.exact.length) {
+      const times = el('details',undefined,preview);
+      el('summary',result.exact.length+' exact intervals · '+result.exact_duration+' s before ASS rounding',times);
+      for (const [a,b] of result.exact) el('p',a+' to '+b+' s',times);
+    }
+    const edl = result.edl;
+    if (edl) {
+      const summary = edl.warning ?? ('Movie EDL revision '+edl.revision+' · '+edl.cuts+
+        ' cut overlaps · '+edl.mutes+' mute overlaps · '+edl.duplicates+' identical cut spans');
+      el('p',summary,preview);
+      if (edl.cuts) el('p','EDL cuts skip those portions of the movie, including their audio.',preview).className='warning';
+      if (edl.mutes) el('p','Overlaps with EDL mutes may be intentional.',preview);
+    }
+    if (result.entries.length) {
+      const table = el('table',undefined,preview);
+      const head = el('tr',undefined,table);
+      for (const label of ['ASS start (s)','ASS end (s)','Duration (s)','Origin']) el('th',label,head);
+      for (const [a,b,labels] of result.entries) {
+        const row = el('tr',undefined,table);
+        for (const value of [seconds(a),seconds(b),seconds(b-a)]) el('td',value,row);
+        const origins = el('details',undefined,el('td',undefined,row));
+        el('summary',labels.length+' selected intervals',origins);
+        for (const label of labels) el('p',label,origins);
+      }
+    }
+    if (!clean) return;
+    const output = el('input',undefined,el('label','Movie ASS destination',preview));
+    output.value = catalog.output;
+    button(preview,'Browse destination',async()=>{
+      const path = await browsePath('Select ASS destination',{initial:output.value,mode:'save'});
+      if (path) output.value = path;
+    });
+    button(preview,'Export saved revision '+saved.revision,async()=>{
+      const response = await api('export',{revision:saved.revision,output:output.value});
+      await render();
+      status.textContent = 'Saved ' + response.path;
+    });
+  }
+  button(fields,'Preview effective blackouts',show);
+  button(fields,'Save as new revision',async()=>{
+    const version = generation;
+    const result = await api('save',choices());
+    const next = await api('open');
+    if (version === generation && fields.isConnected)
+      editMovieAss(panel,next,name,api,next.revisions.find(row=>row.revision===result.revision));
+    else status.textContent = 'Earlier selection saved as Movie ASS revision '+result.revision;
+  });
+  if (clean) show().catch(error=>el('p',error.message,preview).className='warning');
+}
 function sourceFailure(parent, message, revisionId) {
   parent.textContent = message;
   if (!message.includes('Accept source changes in Movie')) return;
@@ -967,9 +1187,11 @@ async function render(data) {
   trashFingerprint = JSON.stringify(data.trash ?? []);
   const projectId = data.project.project_id;
   document.querySelector('#title').textContent = data.project.name;
-  const movieDisclosure = document.getElementById('movie-edl');
-  if (movieDisclosure?.open) openDetails.add(movieDisclosure.dataset.detailKey);
-  else if (movieDisclosure) openDetails.delete(movieDisclosure.dataset.detailKey);
+  for (const id of ['movie-edl','movie-ass']) {
+    const disclosure = document.getElementById(id);
+    if (disclosure?.open) openDetails.add(disclosure.dataset.detailKey);
+    else if (disclosure) openDetails.delete(disclosure.dataset.detailKey);
+  }
   content.replaceChildren();
   document.querySelector('#navigation').replaceChildren();
   const sources = section('Movie', 'movie');
@@ -1323,6 +1545,7 @@ async function render(data) {
     exportForm(node, row, 'preview', 'Render approximate preview');
   }
   movieSection(data);
+  movieAssSection(data);
   const assets = section('Artifacts', 'artifacts');
   for (const item of data.exports) {
     el('p', item.kind.toUpperCase() + ' · ' + item.path + ' · ' + item.availability, assets);
@@ -1349,7 +1572,6 @@ async function render(data) {
     const info = data.trash_purge_details?.[item.item_id] ?? {};
     const reviewCount = info.review_count ?? 0;
     const exportPaths = info.export_paths ?? [];
-    const movieRevisions = info.movie_revisions ?? [];
     const consequences = [];
     if (reviewCount) consequences.push('Delete all ' + reviewCount + ' saved human review records for this scene.');
     if (exportPaths.length) consequences.push('Remove ' + exportPaths.length + ' export listings. Files stay on disk.');
@@ -1369,13 +1591,15 @@ async function render(data) {
       el('summary', 'Export listings to remove', exports);
       for (const path of exportPaths) el('p', path, exports);
     }
-    if (movieRevisions.length) {
+    for (const [revisions,label,id] of [
+      [info.movie_revisions,'Movie EDL','movie-edl'],[info.ass_revisions,'Movie ASS','movie-ass'],
+    ]) {
+      if (!revisions?.length) continue;
       remove.disabled = true;
-      const message = el('p', 'This result is pinned by ', row);
-      const link = el('a', 'Movie EDL revision' + (movieRevisions.length > 1 ? 's ' : ' ') +
-        movieRevisions.join(', '), message);
-      link.href = '#movie-edl';
-      link.onclick = () => { document.getElementById('movie-edl').open = true; };
+      const message = el('p','This result is pinned by ',row);
+      const link = el('a',label+' revision'+(revisions.length>1?'s ':' ')+revisions.join(', '),message);
+      link.href = '#' + id;
+      link.onclick = () => { document.getElementById(id).open = true; };
     }
     const dependencies = data.trash_blockers?.[item.item_id] ?? [];
     if (dependencies.length) {

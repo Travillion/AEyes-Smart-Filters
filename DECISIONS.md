@@ -430,3 +430,18 @@ For each material new choice, append an entry with an ID, date, status,
 context, decision, rationale, and implications. Do not rewrite a settled entry
 to make a later incompatible choice appear previously approved. Mark it
 Superseded and link the replacement decision.
+
+### D-033 — Movie ASS compositions above finalized Pass 2 (2026-12-29)
+
+**Status** Implemented within user-requested scope. Physical Kodi qualification pending.
+
+Movie ASS and Movie EDL independently select finalized Pass 2 results on
+the original timeline. Movie ASS adds interval-level inclusion, optionally
+pins local SRT bytes and cue selections, and preserves exact half-open
+boundaries before outward centisecond quantization. A later analysis run
+does not replace already selected evidence. Saved revisions revalidate
+their sealed evidence and retain their serializer and style settings.
+Protect pinned results and ancestors in Trash. Export to unused destinations
+with the existing staged no-clobber publication. Use an opaque clipped
+vector below readable dialogue. Preserve D-017.
+[Movie ASS contract and qualification](docs/design/movie-ass.md)

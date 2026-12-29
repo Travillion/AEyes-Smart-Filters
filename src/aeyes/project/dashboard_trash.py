@@ -90,10 +90,12 @@ def _purge_details(db, data, trash):
         if kind == "pass2" and identity in result_ids:
             result = result_ids[identity]
             exports = [row["path"] for row in data["exports"] if row.get("result_id") == result]
-            pins = [row[0] for row in db.execute(
-                "SELECT revision FROM movie_result_pin WHERE result=? ORDER BY revision", (result,),
-            )] if "movie_result_pin" in tables else []
-            details[identity] = {"export_paths": exports, "movie_revisions": pins}
+            details[identity] = {"export_paths": exports}
+            for table, field in (("movie_result_pin", "movie_revisions"),
+                                 ("ass_result_pin", "ass_revisions")):
+                details[identity][field] = [row[0] for row in db.execute(
+                    f"SELECT revision FROM {table} WHERE result=? ORDER BY revision", (result,),
+                )] if table in tables else []
     return details
 
 
@@ -173,15 +175,17 @@ def set_trashed(db, asset_root, project_id, kind, item_id, *, trashed):
             raise ValueError("Select a saved scene or run in this project")
         entry = {"kind": kind, "item_id": item_id, "label": label}
         _, runs, scans, revisions, pass2 = _hidden(data, [entry])
-        if db.execute("SELECT 1 FROM sqlite_master WHERE name='movie_result_pin'").fetchone():
-            affected_results = {row.get("result_id") for row in data["native_pass2"]
-                                if row["run_id"] in pass2}
-            for revision, result, builder in db.execute("""
-                SELECT revision,result,block_builder_revision_id FROM movie_result_pin
+        affected_results = {row.get("result_id") for row in data["native_pass2"]
+                            if row["run_id"] in pass2}
+        for table, name in (("movie_result_pin", "Movie EDL"), ("ass_result_pin", "Movie ASS")):
+            if not db.execute("SELECT 1 FROM sqlite_schema WHERE name=?", (table,)).fetchone():
+                continue
+            for revision, result, builder in db.execute(f"""
+                SELECT revision,result,block_builder_revision_id FROM {table}
                 JOIN pass2_editorial_result ON result_id=result
             """):
                 if result in affected_results or builder in revisions:
-                    raise ValueError(f"Saved Movie EDL revision {revision} requires this work")
+                    raise ValueError(f"Saved {name} revision {revision} requires this work")
         affected = runs | scans | pass2 | {item_id}
         activity = native_activity(db)
         if any(row["status"] == "running" and (

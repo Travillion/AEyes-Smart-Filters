@@ -147,3 +147,13 @@ checks before closing the work. Investigate and resolve hosted failures on the
 changed branch. Record implemented behavior, test results and remaining
 workstation checks in the handoff. Use the decision log for material policy
 decisions.
+
+
+## Movie ASS physical playback qualification
+
+Movie ASS v1 is implemented on `feature/movie-ass`. Generated libass
+regressions exercise opacity, edges, aspect ratio, timing and dialogue layers.
+Run the physical playback procedure on the Windows workstation and NVIDIA
+Shield to qualify active track selection, HDR, audio passthrough, EDL
+interaction, seeking and resume. Record device-specific results when confirmed.
+[Acceptance procedure](movie-ass.md#physical-kodi-acceptance)

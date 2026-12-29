@@ -231,10 +231,12 @@ def _validate_stored_result(db, identity, *, check_known_ambiguity=True):
 
 
 @read_snapshot
-def export_pass2_editorial_result(db: sqlite3.Connection, result_id: str) -> bytes:
+def export_pass2_editorial_result(
+    db: sqlite3.Connection, result_id: str, *, check_known_ambiguity=True,
+) -> bytes:
     """Export exact half-open PTS intervals and provenance. Never quantize to consumer units."""
     _require_extension(db)
     return canonical_json_bytes({
-        **_validate_stored_result(db, result_id),
+        **_validate_stored_result(db, result_id, check_known_ambiguity=check_known_ambiguity),
         "result_id": result_id,
     }) + b"\n"

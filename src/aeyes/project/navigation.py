@@ -315,13 +315,14 @@ def list_project(db, asset_root, project_id=None):
             if item.pop("asset_relative"):
                 item["path"] = str(Path(asset_root) / item["path"])
             item["availability"] = _present(item["path"])
-    if "movie_product" in tables:
-        for item in _rows(db, "SELECT * FROM movie_product ORDER BY rowid DESC"):
-            if item.pop("relative"):
-                item["path"] = str(Path(asset_root) / item["path"])
-            item.update(kind=f"Movie EDL · revision {item['revision']}",
-                        availability=_present(item["path"]))
-            exports.append(item)
+    for table, kind in (("movie_product", "Movie EDL"), ("ass_product", "Movie ASS")):
+        if table in tables:
+            for item in _rows(db, f"SELECT * FROM {table} ORDER BY rowid DESC"):
+                if item.pop("relative"):
+                    item["path"] = str(Path(asset_root) / item["path"])
+                item.update(kind=f"{kind} · revision {item['revision']}",
+                            availability=_present(item["path"]))
+                exports.append(item)
     states = _artifact_states(db, key, asset_root, False, None)
     artifacts = _rows(db, """
         SELECT a.*,f.acquisition_id FROM artifact a LEFT JOIN frame_acquisition f USING(artifact_id)

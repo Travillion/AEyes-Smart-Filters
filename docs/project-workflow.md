@@ -138,14 +138,20 @@ registered input. Use `--decoder d3d11va` for the Intel primary-stream route.
    revision** to publish it. The saved composition can regenerate its EDL
    from imported data in the database. Check the Kodi guidance for touching
    edits and review a sidecar before confirming replacement.
-6. Use **Regenerate frames** when a cached JPEG is missing. It needs the
+6. To conceal the picture while keeping original audio, open **Movie ASS**,
+   select the movie revision and explicitly choose completed results and
+   intervals. Optionally import a matching local SRT and enable its dialogue.
+   Preview the effective blackouts, save a revision, and export to an unused
+   `.ass` path. Select that track and turn subtitles on in Kodi. An overlapping
+   Movie EDL cut skips the original interval, including its audio.
+7. Use **Regenerate frames** when a cached JPEG is missing. It needs the
    verified source and a suitable decoder. **Delete frames** applies to the
    selected canonical frames across views and retains durable history.
    Moving work to **Trash** is reversible. **Delete permanently** checks
    dependencies and requires explicit confirmation. To keep a recovery copy,
    use **Backup project** before deleting.
 
-[Movie EDL details](design/movie-edl.md)
+[Movie EDL details](design/movie-edl.md) · [Movie ASS details](design/movie-ass.md)
 
 ## Manage project storage
 
@@ -220,7 +226,7 @@ known review, revision and EDL composition before resuming production.
 
 | What you need | External dependencies |
 |---|---|
-| Read native decisions and revisions, regenerate saved Movie EDL text | The restored database holds the source registration, imported EDL bytes and pinned results. Pick a fresh writable export directory. |
+| Read native decisions and revisions, regenerate saved Movie EDL or Movie ASS | The restored database holds the source registration, imported subtitle or EDL bytes and pinned results. Pick a fresh writable export directory. |
 | Rebuild JPEGs or render a preview video | The matching source revision and suitable local PyAV/FFmpeg and decoder. Some pinned model inputs require replay that matches the original digest. |
 | Resume unfinished analysis or vision-based Pass 2 | Matching source, qualified tools and pinned local Ollama model. The restored dashboard presents previously active work as interrupted when its worker lease is absent. |
 | Reopen linked legacy archives or reviews | Their original manifests, run folders, review files and assets where the bridge requires them. Keep these independently. |

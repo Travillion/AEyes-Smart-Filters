@@ -2595,3 +2595,178 @@ def test_native_selected_review_retains_editorial_revision_and_snapshot_evidence
         [saved] = native_block_revisions(db, reopened)
         assert saved["revision_id"] == revision
         assert load_native_block_revision(reopened, saved["revision"])["draft"]["editorial_overrides"] == {keys[0]: "keep"}
+
+
+def test_movie_ass_native_history_and_database_only_replay(tmp_path, generated, stub):
+    from aeyes.project.ass_composition import ass_action
+    from aeyes.project.backup import copy_project_database
+    from aeyes.project.creation import register_source_media
+    from aeyes.project.dashboard_trash import dashboard_catalog
+    from aeyes.project.dsa_native import rename_scene
+    from aeyes.project.movie_composition import movie_action
+
+    url, requests, *_ = stub
+    target = tmp_path / "movie.aeyes"
+    creation = create_project_database(target, generated, include_full_sha256=True)
+    project, source = creation.project_id, creation.source_revision_id
+    assets = tmp_path / "movie.assets"
+    settings = Pass2RunConfig(
+        decoder="software", scdet=ScdetBoundaryConfig(threshold=Decimal(1000)),
+        vision=BoundaryVisionConfig(base_url=url, model="stub"),
+    )
+
+    def action(name, *, source_id=source, **fields):
+        return ass_action(db, assets, {"action": name, "source": source_id, **fields})
+
+    with closing(connect_database(target)) as db:
+        assert action("open")["output"] == str(generated.with_suffix(".ass"))
+        assert not db.execute("SELECT 1 FROM sqlite_schema WHERE name='ass_revision'").fetchone()
+        ids = []
+        for title in ("North", "South"):
+            spec = {**SPEC, "scene": {**SPEC["scene"], "id": title.lower(), "title": title,
+                                     "end_seconds": "2"}}
+            scene = create_native_scene(db, project, spec, fps=2)
+            run = create_native_run(db, project, scene, model="stub", batch_size=1, ollama_url=url)
+            assert execute_native_run(db, project, run) == "completed"
+            session = open_native_review(db, target, project, run)
+            overrides = {session.frames[i].frame_key: "keep" for i in (0, 2)}
+            revision = save_native_block_revision(
+                session, overrides, {}, load_native_review_state(session).version,
+            )
+            job = create_native_pass2(db, target, project, revision["revision_id"], settings)
+            ids.append(execute_native_pass2(db, target, project, job)["result_id"])
+        assert action("intervals", result=ids[0])["intervals"] == {
+            0: ["1/4", "1"], 1: ["5/4", "7/4"],
+        }
+        first = action("save", results={ids[0]: [0]})
+        assert first["entries"][0][:2] == [25, 100]
+        with pytest.raises(ValueError, match="Selected interval unavailable"):
+            action("preview", results={ids[0]: [2]})
+        with pytest.raises(ValueError, match="at least one blackout"):
+            action("preview", results={})
+
+        language = tmp_path / "language.edl"
+        language.write_bytes(b"0.25 1.0 0\n1.25 1.75 1\n")
+        edl = {"source": source}
+        mute = movie_action(db, assets, {**edl, "action": "import", "associate": True,
+                                         "path": str(language)})
+        movie_action(db, assets, {**edl, "action": "save", "results": [], "imports": [mute["digest"]]})
+
+        subtitles = tmp_path / "dialogue.srt"
+        raw = "1\r\n00:00:00,762 --> 00:00:01,503\r\n<b>¡Hola!</b>\r\n".encode("utf-8-sig")
+        subtitles.write_bytes(raw)
+        imported = action("import", path=str(subtitles), associate=True)
+        assert action("import", path=str(subtitles), associate=True) == imported
+        assert db.execute("SELECT raw FROM ass_import").fetchone()[0] == raw
+        dialogue_only = action("save", results={}, track=imported["id"], include_dialogue=True)
+        assert dialogue_only["cue_count"] == 1 and not dialogue_only["entries"]
+        combined = action("save", results={ids[0]: [0], ids[1]: [1]},
+                          track=imported["id"], include_dialogue=True)
+        assert [entry[:2] for entry in combined["entries"]] == [[25, 100], [125, 175]]
+        assert combined["exact_duration"] == "5/4"
+        assert combined["edl"] == {"revision": 1, "cuts": 1, "mutes": 1, "duplicates": 1}
+        assert action("preview", results={ids[1]: [1]}, track=imported["id"])["cue_count"] == 0
+
+        with pytest.raises(ValueError, match="Movie ASS"):
+            set_trashed(db, assets, project, "scene", scene, trashed=True)
+        with pytest.raises(ValueError, match="Movie ASS"):
+            set_trashed(db, assets, project, "pass2", job, trashed=True)
+        db.execute("CREATE TABLE IF NOT EXISTS dashboard_trash (project_id,kind,item_id,label)")
+        db.execute("INSERT INTO dashboard_trash VALUES (?, 'pass2', ?, 'stale')", (project, job))
+        db.commit()
+        assert dashboard_catalog(db, assets)["trash_purge_details"][job]["ass_revisions"] == [
+            combined["revision"],
+        ]
+        with pytest.raises(OperationConflictError, match="Saved Movie ASS"):
+            purge_trash_item(db, project, "pass2", job, confirmed=True)
+        set_trashed(db, assets, project, "pass2", job, trashed=False)
+        with pytest.raises(sqlite3.IntegrityError, match="Immutable"):
+            db.execute("UPDATE ass_revision SET digest=''")
+        db.rollback()
+
+        rename_scene(db, project, "Renamed after save", scene_id=scene)
+        assert any(group["title"] == "Renamed after save" for group in action("open")["groups"])
+        assert action("inspect", revision=combined["revision"])["entries"] == combined["entries"]
+        output = generated.with_suffix(".ass")
+        output.write_bytes(b"existing")
+        with pytest.raises(FileExistsError, match="Destination exists"):
+            action("export", revision=combined["revision"], output=str(output))
+        assert output.read_bytes() == b"existing"
+        with pytest.raises(ValueError, match="valid .ass"):
+            action("export", revision=combined["revision"], output=str(subtitles))
+        output.unlink()
+        assert action("export", revision=combined["revision"], output=str(output))["path"] == str(output)
+        expected = output.read_bytes()
+        assert b"Dialogue: 0," in expected and b"Dialogue: 1," in expected
+        assert any(row["kind"] == f"Movie ASS · revision {combined['revision']}"
+                   for row in list_project(db, assets)["exports"])
+        assert subtitles.read_bytes() == raw
+
+        other = tmp_path / "other.mkv"
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-i", str(generated), "-c:v", "ffv1",
+            "-vf", "hflip", str(other),
+        ], check=True, timeout=60)
+        other_id = register_source_media(db, other).source_revision_id
+        with pytest.raises(ValueError, match="different source revision"):
+            action("preview", source_id=other_id, results={ids[0]: [0]})
+        with pytest.raises(ValueError, match="SRT import unavailable"):
+            action("preview", source_id=other_id, results={}, track=imported["id"], include_dialogue=True)
+        with pytest.raises(ValueError, match="unavailable"):
+            action("inspect", source_id=other_id, revision=combined["revision"])
+
+    count = len(requests)
+    restored = tmp_path / "restored.aeyes"
+    copy_project_database(target, restored)
+    subtitles.unlink()
+    generated.unlink()
+    output.unlink()
+    assets = tmp_path / "restored.assets"
+    assert not assets.exists()
+    with closing(connect_database(restored)) as db:
+        assert action("inspect", revision=first["revision"])["cue_count"] == 0
+        assert action("open")["revisions"][0]["results"][ids[1]]["ordinals"] == [1]
+        assert action("export", revision=combined["revision"], output=str(output))
+    assert output.read_bytes() == expected
+    assert len(requests) == count
+
+
+def test_movie_ass_dashboard_dialogue_export(tmp_path, generated, review_browser):
+    browser, expect = review_browser
+    target = tmp_path / "movie.aeyes"
+    source = create_project_database(target, generated).source_revision_id
+    srt = tmp_path / "dialogue.srt"
+    srt.write_text("1\n00:00:00,100 --> 00:00:00,900\nDialogue\n", encoding="utf-8")
+    with create_project_server(target) as dashboard:
+        host, token = dashboard.dashboard_url.split("/?token=")
+        thread = Thread(target=dashboard.serve_forever, daemon=True)
+        thread.start()
+        page = browser.new_page()
+        try:
+            code, track, _ = _action(host, token, "/api/movie-ass", method="POST", body={
+                "action": "import", "source": source, "path": str(srt), "associate": True,
+            })
+            assert code == 200
+            page.goto(dashboard.dashboard_url)
+            page.get_by_role("link", name="Movie ASS", exact=True).click()
+            panel = page.locator("#movie-ass")
+            panel.get_by_role("button", name="Open Movie revision", exact=False).click()
+            panel.get_by_label("Imported SRT track").select_option(str(track["id"]))
+            expect(panel.get_by_label("Include SRT dialogue")).to_be_checked()
+            panel.get_by_role("button", name="Preview effective blackouts").click()
+            expect(panel.get_by_text("1 dialogue cues", exact=False)).to_be_visible()
+            panel.get_by_role("button", name="Save as new revision").click()
+            destination = panel.get_by_label("Movie ASS destination")
+            expect(destination).to_have_value(str(generated.with_suffix(".ass")))
+            output = tmp_path / "new.ass"
+            destination.fill(str(output))
+            page.get_by_role("button", name="Refresh", exact=True).click()
+            expect(destination).to_have_value(str(output))
+            panel.get_by_role("button", name="Export saved revision 1").click()
+            expect(page.locator("#status")).to_have_text("Saved " + str(output))
+            expect(page.get_by_text("MOVIE ASS · REVISION 1", exact=False)).to_be_visible()
+            assert b"Dialogue: 1," in output.read_bytes()
+        finally:
+            page.close()
+            dashboard.shutdown()
+            thread.join(timeout=5)

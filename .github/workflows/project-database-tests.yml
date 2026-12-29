@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/project-database-foundation
+      - feature/movie-ass
   pull_request:
     branches:
       - main

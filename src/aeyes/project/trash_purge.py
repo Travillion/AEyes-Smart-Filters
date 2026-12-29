@@ -228,12 +228,16 @@ def _delete_editorial(db, project, identity, locks):
 
 
 def _remove_export_listings(db, result, export_count):
-    if _has_table(db, "movie_result_pin"):
+    for table, name in (("movie_result_pin", "Movie EDL"), ("ass_result_pin", "Movie ASS")):
+        if not _has_table(db, table):
+            continue
         pins = [str(row[0]) for row in db.execute(
-            "SELECT revision FROM movie_result_pin WHERE result=? ORDER BY revision", (result,),
+            f"SELECT revision FROM {table} WHERE result=? ORDER BY revision", (result,),
         )]
         if pins:
-            raise OperationConflictError(f"Saved Movie EDL revisions {', '.join(pins)} require this Pass 2 result")
+            raise OperationConflictError(
+                f"Saved {name} revisions {', '.join(pins)} require this Pass 2 result"
+            )
     count = (db.execute("SELECT count(*) FROM dashboard_export WHERE result_id=?", (result,)).fetchone()[0]
              if _has_table(db, "dashboard_export") else 0)
     if count != export_count:

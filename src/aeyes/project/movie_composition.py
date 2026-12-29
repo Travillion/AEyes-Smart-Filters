@@ -41,7 +41,7 @@ def _install(db):
                         BEGIN SELECT RAISE(ABORT,'Immutable movie EDL evidence'); END""")
 
 
-def _source(db, source):
+def _source(db, source, suffix=".edl"):
     row = db.execute(
         """SELECT duration_num,duration_den,path FROM source_media_revision r
         LEFT JOIN source_media_location l ON l.source_revision_id=r.source_revision_id AND is_current=1
@@ -50,15 +50,15 @@ def _source(db, source):
     ).fetchone()
     if not row or not row[0]:
         raise ValueError("Select a registered source revision with known duration")
-    return Fraction(row[0], row[1]), Path(row[2]).with_suffix(".edl") if row[2] else None
+    return Fraction(row[0], row[1]), Path(row[2]).with_suffix(suffix) if row[2] else None
 
 
-def _read(path):
+def _read(path, format_name="EDL"):
     with pinned_root(path.parent) as tree, tree.root.open_read(path.name) as stream:
         initial = os.fstat(stream.fileno())
         tree.root.check_file(initial, path.name)
         if initial.st_size > 8 * 1024 * 1024:
-            raise ValueError("EDL exceeds 8 MiB")
+            raise ValueError(f"{format_name} exceeds 8 MiB")
         raw = stream.read(initial.st_size + 1)
         tree.check()
         tree.root.check_file(initial, path.name)
@@ -66,7 +66,7 @@ def _read(path):
             len(raw) != initial.st_size
             or initial.st_mtime_ns != os.fstat(stream.fileno()).st_mtime_ns
         ):
-            raise ValueError("EDL changed while reading")
+            raise ValueError(f"{format_name} changed while reading")
         return raw
 
 
@@ -194,6 +194,14 @@ def _draft(groups, source, body):
         for items in (requested, body["imports"])
     ):
         raise ValueError("Choose result and import lists")
+    pins = _selection_pins(groups, requested)
+    imports = sorted(set(body["imports"]))
+    if not pins and not imports:
+        raise ValueError("Include at least one result or import")
+    return {"version": 1, "source": source, "results": pins, "imports": imports}
+
+
+def _selection_pins(groups, requested):
     pins = {}
     for group in groups:
         chosen = [o for o in group["options"] if o["id"] in requested]
@@ -203,12 +211,9 @@ def _draft(groups, source, body):
             option = chosen[0]
             title = group.get("analytical_title", group["title"])
             pins[option["id"]] = f"{title} · {option['label']}"
-    imports = sorted(set(body["imports"]))
     if sorted(pins) != sorted(requested):
         raise ValueError("Result unavailable or from a different source revision")
-    if not pins and not imports:
-        raise ValueError("Include at least one result or import")
-    return {"version": 1, "source": source, "results": pins, "imports": imports}
+    return pins
 
 
 def _build(db, recipe, duration, *, display_labels=None):

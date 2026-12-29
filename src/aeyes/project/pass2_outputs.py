@@ -30,8 +30,10 @@ def verify_pass2_source(db, stream_id, source_path, *, native=False, establish=F
     return source, before
 
 
-def _load_intervals(db, result_id):
-    result = json.loads(export_pass2_editorial_result(db, result_id))
+def _load_intervals(db, result_id, *, check_known_ambiguity=True):
+    raw = (export_pass2_editorial_result(db, result_id) if check_known_ambiguity else
+           export_pass2_editorial_result(db, result_id, check_known_ambiguity=False))
+    result = json.loads(raw)
     if result["schema_version"] != 2:
         raise ValueError("This adapter requires the movie timeline pin from a qualified Pass 2 run")
     pins = result["workflow"]["manifest"]["database_editorial"]["pins"]

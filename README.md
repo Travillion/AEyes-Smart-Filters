@@ -1,12 +1,12 @@
 # AEyes Smart Filters
 
 AEyes uses local models to review content in personal movies and generate
-Kodi EDLs. Database-native Directed Scene Analysis is the qualified production
+Kodi EDLs and ASS blackout subtitles. Database-native Directed Scene Analysis is the qualified production
 workflow on the project database foundation branch.
 
 Start with the [Windows installation and project workflow](docs/project-workflow.md)
 for setup, source verification, directed scenes, review, Pass 2, Movie EDL,
-backup and restoration.
+Movie ASS, backup and restoration.
 
 ```powershell
 aeyes project create "Alien.aeyes" --source "D:\Movies\Alien.mkv"

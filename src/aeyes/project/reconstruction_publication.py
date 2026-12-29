@@ -90,6 +90,30 @@ def _verify(
     return data
 
 
+def publish_verified_sidecar(target: Path, payload: bytes, digest: str) -> None:
+    """Publish deterministic bytes to a user-selected path using pinned handles."""
+    with pinned_root(target.parent) as tree, ExitStack() as handles:
+        directory = tree.root
+        if os.name == "nt":
+            from .backup import _staging_directory
+
+            staging = handles.enter_context(_staging_directory(target.parent))
+            directory = _Directory(staging, None)
+        candidate = handles.enter_context(_candidate(directory))
+        if candidate.write(payload) != len(payload):
+            raise OSError("short publication write")
+        candidate.flush()
+        os.fsync(candidate.fileno())
+        identity = os.fstat(candidate.fileno())
+        _verify(candidate, identity, len(payload), digest, links=1 if os.name == "nt" else 0)
+        tree.check()
+        _install(candidate, tree.root, target.name)
+        tree.check()
+        tree.root.check_file(identity, target.name)
+        published = handles.enter_context(_reopen(tree.root, target.name))
+        _verify(published, identity, len(payload), digest)
+
+
 class PublishedCheckpoint(dict[str, object]):
     """The persisted envelope plus live identities for explicit registration."""
 
